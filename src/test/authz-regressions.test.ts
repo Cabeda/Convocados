@@ -489,6 +489,31 @@ describe("password-locked Event mutations (#1727)", () => {
     expect(row.paymentsSnapshot).toBeNull();
   });
 
+  it("PATCH history refuses a settled participant on a locked owned Event", async () => {
+    const event = await seedEvent({ ownerId, accessPassword: hashPassword("secret") });
+    const history = await seedHistoryEntry(
+      event.id,
+      JSON.stringify([
+        { team: "Ninjas", players: [{ name: "other", order: 0 }] },
+        { team: "Gunas", players: [] },
+      ]),
+    );
+    const bodies = [
+      { scoreOne: 9, scoreTwo: 0 },
+      { teamsSnapshot: [{ team: "Ninjas", players: [{ name: "Mallory", order: 0 }] }] },
+      { paymentsSnapshot: [{ playerName: "Mallory", amount: 0, status: "paid" }] },
+    ];
+    for (const body of bodies) {
+      const res = await patchHistory(ctx({ id: event.id, historyId: history.id }, body, otherToken, "PATCH"));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ locked: true });
+    }
+    const row = await prisma.gameHistory.findUniqueOrThrow({ where: { id: history.id } });
+    expect(row.scoreOne).toBeNull();
+    expect(row.teamsSnapshot).toBe(history.teamsSnapshot);
+    expect(row.paymentsSnapshot).toBeNull();
+  });
+
   it("PATCH history denies before materialising a snapshot for a played live Game", async () => {
     const event = await seedEvent({ ownerId: null, isPublic: false, accessPassword: hashPassword("secret") });
     const game = await prisma.game.create({ data: { eventId: event.id, dateTime: new Date(), status: "played" } });
@@ -575,6 +600,19 @@ describe("password-locked Event mutations (#1727)", () => {
     expect((await patchHistory(ctx({ id: event.id, historyId: history.id }, { scoreOne: 3, scoreTwo: 0 }, cookieToken, "PATCH", cookie))).status).toBe(200);
   });
 
+  it("still lets an invitee write history on a locked Event without an access cookie", async () => {
+    const event = await seedEvent({ ownerId, accessPassword: hashPassword("secret") });
+    const history = await seedHistoryEntry(event.id);
+    await prisma.eventInvite.create({ data: { eventId: event.id, userId: otherUserId } });
+
+    const res = await patchHistory(ctx({ id: event.id, historyId: history.id }, { scoreOne: 2, scoreTwo: 1 }, otherToken, "PATCH"));
+
+    expect(res.status).toBe(200);
+    const row = await prisma.gameHistory.findUniqueOrThrow({ where: { id: history.id } });
+    expect(row.scoreOne).toBe(2);
+    expect(row.scoreTwo).toBe(1);
+  });
+
   it("still lets a participant log a goal on an UNLOCKED Event and a cookie holder on a locked one", async () => {
     const unlocked = await seedEvent({ ownerId: null, isPublic: false });
     const unlockedHistory = await seedHistoryEntry(
@@ -611,6 +649,26 @@ describe("password-locked Event mutations (#1727)", () => {
       JSON.stringify([{ team: "Ninjas", players: [{ name: "other", order: 0 }] }, { team: "Gunas", players: [] }]),
     );
     expect((await patchHistory(ctx({ id: event.id, historyId: history.id }, { scoreOne: 1, scoreTwo: 0 }, otherToken, "PATCH"))).status).toBe(200);
+  });
+
+  it("still lets a settled participant edit a just-ended Game with no history snapshot on an UNLOCKED Event", async () => {
+    const event = await seedEvent({ ownerId });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "played" },
+    });
+    const teamOne = await prisma.teamResult.create({ data: { eventId: event.id, name: "Ninjas" } });
+    const teamTwo = await prisma.teamResult.create({ data: { eventId: event.id, name: "Gunas" } });
+    await prisma.teamMember.create({ data: { teamResultId: teamOne.id, name: "other", order: 0 } });
+    await prisma.teamMember.create({ data: { teamResultId: teamTwo.id, name: "Alice", order: 0 } });
+    expect(await prisma.gameHistory.count({ where: { eventId: event.id } })).toBe(0);
+
+    const res = await patchHistory(ctx({ id: event.id, historyId: game.id }, { scoreOne: 3, scoreTwo: 1 }, otherToken, "PATCH"));
+
+    expect(res.status).toBe(200);
+    const row = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: event.id } });
+    expect(row.scoreOne).toBe(3);
+    expect(row.scoreTwo).toBe(1);
+    expect(row.teamsSnapshot).toContain("other");
   });
 
   it("still lets a roster player update teams on an UNLOCKED Event", async () => {
