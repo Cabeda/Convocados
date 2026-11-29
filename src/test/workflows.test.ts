@@ -425,11 +425,12 @@ describe("a Fixer cycle stays inside its budget", () => {
 
   it("lets the janitor start the drain, because the cron does not", () => {
     const raw = readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
-    expect(raw).toContain("Wake the machine");
-    // The hand-off must not ask for Actions write: the installation lacks it
-    // and the mint fails 422 before any dispatch happens.
+    expect(raw).toContain("scripts/factory/wake.sh");
+    // The App's installation lacks Actions write and a mint that asks for it
+    // fails 422 before any dispatch happens; the dispatch rides the run's own
+    // GITHUB_TOKEN in a job of its own.
     expect(raw).not.toContain("permission-actions: write");
-    expect(raw).toContain("repos/$GITHUB_REPOSITORY/dispatches");
+    expect(raw).not.toContain("repos/$GITHUB_REPOSITORY/dispatches");
   });
 });
 
@@ -507,10 +508,13 @@ describe("three lanes work the backlog without racing", () => {
     expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
-  it("feeds every lane from the one cron that fires", () => {
-    expect(janitor()).toContain("for lane in 0 1 2");
-    expect(janitor()).toContain("tick factory-review");
-    expect(janitor()).toContain("tick factory-merge");
+  it("feeds every lane from the heartbeat, as workflow_dispatch", () => {
+    const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
+    expect(wake).toContain("seq 0 $((lanes - 1))");
+    expect(wake).toContain('dispatch factory-fix.yml "$lanes" -f lane="$lane"');
+    expect(wake).toContain("dispatch factory-reviewer.yml 1");
+    expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
+    expect(janitor()).toContain("scripts/factory/wake.sh");
   });
 });
 
@@ -645,9 +649,9 @@ describe("the janitor dispatches one review per tick", () => {
   // concurrency group holds one running and one pending run, so the second
   // replaced the first: six Changes ended up with "no review has named its
   // head" while the janitor logged two dispatches per tick.
-  it("sends exactly one factory-review", () => {
-    const janitor = readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
-    const ticks = janitor.match(/tick factory-review\b/g) ?? [];
+  it("sends exactly one review", () => {
+    const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
+    const ticks = wake.match(/^\s*dispatch factory-reviewer\.yml\b/gm) ?? [];
     expect(ticks).toHaveLength(1);
   });
 });

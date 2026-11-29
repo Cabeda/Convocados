@@ -11,10 +11,12 @@ on:
   # the *actor's* repo permission, and a branch the App pushed has the App as
   # actor, whose permission is `none`. A scheduled run's actor is the human who
   # last touched this file, so the schedule is how machine Changes get read.
+  # `repository_dispatch` is not a trigger here: the action supports six events
+  # and that is not one ("Unsupported event type"), so a review it started could
+  # only fail. The janitor's heartbeat and the `relay` job dispatch this file as
+  # a `workflow_dispatch` instead.
   schedule:
     - cron: "*/30 * * * *"
-  repository_dispatch:
-    types: [factory-review]
   workflow_dispatch:
     inputs:
       pr:
@@ -80,6 +82,36 @@ jobs:
             exit 0
           fi
           node scripts/factory/next-review.ts
+
+  # A push by the App is what a factory Change's every new head is, and the
+  # `reviewer` job below skips it by design (the actor is the App). That left
+  # the new head waiting for the cron. This turns the same event into a
+  # `workflow_dispatch` for that one Change.
+  #
+  # Authority: `actions: write` on this run's own GITHUB_TOKEN, to run
+  # `gh workflow run` and nothing else — no checkout, no secret, no agent. It
+  # cannot loop: it runs on `pull_request` only, and the run it starts is a
+  # `workflow_dispatch`, which this job does not answer.
+  relay:
+    if: >-
+      vars.FACTORY_PAUSED != 'true' &&
+      vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != '' &&
+      github.event_name == 'pull_request' &&
+      github.actor == 'convocarados-factory[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Start a review of this head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REF: ${{ github.event.repository.default_branch }}
+        run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f pr="$PR"
 
   reviewer:
     needs: pick
