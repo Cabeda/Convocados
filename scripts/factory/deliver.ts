@@ -58,6 +58,32 @@ export function deliveryPlan(
   return { push: true, openChange: status === "review" };
 }
 
+/**
+ * One sentence on how the agent step ended, for the Blocked comment.
+ *
+ * Both workflows run the agent with `continue-on-error`, so a step that died in
+ * a second looks the same as one that ran its whole budget: nine Issues were
+ * Blocked with "run ended without a deliverable Change" and nothing to say
+ * which. The workflow writes `steps.<agent>.outcome` — the real result, which
+ * `continue-on-error` does not rewrite — to `.factory-handoff/agent-outcome`.
+ * It is a pointer to the run log, not a diagnosis: the action's own error text
+ * is not available to a later job.
+ */
+export function describeAgentOutcome(raw: string | null | undefined): string {
+  switch (raw?.trim()) {
+    case "success":
+      return "The agent step finished but left no handoff.";
+    case "failure":
+      return "The agent step **failed** — the action's error is in the run log.";
+    case "cancelled":
+      return "The agent step was **cancelled** — it hit its time budget or the run was stopped.";
+    case "skipped":
+      return "The agent step was **skipped** — an earlier step did not finish.";
+    default:
+      return "";
+  }
+}
+
 function read(dir: string, file: string): string | null {
   const full = path.join(dir, file);
   return existsSync(full) ? readFileSync(full, "utf8") : null;
@@ -104,6 +130,7 @@ function main(): number {
   const summary = read(dir, "comment.md")?.trim() ?? "";
   const bundle = path.join(dir, "change.bundle");
   const bodyFile = path.join(dir, "pr-body.md");
+  const agentNote = describeAgentOutcome(read(dir, "agent-outcome"));
   const gh = (args: string[]) => run("gh", args);
 
   /**
@@ -142,7 +169,9 @@ function main(): number {
 
   const plan = deliveryPlan(handoff.status, handoff.branch, existsSync(bundle));
   if (!plan.push || !isDeliverableBranch(handoff.branch)) {
-    return blocked("**Blocked.** The run ended without a deliverable Change.");
+    return blocked(
+      ["**Blocked.** The run ended without a deliverable Change.", agentNote].filter(Boolean).join(" "),
+    );
   }
 
   try {
@@ -159,7 +188,9 @@ function main(): number {
 
   if (!plan.openChange) {
     return blocked(
-      `**Blocked.** No Change was opened, but the work is preserved on \`${handoff.branch}\`.`,
+      [`**Blocked.** No Change was opened, but the work is preserved on \`${handoff.branch}\`.`, agentNote]
+        .filter(Boolean)
+        .join(" "),
     );
   }
   if (!existsSync(bodyFile)) {

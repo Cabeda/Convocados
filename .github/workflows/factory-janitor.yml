@@ -155,6 +155,13 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
 
+      - name: Nudge Blocked Issues that have waited seven days
+        # Arithmetic, not judgement, so it is a script with a test and not a line
+        # of the agent's prompt: the agent posted "no human in 7 days" after one.
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: node scripts/factory/blocked-nudge.ts
+
       - name: Housekeeping
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
@@ -181,7 +188,7 @@ jobs:
           use_github_token: true
           prompt: |
             Run one janitor pass over the factory's runtime state, following
-            `.opencode/agents/janitor.md`: reclaim stale Claims, nudge Blocked Issues awaiting a
-            decision, delete `factory/*` branches whose Change is merged or closed, and comment on
-            `factory:review` Changes that have gone stale. Do nothing when there is nothing to do.
+            `.opencode/agents/janitor.md`: reclaim stale Claims, delete `factory/*` branches whose
+            Change is merged or closed, and comment on `factory:review` Changes that have gone stale.
+            Do not comment on Blocked Issues: a script already did, when it was due. Do nothing when there is nothing to do.
             Never touch a human branch, never merge, never open an Issue.

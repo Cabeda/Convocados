@@ -169,6 +169,7 @@ jobs:
           fi
 
       - name: Run the Fixer
+        id: agent
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
         # 25 minutes. Two of the first four runs hung with no output for 77 and
@@ -230,6 +231,15 @@ jobs:
             token minted after you finish. If the Issue has no verifiable acceptance criterion, or
             the work does not fit 400 lines / 20 files, that is Blocked — say so in the handoff and
             stop.
+
+      # `continue-on-error` hides how the agent step ended, and a run that died
+      # in a second reads the same as one that ran its whole budget. `outcome` is
+      # the real result; `deliver` quotes it in the Blocked comment.
+      - name: Record how the agent step ended
+        if: always()
+        run: |
+          mkdir -p .factory-handoff
+          printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
 
       # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
       # commit on the agent's branch and rides the same bundle.

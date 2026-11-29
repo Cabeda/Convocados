@@ -132,6 +132,7 @@ jobs:
           DATABASE_URL: file:./prisma/dev.db
 
       - name: Run the Factory
+        id: agent
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
         timeout-minutes: 110
@@ -180,6 +181,14 @@ jobs:
 
             Do not merge, do not touch a human branch. If the Issue has no verifiable
             acceptance criterion, that is Blocked — say so in the handoff, do not improvise.
+
+      # `continue-on-error` hides how the agent step ended; `deliver` quotes the
+      # real result in the Blocked comment (see factory-fix.yml).
+      - name: Record how the agent step ended
+        if: always()
+        run: |
+          mkdir -p .factory-handoff
+          printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
 
       # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
       # commit on the agent's branch and rides the same bundle.
