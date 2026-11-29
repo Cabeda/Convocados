@@ -499,7 +499,7 @@ describe("a refused Change gets its round from the tick", () => {
     // The reviewer signs a refuse and nothing happens until the loop runs; its
     // own cron is unreliable, so the tick must be able to start it.
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
-    expect(raw).toContain("workflow_dispatch) pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
+    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
   });
 });
 
@@ -678,6 +678,25 @@ describe("the Reviewer can approve or send a Change back", () => {
 });
 
 
+/** The three events that carry a reason for a round, exactly as `kick` and the lock write them. */
+const ROUND_EVENT_CLAUSES = [
+  "(github.event_name == 'pull_request_review' && contains(github.event.review.body, '<!-- factory:findings -->'))",
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request != null && contains(github.event.comment.body, '<!-- factory:findings -->'))",
+  "(github.event_name == 'check_suite' && github.event.check_suite.conclusion == 'failure' && startsWith(github.event.check_suite.head_branch, 'factory/') && github.event.check_suite.pull_requests[0] != null)",
+];
+
+/**
+ * One round at a time per Change; a picker shares the 'pick' key; anything that
+ * is neither a round nor a kick gets a group of its own. The whole expression,
+ * not a member of it: dropping `issue_comment` or `check_suite` from the
+ * relevance test would file a real round as noise, and a `toContain` would
+ * stay green.
+ */
+const FIX_LOOP_GROUP =
+  "factory-fix-loop-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || " +
+  ROUND_EVENT_CLAUSES.join(" || ") +
+  ") && (inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || 'pick') || format('noise-{0}', github.run_id) }}";
+
 describe("rounds on different Changes do not queue behind each other", () => {
   // One shared lock put nine refused Changes four hours apart; they are nine
   // branches, so only two rounds on the *same* Change actually contend.
@@ -688,9 +707,7 @@ describe("rounds on different Changes do not queue behind each other", () => {
     // The whole expression, not a member of it: dropping `issue_comment` or
     // `check_suite` would leave both on the shared key — the four-hour queue
     // this Change removes — while a `toContain` kept the suite green.
-    expect(doc.concurrency?.group).toBe(
-      "factory-fix-loop-${{ inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || 'pick' }}",
-    );
+    expect(doc.concurrency?.group?.replace(/\s+/g, " ").trim()).toBe(FIX_LOOP_GROUP);
   });
 });
 
@@ -789,5 +806,76 @@ describe("a round's work lands on the Change's branch, and the action's own PR i
     expect(push).toContain("permission-pull-requests: write");
     expect(push).toContain("permission-issues: write");
     expect(push).not.toContain("permission-actions");
+  });
+});
+
+describe("only the events the agent action supports reach a round", () => {
+  // The released action (v1.19.6) accepts issue_comment,
+  // pull_request_review_comment, issues, pull_request, schedule and
+  // workflow_dispatch. `pull_request_review` and `check_suite` are not on the
+  // list ("Unsupported event type"), and for the user events it asserts the
+  // actor's repo permission, which a machine push makes the App's: `none`.
+  // `ledger` recorded the Attempt *before* the agent ran, so every one of those
+  // runs spent a round of the three on a step that died in a second.
+  type LoopDoc = {
+    on?: Record<string, unknown>;
+    concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+    jobs?: Record<string, { if?: string; permissions?: Record<string, string>; steps?: Array<{ env?: Record<string, string>; run?: string; uses?: string }> }>;
+  } & Record<string, unknown>;
+  const loop = () =>
+    parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as LoopDoc;
+  const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+  it("records an Attempt only for a schedule or a dispatch", () => {
+    const condition = squash(loop().jobs?.ledger?.if);
+    expect(condition).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
+    for (const dead of ["pull_request_review", "issue_comment", "check_suite", "repository_dispatch"]) {
+      expect(condition, `ledger must not run on ${dead}`).not.toContain(dead);
+    }
+  });
+
+  it("turns the other three events into a dispatch of this file, nothing more", () => {
+    const kick = loop().jobs?.kick;
+    expect(kick?.permissions).toEqual({ actions: "write" });
+    const condition = squash(kick?.if);
+    for (const event of ["pull_request_review", "issue_comment", "check_suite"]) {
+      expect(condition).toContain(`github.event_name == '${event}'`);
+    }
+    // It must not be able to fire on the event it starts, or on the cron.
+    expect(condition).not.toContain("workflow_dispatch");
+    expect(condition).not.toContain("schedule");
+    const steps = kick?.steps ?? [];
+    expect(steps.some((s) => s.uses), "no action, no checkout: nothing to run but gh").toBe(false);
+    const run = steps.map((s) => s.run ?? "").join("\n");
+    expect(run).toContain("gh workflow run factory-fix-loop.yml");
+    expect(run).toContain("-f kick=true");
+    expect(run).not.toMatch(/gh (pr|issue) (merge|review|close|edit)/);
+  });
+
+  it("asks the picker about the one Change a kick named", () => {
+    const run = (loop().jobs?.ledger?.steps ?? []).map((s) => s.run ?? "").join("\n");
+    expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR"');
+    expect(run).toContain('[ "$KICKED" = "true" ]');
+  });
+
+  it("does not start on a repository_dispatch, which the action cannot run", () => {
+    expect(Object.keys(loop().on ?? {})).not.toContain("repository_dispatch");
+  });
+
+  it("keys the lock on the Change for a round or a kick and on the run for noise", () => {
+    expect(squash(loop().concurrency?.group)).toBe(FIX_LOOP_GROUP);
+    expect(loop().concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+
+  it("gives noise a group of its own, under the predicate `kick` runs under", () => {
+    const group = squash(loop().concurrency?.group);
+    const kick = squash(loop().jobs?.kick?.if);
+    // An event that starts a kick but is filed as noise in the group could be
+    // cancelled while it waits, which is the bug this lock fixes read backwards.
+    for (const clause of ROUND_EVENT_CLAUSES) {
+      expect(kick, `kick must run under: ${clause}`).toContain(clause);
+      expect(group, `the lock must treat as a round: ${clause}`).toContain(clause);
+    }
+    expect(group).toContain("format('noise-{0}', github.run_id)");
   });
 });
