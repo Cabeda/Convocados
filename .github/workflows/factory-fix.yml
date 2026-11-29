@@ -247,6 +247,10 @@ jobs:
                 -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
                 commit -m "factory: work in progress for #${{ needs.queue.outputs.issue }}"
           fi
+          # The action starts its own `opencode/<kind>-…` branch from this one and
+          # the agent commits there, so `$branch` may not have moved. Bring it
+          # level when — and only when — that is a fast-forward.
+          bash scripts/factory/sync-round-branch.sh "$branch"
           if [ "$(git rev-list --count "origin/main..$branch")" = "0" ]; then
             echo "$branch has no commits beyond origin/main; nothing to deliver."
             exit 0

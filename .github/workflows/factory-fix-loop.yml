@@ -296,8 +296,14 @@ jobs:
                 -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
                 commit -m "factory: work in progress on PR #${{ needs.ledger.outputs.pr }}"
           fi
-          if [ "$(git rev-list --count "origin/$branch..HEAD")" = "0" ]; then
-            echo "Round made no commits."
+          # The action commits on its own `opencode/<kind>-…` branch, never on
+          # the one checked out, so `refs/heads/$branch` has not moved and the
+          # bundle below would be empty ("Refusing to create empty bundle"):
+          # the round's work stranded on a stray branch after its Attempt was
+          # spent. Move the Change's branch to HEAD, but only as a fast-forward.
+          bash scripts/factory/sync-round-branch.sh "$branch"
+          if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
+            echo "Round made no commits on $branch."
             exit 0
           fi
           # Name the ref. A range bundle (`origin/$branch..HEAD`) stores the tip
@@ -389,5 +395,10 @@ jobs:
 
           if [ "$pushed" = "1" ]; then
             echo "Pushed $BRANCH." >> "$HANDOFF_DIR/reply.md"
+            # The action opened its own branch and PR for the same commits. Now
+            # that they are on $BRANCH, close the duplicate — only when every
+            # commit of it is reachable from $BRANCH (see the script).
+            bash scripts/factory/retire-stray-round-prs.sh "$BRANCH" \
+              || echo "::warning title=Stray round PR::could not retire the action's own PR"
           fi
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/reply.md"

@@ -725,3 +725,69 @@ describe("a round is allowed to finish", () => {
     expect(mint?.with?.["permission-pull-requests"]).toBe("write");
   });
 });
+
+describe("a round's work lands on the Change's branch, and the action's own PR is retired", () => {
+  // The agent action never commits on the branch it starts on: it checks out
+  // `opencode/<dispatch|schedule>-…`, the agent commits there, and the action
+  // pushes that branch and opens its own PR. The packaging step bundled the
+  // untouched `factory/<n>-work` ("Refusing to create empty bundle"), the push
+  // job posted "Round complete" without pushing, and the Attempt was spent.
+  // The action has no input that turns the branch/PR off (model, agent, share,
+  // prompt, use_github_token, mentions, variant, oidc_base_url), so the
+  // workflow repairs the ref instead.
+  const loop = () => readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
+  const fix = () => readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
+
+  it("moves the branch to HEAD before bundling it, in both fixer workflows", () => {
+    for (const raw of [loop(), fix()]) {
+      const sync = raw.indexOf("scripts/factory/sync-round-branch.sh");
+      const bundle = raw.indexOf("git bundle create");
+      expect(sync, "the packaging step must sync the branch").toBeGreaterThan(0);
+      expect(sync, "it must run before the bundle").toBeLessThan(bundle);
+    }
+  });
+
+  it("counts the commits on the branch, not on HEAD, before it bundles", () => {
+    // `origin/$branch..HEAD` said "commits exist" while the branch had none,
+    // which is how an empty bundle was ever attempted.
+    expect(loop()).toContain('git rev-list --count "origin/$branch..refs/heads/$branch"');
+    expect(loop()).not.toContain('git rev-list --count "origin/$branch..HEAD"');
+  });
+
+  it("retires the stray PR only after the push, in the job that already writes", () => {
+    const raw = loop();
+    const push = raw.slice(raw.indexOf("\n  push:"));
+    const pushed = push.indexOf('git push origin "$BRANCH"');
+    const retire = push.indexOf("scripts/factory/retire-stray-round-prs.sh");
+    expect(pushed).toBeGreaterThan(0);
+    expect(retire, "the cleanup must come after the push").toBeGreaterThan(pushed);
+    // A failed cleanup must not turn a delivered round into a red job.
+    expect(push).toMatch(/retire-stray-round-prs\.sh "\$BRANCH" \\\s*\n\s*\|\| echo "::warning/);
+  });
+
+  it("never force-moves or force-pushes", () => {
+    for (const file of [
+      "factory-fix-loop.yml",
+      "factory-fix.yml",
+    ]) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} must not force-push`).not.toMatch(/git push[^\n]*(--force|-f\b|\+refs)/);
+      expect(raw, `${file} must not branch -f`).not.toMatch(/git branch -f/);
+    }
+    for (const script of ["sync-round-branch.sh", "retire-stray-round-prs.sh"]) {
+      const raw = readFileSync(join(repoRoot, "scripts/factory", script), "utf8");
+      expect(raw, `${script} must stay inside factory/*`).toContain("factory/?*");
+      expect(raw).not.toMatch(/git (branch -f|push|reset)/);
+    }
+  });
+
+  it("grants the push job no scope it did not already have", () => {
+    const raw = loop();
+    const push = raw.slice(raw.indexOf("\n  push:"));
+    // Closing the PR needs pull-requests, deleting its branch needs contents.
+    expect(push).toContain("permission-contents: write");
+    expect(push).toContain("permission-pull-requests: write");
+    expect(push).toContain("permission-issues: write");
+    expect(push).not.toContain("permission-actions");
+  });
+});
