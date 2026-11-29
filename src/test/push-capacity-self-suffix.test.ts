@@ -12,12 +12,21 @@ import { prisma } from "~/lib/db.server";
 import { createT, translations, type Locale } from "~/lib/i18n";
 import type { NotificationJobType } from "~/lib/notificationQueue.server";
 
+/** Exact host of a URL, so no assertion matches a substring of a host. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
 // ── Mock fetch (FCM OAuth token + message send) ──────────────────────────────
 const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-  if (typeof url === "string" && url.includes("oauth2.googleapis.com")) {
+  if (hostOf(url) === "oauth2.googleapis.com") {
     return { ok: true, json: async () => ({ access_token: "mock-fcm-token", expires_in: 3600 }) };
   }
-  if (typeof url === "string" && url.includes("fcm.googleapis.com")) {
+  if (hostOf(url) === "fcm.googleapis.com") {
     return { ok: true, json: async () => ({ name: "projects/test/messages/123" }) };
   }
   return { ok: true, json: async () => ({}) };
@@ -117,7 +126,7 @@ async function seedLocaleRecipients() {
 function fcmBodiesByLocale(): Record<string, string> {
   const bodies: Record<string, string> = {};
   for (const call of mockFetch.mock.calls) {
-    if (typeof call[0] !== "string" || !call[0].includes("fcm.googleapis.com")) continue;
+    if (typeof call[0] !== "string" || hostOf(call[0]) !== "fcm.googleapis.com") continue;
     const message = JSON.parse(call[1].body).message;
     const locale = message.token.replace("fcm-cap-self-", "");
     bodies[locale] = message.data.body;
