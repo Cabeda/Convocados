@@ -10,17 +10,19 @@ name: "factory: fix"
 on:
   # A cron drains the backlog; the label trigger makes a newly filed Issue start
   # a run immediately (which still works the oldest Issue first — freshness is
-  # not priority). The cron has been unreliable on a new workflow, so the
-  # janitor also dispatches this file when the queue is non-empty.
+  # not priority). GitHub's cron fires about three times a day on this repo, so
+  # the janitor's heartbeat also dispatches this file, once per lane.
+  #
+  # `workflow_dispatch`, not `repository_dispatch`: the agent action supports
+  # issue_comment, pull_request_review_comment, issues, pull_request, schedule
+  # and workflow_dispatch, and nothing else. A run started by a repository
+  # dispatch claimed an Issue, then died in the agent step with "Unsupported
+  # event type" and was delivered as Blocked — "run ended without a deliverable
+  # Change", the comment on nine Issues.
   schedule:
     - cron: "*/30 * * * *"
   issues:
     types: [labeled]
-  # The janitor's hand-off. `gh workflow run` needs `actions: write`, which this
-  # App's installation does not grant; a repository dispatch needs only
-  # `contents: write`, which it has.
-  repository_dispatch:
-    types: [factory-tick]
   workflow_dispatch:
     inputs:
       issue:
@@ -37,8 +39,19 @@ on:
 # LANES), so three can work at once without racing the same Issue. A second run
 # in the same lane waits, and because it re-reads the queue when it starts, a
 # skipped tick loses nothing.
+#
+# A label event that is not `factory:explored` is noise: its job is skipped, but
+# it still took lane 0's single pending slot and cancelled the real run waiting
+# there. It gets a group of its own, under the same predicate the `queue` job's
+# `if:` uses. (`format` keeps the lane a non-empty string: a bare `0` is falsy,
+# and `cond && 0 || noise` would file every cron run as noise.)
 concurrency:
-  group: factory-fix-queue-${{ inputs.lane || 0 }}
+  group: >-
+    factory-fix-queue-${{
+      (github.event_name != 'issues' || github.event.label.name == 'factory:explored')
+      && format('lane-{0}', inputs.lane || 0)
+      || format('noise-{0}', github.run_id)
+    }}
   cancel-in-progress: false
 
 permissions: {}
@@ -73,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_ISSUE: ${{ inputs.issue }}
-          FACTORY_LANE: ${{ inputs.lane || github.event.client_payload.lane || 0 }}
+          FACTORY_LANE: ${{ inputs.lane || 0 }}
           FACTORY_LANES: "3"
         run: |
           if [ -n "${DISPATCH_ISSUE:-}" ]; then

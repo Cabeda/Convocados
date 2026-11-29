@@ -477,14 +477,34 @@ describe("three lanes work the backlog without racing", () => {
   const janitor = () => readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
 
   it("keys the concurrency group by lane", () => {
-    // One group for every lane would serialise the whole backlog again.
-    expect(fix()).toContain("group: factory-fix-queue-${{ inputs.lane || 0 }}");
+    // One group for every lane would serialise the whole backlog again. The
+    // whole expression, because the lane must reach the key for a `schedule`
+    // run (no inputs) and for a dispatch, and a label that is not
+    // `factory:explored` must not take lane 0's pending slot.
+    const doc = parse(fix()) as { concurrency?: { group?: string; "cancel-in-progress"?: boolean } };
+    expect(doc.concurrency?.group?.replace(/\s+/g, " ").trim()).toBe(
+      "factory-fix-queue-${{ (github.event_name != 'issues' || github.event.label.name == 'factory:explored') && format('lane-{0}', inputs.lane || 0) || format('noise-{0}', github.run_id) }}",
+    );
+    expect(doc.concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+
+  it("files a label event as noise under the predicate the queue job runs under", () => {
+    const doc = parse(fix()) as { jobs?: Record<string, { if?: string }> };
+    const queueIf = (doc.jobs?.queue?.if ?? "").replace(/\s+/g, " ");
+    expect(queueIf).toContain("(github.event_name != 'issues' || github.event.label.name == 'factory:explored')");
+  });
+
+  it("does not start on a repository_dispatch, which the action cannot run", () => {
+    // "Unsupported event type: repository_dispatch" — after the queue job had
+    // already claimed an Issue, which then went Blocked with no deliverable.
+    const doc = parse(fix()) as { on?: Record<string, unknown> };
+    expect(Object.keys(doc.on ?? {})).not.toContain("repository_dispatch");
+    expect(fix()).not.toContain("client_payload");
   });
 
   it("tells the picker which slice of the queue to take", () => {
     expect(fix()).toContain('FACTORY_LANES: "3"');
-    // A repository dispatch carries the lane in client_payload, not inputs.
-    expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || github.event.client_payload.lane || 0 }}");
+    expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
   it("feeds every lane from the one cron that fires", () => {
@@ -877,5 +897,35 @@ describe("only the events the agent action supports reach a round", () => {
       expect(group, `the lock must treat as a round: ${clause}`).toContain(clause);
     }
     expect(group).toContain("format('noise-{0}', github.run_id)");
+  });
+});
+
+describe("only the offer takes an Issue's lock", () => {
+  // `dex` and `dex:priority-*` labels arrive in a burst beside `ready-for-agent`.
+  // Their runs skip the work, but under a per-Issue key each took the single
+  // pending slot and cancelled the run carrying the offer (run 46119422461).
+  const doc = () =>
+    parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as {
+      concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+      jobs?: Record<string, { if?: string }>;
+    };
+  const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+  it("keys the lock on the Issue for the offer and on the run for any other label", () => {
+    expect(squash(doc().concurrency?.group)).toBe(
+      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent')) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
+    );
+    expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+
+  it("holds the lock under the predicate the work jobs run under", () => {
+    const predicate = "(github.event_name == 'workflow_dispatch') || contains(github.event.label.name, 'ready-for-agent')";
+    for (const job of ["factory", "deliver"]) {
+      // The jobs wrap the dispatch clause in its own parentheses; compare the
+      // meaning, not the bracketing.
+      expect(squash(doc().jobs?.[job]?.if).replace(/[()]/g, "")).toContain(
+        predicate.replace(/[()]/g, ""),
+      );
+    }
   });
 });
