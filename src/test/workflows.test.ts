@@ -484,15 +484,17 @@ describe("three lanes work the backlog without racing", () => {
     // `factory:explored` must not take lane 0's pending slot.
     const doc = parse(fix()) as { concurrency?: { group?: string; "cancel-in-progress"?: boolean } };
     expect(doc.concurrency?.group?.replace(/\s+/g, " ").trim()).toBe(
-      "factory-fix-queue-${{ (github.event_name != 'issues' || github.event.label.name == 'factory:explored') && format('lane-{0}', inputs.lane || 0) || format('noise-{0}', github.run_id) }}",
+      "factory-fix-queue-${{ format('lane-{0}', inputs.lane || 0) }}",
     );
     expect(doc.concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
-  it("files a label event as noise under the predicate the queue job runs under", () => {
-    const doc = parse(fix()) as { jobs?: Record<string, { if?: string }> };
-    const queueIf = (doc.jobs?.queue?.if ?? "").replace(/\s+/g, " ");
-    expect(queueIf).toContain("(github.event_name != 'issues' || github.event.label.name == 'factory:explored')");
+  it("starts only on a schedule or a dispatch, the two events the action runs for any actor", () => {
+    // `issues` makes the action assert the actor's repo permission, which is
+    // `none` for the App that labels Sweeper-filed Issues; the heartbeat covers
+    // the label event and dispatches instead.
+    const doc = parse(fix()) as { on?: Record<string, unknown> };
+    expect(Object.keys(doc.on ?? {}).sort()).toEqual(["schedule", "workflow_dispatch"]);
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {

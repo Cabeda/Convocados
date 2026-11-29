@@ -303,8 +303,11 @@ the push the stray PR and branch are closed (`retire-stray-round-prs.sh`) — on
 branch.
 
 **Locks.** A run that is not a round or a kick takes a group of its own (`noise-<run id>`), so an
-unrelated comment, check suite or label can no longer take the single pending slot of a Change, a
-Fixer lane or an Issue and cancel the run waiting there.
+unrelated comment or check suite can no longer take the single pending slot of a Change, and a
+`dex` label can no longer take an Issue's and cancel the `ready-for-agent` run waiting there. A
+Fixer lane's key is `lane-<n>` for every event, so a run with no inputs still lands in its lane.
+`factory-fix.yml` no longer listens for `issues: labeled` or `repository_dispatch`: the agent
+cannot run either for the App, and the janitor's heartbeat dispatches it on the same events.
 
 **A full queue is reported, not hidden.** At `MAX_OPEN_CHANGES` (8) the Fixer starts nothing. Its
 run now says so — a `queue is full: N open Changes awaiting Cabeda` annotation and a line in the
