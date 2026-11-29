@@ -143,8 +143,8 @@ Change that fell behind its base, three days of silence. Its output is one evide
 Change and a single comment on the Change itself.
 
 It is an Explorer pointed at Changes rather than at the codebase — the vocabulary is the same, the
-subject is not. What separates it from the Repairer is authority rather than subject: the Repairer
-repairs a Change the Factory opened, while the Sweeper can do nothing to any Change at all, because
+subject is not. What separates it from the Fixer is authority rather than subject: the Fixer, in repair
+mode, answers findings or a red suite on a Change the Factory opened, while the Sweeper can do nothing to any Change at all, because
 most Changes it sees belong to humans. It files; a human decides.
 _Avoid*: janitor (that is the factory's own runtime state), triage (a judgement, which it does not
 deliver), reaper (implies closing things, which it never does)

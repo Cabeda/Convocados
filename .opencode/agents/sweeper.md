@@ -61,7 +61,7 @@ changes nothing about the state of the Change, so it must not buy a Change anoth
 
 And it is **not** stuck when:
 
-- its head branch starts with `factory/` — the Repairer owns those, and filing a second Issue for a
+- its head branch starts with `factory/` — the fix loop owns those, and filing a second Issue for a
   red Factory Change is a duplicate, not a finding;
 - a **commit** landed within the last 24 hours — a human is demonstrably working on it. Count
   commits, not comments, when deciding this;

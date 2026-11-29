@@ -1,7 +1,7 @@
 /**
  * Every workflow file must be valid, or the factory is silently inert.
  *
- * This exists because the Repairer shipped with an invalid trigger
+ * This exists because a factory role once shipped with an invalid trigger
  * (`check_suite: completed` instead of `check_suite: {types: [completed]}`) and
  * nothing noticed for weeks. A workflow with a malformed `on:` block parses as
  * YAML but is rejected by GitHub at load time, so the role simply never runs —
@@ -12,7 +12,7 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -927,5 +927,37 @@ describe("only the offer takes an Issue's lock", () => {
         predicate.replace(/[()]/g, ""),
       );
     }
+  });
+});
+
+describe("repair is a round of the fix loop, not a workflow of its own", () => {
+  // `factory-repairer.yml` never ran. Its filter compared the *pull request*
+  // number with the *issue* number carried in `factory/<issue>-work`, so the
+  // condition was false for every check suite (1,288 skipped runs), and its
+  // prompt read `github.event.pull_request.number || inputs.pr`, both empty on
+  // a check_suite. The fix loop already answers a red suite: `next-fix.ts`
+  // counts a failing required check as a reason for a round, and the loop's
+  // `check_suite` path kicks it. Two workflows for one job is how the first one
+  // went unnoticed.
+  it("has no repairer workflow or agent", () => {
+    expect(workflowFiles).not.toContain("factory-repairer.yml");
+    expect(existsSync(join(repoRoot, ".opencode/agents/repairer.md"))).toBe(false);
+  });
+
+  it("names no role that does not exist", () => {
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} must not hand work to the Repairer`).not.toMatch(/agent:\s*repairer|agents\/repairer/);
+    }
+  });
+
+  it("answers a red suite through the loop's check_suite kick", () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      on?: Record<string, unknown>;
+      jobs?: Record<string, { if?: string }>;
+    };
+    expect(Object.keys(doc.on ?? {})).toContain("check_suite");
+    expect(doc.jobs?.kick?.if).toContain("github.event.check_suite.conclusion == 'failure'");
+    expect(doc.jobs?.kick?.if).toContain("startsWith(github.event.check_suite.head_branch, 'factory/')");
   });
 });

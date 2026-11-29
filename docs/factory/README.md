@@ -23,7 +23,7 @@ factory:explored Issue (an Explorer or the daily review filed it)
 
 ready-for-agent Issue (Cabeda's label)
   → Factory: the same Gate 1 and the same delivery, without the reproduction contract
-  → Gate 2 (GitHub CI)         → red: Repairer, fresh session, same branch
+  → Gate 2 (GitHub CI)         → red: a fix-loop round (the Fixer, repair mode), same branch
   → Reviewer: independent review against Mission + Core Principles
   → Handoff: label factory:review, comment the summary and transcript
   → the Merge gate for a two-way door; CABEDA for a one-way door.
@@ -69,7 +69,6 @@ Each role is a **primary agent** in `.opencode/agents/` — primary, because the
 |---|---|---|---|
 | `fixer` | `schedule` (30 min): the oldest `factory:explored` Issue with no open Change, no `factory:blocked` and no live Claim — or a review that carries findings | reproduce, edit, commit, gate, write the handoff; in repair mode push to that `factory/*` branch | push in Issue mode, open a Change, merge, label, touch a human branch or a second Issue |
 | `factory` | Issue labelled `ready-for-agent` | edit, commit, write the handoff artifact | push, open a Change, merge, release, label, touch a human branch (the `deliver` job pushes and opens the Change with a token minted after the run) |
-| `repairer` | Gate red | same as factory, budget 3 | exceed its Attempt budget |
 | `reviewer` | `pull_request`, `schedule` | comment, mark findings for the Fixer, write its verdict | approve; push; edit anything but the verdict; review a Change it cannot reach |
 | `explorer-performance` | schedule (nightly) | read, run committed benchmarks, file Issues | edit code, label Issues |
 | `explorer-bugs` | schedule (weekly) | read, file Issues | edit code, label Issues |
@@ -78,15 +77,17 @@ Each role is a **primary agent** in `.opencode/agents/` — primary, because the
 | `sweeper` | schedule (30 min) | read the open Change list, file one evidenced Issue per stuck Change, comment once | edit code, push, adopt work, queue anything |
 | `sentinel` | schedule (15 min) | read Fly + `/api/health`, file incident, page | **change anything in production** |
 
-`repairer` is the same agent as `factory` with a lower `steps` budget. Separate file,
-identical permissions, so a repair cannot quietly inherit more authority than an
-implementation.
+There is no Repairer. A red Gate on a factory Change is answered by a round of the Fixer in repair
+mode (`factory-fix-loop.yml`, three rounds per Change): `next-fix.ts` counts a failing required
+check as a reason for a round, and a failed `check_suite` on a `factory/*` branch kicks one. The
+separate `factory-repairer.yml` never ran — its filter compared the PR number with the Issue
+number in `factory/<issue>-work`, so it was false for every suite — and it was removed rather	han fixed, because two workflows for one job is how the first went unnoticed.
 
 The **Merge gate** is not an agent and has no row above: it is `factory-merge.yml` plus
 `scripts/factory/factory-merge-run.ts`, because a merge decision must be reproducible. It merges
 what `decideFactoryMerge` allows and nothing else.
 
-`sweeper` is the inverse of `repairer`: it finds broken Changes instead of fixing them, and its
+`sweeper` is the inverse of the fix loop: it finds broken Changes instead of fixing them, and its
 authority stops at an Issue. It runs on a schedule rather than a `pull_request` trigger on purpose —
 a run started by a Dependabot PR receives no repository secrets, so the App token could not be
 minted and the role would fail on precisely the machine-authored Changes it exists to notice. It
@@ -198,7 +199,7 @@ Each step is independently shippable and ends with something you can watch work.
 4. **Gate 1 for real** — `scripts/factory/gate.sh`, sequential, with the 400-line/20-file
    cap wired to split-and-hand-back.
 5. **Triggers** — `issues: [labeled]` gated on the label, `pull_request` for the Reviewer,
-   `check_suite: completed` for the Repairer, and a 15-minute janitor for stale claims,
+   `check_suite: completed` kicking a fix-loop round, and a 15-minute janitor for stale claims,
    orphan worktrees and stale states.
 6. **Reviewer** — the step that turns green into ready: Mission and Core Principles as
    criteria, Hard Block categories that only report, findings marked for the Fixer rather than fixed.
