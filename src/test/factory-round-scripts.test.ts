@@ -18,8 +18,18 @@ const RETIRE = path.join(scripts, "retire-stray-round-prs.sh");
 
 let dir: string;
 
+/**
+ * The environment without git's own: a pre-push hook runs with GIT_DIR (and
+ * friends) pointing at the real repository, which would send every `git` here
+ * to it instead of to the throwaway repo.
+ */
+function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  return { ...env, ...extra };
+}
+
 function git(...args: string[]): string {
-  return execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  return execFileSync("git", args, { cwd: dir, encoding: "utf8", env: cleanEnv() }).trim();
 }
 
 function commit(file: string, message: string): string {
@@ -33,7 +43,7 @@ function run(script: string, args: string[], env: Record<string, string> = {}) {
   return spawnSync("bash", [script, ...args], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: cleanEnv(env),
   });
 }
 
