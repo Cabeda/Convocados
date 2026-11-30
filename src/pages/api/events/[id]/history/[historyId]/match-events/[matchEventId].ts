@@ -4,7 +4,8 @@ import { getSession } from "../../../../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../../../lib/eventLog.server";
 import { deriveScoreFromGoals, type MatchEventTeam } from "../../../../../../../lib/matchEvents";
-import { isHistoryParticipant } from "../../../../../../../lib/snapshotParticipants";
+import { namesFromTeamsSnapshot } from "../../../../../../../lib/snapshotParticipants";
+import { viewerNameOnRoster } from "../../../../../../../lib/viewerIdentity.server";
 import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../../../../lib/eventAuthz.server";
 
 /**
@@ -30,11 +31,13 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   });
   if (!history) return Response.json({ error: "Game not found." }, { status: 404 });
 
-  const isParticipant = isHistoryParticipant(history, session?.user?.name);
   const authz = await authorizeEventMutation(request, event, session);
   const passwordHeld = event.accessPassword
     ? await hasEventPasswordAccess(request, event, session)
     : false;
+  // A participant is any name their account is linked to on this event.
+  const isParticipant = !!session?.user &&
+    !!(await viewerNameOnRoster(params.id ?? "", session.user, namesFromTeamsSnapshot(history.teamsSnapshot)));
   if (!authz.isOwner && !authz.isAdmin && !passwordHeld && !(isParticipant && !event.accessPassword)) {
     return eventMutationDenied(
       event.accessPassword ? { ...authz, reason: "password_required" } : authz,
