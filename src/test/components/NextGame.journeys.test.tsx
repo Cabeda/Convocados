@@ -31,7 +31,7 @@ beforeEach(() => {
   mockSession.data = { user: { id: "u-1", name: "Jose Silva" } };
   window.history.pushState({}, "", "/events/evt-1");
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Next game — what the block says", () => {
   it("names the next game, gives its date and time, and counts who is in", async () => {
@@ -133,6 +133,10 @@ describe("Next game — what the block says", () => {
 
 describe("Next game — the time", () => {
   it("counts down inside the last day, in hours and minutes, under 'Game day · Today'", async () => {
+    // Pin the clock: "3 h 12 min from now" crosses midnight when the suite runs
+    // late in the UTC day, which would make this a tomorrow test, not a game-day one.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-15T12:00:00Z"));
     renderPage({ dateTime: new Date(Date.now() + 3 * HOUR + 12 * 60_000 - 5_000).toISOString() });
     expect(await screen.findByRole("heading", { level: 2, name: "Game day" })).toBeInTheDocument();
     expect(screen.getByTestId("next-game-date")).toHaveTextContent(/^Today · \d{2}:\d{2}$/);
