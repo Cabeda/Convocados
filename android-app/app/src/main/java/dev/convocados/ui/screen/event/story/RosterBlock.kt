@@ -92,6 +92,8 @@ fun RosterRows(
     modifier: Modifier = Modifier,
     numberFrom: Int = 1,
     tag: String = "lineup-list",
+    /** False for a list that is not an order (people not in a team yet). */
+    numbered: Boolean = true,
 ) {
     Column(modifier.fillMaxWidth().testTag(tag)) {
         players.forEachIndexed { i, player ->
@@ -107,12 +109,14 @@ fun RosterRows(
                     .semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    (numberFrom + i).toString(),
-                    style = StoryNumeralRole.Sm.style(),
-                    color = if (me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(32.dp).clearAndSetSemantics {},
-                )
+                if (numbered) {
+                    Text(
+                        (numberFrom + i).toString(),
+                        style = StoryNumeralRole.Sm.style(),
+                        color = if (me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(32.dp).clearAndSetSemantics {},
+                    )
+                }
                 Text(
                     player.name,
                     style = StoryTextRole.Body.style().copy(fontWeight = if (me) FontWeight.Bold else FontWeight.Normal),

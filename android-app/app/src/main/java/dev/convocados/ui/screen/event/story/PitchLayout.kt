@@ -46,7 +46,7 @@ object PitchMetrics {
 
     /** What a marker's text needs, in sp at a font scale of 1: two lines of name, then one line for a rating or position. */
     private const val NAME_LINES = 2
-    private const val NAME_LINE_SP = 20f
+    private const val NAME_LINE_SP = 22.4f
     private const val SUBLINE_SP = 24f
     private const val MARKER_PADDING = 8f
     const val MARKER_MIN_HEIGHT = 44f

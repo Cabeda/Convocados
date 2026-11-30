@@ -90,7 +90,16 @@ import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.BenchList
 import dev.convocados.ui.screen.event.story.EventRecap
 import dev.convocados.ui.screen.event.story.LineupHeader
+import dev.convocados.ui.screen.event.story.DrawRow
 import dev.convocados.ui.screen.event.story.ManageLineupSheet
+import dev.convocados.ui.screen.event.story.TeamsSection
+import dev.convocados.ui.screen.event.story.TeamsUi
+import dev.convocados.ui.screen.event.story.benchWithoutDrawn
+import dev.convocados.ui.screen.event.story.showRatings
+import dev.convocados.ui.screen.event.story.teamsBlockVisible
+import dev.convocados.ui.screen.event.story.undrawnPlayers
+import dev.convocados.ui.screen.event.story.viewerTeamIndex
+import dev.convocados.util.normalizeForMatch
 import dev.convocados.ui.screen.event.story.RemoveRule
 import dev.convocados.ui.screen.event.story.RosterRows
 import dev.convocados.ui.screen.event.story.UNDO_WINDOW_MS
@@ -1561,7 +1570,8 @@ fun EventDetailScreen(
                             // One roster: a single typographic list of names. Once teams are drawn they replace it (the same
                             // people, grouped, never listed twice).
                             val split = splitRoster(ev.players, ev.maxPlayers)
-                            val teamsDrawn = ev.teamResults?.size == 2
+                            // Teams exist only for the game that is ahead or running: a finished game's teams are not the next game's.
+                            val teamsDrawn = ev.teamResults?.size == 2 && teamsBlockVisible(gamePhase)
                             val removeRuleOf: (Player) -> RemoveRule = { p ->
                                 removeRule(effectiveUser?.id, organizer = isOwner || ds.isAdmin, playerUserId = p.userId, nameMatch = myPlayer?.id == p.id && p.userId == null)
                             }
@@ -1583,44 +1593,30 @@ fun EventDetailScreen(
                                     }
                                 }
                             }
-                            // Teams
-                            val teams = ev.teamResults
-                            if (teams != null && teams.size == 2) {
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(stringResource(R.string.teams), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-                                            TeamViewToggle(selected = state.teamViewMode, onSelect = { viewModel.setTeamViewMode(it) })
-                                        }
-                                        if (state.teamViewMode == TeamViewMode.Field) {
-                                            TeamFieldView(
-                                                teams = teams,
-                                                sport = ev.sport,
-                                                ratings = state.teamRatings,
-                                                playerIds = ev.players.associate { it.name to it.id },
-                                                canEdit = true,
-                                                onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
-                                            )
-                                        } else {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                HeroTeamColumn(teams[0], ev, false, viewModel, eventId, state.teamMoveAnimation, state.teamShuffleAnimation, state.teamRatings, Modifier.weight(1f), MaterialTheme.colorScheme.primary)
-                                                VsBadge()
-                                                HeroTeamColumn(teams[1], ev, true, viewModel, eventId, state.teamMoveAnimation, state.teamShuffleAnimation, state.teamRatings, Modifier.weight(1f), MaterialTheme.colorScheme.secondary)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (active.size >= 2) {
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(stringResource(R.string.create_teams_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(stringResource(R.string.create_teams_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = { viewModel.randomize(eventId, true) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Balance, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_balanced)) }
-                                            OutlinedButton(onClick = { viewModel.randomize(eventId, false) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_random)) }
-                                        }
-                                    }
-                                }
+                            // Teams: once drawn they ARE the roster, grouped (two columns, or the pitch). The organizer's draw
+                            // control sits under the roster blocks, beside Manage lineup.
+                            val teams = ev.teamResults.orEmpty()
+                            if (teamsDrawn) {
+                                val canMoveTeams = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
+                                TeamsSection(
+                                    ui = TeamsUi(
+                                        teams = teams,
+                                        sport = ev.sport,
+                                        viewerTeam = viewerTeamIndex(teams, ev.players, effectiveUser),
+                                        viewerName = myPlayer?.name,
+                                        canMove = canMoveTeams,
+                                        ratings = state.teamRatings?.takeIf { showRatings(ev.balanced, ev.hideEloInTeams) },
+                                        positions = ev.players.mapNotNull { p -> p.position?.let { p.name to it } }.toMap(),
+                                        playerIds = ev.players.associate { it.name to it.id },
+                                        userIds = ev.players.mapNotNull { p -> p.userId?.let { p.name to it } }.toMap(),
+                                        drawnEarly = split.active.size < ev.maxPlayers,
+                                        arrived = state.teamMoveAnimation?.playerName,
+                                    ),
+                                    mode = state.teamViewMode,
+                                    onMode = { viewModel.setTeamViewMode(it) },
+                                    onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
+                                    onProfile = onUserClick,
+                                )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
                             if (rosterOpen && ev.maxPlayers > 0) {
@@ -1632,9 +1628,31 @@ fun EventDetailScreen(
                                 } else {
                                     AddCapsule(spotsLeft = split.spotsLeft, onOpen = { adding = true })
                                 }
+                                if (!teamsDrawn && split.spotsLeft > 0) {
+                                    Text(
+                                        stringResource(R.string.story_tb_auto_draw),
+                                        style = StoryTextRole.Caption.style(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("auto-draw-note"),
+                                    )
+                                }
                             }
-                            if (split.bench.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon) {
-                                BenchList(split.bench, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                            // Someone who joined after the draw is on the roster and in no team: listed on their own, not lost.
+                            val undrawn = if (teamsDrawn) undrawnPlayers(split.active, teams, ::normalizeForMatch) else emptyList()
+                            if (undrawn.isNotEmpty()) {
+                                Column(Modifier.testTag("undrawn")) {
+                                    Text(
+                                        stringResource(R.string.story_tb_not_drawn),
+                                        style = StoryTextRole.Section.style(),
+                                        modifier = Modifier.heightIn(min = 44.dp).semantics { heading() },
+                                    )
+                                    RosterRows(undrawn, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, numbered = false, tag = "undrawn-list")
+                                }
+                            }
+                            // Whoever the drawn teams already name is playing wherever the roster says they are: not "on the bench".
+                            val waiting = if (teamsDrawn) benchWithoutDrawn(split.bench, teams, ::normalizeForMatch) else split.bench
+                            if (waiting.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon) {
+                                BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
                             }
                             WaitingRow(waitingCounts(ev.invited.size, ev.declined.size)) {
                                 Column {
@@ -1657,12 +1675,27 @@ fun EventDetailScreen(
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            // The organizer's draw control, with Manage lineup beside it. Drawing again lives here, with the teams.
+                            val manageLineup: @Composable () -> Unit = {
                                 if (canEdit && split.active.isNotEmpty()) {
-                                    TextButton(onClick = { manageOpen = true }) { Text(stringResource(R.string.story_menu_manage_lineup), style = StoryTextRole.Label.style()) }
+                                    TextButton(onClick = { manageOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(R.string.story_menu_manage_lineup), style = StoryTextRole.Label.style())
+                                    }
                                 }
-                                // Drawing again belongs to the teams block; it stays reachable until that block is rewritten.
-                                if (split.active.size >= 2) AssistChip(onClick = { viewModel.randomize(eventId, ev.balanced) }, label = { Text(stringResource(R.string.randomize)) }, leadingIcon = { Icon(Icons.Default.Shuffle, null, Modifier.size(16.dp)) })
+                            }
+                            if (canEdit && teamsBlockVisible(gamePhase)) {
+                                DrawRow(
+                                    hasTeams = teamsDrawn,
+                                    count = split.active.size,
+                                    max = ev.maxPlayers,
+                                    canBalance = ev.eloEnabled || ev.balanced,
+                                    balancedDefault = ev.balanced,
+                                    busy = state.teamShuffleAnimation,
+                                    onDraw = { balanced -> viewModel.randomize(eventId, balanced) },
+                                    adminActions = manageLineup,
+                                )
+                            } else {
+                                manageLineup()
                             }
                             // History
                             if (ds.history.isNotEmpty()) {
@@ -1899,112 +1932,6 @@ internal fun TeamTotalElo(
         fontWeight = FontWeight.Bold,
         modifier = modifier,
     )
-}
-
-@Composable
-private fun HeroTeamColumn(
-    team: TeamResult,
-    event: EventDetail,
-    toTeamOne: Boolean,
-    viewModel: EventDetailViewModel,
-    eventId: String,
-    teamMoveAnimation: TeamMoveAnimation?,
-    teamShuffleAnimation: Boolean,
-    teamRatings: Map<String, Int>?,
-    modifier: Modifier = Modifier,
-    headerColor: Color,
-) {
-    val motion = expressiveMotion()
-    val shuffleOffset by animateFloatAsState(
-        targetValue = if (teamShuffleAnimation) (if (toTeamOne) -5f else 5f) else 0f,
-        animationSpec = if (motion == ExpressiveMotion.Reduced) tween(0) else spring(dampingRatio = 0.45f, stiffness = 900f),
-        label = "team-shuffle-offset",
-    )
-    val totalElo = if (
-        event.eloEnabled && !event.hideEloInTeams && event.showCompetitiveData &&
-        teamRatings != null && team.members.isNotEmpty()
-    ) {
-        team.members.sumOf { teamRatings[it.name] ?: 1000 }
-    } else {
-        null
-    }
-    Column(
-        modifier
-            .offset(x = shuffleOffset.dp)
-            .graphicsLayer(rotationZ = shuffleOffset * 0.35f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(headerColor.copy(alpha = 0.08f))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Team header: accent bar + name + member count.
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(width = 32.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(headerColor))
-            Spacer(Modifier.height(6.dp))
-            Text(team.name, color = headerColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text("${team.members.size}", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
-            totalElo?.let { TeamTotalElo(totalElo = it, color = headerColor) }
-        }
-        // Player chips — tap to move to the other team. The arrow shows the
-        // direction of the move, making the action obvious without hint text.
-        team.members.forEach { m ->
-            key(m.name) {
-                val pid = event.players.find { it.name == m.name }?.id
-                val tappable = pid != null
-                val isArriving = teamMoveAnimation?.playerName == m.name && teamMoveAnimation.destinationTeamOne == toTeamOne
-                val playerRow: @Composable () -> Unit = {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(headerColor.copy(alpha = if (tappable) 0.14f else 0.04f))
-                            .then(if (tappable) Modifier.clickable { viewModel.movePlayerToTeam(eventId, pid, m.name, toTeamOne) } else Modifier)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Text(m.name, style = MaterialTheme.typography.bodyMedium, fontWeight = if (tappable) FontWeight.SemiBold else FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (tappable) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                if (toTeamOne) Icons.AutoMirrored.Filled.ArrowBack else Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "Move ${m.name} to the other team",
-                                tint = headerColor,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-                if (isArriving) {
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = if (motion == ExpressiveMotion.Reduced) {
-                            EnterTransition.None
-                        } else {
-                            fadeIn(tween(120)) +
-                                scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f)) +
-                                slideInVertically(
-                                    initialOffsetY = { -it / 2 },
-                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
-                                )
-                        },
-                        label = "team-player-arrival",
-                    ) { playerRow() }
-                } else {
-                    playerRow()
-                }
-            }
-        }
-    }
-}
-
-@Composable private fun VsBadge() {
-    Box(
-        Modifier.padding(horizontal = 8.dp).size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-        Alignment.Center,
-    ) {
-        Text("VS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
-    }
 }
 
 internal fun eventShareText(ev: EventDetail, url: String): String {
@@ -2381,9 +2308,6 @@ private fun demoEventForPreview(at: java.time.Instant, isRecurring: Boolean, nex
 
 @Composable fun SectionTitle(text: String) { Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp, modifier = Modifier.padding(top=16.dp, bottom=8.dp).semantics { heading() }) }
 @Composable fun EventHeader(title: String, dateLabel: String, location: String, modifier: Modifier=Modifier) { Column(modifier){ Text(title, style=MaterialTheme.typography.titleLarge, modifier=Modifier.semantics{heading()}); Text(dateLabel, style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.onSurfaceVariant); if(location.isNotBlank()) Text(location, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.outline) } }
-@Composable fun CreateTeamsCard(onBalanced:()->Unit,onRandom:()->Unit,modifier:Modifier=Modifier){ Card(modifier=modifier.fillMaxWidth().padding(bottom=12.dp)){ Column(Modifier.padding(16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)){ Text(stringResource(R.string.create_teams_title), style=MaterialTheme.typography.titleMedium); Text(stringResource(R.string.create_teams_desc), style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){ Button(onClick=onBalanced, modifier=Modifier.weight(1f)){ Icon(Icons.Default.Balance,null,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_balanced)) }; OutlinedButton(onClick=onRandom, modifier=Modifier.weight(1f)){ Icon(Icons.Default.Shuffle,null,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_random)) } } } } }
-@Composable fun TeamsCard(teams: List<TeamResult>, players: List<Player>, onMovePlayer:(String,String,Boolean)->Unit, modifier:Modifier=Modifier){ Card(modifier=modifier.fillMaxWidth().padding(bottom=12.dp)){ Row(Modifier.padding(14.dp)){ TeamColumn(teams[0], players, false, onMovePlayer, Modifier.weight(1f)); Text(stringResource(R.string.vs), color=MaterialTheme.colorScheme.outline, fontWeight=FontWeight.Bold, modifier=Modifier.padding(horizontal=8.dp, vertical=16.dp)); TeamColumn(teams[1], players, true, onMovePlayer, Modifier.weight(1f)) } } }
-@Composable private fun TeamColumn(team: TeamResult, players: List<Player>, toTeamOne:Boolean, onMovePlayer:(String,String,Boolean)->Unit, modifier:Modifier=Modifier){ Column(modifier, horizontalAlignment=Alignment.CenterHorizontally){ Text(team.name, color=MaterialTheme.colorScheme.primary, style=MaterialTheme.typography.labelMedium); team.members.forEach{ m -> val pid=players.find{it.name==m.name}?.id; Text(m.name, color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodySmall, modifier=if(pid!=null) Modifier.clickable{onMovePlayer(pid,m.name,toTeamOne)} else Modifier) } } }
 @Composable fun RosterStatusList(names: List<String>){ Card(modifier=Modifier.fillMaxWidth()){ Column{ names.forEachIndexed{i,n-> Text(n, style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.onSurfaceVariant, modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=8.dp)); if(i<n.lastIndex) HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant) } } } }
 @Composable fun PlayerListCard(players: List<Player>, currentUserId: String?, isOwner: Boolean, onRemove:(String)->Unit, onUserClick:(String)->Unit={}, modifier:Modifier=Modifier, isBench:Boolean=false){ Card(modifier=modifier.fillMaxWidth()){ Column{ players.forEachIndexed{i,p-> PlayerRow(player=p, isMe=p.userId==currentUserId, isBench=isBench, onRemove={onRemove(p.id)}, onUserClick=p.userId?.let{{onUserClick(it)}}?:{}, canRemove=isOwner||p.userId==currentUserId||p.userId==null); if(i<players.lastIndex) HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant) } } } }
 /**
@@ -2584,18 +2508,3 @@ private fun OfflineStaleBanner() {
 @Composable fun HistoryCard(h: GameHistory, editingScoreId: String?, scoreOne: String, scoreTwo: String, onClick:()->Unit={}, onEditScore:()->Unit, onScoreOneChange:(String)->Unit, onScoreTwoChange:(String)->Unit, onSaveScore:()->Unit){ Card(modifier=Modifier.fillMaxWidth().padding(bottom=6.dp).clickable(onClick=onClick)){ Column(Modifier.padding(12.dp)){ Text(formatRelativeDate(h.dateTime), color=MaterialTheme.colorScheme.outline, style=MaterialTheme.typography.bodySmall); if(h.scoreOne!=null&&h.scoreTwo!=null) Text("${h.teamOneName} ${h.scoreOne} - ${h.scoreTwo} ${h.teamTwoName}", style=MaterialTheme.typography.titleSmall, modifier=Modifier.clickable(onClick=onEditScore)) else { if(editingScoreId==h.id){ Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp), modifier=Modifier.padding(top=4.dp)){ OutlinedTextField(value=scoreOne, onValueChange=onScoreOneChange, modifier=Modifier.width(50.dp), singleLine=true); Text("-", color=MaterialTheme.colorScheme.outline, fontWeight=FontWeight.Bold); OutlinedTextField(value=scoreTwo, onValueChange=onScoreTwoChange, modifier=Modifier.width(50.dp), singleLine=true); Button(onClick=onSaveScore){ Text(stringResource(R.string.save)) } } } else TextButton(onClick=onEditScore){ Text(stringResource(R.string.add_score), color=MaterialTheme.colorScheme.primary, fontWeight=FontWeight.SemiBold)} } ; h.eloUpdates?.takeIf{it.isNotEmpty()}?.let{ ups-> Row(Modifier.padding(top=6.dp), horizontalArrangement=Arrangement.spacedBy(6.dp)){ ups.forEach{eu-> Text("${eu.name} ${if(eu.delta>0) "+" else ""}${eu.delta}", color=if(eu.delta>0) MaterialTheme.colorScheme.primary else if(eu.delta<0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline, style=MaterialTheme.typography.labelSmall, fontWeight=FontWeight.SemiBold)}} } } } }
 
 
-@Composable
-private fun TeamViewToggle(selected: TeamViewMode, onSelect: (TeamViewMode) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(
-            selected = selected == TeamViewMode.List,
-            onClick = { onSelect(TeamViewMode.List) },
-            label = { Text(stringResource(R.string.team_view_list)) },
-        )
-        FilterChip(
-            selected = selected == TeamViewMode.Field,
-            onClick = { onSelect(TeamViewMode.Field) },
-            label = { Text(stringResource(R.string.team_view_field)) },
-        )
-    }
-}
