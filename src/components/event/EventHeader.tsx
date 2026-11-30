@@ -53,7 +53,7 @@ interface Props {
  * Next game lockup owns those, once. Everything else lives in the ⋮ sheet, which repeats Follow and Edit.
  */
 export function EventHeader({
-  eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus, inviteToken,
+  eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, hasTeams, gameStatus, inviteToken,
   onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onCancelGame, onSignedIn,
 }: Props) {
   const { t } = useLocale();

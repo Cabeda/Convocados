@@ -373,7 +373,6 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 canEditSettings={canEditSettings}
                 isAuthenticated={isAuthenticated}
                 isOwnerless={isOwnerless}
-                isParticipant={!!session?.user?.id && event.players.some((p) => p.userId === session.user.id)}
                 hasTeams={event.teamResults.length > 0}
                 gameStatus={event.gameStatus}
                 inviteToken={inviteToken}
