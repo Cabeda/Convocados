@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { advanceDueRecurringEvent } from "~/lib/advanceOccurrence.server";
+import { persistGamePhase } from "~/lib/gameStatus.server";
 import { applyRosterChange } from "~/lib/applyRosterChange.server";
 import { POST as cronAdvance } from "~/pages/api/cron/advance-recurring";
 import { deliverReminder, markReminderSent } from "~/lib/reminders.server";
@@ -258,6 +259,36 @@ describe("advanceDueRecurringEvent", () => {
     expect([a, b].sort()).toEqual(["advanced", "concurrent"]);
     expect(await prisma.gameHistory.count({ where: { eventId: seeded.id } })).toBe(1);
     expect(await prisma.game.count({ where: { eventId: seeded.id } })).toBe(2);
+  });
+});
+
+describe("advanceDueRecurringEvent — lazy phase persist", () => {
+  it("persists a live, not-due occurrence's stale Game as in_progress", async () => {
+    const { event: seeded, game } = await seedRecurring({ due: false });
+    const live = new Date(Date.now() - 10 * 60_000);
+    await prisma.event.update({ where: { id: seeded.id }, data: { dateTime: live } });
+    await prisma.game.update({ where: { id: game.id }, data: { dateTime: live } });
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("not-due");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("in_progress");
+  });
+
+  it("persists a past non-recurring occurrence's stale Game as played", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    await prisma.event.update({ where: { id: seeded.id }, data: { isRecurring: false } });
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("not-due");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("played");
+  });
+});
+
+describe("persistGamePhase guards", () => {
+  it("leaves cancelled alone and never rewinds played", async () => {
+    const { game } = await seedRecurring();
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+    await persistGamePhase(game.id, "cancelled", "played");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("cancelled");
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+    await persistGamePhase(game.id, "played", "in_progress");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("played");
   });
 });
 
