@@ -4,7 +4,8 @@ import {
 } from "@mui/material";
 import HowToRegIcon from "@mui/icons-material/HowToReg";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import { useT } from "~/lib/useT";
+import { useLocale } from "~/lib/useT";
+import { formatDateInTz } from "~/lib/timezones";
 import { ApiError, apiRequest } from "~/lib/api/client";
 
 interface InviteData {
@@ -21,12 +22,13 @@ interface InviteData {
     title: string;
     location: string;
     dateTime: string;
+    timezone: string;
     maxPlayers: number;
   };
 }
 
 export function InviteBanner({ token, eventId, onAccepted }: { token: string; eventId: string; onAccepted?: () => void }) {
-  const t = useT();
+  const { locale, t } = useLocale();
   const [data, setData] = useState<InviteData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +146,7 @@ export function InviteBanner({ token, eventId, onAccepted }: { token: string; ev
         </Typography>
         <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 1, flexWrap: "wrap" }}>
           {data.game.location && <Chip size="small" label={data.game.location} variant="outlined" />}
-          <Chip size="small" label={new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(data.game.dateTime))} variant="outlined" />
+          <Chip size="small" label={formatDateInTz(new Date(data.game.dateTime), locale, data.game.timezone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} variant="outlined" />
         </Stack>
         <Alert severity="info" sx={{ mt: 2, textAlign: "left" }}>{t("inviteSignInCta")}</Alert>
         <Button
