@@ -313,19 +313,22 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
               </ListItem>
             ))}
           </List>
-          {data.games.flatMap((g) => g.rows.filter((r) => r.eventPlayerId === data.viewerEventPlayerId && (r.status === "pending" || r.status === "sent"))).map((r) => (
-            <Stack key={`${r.eventPlayerId}-${r.name}`} direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+          {data.games.flatMap((g) => g.rows
+            .filter((r) => r.eventPlayerId === data.viewerEventPlayerId && (r.status === "pending" || r.status === "sent"))
+            .map((r) => ({ game: g, row: r }))).map(({ game, row: r }) => (
+            <Stack key={`${game.gameId}-${r.eventPlayerId}`} direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
               <Chip
                 label={t(STATUS_LABEL[r.status] ?? "paymentsStatusPending")}
                 color={r.status === "sent" ? "warning" : "default"}
               />
+              <Typography variant="body2" sx={{ flexGrow: 1 }}>
+                {t("paymentsGameDate", { date: formatShortDate(game.dateTime) })} · {formatMoney(toCents(r.amount), data.currency)}
+              </Typography>
               <Button
                 size="small"
                 variant="outlined"
                 disabled={busy || r.status === "sent"}
                 onClick={async () => {
-                  const game = data.games.find((g2) => g2.rows.some((x) => x.eventPlayerId === r.eventPlayerId));
-                  if (!game) return;
                   setBusy(true);
                   try {
                     await apiRequest("POST /api/events/{id}/payments/settlement/self-report", {

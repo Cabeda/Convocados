@@ -222,8 +222,11 @@ async function notifyPlayerJoined(input: {
   // for player_joined, game_full and few_spots_left.
   await enqueueJoinNotifications({ event, playerName, isOnBench, spotsLeft, rosterCount, url, senderClientId });
 
+  // Fire-and-forget: the roster commit already landed, so a stalled push must
+  // not hold the response. The queue's claim lease (#1735) reclaims a batch cut
+  // short by a deploy.
   if (!process.env.VITEST) {
-    await drainNotificationQueue().catch((err) => {
+    void drainNotificationQueue().catch((err) => {
       log.error({ eventId: event.id, err }, "Failed to drain notification queue");
     });
   }
@@ -756,12 +759,6 @@ export async function applyRosterChange(input: ApplyRosterChangeInput): Promise<
 
   await enqueueJoinNotifications({ event, playerName: trimmed, isOnBench, spotsLeft, rosterCount, url, senderClientId });
 
-  if (!process.env.VITEST) {
-    await drainNotificationQueue().catch((err) => {
-      log.error({ eventId, err }, "Failed to drain notification queue");
-    });
-  }
-
   // Send game invite email to the joining player if they have a linked account
   if (linkedUserId) {
     const linkedUser = await prisma.user.findUnique({
@@ -816,6 +813,16 @@ export async function applyRosterChange(input: ApplyRosterChangeInput): Promise<
     } catch {
       // Non-blocking
     }
+  }
+
+  // Every notification is enqueued above, so drain fire-and-forget before the
+  // payment sync and invite sends: a throw in that later work cannot suppress
+  // delivery of what is already queued. The join is committed, and the queue's
+  // claim lease (#1735) reclaims a batch cut short by a deploy.
+  if (!process.env.VITEST) {
+    void drainNotificationQueue().catch((err) => {
+      log.error({ eventId, err }, "Failed to drain notification queue");
+    });
   }
 
   // Fire webhooks (the matching push notifications for player_joined/_bench,

@@ -69,6 +69,7 @@ class EventSettingsViewModel @Inject constructor(
     fun toggleElo(id: String, v: Boolean) = exec { api.updateElo(id, v); load(id) }
     fun toggleHideEloInTeams(id: String, v: Boolean) = exec { api.updateHideEloInTeams(id, v); load(id) }
     fun toggleSplitCosts(id: String, v: Boolean) = exec { api.updateSplitCosts(id, v); load(id) }
+    fun toggleReminder(id: String, field: String, v: Boolean) = exec { api.updateReminderTiming(id, field, v); load(id) }
     fun toggleBalanced(id: String, v: Boolean) = exec { api.updateBalanced(id, v); load(id) }
     fun toggleShowCompetitiveData(id: String, v: Boolean) = exec { api.updateShowCompetitiveData(id, v); load(id) }
     fun toggleManualRating(id: String, v: Boolean) = exec { api.updateAllowManualRating(id, v); load(id) }
@@ -142,6 +143,9 @@ fun EventSettingsScreen(
     var allowManualRating by remember(event) { mutableStateOf(event?.allowManualRating ?: false) }
     var mvpEnabled by remember(event) { mutableStateOf(event?.mvpEnabled ?: false) }
     var mvpEloEnabled by remember(event) { mutableStateOf(event?.mvpEloEnabled ?: false) }
+    var reminder24h by remember(event) { mutableStateOf(event?.reminder24h ?: true) }
+    var reminder2h by remember(event) { mutableStateOf(event?.reminder2h ?: true) }
+    var reminder1h by remember(event) { mutableStateOf(event?.reminder1h ?: false) }
     var durationMinutes by remember(event) { mutableStateOf(event?.durationMinutes?.toString() ?: "60") }
     var showPassword by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -260,6 +264,12 @@ fun EventSettingsScreen(
             ToggleRow(stringResource(R.string.split_costs), splitCosts) { splitCosts = it; viewModel.toggleSplitCosts(eventId, it) }
             ToggleRow(stringResource(R.string.mvp_voting), mvpEnabled) { mvpEnabled = it; viewModel.toggleMvp(eventId, it) }
             ToggleRow(stringResource(R.string.mvp_elo), mvpEloEnabled, enabled = mvpEnabled) { mvpEloEnabled = it; viewModel.toggleMvpElo(eventId, it) }
+
+            // Reminders
+            SectionTitle(stringResource(R.string.game_reminders))
+            ToggleRow(stringResource(R.string.reminder_24h), reminder24h) { reminder24h = it; viewModel.toggleReminder(eventId, "reminder24h", it) }
+            ToggleRow(stringResource(R.string.reminder_2h), reminder2h) { reminder2h = it; viewModel.toggleReminder(eventId, "reminder2h", it) }
+            ToggleRow(stringResource(R.string.reminder_1h), reminder1h) { reminder1h = it; viewModel.toggleReminder(eventId, "reminder1h", it) }
 
             // Password
             SectionTitle(stringResource(R.string.access))
