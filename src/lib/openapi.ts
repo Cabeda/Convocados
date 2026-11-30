@@ -1266,7 +1266,21 @@ export const openApiSpec = {
         parameters: [eventIdParam],
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { playerId: { type: "string" } }, required: ["playerId"] } } },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  playerId: { type: "string" },
+                  inviteToken: {
+                    type: "string",
+                    description: "PlayerInvite token; required to claim on a password-locked event",
+                  },
+                },
+                required: ["playerId"],
+              },
+            },
+          },
         },
         responses: { "200": { description: "Player claimed" }, ...errorResponses },
       },

@@ -14,16 +14,23 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  const { playerId } = await request.json();
+  const body = await request.json();
+  const playerId = body?.playerId;
   if (!playerId) {
     return Response.json({ error: "playerId is required." }, { status: 400 });
   }
+  const inviteToken =
+    typeof body?.inviteToken === "string"
+      ? body.inviteToken
+      : new URL(request.url).searchParams.get("inviteToken") ?? undefined;
 
   try {
     const result = await claimPlayer(eventId, {
       playerId,
       userId: session.user.id,
       userName: session.user.name,
+      request,
+      inviteToken,
     });
     return Response.json(result);
   } catch (err: unknown) {
@@ -33,6 +40,12 @@ export const POST: APIRoute = async ({ params, request }) => {
     }
     if (message === "Player not found.") {
       return Response.json({ error: message }, { status: 404 });
+    }
+    if (message === "Event access required.") {
+      return Response.json({ error: message, locked: true }, { status: 403 });
+    }
+    if (message.includes("archived") || message.includes("already played")) {
+      return Response.json({ error: message }, { status: 409 });
     }
     if (message.includes("already linked") || message.includes("already have")) {
       return Response.json({ error: message }, { status: 409 });

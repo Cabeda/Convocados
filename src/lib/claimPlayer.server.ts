@@ -1,5 +1,6 @@
 import type { Player } from "@prisma/client";
 import { prisma } from "./db.server";
+import { checkAccess } from "./eventAccess";
 import { movePlayerLedger, systemUserId } from "./payerIdentity.server";
 import { enqueuePushSetupHintSafe } from "./pushSetupHint";
 
@@ -7,11 +8,104 @@ export interface ClaimPlayerInput {
   playerId: string;
   userId: string;
   userName: string;
+  /**
+   * The incoming request, when the caller has one. Its `ev_access` cookie is
+   * the password capability for a locked Event; a direct/MCP caller omits it.
+   */
+  request?: Request;
+  /** The PlayerInvite token from an invite landing page. */
+  inviteToken?: string | null;
 }
 
 export interface ClaimPlayerResult {
   ok: true;
   claimedPlayerId: string;
+}
+
+interface ClaimableEvent {
+  id: string;
+  ownerId: string | null;
+  accessPassword: string | null;
+}
+
+/**
+ * A claim writes a person's identity, so the link alone is not enough on a
+ * locked Event: the caller must own/admin it, hold the password, or present the
+ * PlayerInvite token for this exact player. An unlocked Event keeps the
+ * self-service claim (the share link is its capability).
+ */
+async function authorizeClaim(
+  event: ClaimableEvent,
+  oldName: string,
+  input: ClaimPlayerInput,
+): Promise<void> {
+  if (event.ownerId === input.userId) return;
+  if (!event.accessPassword) return;
+
+  const [isAdmin, isEventInvited] = await Promise.all([
+    prisma.eventAdmin.count({ where: { eventId: event.id, userId: input.userId } }),
+    prisma.eventInvite.count({ where: { eventId: event.id, userId: input.userId } }),
+  ]);
+  const access = checkAccess({
+    eventOwnerId: event.ownerId,
+    accessPassword: event.accessPassword,
+    requestUserId: input.userId,
+    cookieHeader: input.request?.headers.get("cookie") ?? null,
+    eventId: event.id,
+    isInvited: isAdmin > 0 || isEventInvited > 0,
+  });
+  if (access.granted) return;
+
+  if (input.inviteToken) {
+    const invite = await prisma.playerInvite.findUnique({
+      where: { token: input.inviteToken },
+      select: {
+        status: true,
+        eventPlayer: { select: { eventId: true, name: true, userId: true } },
+        game: { select: { dateTime: true } },
+      },
+    });
+    const usable = !!invite && (invite.status === "pending" || invite.status === "accepted");
+    const matchesTarget =
+      usable &&
+      invite.eventPlayer.eventId === event.id &&
+      invite.eventPlayer.name === oldName &&
+      invite.eventPlayer.userId === null;
+    const live = !!invite && (invite.status === "accepted" || !invite.game || invite.game.dateTime > new Date());
+    if (matchesTarget && live) return;
+  }
+
+  throw new Error("Event access required.");
+}
+
+/**
+ * Whether this anonymous identity already owns settled results. Renaming a
+ * claimed player must never rewrite a played snapshot or move an ELO profile
+ * that carries games, so such a row is refused rather than half-migrated.
+ */
+async function hasSettledGames(eventId: string, name: string): Promise<boolean> {
+  const rating = await prisma.playerRating.findUnique({
+    where: { eventId_name: { eventId, name } },
+    select: { gamesPlayed: true },
+  });
+  if (rating && rating.gamesPlayed > 0) return true;
+
+  const histories = await prisma.gameHistory.findMany({
+    where: { eventId, teamsSnapshot: { contains: name } },
+    select: { teamsSnapshot: true },
+  });
+  for (const history of histories) {
+    if (!history.teamsSnapshot) continue;
+    try {
+      const teams = JSON.parse(history.teamsSnapshot) as {
+        players?: { name?: string }[];
+      }[];
+      if (teams.some((team) => team.players?.some((p) => p.name === name))) return true;
+    } catch {
+      // malformed JSON — not a match
+    }
+  }
+  return false;
 }
 
 export async function claimPlayer(
@@ -62,6 +156,12 @@ export async function claimPlayer(
 
   const oldName: string = target?.name ?? guestEp?.name ?? "";
 
+  await authorizeClaim(event, oldName, input);
+  if (target?.archivedAt) throw new Error("This player is archived.");
+  if (await hasSettledGames(eventId, oldName)) {
+    throw new Error("This player has already played in this event and cannot be claimed.");
+  }
+
   try {
     await prisma.$transaction(async (tx) => {
       if (target) {
@@ -110,31 +210,6 @@ export async function claimPlayer(
         });
       }
 
-      const histories = await tx.gameHistory.findMany({
-        where: { eventId },
-        select: { id: true, teamsSnapshot: true },
-      });
-      for (const h of histories) {
-        if (!h.teamsSnapshot || !h.teamsSnapshot.includes(oldName)) continue;
-        try {
-          const teams: { team: string; players: { name: string; order: number }[] }[] = JSON.parse(h.teamsSnapshot);
-          let changed = false;
-          for (const team of teams) {
-            for (const p of team.players) {
-              if (p.name === oldName) {
-                p.name = userName;
-                changed = true;
-              }
-            }
-          }
-          if (changed) {
-            await tx.gameHistory.update({
-              where: { id: h.id },
-              data: { teamsSnapshot: JSON.stringify(teams) },
-            });
-          }
-        } catch { /* malformed JSON — skip */ }
-      }
     });
   } catch (err: unknown) {
     if (err instanceof Error && err.message === "CLAIM_RACE") {
