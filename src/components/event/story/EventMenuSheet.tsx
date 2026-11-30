@@ -29,6 +29,8 @@ interface Props {
   menuId: string;
   owner: { id: string; name: string } | null;
   googleCalendarHref: string;
+  /** Carried onto subpage links so a password-locked Event stays readable. */
+  inviteToken?: string | null;
   onCancelGame: () => void;
   onOpenNotifications: () => void;
 }
@@ -85,7 +87,7 @@ const scrollShadow = (th: Theme) => {
  * Groups of 48px rows under a visible Close; it closes on Close, Esc, swipe or a tap outside,
  * and on a short screen the rows scroll under it.
  */
-export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, onCancelGame, onOpenNotifications }: Props) {
+export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, inviteToken, onCancelGame, onOpenNotifications }: Props) {
   const t = useT();
   const theme = useTheme();
   const calm = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -93,7 +95,7 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
 
   const link = (href: string, external = false) => ({ component: "a", href, onClick: onClose, ...(external ? { target: "_blank", rel: "noopener noreferrer" } : {}) });
   const target = (id: MenuItemId) => {
-    const page = (name: string) => link(`/events/${eventId}/${name}`);
+    const page = (name: string) => link(`/events/${eventId}/${name}${inviteToken ? `?inviteToken=${encodeURIComponent(inviteToken)}` : ""}`);
     switch (id) {
       case "ics": return link(`/api/events/${eventId}/calendar`);
       case "gcal": return link(googleCalendarHref, true);
