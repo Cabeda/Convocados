@@ -1,13 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Box, Button, Typography, useMediaQuery } from "@mui/material";
 import ShuffleIcon from "@mui/icons-material/Shuffle";
 import { useLocale } from "~/lib/useT";
-import { formatDateInTz } from "~/lib/timezones";
 import { drawGate, drawStep, showRatings, viewerTeamIndex } from "~/lib/teamsView";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
 import { TeamField } from "../../TeamField";
 import type { EventData } from "../types";
 import { DrawDialog } from "./DrawDialog";
+import { SectionHead } from "./Lineup";
 import { PageSection } from "./PageSection";
 import { StakesSheet } from "./StakesSheet";
 import { TeamColumns } from "./TeamColumns";
@@ -23,20 +23,24 @@ interface Props {
   viewer: { id: string; name: string } | null;
   refetch: () => Promise<void>;
   notify: (message: string) => void;
-  /** The game's date (for "Teams for Friday") and whether it is today. */
-  date: Date;
-  gameDay: boolean;
   /** How many are in the lineup (not on the bench). */
   count: number;
+  /** Per-person options for a name in a team column. */
+  rowOptions?: ComponentProps<typeof TeamColumns>["rowOptions"];
+  /** What follows the teams (or, before there are any, follows the line-up): add a friend, the bench, who is invited. It sits before the organizer's draw button. */
+  children?: ReactNode;
+  /** The organizer's other quiet actions (Manage lineup): they share a row with the draw button. */
+  adminActions?: ReactNode;
 }
 
 /**
  * Teams for the next game, flat inside the Next game block. Rendered only while the game is open or being played:
  * between a weekly game's end and its reset the teams are still the finished game's, and this block is not drawn.
+ * Once they exist the teams ARE the roster, grouped, and take the line-up's place: the page never lists a name twice.
  * Players see the teams once they exist; the organizer also gets "Draw teams now" / "Draw again".
  */
-export function TeamsBlock({ event, perms, viewer, refetch, notify, date, gameDay, count }: Props) {
-  const { t, locale } = useLocale();
+export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOptions, children, adminActions }: Props) {
+  const { t } = useLocale();
   const teams = useTeamsState({ event, refetch, notify, failed: { teams: t("tbSaveFailed"), names: t("tbRenameFailed"), draw: t("somethingWentWrong") } });
   const matches = teams.matches;
   const hasTeams = !!matches && matches.length > 0;
@@ -81,7 +85,6 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, date, gameDa
     await teams.draw(balanced);
   };
 
-  const heading = gameDay ? t("tbTeamsToday") : t("tbTeamsFor", { day: formatDateInTz(date, locale, event.timezone, { weekday: "long" }) });
   const full = count >= event.maxPlayers;
   const status = renamed ?? (announce ? t("tbReady") : "");
   const outcomeTeams: [string, string] = [teams.names.one, teams.names.two];
@@ -90,14 +93,13 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, date, gameDa
     <>
       {/* Always there, so a screen reader hears the text when it arrives: a region that appears with its text is often missed. */}
       <Box role="status" aria-live="polite" data-testid="teams-announcement" sx={srOnly}>{status}</Box>
-      {(hasTeams || canDraw) && (
+      {hasTeams && (
       <PageSection
-        gap="nested" aria-labelledby={hasTeams ? "teams-heading" : undefined} aria-label={hasTeams ? undefined : t("tbTeams")}
+        gap="nested" aria-labelledby="teams-heading"
         data-testid="teams" data-reveal={reveal ? "true" : undefined}
       >
 
-        {hasTeams && (
-          <Box
+        <Box
             sx={{
               display: "grid", gridTemplateRows: "1fr",
               ...(reveal ? {
@@ -108,25 +110,22 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, date, gameDa
             }}
           >
             <Box sx={{ minHeight: 0 }}>
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
-                <Typography id="teams-heading" component="h3" sx={{ fontSize: "1rem", lineHeight: 1.4, color: "text.secondary", textWrap: "balance" }}>{heading}</Typography>
-                <Button
-                  onClick={() => setView((v) => (v === "list" ? "field" : "list"))}
-                  sx={{ minHeight: 44, mr: -1, px: 1.5, borderRadius: 999, textTransform: "none", fontSize: "1rem", fontWeight: 600, color: "text.primary", flex: "none", ...tappable }}
-                >
-                  {view === "list" ? t("tbPitchView") : t("teamViewList")}
-                </Button>
-              </Box>
-              {!full && (
-                <Typography data-testid="teams-drawn-early" sx={{ fontSize: "0.9375rem", lineHeight: 1.4, color: "text.secondary", textWrap: "pretty" }}>
-                  {t("tbDrawnEarly", { n: count, max: event.maxPlayers })}
-                </Typography>
-              )}
+              <SectionHead
+                id="teams-heading" title={t("tbTeams")} note={full ? undefined : t("tbDrawnEarly")}
+                end={(
+                  <Button
+                    onClick={() => setView((v) => (v === "list" ? "field" : "list"))}
+                    sx={{ minHeight: 44, mr: -1, px: 1.5, borderRadius: 999, textTransform: "none", fontSize: "1rem", fontWeight: 600, color: "text.primary", flex: "none", ...tappable }}
+                  >
+                    {view === "list" ? t("tbPitchView") : t("teamViewList")}
+                  </Button>
+                )}
+              />
               {view === "list" ? (
                 <TeamColumns
                   matches={matches} viewerTeam={viewerTeam} viewerName={row?.name ?? null} canEdit={perms.canEditTeams} drag={pointerFine}
                   onResultChange={(next) => void teams.save(next)} shuffleKey={teams.shuffleVersion} reveal={reveal}
-                  ratings={ratings} crews={crews} positions={positions}
+                  ratings={ratings} crews={crews} positions={positions} rowOptions={rowOptions}
                   onRename={perms.canEditSettings ? async (index, name) => {
                     if (await teams.rename(index, name)) setRenamed(t("tbRenamed", { name }));
                   } : undefined}
@@ -150,34 +149,38 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, date, gameDa
               )}
             </Box>
           </Box>
-        )}
 
-        {canDraw && (
-          <Box sx={{ mt: hasTeams ? 0.5 : 0 }}>
-            <Button
-              startIcon={<ShuffleIcon />} variant={hasTeams ? "text" : "outlined"} disabled={!gate.ok || teams.isDrawing} aria-busy={teams.isDrawing || undefined}
-              aria-describedby={gate.ok ? undefined : "draw-reason"} onClick={startDraw}
-              sx={{
-                minHeight: 48, borderRadius: 999, textTransform: "none", fontWeight: 700, ...(hasTeams ? { color: "text.secondary", ml: -1 } : { color: "text.primary", borderColor: controlBorder }),
-                ...motion("opacity", 120), ...tappable,
-              }}
-            >
-              {hasTeams ? t("ngDrawAgain") : t("ngDrawNow")}
-            </Button>
-            {!gate.ok && <Typography id="draw-reason" data-testid="draw-reason" sx={{ fontSize: "0.9375rem", lineHeight: 1.4, color: "text.secondary", textWrap: "pretty" }}>{t("tbNeedTwo")}</Typography>}
-          </Box>
-        )}
-
-        <DrawDialog
-          step={step} count={count} canBalance={event.eloEnabled || event.balanced} balancedDefault={event.balanced}
-          onClose={() => setStep(null)} onConfirm={(balanced) => void runDraw(balanced)}
-        />
-        <StakesSheet
-          open={stakesOpen} onClose={() => setStakesOpen(false)} stakes={stakes} teamNames={outcomeTeams} viewerName={stakes.data?.viewerName ?? null}
-          crewOf={(name) => crews?.[name]} stakeOf={(name) => stakes.stakeMap?.[name]}
-        />
       </PageSection>
       )}
+      {children}
+      {canDraw && (
+        <Box sx={{ mt: hasTeams ? 1 : 2 }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1 }}>
+          <Button
+            startIcon={<ShuffleIcon />} variant={hasTeams ? "text" : "outlined"} disabled={!gate.ok || teams.isDrawing} aria-busy={teams.isDrawing || undefined}
+            aria-describedby={gate.ok ? undefined : "draw-reason"} onClick={startDraw}
+            sx={{
+              minHeight: 48, borderRadius: 999, textTransform: "none", fontWeight: 700, ...(hasTeams ? { color: "text.secondary", ml: -1 } : { color: "text.primary", borderColor: controlBorder }),
+              ...motion("opacity", 120), ...tappable,
+            }}
+          >
+            {hasTeams ? t("ngDrawAgain") : t("ngDrawNow")}
+          </Button>
+          {adminActions}
+          </Box>
+          {!gate.ok && <Typography id="draw-reason" data-testid="draw-reason" sx={{ fontSize: "0.9375rem", lineHeight: 1.4, color: "text.secondary", textWrap: "pretty" }}>{t("tbNeedTwo")}</Typography>}
+        </Box>
+      )}
+
+      <DrawDialog
+        step={step} count={count} canBalance={event.eloEnabled || event.balanced} balancedDefault={event.balanced}
+        onClose={() => setStep(null)} onConfirm={(balanced) => void runDraw(balanced)}
+      />
+      <StakesSheet
+        open={stakesOpen} onClose={() => setStakesOpen(false)} stakes={stakes} teamNames={outcomeTeams} viewerName={stakes.data?.viewerName ?? null}
+        crewOf={(name) => crews?.[name]} stakeOf={(name) => stakes.stakeMap?.[name]}
+      />
+
     </>
   );
 }
