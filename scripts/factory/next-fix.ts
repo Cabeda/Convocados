@@ -62,6 +62,19 @@ export function pickFix(candidates: FixCandidate[]): FixCandidate | null {
   return candidates.filter(needsFix).sort((a, b) => a.number - b.number)[0] ?? null;
 }
 
+/**
+ * The picker, asked about one Change. An event relay (`factory-fix-loop.yml`,
+ * job `kick`) names the Change an event was about; the round it starts must
+ * still run the same predicate, or a comment and a red suite arriving together
+ * would spend two of the three rounds on one set of findings.
+ *
+ * `undefined`/`NaN` means "no restriction": the ordinary pick.
+ */
+export function restrictTo(candidates: FixCandidate[], only: number | undefined): FixCandidate[] {
+  if (only === undefined || Number.isNaN(only)) return candidates;
+  return candidates.filter((c) => c.number === only);
+}
+
 function gh<T>(args: string[]): T {
   return JSON.parse(
     execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
@@ -92,7 +105,8 @@ function main(): number {
       .map((c) => c.name ?? c.context ?? "check"),
   }));
 
-  const next = pickFix(prs);
+  const only = process.env.FACTORY_ONLY_PR ? Number(process.env.FACTORY_ONLY_PR) : undefined;
+  const next = pickFix(restrictTo(prs, only));
   const file = process.env.GITHUB_OUTPUT;
   if (file) {
     appendFileSync(file, `pr=${next?.number ?? ""}\n`);

@@ -18,11 +18,18 @@
 name: "factory: fix loop"
 
 on:
-  # A scheduled run is the only one that can work a factory Change: the agent
-  # action asserts the *actor's* repo permission, and every machine push makes
-  # the App the actor, whose permission is `none`. These event triggers stay for
-  # completeness — they are how a human-authored Change's review is answered —
-  # but the schedule is what drives the loop.
+  # Only `schedule` and `workflow_dispatch` can run a round. The agent action
+  # supports exactly six events — issue_comment, pull_request_review_comment,
+  # issues, pull_request, schedule, workflow_dispatch — and for the first four it
+  # asserts the *actor's* repo permission, which every machine push makes the
+  # App, whose permission is `none`. `pull_request_review` and `check_suite` are
+  # not on the list at all ("Unsupported event type"). A round started by one of
+  # those still recorded an Attempt first, so each one spent a round of the
+  # budget on a run that died in a second.
+  #
+  # So those three events are not rounds, they are *kicks*: the `kick` job turns
+  # each into a `workflow_dispatch` of this file for that one Change, and the
+  # dispatched run is the round. The schedule stays as the backup that picks.
   schedule:
     - cron: "*/30 * * * *"
   pull_request_review:
@@ -37,6 +44,11 @@ on:
         description: "Pull request to repair. Empty picks the oldest refused Change."
         required: false
         type: string
+      kick:
+        description: "Set by the event relay, not by hand: run the round only if the Change still needs one."
+        required: false
+        type: boolean
+        default: false
 
 # One round at a time **per Change**. Two runs on the same branch race the push
 # and the second loses silently, so the lock is keyed on the Change — one shared
@@ -44,8 +56,29 @@ on:
 # of them four hours apart. Different Changes are different branches, so they do
 # not contend. A run that has to pick (schedule, no PR named) keeps the shared
 # key, because two pickers would choose the same Change.
+#
+# An event that is not a round or a kick (any comment, any green or foreign
+# check_suite) gets a group of its own. Under the per-Change key it took the one
+# pending slot of that Change and cancelled the real run waiting there: about a
+# third of all runs were cancelled this way. The predicate in the first clause
+# is the same one `kick` and `ledger` run under — a test pins that it is.
 concurrency:
-  group: factory-fix-loop-${{ inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || 'pick' }}
+  group: >-
+    factory-fix-loop-${{
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request_review' &&
+        contains(github.event.review.body, '<!-- factory:findings -->')) ||
+       (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        contains(github.event.comment.body, '<!-- factory:findings -->')) ||
+       (github.event_name == 'check_suite' &&
+        github.event.check_suite.conclusion == 'failure' &&
+        startsWith(github.event.check_suite.head_branch, 'factory/') &&
+        github.event.check_suite.pull_requests[0] != null))
+      && (inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || 'pick')
+      || format('noise-{0}', github.run_id)
+    }}
   cancel-in-progress: false
 
 # Nothing here needs the default token. The App token is minted in the job that
@@ -53,18 +86,26 @@ concurrency:
 permissions: {}
 
 jobs:
-  # Resolve the event to a PR number and a branch, and stop early for anything
-  # that is not a Fixer branch. The event's `if:` cannot make an API call, and
-  # `issue_comment` has no branch in its payload.
-  ledger:
+  # Event -> round. Turns the three events that carry a reason for a round into a
+  # `workflow_dispatch` of this file, because the agent action can run on that
+  # event whatever the actor is, and on these three it cannot (see `on:`).
+  #
+  # It dispatches and does nothing else. No checkout, no App token, no secrets,
+  # no agent: the one scope is `actions: write` on the run's own GITHUB_TOKEN,
+  # which is what `gh workflow run` needs. The installation does not grant the
+  # App `actions: write`, and giving it that would hand the agent roles' token a
+  # power they never need — this job's token never reaches a model.
+  #
+  # It cannot loop. Its `if:` names `pull_request_review`, `issue_comment` and
+  # `check_suite` and nothing else, so the `workflow_dispatch` it starts runs
+  # `ledger`, never `kick`; the Attempt ledger bounds the round that follows.
+  kick:
     runs-on: ubuntu-latest
     if: >-
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
       (
-        github.event_name == 'schedule' ||
-        github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'pull_request_review' &&
          contains(github.event.review.body, '<!-- factory:findings -->')) ||
         (github.event_name == 'issue_comment' &&
@@ -75,6 +116,37 @@ jobs:
          startsWith(github.event.check_suite.head_branch, 'factory/') &&
          github.event.check_suite.pull_requests[0] != null)
       )
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Start the round for this Change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number }}
+          REF: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          case "$PR" in
+            ''|*[!0-9]*) echo "::error title=Kick::no pull request number in this event"; exit 1 ;;
+          esac
+          # `kick=true` makes the dispatched run check that the Change still
+          # needs a round: a comment and a red suite often arrive together, and
+          # the second must not spend an Attempt on what the first answered.
+          gh workflow run factory-fix-loop.yml --repo "$GITHUB_REPOSITORY" \
+            --ref "$REF" -f pr="$PR" -f kick=true
+          echo "Dispatched a round for #$PR."
+
+  # Resolve the event to a PR number and a branch, and stop early for anything
+  # that is not a Fixer branch. The event's `if:` cannot make an API call, and
+  # `issue_comment` has no branch in its payload.
+  ledger:
+    runs-on: ubuntu-latest
+    if: >-
+      vars.FACTORY_PAUSED != 'true' &&
+      vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != '' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
       issues: write
@@ -103,23 +175,26 @@ jobs:
           # The picker verifies the Reviewer's signature.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
           EVENT_NAME: ${{ github.event_name }}
-          REVIEW_PR: ${{ github.event.pull_request.number }}
-          COMMENT_PR: ${{ github.event.issue.number }}
-          SUITE_PR: ${{ github.event.check_suite.pull_requests[0].number }}
           DISPATCH_PR: ${{ inputs.pr }}
+          KICKED: ${{ inputs.kick }}
         run: |
           set -euo pipefail
           pr=""
           case "$EVENT_NAME" in
             # The picker prints one number when GITHUB_OUTPUT is unset.
             schedule) pr="$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)" ;;
-            pull_request_review) pr="$REVIEW_PR" ;;
-            issue_comment) pr="$COMMENT_PR" ;;
-            check_suite) pr="$SUITE_PR" ;;
             # A dispatch with no PR is the tick: pick the Change the Reviewer
             # just refused, the same way the schedule does. Without this, a
             # refusal waits on a cron GitHub has never fired on time here.
-            workflow_dispatch) pr="${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}" ;;
+            workflow_dispatch)
+              if [ "$KICKED" = "true" ] && [ -n "${DISPATCH_PR:-}" ]; then
+                # The event relay named this Change. Run only if it still needs
+                # a round: the picker, restricted to that one PR, says so.
+                pr="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT= node scripts/factory/next-fix.ts)"
+              else
+                pr="${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}"
+              fi
+              ;;
           esac
           if [ -z "$pr" ]; then
             echo "No Change is waiting for a round; nothing to repair."
@@ -296,8 +371,14 @@ jobs:
                 -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
                 commit -m "factory: work in progress on PR #${{ needs.ledger.outputs.pr }}"
           fi
-          if [ "$(git rev-list --count "origin/$branch..HEAD")" = "0" ]; then
-            echo "Round made no commits."
+          # The action commits on its own `opencode/<kind>-…` branch, never on
+          # the one checked out, so `refs/heads/$branch` has not moved and the
+          # bundle below would be empty ("Refusing to create empty bundle"):
+          # the round's work stranded on a stray branch after its Attempt was
+          # spent. Move the Change's branch to HEAD, but only as a fast-forward.
+          bash scripts/factory/sync-round-branch.sh "$branch"
+          if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
+            echo "Round made no commits on $branch."
             exit 0
           fi
           # Name the ref. A range bundle (`origin/$branch..HEAD`) stores the tip
@@ -389,5 +470,10 @@ jobs:
 
           if [ "$pushed" = "1" ]; then
             echo "Pushed $BRANCH." >> "$HANDOFF_DIR/reply.md"
+            # The action opened its own branch and PR for the same commits. Now
+            # that they are on $BRANCH, close the duplicate — only when every
+            # commit of it is reachable from $BRANCH (see the script).
+            bash scripts/factory/retire-stray-round-prs.sh "$BRANCH" \
+              || echo "::warning title=Stray round PR::could not retire the action's own PR"
           fi
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/reply.md"

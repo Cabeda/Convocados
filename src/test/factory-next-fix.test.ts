@@ -7,7 +7,7 @@
  */
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type FixCandidate, needsFix, pickFix } from "../../scripts/factory/next-fix";
+import { type FixCandidate, needsFix, pickFix, restrictTo } from "../../scripts/factory/next-fix";
 
 const HEAD = "aaaa1111bbbb2222";
 const KEY = "test-key";
@@ -121,5 +121,32 @@ describe("a pending check is not a failure", () => {
     expect(checkState("EXPECTED")).toBe(false);
     expect(checkState("SUCCESS")).toBe(false);
     expect(checkState("FAILURE")).toBe(true);
+  });
+});
+
+describe("restrictTo: an event relay asks about one Change", () => {
+  // A comment and a red suite arrive together and each starts a round for the
+  // same Change. The second must find nothing left to do rather than spend a
+  // second Attempt on findings the first already answered.
+  it("leaves the ordinary pick alone when no Change is named", () => {
+    const all = [pr({ number: 1801 }), pr({ number: 1800 })];
+    expect(restrictTo(all, undefined)).toEqual(all);
+    expect(restrictTo(all, Number.NaN)).toEqual(all);
+    expect(pickFix(restrictTo(all, undefined))?.number).toBe(1800);
+  });
+
+  it("picks the named Change while it still needs a round", () => {
+    const all = [pr({ number: 1800 }), pr({ number: 1801 })];
+    expect(pickFix(restrictTo(all, 1801))?.number).toBe(1801);
+  });
+
+  it("picks nothing once the named Change has moved on, even if another needs a round", () => {
+    // 1801's head changed after the first round, so the refusal no longer names it.
+    const all = [pr({ number: 1800 }), pr({ number: 1801, headRefOid: "ffff0000ffff0000" })];
+    expect(pickFix(restrictTo(all, 1801))).toBeNull();
+  });
+
+  it("picks nothing for a Change that is not open", () => {
+    expect(pickFix(restrictTo([pr({ number: 1800 })], 9999))).toBeNull();
   });
 });

@@ -96,7 +96,7 @@ jobs:
 
             A Change is stuck when a check is failing, or it is BEHIND its base, or nobody has
             touched it for three days. It is not stuck when its head branch starts with
-            `factory/` (the Repairer owns those), when it was touched in the last 24 hours, or when
+            `factory/` (the fix loop owns those), when it was touched in the last 24 hours, or when
             it is green and merely waiting for review.
 
             For each genuinely stuck Change, after checking nobody already knows — no open Issue

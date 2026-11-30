@@ -15,8 +15,20 @@ on:
         type: string
 
 # One run per Issue. A second run must wait, not race the first.
+#
+# Only the offer takes the Issue's lock. Every label event on the Issue starts a
+# run, and the `dex` and `dex:priority-*` labels arrive in bursts next to
+# `ready-for-agent`: their runs skip the work, but under a per-Issue key they
+# took the one pending slot and cancelled the run that carried the offer (run
+# 46119422461). The predicate is the one the `factory` and `deliver` jobs' `if:`
+# use, so a run that will work holds the lock and a run that will not cannot.
 concurrency:
-  group: factory-issue-${{ github.event.issue.number || inputs.issue }}
+  group: >-
+    factory-issue-${{
+      (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent'))
+      && (github.event.issue.number || inputs.issue)
+      || format('noise-{0}', github.run_id)
+    }}
   cancel-in-progress: false
 
 jobs:
@@ -120,6 +132,7 @@ jobs:
           DATABASE_URL: file:./prisma/dev.db
 
       - name: Run the Factory
+        id: agent
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
         timeout-minutes: 110
@@ -168,6 +181,14 @@ jobs:
 
             Do not merge, do not touch a human branch. If the Issue has no verifiable
             acceptance criterion, that is Blocked — say so in the handoff, do not improvise.
+
+      # `continue-on-error` hides how the agent step ended; `deliver` quotes the
+      # real result in the Blocked comment (see factory-fix.yml).
+      - name: Record how the agent step ended
+        if: always()
+        run: |
+          mkdir -p .factory-handoff
+          printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
 
       # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
       # commit on the agent's branch and rides the same bundle.
