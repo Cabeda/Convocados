@@ -3,6 +3,7 @@ import { screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import PaymentsPage from "~/components/PaymentsPage";
+import { formatMoney, formatShortDate, toCents } from "~/lib/money";
 
 function mockFetch(routes: Record<string, unknown>) {
   vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => {
@@ -151,5 +152,64 @@ describe("PaymentsPage payer card (moved here from the event header)", () => {
     renderWithTheme(<PaymentsPage eventId="e1" />);
     fireEvent.click(await screen.findByRole("button", { name: /collect/i }));
     await waitFor(() => expect(requests).toContain("POST /api/events/e1/payments/payer/claim"));
+  });
+});
+
+describe("PaymentsPage self-report rows (#1757)", () => {
+  function twoGameSummary() {
+    return summary({
+      games: [
+        unsettledGame({
+          gameId: "g1",
+          dateTime: "2026-08-01T20:00:00Z",
+          rows: [{ eventPlayerId: "ep-ana", name: "Ana", amount: 6, status: "pending", isPayer: false }],
+        }),
+        unsettledGame({
+          gameId: "g2",
+          dateTime: "2026-08-08T20:00:00Z",
+          rows: [{ eventPlayerId: "ep-ana", name: "Ana", amount: 8, status: "pending", isPayer: false }],
+        }),
+      ],
+    });
+  }
+
+  it("names each row with its game date and its own amount, with unique keys", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockFetch({ [SETTLEMENT_URL]: twoGameSummary() });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    const buttons = await screen.findAllByRole("button", { name: /report sent/i });
+    expect(buttons).toHaveLength(2);
+    const rows = buttons.map((b) => b.parentElement?.textContent ?? "");
+    expect(rows[0]).toContain(formatShortDate("2026-08-01T20:00:00Z"));
+    expect(rows[0]).toContain(formatMoney(toCents(6), "EUR"));
+    expect(rows[1]).toContain(formatShortDate("2026-08-08T20:00:00Z"));
+    expect(rows[1]).toContain(formatMoney(toCents(8), "EUR"));
+    expect(rows[0]).not.toBe(rows[1]);
+    expect(errorSpy.mock.calls.flat().join(" ")).not.toMatch(/same key/i);
+    errorSpy.mockRestore();
+  });
+
+  it("reports the tapped row's game, not the first game holding the player", async () => {
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      const headers = new Headers({ "Content-Type": "application/json" });
+      if (u === SETTLEMENT_URL) {
+        return Promise.resolve({ ok: true, status: 200, headers, json: async () => twoGameSummary() });
+      }
+      if (u.endsWith("/payments/settlement/self-report")) {
+        posts.push({ url: u, body: JSON.parse(String(init?.body ?? "{}")) });
+        return Promise.resolve({ ok: true, status: 200, headers, json: async () => ({ ok: true }) });
+      }
+      return Promise.resolve({ ok: false, status: 404, headers, json: async () => ({ error: "not found" }) });
+    }));
+
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    const buttons = await screen.findAllByRole("button", { name: /report sent/i });
+    fireEvent.click(buttons[1]);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toMatchObject({ gameId: "g2", eventPlayerId: "ep-ana" });
   });
 });
