@@ -271,13 +271,21 @@ export function NextGame(p: NextGameProps) {
   );
   const rows = { viewerId: viewer?.id ?? null, positionsEnabled: !!event.positionsEnabled, canPress, selectedId: selection?.id ?? null, onPress: select, controlsId: "player-options", options: optionsFor };
 
+  // What the game costs, how often it repeats and how long it lasts belong to the Next game, called off or not.
+  const gameMeta = (
+    <GameMeta
+      eventId={p.eventId} recurrenceRule={event.recurrenceRule} durationMinutes={durationMinutes} maxPlayers={event.maxPlayers}
+      canEdit={perms.canEditSettings} canViewPrice={mayViewPrice} price={price}
+    />
+  );
+
   // A cancelled game keeps its list for reading — who was in — and nothing to press but a profile.
   if (phase === "cancelled") {
     const readOnly = { ...rows, canPress: (pl: Player) => !!pl.userId, options: (pl: Player) => <PlayerOptions id="player-options" player={pl} onClose={closeOptions} /> };
     return (
       <>
         <PageSection gap="major" aria-label={t("nextGame")} data-testid="cancelled-next" sx={nextArea}>
-          <NextGameHeader phase="cancelled" date={new Date(startMs)} timezone={event.timezone} now={now} startMs={startMs} showLabel={false} />
+          <NextGameHeader phase="cancelled" date={new Date(startMs)} timezone={event.timezone} now={now} startMs={startMs} showLabel={false} meta={gameMeta} />
         </PageSection>
         {(active.length > 0 || waiting.length > 0) && (
           <Box data-area="roster" data-testid="cancelled-roster" sx={rosterArea}>
@@ -316,10 +324,7 @@ export function NextGame(p: NextGameProps) {
   const collectsAreAsked = !!viewer && mayViewPrice && !!price.cost && price.cost.totalAmount > 0 && (phase === "open" || phase === "live");
   const meta = (
     <>
-      <GameMeta
-        eventId={p.eventId} recurrenceRule={event.recurrenceRule} durationMinutes={durationMinutes} maxPlayers={event.maxPlayers}
-        canEdit={perms.canEditSettings} canViewPrice={mayViewPrice} price={price}
-      />
+      {gameMeta}
       <WhoCollects
         eventId={p.eventId} enabled={collectsAreAsked} viewerName={viewer?.name ?? null} canManage={perms.canEditSettings}
         recapVisible={p.recapVisible}

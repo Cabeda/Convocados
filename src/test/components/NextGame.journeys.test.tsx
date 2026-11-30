@@ -702,6 +702,13 @@ describe("Next game — a cancelled game keeps a read-only roster", () => {
     expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
   });
 
+  it("keeps the repeat and the length of a cancelled game, which the header no longer says", async () => {
+    renderPage({ gameStatus: "cancelled", isRecurring: true, recurrenceRule: WEEKLY, players: rows(2) });
+    await screen.findByRole("heading", { level: 2, name: "This game was cancelled" });
+    expect(screen.getByTestId("repeat-pill")).toBeInTheDocument();
+    expect(screen.getByTestId("next-game-length")).toHaveTextContent("90 min");
+  });
+
   it("says nothing extra when nobody was in", async () => {
     renderPage({ gameStatus: "cancelled", players: [] });
     await screen.findByRole("heading", { level: 2, name: "This game was cancelled" });
