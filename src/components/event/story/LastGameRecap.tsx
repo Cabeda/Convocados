@@ -237,7 +237,7 @@ export function LastGameRecap(p: LastGameRecapProps) {
   const showAllDoneRow = done.length === 0 && pending === 0 && role === "played" && hasScore;
   const headerText = expanded && allDoneNow ? t("recapAllDone") : lastGame;
   // The score line already says who won. The strip adds a word only when it is about YOU ("You won"), never a restatement.
-  const stripOutcome = !expanded && status.viewerTeam != null ? (p.outcome ?? null) : null;
+  const stripOutcome = !expanded && status.viewerTeam !== null && status.viewerTeam !== undefined ? (p.outcome ?? null) : null;
   const rollOnChange = done.some((d) => d.kind === "score");
 
   return (

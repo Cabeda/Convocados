@@ -71,7 +71,7 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
         const body = (
           <>
             {numbered && (
-              <Box component="span" aria-hidden sx={{ flex: "none", width: "1.75rem", ...display.sm, fontWeight: 600, color: me ? "primary.main" : "text.secondary" }}>
+              <Box component="span" aria-hidden sx={{ flex: "none", width: "1.75rem", ...display.sm, color: me ? "primary.main" : "text.secondary" }}>
                 {i + 1}
               </Box>
             )}
@@ -80,7 +80,7 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
               {me && !pressable && <Box component="span" sx={srOnly}> ({t("ngYouTag")})</Box>}
             </Box>
             {positionsEnabled && player.position && POSITION_KEYS[player.position] && (
-              <Chip size="small" label={t(POSITION_KEYS[player.position])} sx={{ flex: "none", bgcolor: tonal, fontWeight: 600 }} />
+              <Chip size="small" label={t(POSITION_KEYS[player.position])} sx={{ flex: "none", bgcolor: tonal, fontWeight: 700 }} />
             )}
           </>
         );
@@ -161,7 +161,7 @@ export function LineupCount({ n, max }: { n: number; max: number }) {
       >
         {n}
       </Box>
-      <Box component="span" aria-hidden sx={{ ...display.sm, fontWeight: 600, color: "text.secondary" }}>/{max}</Box>
+      <Box component="span" aria-hidden sx={{ ...display.sm, color: "text.secondary" }}>/{max}</Box>
       <Box component="span" sx={srOnly}>{t("ngLineupAria", { n, max })}</Box>
     </Box>
   );

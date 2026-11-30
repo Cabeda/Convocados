@@ -107,7 +107,7 @@ export function EventEditForm({ event, sport, onSave, onCancel }: Props) {
       <Button
         onClick={() => setMore((m) => !m)} aria-expanded={more} aria-controls="edit-more"
         endIcon={<ExpandMoreIcon sx={{ transform: more ? "rotate(180deg)" : "none", transition: "transform 200ms", "@media (prefers-reduced-motion: reduce)": { transition: "none" } }} />}
-        sx={{ alignSelf: "flex-start", minHeight: 44, textTransform: "none", fontWeight: 600, color: "text.secondary", ...focusRing }}
+        sx={{ alignSelf: "flex-start", minHeight: 44, textTransform: "none", fontWeight: 700, color: "text.secondary", ...focusRing }}
       >
         {t("moreDetails")}
       </Button>

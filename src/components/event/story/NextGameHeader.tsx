@@ -68,7 +68,7 @@ export function NextGameHeader({ phase, date, timezone, now, startMs, showLabel,
             fontFamily: "inherit", color: cancelled ? "text.secondary" : "text.primary", userSelect: "none",
           }}
         >
-          <Box aria-hidden sx={{ display: "grid", justifyItems: "center", ...display.sm, fontWeight: 600 }}>
+          <Box aria-hidden sx={{ display: "grid", justifyItems: "center", ...display.sm }}>
             <Box component="span" sx={{ font: "inherit", ...muted }}>{weekday}</Box>
             <Box component="span" sx={{ ...display.md, lineHeight: 1 }}>{dayNumber}</Box>
             <Box component="span" sx={{ font: "inherit", ...muted }}>{month}</Box>
