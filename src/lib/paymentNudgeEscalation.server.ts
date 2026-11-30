@@ -81,6 +81,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
     // debt starts cleanly at stage 0.
     const activeUserIds = activeUsersByEvent.get(event.id) ?? new Set<string>();
     const eventDebtorNames: string[] = [];
+    const eventSelfReportedNames: string[] = [];
     const eventOrganizerAlerts: string[] = [];
 
     for (const payment of gamePayments) {
@@ -90,6 +91,11 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
       activeUserIds.add(userId);
       // The whole same-currency debt on this Event, not just this occurrence.
       const owed = owedByUserCurrency.get(`${event.id}::${userId}::${currency}`) ?? payment.amount;
+
+      // `sent` is the payer's self-report; the outstanding step is the
+      // organizer's confirmation, so no stage — and not the organizer alert —
+      // may nudge or name them as delinquent.
+      const selfReported = payment.status === "sent";
 
       // Get or create nudge stage tracker
       const tracker = await prisma.paymentNudgeStage.upsert({
@@ -116,9 +122,12 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
       const url = `/events/${event.id}?action=pay`;
 
       // Lean webhook fact per nudge; names only when showDebtorNames (group
-      // privacy is domain policy, not a client concern).
-      const fireNudgeWebhook = (stage: 1 | 2 | 3) =>
-        fireWebhooks(event.id, "payment_nudge", {
+      // privacy is domain policy, not a client concern). A self-reported payer
+      // gets no nudge webhook either: the payload carries no status, so a
+      // subscriber could only relay the accusation this Change removed.
+      const fireNudgeWebhook = (stage: 1 | 2 | 3) => {
+        if (selfReported) return;
+        return fireWebhooks(event.id, "payment_nudge", {
           stage,
           amountCents: Math.round(owed * 100),
           currency,
@@ -127,11 +136,12 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
           ...(paymentMethods.length > 0 ? { paymentMethods } : {}),
           ...(event.showDebtorNames ? { playerName: payment.playerName } : {}),
         }).catch(() => {});
+      };
 
       // Stage progression based on time since game end
       if (tracker.stage === 0 && hoursSinceEnd >= STAGE_1_DELAY_H) {
         // Stage 1: soft nudge
-        if (wantsPush) await sendPushToUser(userId, event.title, `💸 You owe ${formatMoney(toCents(owed), currency)} — tap to pay`, url);
+        if (wantsPush && !selfReported) await sendPushToUser(userId, event.title, `💸 You owe ${formatMoney(toCents(owed), currency)} — tap to pay`, url);
         await prisma.paymentNudgeStage.update({
           where: { eventId_userId: { eventId: event.id, userId } },
           data: { stage: 1, lastSentAt: now },
@@ -140,7 +150,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
         fireNudgeWebhook(1);
       } else if (tracker.stage === 1 && hoursSinceEnd >= STAGE_2_DELAY_H && hoursSinceLastSent >= STAGE_2_DELAY_H) {
         // Stage 2: follow-up
-        if (wantsPush) await sendPushToUser(userId, event.title, `⏰ Still pending — ${formatMoney(toCents(owed), currency)} for ${event.title}`, url);
+        if (wantsPush && !selfReported) await sendPushToUser(userId, event.title, `⏰ Still pending — ${formatMoney(toCents(owed), currency)} for ${event.title}`, url);
         await prisma.paymentNudgeStage.update({
           where: { eventId_userId: { eventId: event.id, userId } },
           data: { stage: 2, lastSentAt: now },
@@ -151,7 +161,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
         // Stage 3: social proof
         const unpaidCount = totalPayments - paidCount;
         const body = `${paidCount}/${totalPayments} players have paid. You're one of ${unpaidCount} who haven't.`;
-        if (wantsPush) await sendPushToUser(userId, event.title, body, url);
+        if (wantsPush && !selfReported) await sendPushToUser(userId, event.title, body, url);
         await prisma.paymentNudgeStage.update({
           where: { eventId_userId: { eventId: event.id, userId } },
           data: { stage: 3, lastSentAt: now },
@@ -166,7 +176,10 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
         });
         result.organizerAlerts.push(`${userId}:${event.id}`);
         eventOrganizerAlerts.push(`${userId}:${event.id}`);
-        eventDebtorNames.push(payment.playerName);
+        // A self-reported payer is awaiting the organizer's confirmation, not
+        // delinquent: tell the owner to confirm instead of naming them unpaid.
+        if (selfReported) eventSelfReportedNames.push(payment.playerName);
+        else eventDebtorNames.push(payment.playerName);
       }
     }
 
@@ -181,21 +194,40 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
     }).catch(() => {}); // ponytail: best-effort cleanup, not critical
 
     // Fire payment_organizer_alert webhook (non-blocking) — the escalation
-    // fact exists regardless of who receives the push.
-    if (eventOrganizerAlerts.length > 0 && eventDebtorNames.length > 0) {
+    // fact exists regardless of who receives the push, so a self-reported-only
+    // event still tells the owner to confirm receipt.
+    if (eventOrganizerAlerts.length > 0) {
       fireWebhooks(event.id, "payment_organizer_alert", {
         unpaidCount: eventDebtorNames.length,
         ...(event.showDebtorNames ? { unpaidNames: eventDebtorNames } : {}),
+        // Additive, and only when a payer actually self-reported: a debtor-only
+        // event keeps the payload it always had.
+        ...(eventSelfReportedNames.length > 0
+          ? {
+              selfReportedCount: eventSelfReportedNames.length,
+              ...(event.showDebtorNames ? { selfReportedNames: eventSelfReportedNames } : {}),
+            }
+          : {}),
       }).catch(() => {});
     }
 
-    // Send organizer alert as a batch (one notification for all stage-3-expired debtors per event)
-    if (event.ownerId && eventOrganizerAlerts.length > 0 && eventDebtorNames.length > 0) {
-      const body = `${eventDebtorNames.length} player(s) still haven't paid after a week: ${eventDebtorNames.slice(0, 3).join(", ")}${eventDebtorNames.length > 3 ? ` +${eventDebtorNames.length - 3} more` : ""}`;
+    // Send organizer alert as a batch (one notification for all stage-3-expired
+    // payments per event). Self-reported payers get a confirmation ask, never
+    // the "still haven't paid" accusation reserved for genuine debtors.
+    if (event.ownerId && eventOrganizerAlerts.length > 0) {
+      const nameList = (names: string[]) =>
+        `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3} more` : ""}`;
+      const parts: string[] = [];
+      if (eventDebtorNames.length > 0) {
+        parts.push(`${eventDebtorNames.length} player(s) still haven't paid after a week: ${nameList(eventDebtorNames)}`);
+      }
+      if (eventSelfReportedNames.length > 0) {
+        parts.push(`${eventSelfReportedNames.length} player(s) say they've sent payment — confirm receipt: ${nameList(eventSelfReportedNames)}`);
+      }
       await sendPushToUser(
         event.ownerId,
         event.title,
-        body,
+        parts.join(" "),
         `/events/${event.id}?action=confirm-payment`,
       ).catch((err) => log.error({ err, eventId: event.id }, "Failed to send organizer payment alert"));
     }
