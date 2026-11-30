@@ -413,56 +413,47 @@ export const PATCH: APIRoute = async ({ params, request }) => {
           data: { costTotalAmount: newTotal, costCurrency },
         });
 
-        // ADR 0019: Write cost_adjustment correction rows for post-migration games
+        // ADR 0019: reconcile every player this game charges, whether their
+        // rows are `per_game_share` or `cost_adjustment`. Branching on the
+        // row reason left a mixed game's corrections-only players un-repriced,
+        // and a second identical edit doubled the debt.
         const chargeRows = await tx.walletTransaction.findMany({
           where: { eventId: params.id, eventInstanceId: game.id, reason: { in: ["per_game_share", "cost_adjustment"] } },
-          select: { userId: true, reason: true, direction: true, amountCents: true },
+          select: { userId: true, direction: true, amountCents: true },
         });
-        const existingDebits = chargeRows.filter((r) => r.reason === "per_game_share" && r.direction === "debit");
+        const netByUser = new Map<string, number>();
+        for (const row of chargeRows) {
+          const signed = row.direction === "debit" ? row.amountCents : -row.amountCents;
+          netByUser.set(row.userId, (netByUser.get(row.userId) ?? 0) + signed);
+        }
 
-        if (existingDebits.length > 0) {
-          const netByUser = new Map<string, number>();
-          for (const row of chargeRows) {
-            const signed = row.direction === "debit" ? row.amountCents : -row.amountCents;
-            netByUser.set(row.userId, (netByUser.get(row.userId) ?? 0) + signed);
-          }
-          for (const debit of existingDebits) {
-            const currentCents = netByUser.get(debit.userId) ?? 0;
-            if (currentCents <= 0) continue;
-            const delta = newShareCents - currentCents;
-            if (delta === 0) continue;
-            await postLedgerEntry({
-              eventId: params.id!,
-              userId: debit.userId,
-              amountCents: Math.abs(delta),
-              currency: costCurrency,
-              direction: delta > 0 ? "debit" : "credit",
-              reason: "cost_adjustment",
-              eventInstanceId: game.id,
-              markedById: session.user.id,
-            }, tx);
-          }
-        } else {
-          // ADR 0019 §6: Unlinked players — resolve from GameParticipant and write corrections
-          const participants = await tx.gameParticipant.findMany({
-            where: { gameId: game.id, archivedAt: null },
-            include: { eventPlayer: { select: { userId: true, name: true } } },
-          });
-          for (const gp of participants) {
-            const userId = gp.eventPlayer.userId;
-            if (!userId) continue; // truly anonymous — no ledger possible
-            // No original debit exists, so the full newShareCents is the adjustment
-            await postLedgerEntry({
-              eventId: params.id!,
-              userId,
-              amountCents: newShareCents,
-              currency: costCurrency,
-              direction: "debit",
-              reason: "cost_adjustment",
-              eventInstanceId: game.id,
-              markedById: session.user.id,
-            }, tx);
-          }
+        // Who this game charges: its active roll, plus anyone still carrying a
+        // positive net from an earlier charge. A removed player (archived roll,
+        // net zero) is left alone.
+        const roll = await tx.gamePayment.findMany({
+          where: { gameId: game.id, archivedAt: null },
+          select: { eventPlayer: { select: { userId: true } } },
+        });
+        const targets = new Set<string>();
+        for (const row of roll) if (row.eventPlayer.userId) targets.add(row.eventPlayer.userId);
+        for (const [userId, net] of netByUser) if (net > 0) targets.add(userId);
+
+        for (const userId of targets) {
+          const currentCents = netByUser.get(userId) ?? 0;
+          const delta = newShareCents - currentCents;
+          if (delta === 0) continue;
+          // A player with no charge and no active seat was never part of this game.
+          if (currentCents <= 0 && !roll.some((r) => r.eventPlayer.userId === userId)) continue;
+          await postLedgerEntry({
+            eventId: params.id!,
+            userId,
+            amountCents: Math.abs(delta),
+            currency: costCurrency,
+            direction: delta > 0 ? "debit" : "credit",
+            reason: "cost_adjustment",
+            eventInstanceId: game.id,
+            markedById: session.user.id,
+          }, tx);
         }
 
         // Update GamePayment rows

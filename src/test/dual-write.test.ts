@@ -336,11 +336,6 @@ describe("history PATCH dual-write to Game", () => {
     const caraRow = await prisma.gamePayment.findMany({ where: { gameId: game.id, eventPlayerId: caraId, archivedAt: null } });
     expect(caraRow).toHaveLength(1);
     const caraUserId = (await prisma.eventPlayer.findUniqueOrThrow({ where: { id: caraId } })).userId!;
-    // eslint-disable-next-line no-console
-    console.log("DEBUG", JSON.stringify({
-      payments: await prisma.gamePayment.findMany({ where: { gameId: game.id }, select: { playerName: true, amount: true, archivedAt: true } }),
-      ledger: await prisma.walletTransaction.findMany({ where: { eventId: event.id, eventInstanceId: game.id }, select: { reason: true, direction: true, amountCents: true, userId: true } }),
-    }));
     const caraDebits = await prisma.walletTransaction.findMany({
       where: { eventId: event.id, reason: "per_game_share", direction: "debit", eventInstanceId: game.id, userId: caraUserId },
     });
@@ -441,6 +436,11 @@ describe("history PATCH dual-write to Game", () => {
       dateTime: game.dateTime,
       teamsSnapshot: JSON.stringify(opening),
     });
+    for (const id of [aliceId, bobId]) {
+      await prisma.gamePayment.create({
+        data: { gameId: game.id, eventPlayerId: id, playerName: id === aliceId ? "Alice" : "Bob", amount: 5, status: "pending" },
+      });
+    }
 
     const cost = await PATCH(ctx({ id: event.id, historyId: history.id }, { costTotalAmount: 24 }));
     expect(cost.status).toBe(200);
@@ -470,6 +470,20 @@ describe("history PATCH dual-write to Game", () => {
     expect((await getOutstandingBalance(event.id, "Cara")).amount).toBe(6);
     expect(await getGateBalance(event.id, "Cara")).toBe(6);
     expect(cara.id).toBeTruthy();
+
+    // The same cost edit again changes nothing: the correction is a delta, so
+    // repeating it must not double anyone's debt.
+    const rowsBefore = await prisma.walletTransaction.count({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "cost_adjustment" },
+    });
+    const again = await PATCH(ctx({ id: event.id, historyId: history.id }, { costTotalAmount: 24 }));
+    expect(again.status).toBe(200);
+    expect(await prisma.walletTransaction.count({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "cost_adjustment" },
+    })).toBe(rowsBefore);
+    for (const name of ["Alice", "Bob", "Cara"]) {
+      expect((await getOutstandingBalance(event.id, name)).amount, name).toBe(6);
+    }
   });
 
   it("posts an idempotent correction credit when a played-game edit removes a charged player", async () => {
@@ -496,11 +510,6 @@ describe("history PATCH dual-write to Game", () => {
     await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
 
     const caraUserId = (await prisma.eventPlayer.findUniqueOrThrow({ where: { id: caraId } })).userId!;
-    // eslint-disable-next-line no-console
-    console.log("DEBUG", JSON.stringify({
-      payments: await prisma.gamePayment.findMany({ where: { gameId: game.id }, select: { playerName: true, amount: true, archivedAt: true } }),
-      ledger: await prisma.walletTransaction.findMany({ where: { eventId: event.id, eventInstanceId: game.id }, select: { reason: true, direction: true, amountCents: true, userId: true } }),
-    }));
     expect(await prisma.walletTransaction.count({
       where: { eventId: event.id, reason: "per_game_share", direction: "debit", eventInstanceId: game.id, userId: caraUserId },
     })).toBe(1);
