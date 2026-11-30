@@ -104,7 +104,7 @@
 | Edit Score | ✅ | ✅ | ❌ |
 | Live Score Sync | ❌ | ❌ | ✅ |
 | Interval Alarms | ❌ | ❌ | ✅ |
-| Last Game Recap | ✅ | ❌ | ❌ |
+| Last Game Recap | ✅ | ✅ | ❌ |
 
 ### Quick Game
 
@@ -118,8 +118,8 @@
 | Capability | Web | Android | Wear OS |
 |------------|:---:|:-------:|:-------:|
 | Paginated History | ✅ | ✅ | ❌ |
-| Mvp Voting | ✅ | ✅ | ❌ |
-| Mvp Display | ✅ | ✅ | ❌ |
+| Mvp Voting | ✅ | ✅ | ✅ |
+| Mvp Display | ✅ | ✅ | ✅ |
 
 ### Rankings
 

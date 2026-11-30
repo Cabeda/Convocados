@@ -98,7 +98,8 @@ score-tracking:
     # Slice 1 of the event-page redesign: the last game's recap card on top of the event page (scoreboard, what is
     # left for the viewer, in-place score entry). The manifest has no note field, so the follow-up is named here:
     # https://github.com/Cabeda/Convocados/issues/1910
-    last-game-recap: { web: true, android: false, wearos: false }
+    # Android: the recap card replaces HeroWrapUp (full, one-line strip, game-day reminder); Wear has no event page.
+    last-game-recap: { web: true, android: true, wearos: false }
 
 quick-game:
   web: false
@@ -114,8 +115,9 @@ game-history:
   wearos: false
   capabilities:
     paginated-history: { web: true, android: true, wearos: false }
-    mvp-voting: { web: true, android: true, wearos: false }
-    mvp-display: { web: true, android: true, wearos: false }
+    # Wear has had its own history and MVP screens (ui/screen/history, ui/screen/mvp) for a while; the manifest was behind.
+    mvp-voting: { web: true, android: true, wearos: true }
+    mvp-display: { web: true, android: true, wearos: true }
 
 rankings:
   web: true
