@@ -87,6 +87,15 @@ import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
 import dev.convocados.ui.screen.event.story.EventMenuSheet
 import dev.convocados.ui.screen.event.story.EventRecap
+import dev.convocados.ui.screen.event.story.JoinUi
+import dev.convocados.ui.screen.event.story.NextGameHeader
+import dev.convocados.ui.screen.event.story.NextGameUi
+import dev.convocados.ui.screen.event.story.RsvpRow
+import dev.convocados.ui.screen.event.story.canViewPrice
+import dev.convocados.ui.screen.event.story.perPlayerShare
+import dev.convocados.ui.screen.event.story.rememberNextGameClock
+import dev.convocados.ui.screen.event.story.repeatLabelOf
+import dev.convocados.ui.screen.event.story.rsvpView
 import dev.convocados.ui.screen.event.story.MenuInput
 import dev.convocados.ui.screen.event.story.MenuItemId
 import dev.convocados.ui.screen.event.story.MenuOwner
@@ -187,6 +196,8 @@ data class EventScreenState(
     val matchEventsLoading: Boolean = false,
     val matchEventsSaving: Boolean = false,
     val cost: EventCost? = null,
+    /** The price lookup has finished (it may have found nothing, or been refused): "Set price" waits for this. */
+    val costLoaded: Boolean = false,
     val coPlayers: List<CoPlayer> = emptyList(),
 )
 
@@ -413,6 +424,7 @@ class EventDetailViewModel @Inject constructor(
                 coPlaySuggestions = coPlay,
                 teamRatings = teamRatings,
                 cost = cost,
+                costLoaded = true,
                 coPlayers = coPlayers,
             )
         }
@@ -1349,8 +1361,6 @@ fun EventDetailScreen(
                 val ds = if (isDemo) demoState else state
                 val effectiveUser = if (isDemo) UserProfile(id = "u_demo", name = "João", email = "joao@example.com") else user
                 val ev = ds.event ?: return@Scaffold
-                val phaseUi = rememberPhaseUi(ev)
-                val (accent, bg) = phaseColors(phaseUi.phase)
                 val active = activePlayersOf(ev)
                 val bench = benchPlayersOf(ev)
                 val isOwner = effectiveUser?.id == ev.ownerId && ev.ownerId != null
@@ -1361,15 +1371,19 @@ fun EventDetailScreen(
                 val currentNames = ev.players.map { it.name.lowercase() }.toSet()
                 val fillFraction = if (ev.maxPlayers > 0) active.size.toFloat() / ev.maxPlayers else 0f
                 // The server refuses joins and adds once the game ended (403) or was cancelled (409): leave the controls out.
-                val gamePhase = remember(ev.dateTime, ev.durationMinutes, ev.isRecurring, ev.gameStatus, phaseUi.phase) {
-                    nextGamePhaseOf(ev, System.currentTimeMillis())
-                }
+                val startMs = remember(ev.dateTime) { parseInstant(ev.dateTime)?.toEpochMilli() ?: 0L }
+                val endMs = startMs + ev.durationMinutes * 60_000L
+                // One clock for the whole block: it sleeps to the next boundary (countdown opens, each minute, the end).
+                val nowMs = rememberNextGameClock(startMs, endMs)
+                val gamePhase = nextGamePhaseOf(ev, nowMs)
                 val rosterOpen = gamePhase.rosterOpen()
                 val cancelled = gamePhase == NextGamePhase.Cancelled
                 val isOwnerless = ev.ownerId == null
                 // Owner, an event admin, or anyone on an open ownerless event (the same people the web lets edit).
                 val canEdit = isOwner || ds.isAdmin || isOwnerless
                 var menuOpen by remember { mutableStateOf(false) }
+                var recapVisible by remember { mutableStateOf(false) }
+                var leaveOpen by remember { mutableStateOf(false) }
                 val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
                     menuGroups(
                         MenuInput(
@@ -1415,7 +1429,6 @@ fun EventDetailScreen(
                             onOpenPlace = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(mapsUri(ev.location)))) } },
                             onAddPlace = onSettings,
                         )
-                        PayerCard(eventId, modifier = Modifier.padding(top = 8.dp))
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ds.undoData?.let { undo ->
@@ -1429,6 +1442,7 @@ fun EventDetailScreen(
                                 eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
                                 viewModel = viewModel,
                                 onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
+                                onShownChange = { recapVisible = it },
                             )
                             // Growth loop: once the wrap-up is done, offer the owner a one-tap "same again next week".
                             if (isOwner && ds.postGame?.allComplete == true && !ev.isRecurring) RecurrencePrompt(eventId, ds.postGame.isRecurring, viewModel)
@@ -1472,29 +1486,46 @@ fun EventDetailScreen(
                                     }
                                 }
                             }
-                            // Join / Leave (YOUR RESPONSE deprecated in favor of this)
-                            if (effectiveUser?.name != null) {
+                            // The next game: its date and time said once, then the viewer's answer.
+                            if (gamePhase != NextGamePhase.None) {
+                                val mayViewPrice = canViewPrice(canEdit, isParticipant = myPlayer != null || ds.isPlayer, isOwnerless = isOwnerless, isPublic = ev.isPublic)
+                                val cost = ds.cost?.takeIf { mayViewPrice && it.totalAmount > 0 }
+                                val share = cost?.let { perPlayerShare(it.totalAmount, ev.maxPlayers) }?.takeIf { it > 0 }
+                                val priceEach = if (cost != null && share != null) stringResource(R.string.story_price_each, formatMoney(share, cost.currency)) else null
+                                val priceTotal = if (cost != null && canEdit) stringResource(R.string.story_price_total, formatMoney(cost.totalAmount, cost.currency)) else null
+                                NextGameHeader(
+                                    ui = NextGameUi(
+                                        phase = gamePhase, startMs = startMs, endMs = endMs,
+                                        displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
+                                        timezone = ev.timezone, showLabel = recapVisible,
+                                        repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
+                                        priceEach = priceEach, priceTotal = priceTotal,
+                                        askForPrice = canEdit && ds.costLoaded && share == null,
+                                    ),
+                                    nowMs = nowMs,
+                                    onSetPrice = onPayments,
+                                )
+                            }
+                            PayerCard(eventId)
+                            if (effectiveUser?.name != null && rosterOpen) {
                                 val callerBalance = ds.balance?.callerBalance
-                                val hasDebt = callerBalance != null && callerBalance.amount > 0
-                                val enforcement = ds.balance?.enforcement ?: "off"
-                                if (myPlayer == null && rosterOpen) {
-                                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            if (hasDebt && enforcement != "off") Text(stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, ds.cost?.currency ?: "EUR"), callerBalance.gamesOwed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                            val userName = effectiveUser.name
-                                            Button(onClick = { if (hasDebt && enforcement != "off") viewModel.showPaymentNudge() else viewModel.addPlayer(eventId, userName, true) }, enabled = !ds.paymentGateBlocked, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = if (hasDebt && enforcement != "off") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary)) {
-                                                Text(if (hasDebt && enforcement != "off") stringResource(R.string.pay_and_join, formatMoney(callerBalance.amount, ds.cost?.currency ?: "EUR")) else stringResource(R.string.join_as, userName), fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                    }
-                                } else if (myPlayer != null) {
-                                    Card {
-                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(if (isOnBench) stringResource(R.string.on_bench) else stringResource(R.string.joined_as, myPlayer.name), color = if (isOnBench) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                            OutlinedButton(onClick = { viewModel.removePlayer(eventId, myPlayer.id) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.leave)) }
-                                        }
-                                    }
-                                }
+                                val debtGate = callerBalance != null && callerBalance.amount > 0 && (ds.balance?.enforcement ?: "off") != "off"
+                                val currency = ds.cost?.currency ?: "EUR"
+                                val userName = effectiveUser.name
+                                // A row the organizer added under the viewer's own name counts as theirs here (it is what they can leave).
+                                val rsvpPlayers = ev.players.map { if (myPlayer != null && it.id == myPlayer.id && it.userId == null) it.copy(userId = effectiveUser.id) else it }
+                                val teamName = myPlayer?.let { me -> ev.teamResults?.firstOrNull { tr -> tr.members.any { it.name == me.name } }?.name }
+                                RsvpRow(
+                                    view = rsvpView(effectiveUser.id, rsvpPlayers, ev.maxPlayers, teamName),
+                                    join = JoinUi(
+                                        label = if (debtGate && callerBalance != null) stringResource(R.string.pay_and_join, formatMoney(callerBalance.amount, currency)) else stringResource(R.string.story_ng_im_in),
+                                        note = if (debtGate && callerBalance != null) stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, currency), callerBalance.gamesOwed) else null,
+                                        enabled = !ds.paymentGateBlocked, highlightDebt = debtGate,
+                                    ),
+                                    busy = false,
+                                    onJoin = { if (debtGate) viewModel.showPaymentNudge() else viewModel.addPlayer(eventId, userName, true) },
+                                    onLeave = { leaveOpen = true },
+                                )
                             }
                             // Teams
                             val teams = ev.teamResults
@@ -1593,6 +1624,15 @@ fun EventDetailScreen(
                             Spacer(Modifier.height(40.dp))
                         }
                     }
+                }
+                if (leaveOpen && myPlayer != null) {
+                    AlertDialog(
+                        onDismissRequest = { leaveOpen = false },
+                        title = { Text(stringResource(R.string.story_leave_dialog_self_title)) },
+                        text = { Text(stringResource(R.string.story_leave_dialog_self_body_no_warn)) },
+                        confirmButton = { TextButton(onClick = { leaveOpen = false; viewModel.removePlayer(eventId, myPlayer.id) }) { Text(stringResource(R.string.story_leave_dialog_confirm_self)) } },
+                        dismissButton = { TextButton(onClick = { leaveOpen = false }) { Text(stringResource(R.string.story_leave_dialog_cancel)) } },
+                    )
                 }
                 if (menuOpen) {
                     EventMenuSheet(

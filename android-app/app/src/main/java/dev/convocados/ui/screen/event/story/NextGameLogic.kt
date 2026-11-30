@@ -170,3 +170,39 @@ fun splitRoster(players: List<Player>, maxPlayers: Int): RosterSplit {
     val active = players.take(maxPlayers.coerceAtLeast(0))
     return RosterSplit(active, players.drop(active.size), (maxPlayers - active.size).coerceAtLeast(0))
 }
+
+/** The one status line under the time: what is about to happen, said once. */
+sealed interface StatusLine {
+    data object SignupsSoon : StatusLine
+    data class StartsInM(val minutes: Int) : StatusLine
+    data class StartsInH(val hours: Int) : StatusLine
+    data class StartsInHM(val hours: Int, val minutes: Int) : StatusLine
+}
+
+/** "Sign-ups open in a moment" between weeks, the countdown inside the last day, nothing otherwise ("Live now" is a pill). */
+fun statusLineOf(phase: NextGamePhase, nowMs: Long, startMs: Long): StatusLine? {
+    if (phase == NextGamePhase.SignupsSoon) return StatusLine.SignupsSoon
+    if (phase != NextGamePhase.Open) return null
+    val left = countdownOf(startMs - nowMs) ?: return null
+    return when {
+        left.hours == 0 -> StatusLine.StartsInM(left.minutes)
+        left.minutes == 0 -> StatusLine.StartsInH(left.hours)
+        else -> StatusLine.StartsInHM(left.hours, left.minutes)
+    }
+}
+
+/** The date tile and the big time, in the game's own time zone and the viewer's language. */
+data class GameDateParts(val weekday: String, val day: String, val month: String, val time: String, val spoken: String)
+
+fun gameDateParts(startMs: Long, timezone: String, locale: Locale): GameDateParts {
+    val zone = runCatching { ZoneId.of(timezone.ifBlank { "UTC" }) }.getOrDefault(ZoneId.of("UTC"))
+    val at = Instant.ofEpochMilli(startMs).atZone(zone)
+    fun fmt(pattern: String) = DateTimeFormatter.ofPattern(pattern, locale).format(at)
+    return GameDateParts(
+        weekday = sentenceCase(fmt("EEE"), locale),
+        day = fmt("d"),
+        month = sentenceCase(fmt("MMM"), locale),
+        time = DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).withLocale(locale).format(at),
+        spoken = DateTimeFormatter.ofPattern("EEEE d MMMM", locale).format(at),
+    )
+}

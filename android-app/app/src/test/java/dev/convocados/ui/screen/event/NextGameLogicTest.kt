@@ -2,7 +2,11 @@ package dev.convocados.ui.screen.event
 
 import dev.convocados.data.api.Player
 import dev.convocados.ui.screen.event.story.Countdown
+import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.RemoveRule
+import dev.convocados.ui.screen.event.story.StatusLine
+import dev.convocados.ui.screen.event.story.gameDateParts
+import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
 import dev.convocados.ui.screen.event.story.canUndoRemoval
@@ -190,5 +194,42 @@ class NextGameLogicTest {
         assertEquals(2, splitRoster(listOf(player("a")), 3).spotsLeft)
         assertTrue(splitRoster(listOf(player("a")), 3).bench.isEmpty())
         assertEquals(0, splitRoster(listOf(player("a")), 0).spotsLeft)
+    }
+
+    // ── status line and date parts ─────────────────────────────────────
+
+    @Test fun `the status line is the countdown inside the last day and sign-ups between weeks`() {
+        val start = 100 * hour
+        assertEquals(StatusLine.SignupsSoon, statusLineOf(NextGamePhase.SignupsSoon, start + 2 * hour, start))
+        assertEquals(StatusLine.StartsInM(45), statusLineOf(NextGamePhase.Open, start - 45 * minute, start))
+        assertEquals(StatusLine.StartsInH(3), statusLineOf(NextGamePhase.Open, start - 3 * hour, start))
+        assertEquals(StatusLine.StartsInHM(3, 12), statusLineOf(NextGamePhase.Open, start - 3 * hour - 12 * minute, start))
+    }
+
+    @Test fun `no status line far from the game, while it is live, once cancelled or when there is no next game`() {
+        val start = 100 * hour
+        assertNull(statusLineOf(NextGamePhase.Open, start - 2 * 24 * hour, start))
+        assertNull(statusLineOf(NextGamePhase.Live, start + minute, start))
+        assertNull(statusLineOf(NextGamePhase.Cancelled, start - hour, start))
+        assertNull(statusLineOf(NextGamePhase.None, start + 5 * hour, start))
+    }
+
+    @Test fun `the date tile reads in the game's zone, not the phone's`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z").toEpochMilli()
+        val lisbon = gameDateParts(start, "Europe/Lisbon", Locale("pt", "PT"))
+        assertEquals("19:30", lisbon.time)
+        assertEquals("10", lisbon.day)
+        val tokyo = gameDateParts(start, "Asia/Tokyo", Locale("pt", "PT"))
+        assertEquals("04:30", tokyo.time)
+        assertEquals("11", tokyo.day)
+        assertEquals("Mar", gameDateParts(start, "UTC", Locale("pt", "PT")).month.take(3))
+    }
+
+    @Test fun `the tile says its weekday and month in sentence case and speaks the full date`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z").toEpochMilli()
+        val parts = gameDateParts(start, "UTC", Locale.ENGLISH)
+        assertEquals("Tue", parts.weekday)
+        assertEquals("Mar", parts.month)
+        assertEquals("Tuesday 10 March", parts.spoken)
     }
 }
