@@ -264,7 +264,11 @@ export default function EventLogPage({ eventId }: { eventId: string }) {
         <Container maxWidth="md" sx={{ py: 4 }}>
           <Stack spacing={3}>
             <Stack direction="row" alignItems="center" spacing={1}>
-              <Button href={`/events/${eventId}`} startIcon={<ArrowBackIcon />} size="small">
+              <Button
+                href={`/events/${eventId}${inviteToken ? `?inviteToken=${encodeURIComponent(inviteToken)}` : ""}`}
+                startIcon={<ArrowBackIcon />}
+                size="small"
+              >
                 {t("backToGame")}
               </Button>
             </Stack>

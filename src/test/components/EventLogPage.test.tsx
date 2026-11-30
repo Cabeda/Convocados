@@ -46,6 +46,20 @@ describe("EventLogPage — invite token", () => {
       });
     });
   });
+
+  it("keeps the invite token on the Back to game link", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ entries: [], hasMore: false, nextCursor: null })),
+    );
+
+    renderWithTheme(<EventLogPage eventId="evt-1" />);
+
+    expect(await screen.findByRole("link", { name: "Back to game" })).toHaveAttribute(
+      "href",
+      "/events/evt-1?inviteToken=invite-abc",
+    );
+  });
 });
 
 describe("EventMenuSheet — invite token", () => {
