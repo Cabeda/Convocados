@@ -83,7 +83,17 @@ import dev.convocados.ui.screen.games.formatEventDateInTz
 import dev.convocados.ui.screen.games.formatRelativeDate
 import dev.convocados.ui.screen.games.sportEmoji
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
+import dev.convocados.ui.screen.event.story.EventHeaderBar
+import dev.convocados.ui.screen.event.story.EventHeaderUi
+import dev.convocados.ui.screen.event.story.EventMenuSheet
 import dev.convocados.ui.screen.event.story.EventRecap
+import dev.convocados.ui.screen.event.story.MenuInput
+import dev.convocados.ui.screen.event.story.MenuItemId
+import dev.convocados.ui.screen.event.story.MenuOwner
+import dev.convocados.ui.screen.event.story.NextGamePhase
+import dev.convocados.ui.screen.event.story.mapsUri
+import dev.convocados.ui.screen.event.story.menuGroups
+import dev.convocados.ui.screen.event.story.without
 import dev.convocados.ui.screen.event.story.nextGamePhaseOf
 import dev.convocados.ui.screen.event.story.rosterOpen
 import dev.convocados.ui.theme.expressiveMotion
@@ -1355,6 +1365,27 @@ fun EventDetailScreen(
                     nextGamePhaseOf(ev, System.currentTimeMillis())
                 }
                 val rosterOpen = gamePhase.rosterOpen()
+                val cancelled = gamePhase == NextGamePhase.Cancelled
+                val isOwnerless = ev.ownerId == null
+                // Owner, an event admin, or anyone on an open ownerless event (the same people the web lets edit).
+                val canEdit = isOwner || ds.isAdmin || isOwnerless
+                var menuOpen by remember { mutableStateOf(false) }
+                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
+                    menuGroups(
+                        MenuInput(
+                            canEdit = canEdit,
+                            isOwnerless = isOwnerless,
+                            isAuthenticated = effectiveUser != null,
+                            ratingsOn = ev.eloEnabled,
+                            calendarOpen = gamePhase.rosterOpen(),
+                            showAttendance = gamePhase != NextGamePhase.Open || ev.isRecurring,
+                            canWatch = false,
+                            isCancelled = cancelled,
+                            canFollow = effectiveUser != null && !cancelled,
+                            paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                        ),
+                    ).without(ANDROID_HIDDEN_MENU_ITEMS)
+                }
 
                 PullToRefreshBox(isRefreshing = ds.refreshing, onRefresh = { viewModel.refresh(eventId) }, modifier = Modifier.fillMaxSize().padding(padding)) {
                     Column(
@@ -1366,87 +1397,25 @@ fun EventDetailScreen(
                             .padding(16.dp),
                     ) {
                         if (shouldShowOfflineStaleBanner(state.refreshFailed, event != null, isOnline)) OfflineStaleBanner()
-                        // ── HERO ───────────────────────────────────────────────
-                        Box(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brush.verticalGradient(listOf(bg, MaterialTheme.colorScheme.surface))).padding(16.dp)
-                        ) {
-                            Column {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-                                    Spacer(Modifier.weight(1f))
-                                    // Everyone who can open the event can follow it —
-                                    // including players (unfollow = opt out, keep spot).
-                                    IconButton(onClick = { viewModel.toggleFollow(eventId) }) {
-                                        Icon(
-                                            if (ds.isFollowing) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                            contentDescription = if (ds.isFollowing) stringResource(R.string.following) else stringResource(R.string.follow),
-                                            tint = if (ds.isFollowing) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (ds.isFollowing) {
-                                        IconButton(onClick = { viewModel.showNotifications() }) { Icon(Icons.Default.Notifications, stringResource(R.string.notification_settings)) }
-                                    }
-                                    HeroMoreMenu(ev, ds, viewModel, eventId, onBack, onSettings, onRankings, onPayments, onLog, onAttendance, onNotificationPrefs, onAllHistory, onSeasons)
-                                }
-                                Text(sportEmoji(ev.sport), fontSize = 36.sp, modifier = Modifier.padding(top = 4.dp))
-                                Text(ev.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { heading() })
-                                ev.ownerName?.let { owner ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(top = 4.dp).let {
-                                            if (ev.ownerId != null) it.clickable { onUserClick(requireNotNull(ev.ownerId)) } else it
-                                        }
-                                    ) {
-                                        Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Hosted by $owner", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
-                                    if (phaseUi.phase == EventPhase.LIVE) PulsingDot(accent) else Icon(Icons.Default.Schedule, null, tint = accent, modifier = Modifier.size(28.dp))
-                                    Spacer(Modifier.width(10.dp))
-                                    Column {
-                                        Text(phaseUi.timeLine, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = accent)
-                                        phaseUi.secondary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    }
-                                }
-                                if (ev.location.isNotBlank()) {
-                                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), modifier = Modifier.padding(top = 12.dp).clickable {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=${android.net.Uri.encode(ev.location)}"))) }
-                                    }) {
-                                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Place, null, tint = accent, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(ev.location, style = MaterialTheme.typography.bodyMedium)
-                                        }
-                                    }
-                                }
-                                ds.cost?.let { cost ->
-                                    if (cost.totalAmount > 0) {
-                                        val perPlayer = if (ev.maxPlayers > 0) cost.totalAmount / ev.maxPlayers else 0.0
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Icon(Icons.Default.Payments, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                "${formatMoney(cost.totalAmount, cost.currency)} total · ${formatMoney(perPlayer, cost.currency)} / player",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                                PayerCard(eventId, modifier = Modifier.padding(top = 10.dp))
-                                Column(Modifier.padding(top = 14.dp)) {
-                                    LinearProgressIndicator(progress = { fillFraction }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), color = when {
-                                        fillFraction >= 1f -> MaterialTheme.colorScheme.error
-                                        fillFraction >= 0.75f -> Color(0xFFB26A00)
-                                        else -> MaterialTheme.colorScheme.primary
-                                    }, trackColor = MaterialTheme.colorScheme.surfaceVariant)
-                                    Text("${spotsLabelOf(ev)} \u00b7 ${active.size}/${ev.maxPlayers} playing", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                                }
-                            }
-                        }
+                        // ── Header: the title, its actions and the place. When/how long/how much is the Next game block's.
+                        EventHeaderBar(
+                            ui = EventHeaderUi(
+                                title = ev.title,
+                                location = ev.location,
+                                canEdit = canEdit,
+                                showShare = !cancelled,
+                                showFollow = effectiveUser != null && !cancelled,
+                                following = ds.isFollowing,
+                            ),
+                            onBack = onBack,
+                            onEdit = onSettings,
+                            onShare = { launchEventShare(context, ev, viewModel.getShareUrl(eventId), shareChooserTitle) },
+                            onFollow = { viewModel.toggleFollow(eventId) },
+                            onMore = { menuOpen = true },
+                            onOpenPlace = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(mapsUri(ev.location)))) } },
+                            onAddPlace = onSettings,
+                        )
+                        PayerCard(eventId, modifier = Modifier.padding(top = 8.dp))
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ds.undoData?.let { undo ->
@@ -1624,6 +1593,31 @@ fun EventDetailScreen(
                             Spacer(Modifier.height(40.dp))
                         }
                     }
+                }
+                if (menuOpen) {
+                    EventMenuSheet(
+                        groups = menu,
+                        owner = ev.ownerId?.let { id -> ev.ownerName?.let { MenuOwner(id, it) } },
+                        following = ds.isFollowing,
+                        onSelect = { item ->
+                            menuOpen = false
+                            when (item) {
+                                MenuItemId.Ics, MenuItemId.Gcal -> launchAddToCalendar(context, ev)
+                                MenuItemId.History -> onAllHistory()
+                                MenuItemId.Seasons -> onSeasons()
+                                MenuItemId.Attendance -> onAttendance()
+                                MenuItemId.Log -> onLog()
+                                MenuItemId.Ratings -> onRankings()
+                                MenuItemId.Payments -> onPayments()
+                                MenuItemId.Notifications -> viewModel.showNotifications()
+                                MenuItemId.Follow -> viewModel.toggleFollow(eventId)
+                                MenuItemId.Edit, MenuItemId.Settings -> onSettings()
+                                MenuItemId.Lineup, MenuItemId.Cancel, MenuItemId.Watch -> Unit
+                            }
+                        },
+                        onOpenOwner = { menuOpen = false; onUserClick(it) },
+                        onDismiss = { menuOpen = false },
+                    )
                 }
                 // Add-player confirm — Invite or Add for registered users (web parity),
                 // plain Add for anonymous/new names. Uses the display event `ev` so the
@@ -1918,41 +1912,20 @@ private fun launchEventShare(context: Context, ev: EventDetail, url: String, cho
     context.startActivity(Intent.createChooser(send, chooserTitle))
 }
 
-@Composable
-private fun HeroMoreMenu(ev: EventDetail, state: EventScreenState, viewModel: EventDetailViewModel, eventId: String, onBack: () -> Unit, onSettings: () -> Unit, onRankings: () -> Unit, onPayments: () -> Unit, onLog: () -> Unit, onAttendance: () -> Unit, onNotificationPrefs: () -> Unit, onAllHistory: () -> Unit, onSeasons: () -> Unit = {}) {
-    val shareLabel = stringResource(R.string.share)
-    var open by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "More actions") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, onClick = {
-                open = false
-                launchEventShare(context, ev, viewModel.getShareUrl(eventId), shareLabel)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.add_to_calendar)) }, onClick = {
-                open = false
-                val start = java.time.Instant.parse(ev.dateTime)
-                val end = start.plus(java.time.Duration.ofMinutes(ev.durationMinutes.toLong()))
-                val intent = Intent(Intent.ACTION_INSERT).apply {
-                    data = CalendarContract.Events.CONTENT_URI
-                    putExtra(CalendarContract.Events.TITLE, ev.title)
-                    putExtra(CalendarContract.Events.EVENT_LOCATION, ev.location)
-                    putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.toEpochMilli())
-                    putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.toEpochMilli())
-                }
-                context.startActivity(intent)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.rankings)) }, onClick = { open = false; onRankings() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.seasons)) }, onClick = { open = false; onSeasons() })
-            DropdownMenuItem(text = { Text("Payments page") }, onClick = { open = false; onPayments() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.history)) }, onClick = { open = false; onAllHistory() })
-            DropdownMenuItem(text = { Text("Attendance") }, onClick = { open = false; onAttendance() })
-            DropdownMenuItem(text = { Text("Activity log") }, onClick = { open = false; onLog() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.alerts)) }, onClick = { open = false; onNotificationPrefs() })
-            if (state.isAdmin || ev.ownerId == null) DropdownMenuItem(text = { Text(stringResource(R.string.settings)) }, onClick = { open = false; onSettings() })
-        }
+/** What this client has nowhere to send the viewer to: the web's watch scorer, Cancel game and the second calendar. */
+internal val ANDROID_HIDDEN_MENU_ITEMS = setOf(MenuItemId.Gcal, MenuItemId.Watch, MenuItemId.Cancel, MenuItemId.Lineup)
+
+private fun launchAddToCalendar(context: Context, ev: EventDetail) {
+    val start = parseInstant(ev.dateTime) ?: return
+    val end = start.plus(Duration.ofMinutes(ev.durationMinutes.toLong()))
+    val intent = Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.Events.TITLE, ev.title)
+        putExtra(CalendarContract.Events.EVENT_LOCATION, ev.location)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.toEpochMilli())
+        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.toEpochMilli())
     }
+    runCatching { context.startActivity(intent) }
 }
 
 internal fun usesStructuredTennisScore(eventSport: String?, history: GameHistory?): Boolean {

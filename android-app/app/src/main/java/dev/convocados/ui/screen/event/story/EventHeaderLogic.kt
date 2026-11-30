@@ -79,3 +79,15 @@ fun venueParts(location: String): VenueParts {
     val rest = text.substring(comma + 1).trim()
     return VenueParts(text.substring(0, comma).trim(), rest.ifEmpty { null })
 }
+
+/**
+ * The groups without the rows this client has nowhere to send the viewer to (the web's watch scorer, say), and
+ * without a group that this leaves empty. A row is left out rather than shown as a dead end.
+ */
+fun List<MenuGroup>.without(hidden: Set<MenuItemId>): List<MenuGroup> =
+    map { g -> g.copy(items = g.items.filterNot { it in hidden }) }.filter { it.items.isNotEmpty() }
+
+/** The maps link a place opens: the address itself when it is one, else a map search for it. */
+fun mapsUri(location: String): String =
+    if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(location.trim())) location.trim()
+    else "geo:0,0?q=" + java.net.URLEncoder.encode(location.trim(), "UTF-8").replace("+", "%20")

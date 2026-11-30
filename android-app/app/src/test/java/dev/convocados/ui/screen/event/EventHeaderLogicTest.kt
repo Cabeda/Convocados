@@ -17,6 +17,21 @@ class EventHeaderLogicTest {
 
     private fun ids(i: MenuInput) = menuGroups(i).map { it.id to it.items }
 
+    @Test fun `rows with nowhere to go on this client are left out, and so is a group they empty`() {
+        val groups = menuGroups(input(canEdit = true, canWatch = true, isAuthenticated = true))
+        val trimmed = groups.without(setOf(MenuItemId.Watch, MenuItemId.Cancel))
+        assertFalse(trimmed.flatMap { it.items }.contains(MenuItemId.Watch))
+        assertFalse(trimmed.flatMap { it.items }.contains(MenuItemId.Cancel))
+        assertTrue(trimmed.flatMap { it.items }.contains(MenuItemId.Settings))
+        val onlyCancel = listOf(MenuGroup(MenuGroupId.Manage, listOf(MenuItemId.Cancel)))
+        assertTrue(onlyCancel.without(setOf(MenuItemId.Cancel)).isEmpty())
+    }
+
+    @Test fun `a place opens a map search, and a link opens itself`() {
+        assertEquals("geo:0,0?q=Campo%20da%20Luz%2C%20Lisboa", mapsUri("Campo da Luz, Lisboa"))
+        assertEquals("https://maps.app.goo.gl/abc", mapsUri(" https://maps.app.goo.gl/abc "))
+    }
+
     @Test fun `a signed-out viewer gets the calendar and the look-back pages, nothing personal or admin`() {
         assertEquals(
             listOf(
