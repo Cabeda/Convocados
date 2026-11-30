@@ -4,6 +4,11 @@ import { prisma } from "~/lib/db.server";
 const mockSendPush = vi.fn().mockResolvedValue(undefined);
 vi.mock("~/lib/push.server", () => ({ sendPushToUser: (...args: unknown[]) => mockSendPush(...args) }));
 
+const mockFireWebhooks = vi.fn().mockResolvedValue(undefined);
+vi.mock("~/lib/webhook.server", () => ({
+  fireWebhooks: (...args: unknown[]) => mockFireWebhooks(...args),
+}));
+
 vi.mock("~/lib/logger.server", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
@@ -70,6 +75,7 @@ async function seedOwedPayment(
 
 beforeEach(async () => {
   mockSendPush.mockClear();
+  mockFireWebhooks.mockClear();
   mockWantsReminder.mockReturnValue(true);
   await prisma.paymentNudgeStage.deleteMany();
   await prisma.gamePayment.deleteMany();
@@ -189,6 +195,25 @@ describe("processPaymentEscalation", () => {
     expect(mockSendPush).not.toHaveBeenCalled();
     const tracker = await prisma.paymentNudgeStage.findFirst({ where: { eventId: event.id } });
     expect(tracker?.stage).toBe(1);
+    // The webhook carries no status, so a subscriber could only relay the
+    // accusation: no payment_nudge fact either.
+    expect(mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge")).toHaveLength(0);
+  });
+
+  it("still fires the organizer webhook for a self-reported-only event", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const sentDebtor = await seedUser({ name: "SentDebtor" });
+    const event = await seedPastEvent(owner.id, 170);
+    await seedOwedPayment(event.id, "SentDebtor", 5, "sent", sentDebtor.id);
+    await prisma.paymentNudgeStage.create({
+      data: { eventId: event.id, userId: sentDebtor.id, stage: 3 },
+    });
+
+    await processPaymentEscalation();
+
+    const alert = mockFireWebhooks.mock.calls.find((call) => call[1] === "payment_organizer_alert");
+    expect(alert).toBeDefined();
+    expect(alert![2]).toMatchObject({ unpaidCount: 0, selfReportedCount: 1 });
   });
 
   it("sends organizer alert after 7 days and stops nudging debtor", async () => {

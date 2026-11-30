@@ -145,9 +145,12 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
       const url = `/events/${event.id}?action=pay`;
 
       // Lean webhook fact per nudge; names only when showDebtorNames (group
-      // privacy is domain policy, not a client concern).
-      const fireNudgeWebhook = (stage: 1 | 2 | 3) =>
-        fireWebhooks(event.id, "payment_nudge", {
+      // privacy is domain policy, not a client concern). A self-reported payer
+      // gets no nudge webhook either: the payload carries no status, so a
+      // subscriber could only relay the accusation this Change removed.
+      const fireNudgeWebhook = (stage: 1 | 2 | 3) => {
+        if (selfReported) return;
+        return fireWebhooks(event.id, "payment_nudge", {
           stage,
           amountCents: Math.round(payment.amount * 100),
           currency,
@@ -156,6 +159,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
           ...(paymentMethods.length > 0 ? { paymentMethods } : {}),
           ...(event.showDebtorNames ? { playerName: payment.playerName } : {}),
         }).catch(() => {});
+      };
 
       // Stage progression based on time since game end
       if (tracker.stage === 0 && hoursSinceEnd >= STAGE_1_DELAY_H) {
@@ -213,11 +217,20 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
     }).catch(() => {}); // ponytail: best-effort cleanup, not critical
 
     // Fire payment_organizer_alert webhook (non-blocking) — the escalation
-    // fact exists regardless of who receives the push.
-    if (eventOrganizerAlerts.length > 0 && eventDebtorNames.length > 0) {
+    // fact exists regardless of who receives the push, so a self-reported-only
+    // event still tells the owner to confirm receipt.
+    if (eventOrganizerAlerts.length > 0) {
       fireWebhooks(event.id, "payment_organizer_alert", {
         unpaidCount: eventDebtorNames.length,
         ...(event.showDebtorNames ? { unpaidNames: eventDebtorNames } : {}),
+        // Additive, and only when a payer actually self-reported: a debtor-only
+        // event keeps the payload it always had.
+        ...(eventSelfReportedNames.length > 0
+          ? {
+              selfReportedCount: eventSelfReportedNames.length,
+              ...(event.showDebtorNames ? { selfReportedNames: eventSelfReportedNames } : {}),
+            }
+          : {}),
       }).catch(() => {});
     }
 
