@@ -13,6 +13,7 @@ import { applyFormationLayout, firstFreeSlot, movePlayer, placePlayer, setFormat
 import { getDefaultFormation, getFormation, getFormationsForSport, type FormationSlot } from "~/lib/formations";
 import { TeamDragGhost, useTeamDrag } from "./team/useTeamDrag";
 import { NUMERAL_FONT, srOnly, tappable } from "./event/story/styles";
+import { display, icon, typo } from "./event/story/typeScale";
 
 interface Props {
   matches: Imatch[];
@@ -240,14 +241,14 @@ export function TeamField({
       <>
         <Typography
           component="span" aria-hidden
-          sx={{ display: "block", fontSize: "1rem", fontWeight: me ? 700 : 400, lineHeight: 1.2, overflowWrap: "anywhere", textWrap: "balance" }}
+          sx={{ display: "block", ...(me ? typo.label : typo.caption), lineHeight: 1.2, overflowWrap: "anywhere", textWrap: "balance" }}
         >
           {short}
         </Typography>
         {(rating !== undefined || (positions && positionKey)) && (
           <Typography
             component="span" aria-hidden
-            sx={{ display: "block", mt: 0.25, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1rem", lineHeight: 1.1, letterSpacing: "0.02em", fontVariantNumeric: "tabular-nums" }}
+            sx={{ display: "block", mt: 0.25, ...typo.label, fontFamily: NUMERAL_FONT, lineHeight: 1.1, letterSpacing: "0.02em", fontVariantNumeric: "tabular-nums" }}
           >
             {[positions && position && positionKey ? position : null, rating !== undefined ? Math.round(rating) : null].filter((v) => v !== null).join(" ")}
           </Typography>
@@ -393,18 +394,18 @@ export function TeamField({
                 >
                   <Typography
                     component="span" title={label}
-                    sx={{ flex: "1 1 auto", minWidth: 0, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.25rem", lineHeight: 1.2, overflowWrap: "anywhere", color: mine ? "primary.main" : "text.primary" }}
+                    sx={{ flex: "1 1 auto", minWidth: 0, ...display.sm, overflowWrap: "anywhere", color: mine ? "primary.main" : "text.primary" }}
                   >
                     {label}
                   </Typography>
                   {mine && <Box component="span" sx={srOnly}> ({t("ngYouTag")})</Box>}
-                  <Typography component="span" sx={{ fontSize: "0.875rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+                  <Typography component="span" sx={{ ...typo.fine, color: "text.secondary", whiteSpace: "nowrap" }}>
                     {n === 1 ? t("playerCount", { n }) : t("playerCountPlural", { n })}
                   </Typography>
                   {avg !== null && (
                     <Typography
                       component="span" data-testid={`field-half-elo-${team.team}`}
-                      sx={{ fontSize: "0.875rem", color: "text.secondary", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
+                      sx={{ ...typo.fine, color: "text.secondary", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
                     >
                       {t("tbRating", { n: avg })}
                     </Typography>
@@ -417,8 +418,8 @@ export function TeamField({
                         key={c.crewId} data-testid={`field-crew-chip-${c.crewId}`} icon={<GroupsIcon />} size="small"
                         label={`${c.name} ${t("stakesPreviewPts", { n: Math.round(c.roundScore) })}${up ? ` ▲${c.passed}` : down ? ` ▼${Math.abs(c.passed)}` : ""} · #${c.positionAfter}`}
                         sx={{
-                          display: { xs: "none", sm: "inline-flex" }, bgcolor: alpha(crewColor(c.crewId), 0.25), color: "text.primary", fontWeight: 700, fontSize: "0.75rem", height: 24,
-                          "& .MuiChip-icon": { color: "inherit", fontSize: 14 },
+                          display: { xs: "none", sm: "inline-flex" }, bgcolor: alpha(crewColor(c.crewId), 0.25), color: "text.primary", ...typo.fine, fontWeight: 700, height: 24,
+                          "& .MuiChip-icon": { color: "inherit", ...icon.sm },
                         }}
                       />
                     );
@@ -438,21 +439,21 @@ export function TeamField({
                           inputProps={{ "aria-label": `${t("formation")} ${label}` }}
                           MenuProps={{ disableScrollLock: true }}
                           sx={{
-                            minHeight: 44, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem", color: "text.primary",
+                            minHeight: 44, ...display.sm, color: "text.primary",
                             bgcolor: (theme: Theme) => alpha(theme.palette.background.paper, 0.7), borderRadius: 2, px: 1.25,
                             "& .MuiSelect-select": { py: 0, minHeight: "44px !important", boxSizing: "border-box", display: "flex", alignItems: "center" },
                             ...tappable,
                           }}
                         >
                           {formations.map((f) => (
-                            <MenuItem key={f.id} value={f.id} sx={{ minHeight: 44, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem" }}>
+                            <MenuItem key={f.id} value={f.id} sx={{ minHeight: 44, ...display.sm }}>
                               {f.id}
                             </MenuItem>
                           ))}
                         </Select>
                       </FormControl>
                     ) : (
-                      <Typography component="span" data-testid={`field-formation-${team.team}`} sx={{ fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem", color: "text.secondary" }}>
+                      <Typography component="span" data-testid={`field-formation-${team.team}`} sx={{ ...display.sm, color: "text.secondary" }}>
                         {formation.id}
                       </Typography>
                     )
