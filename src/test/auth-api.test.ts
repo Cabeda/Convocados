@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { hashPassword } from "~/lib/eventAccess";
 
 // Increase default timeout — players API now awaits notification queue drain
 // which adds DB queries per player operation, slow on CI runners
@@ -753,6 +754,82 @@ describe("POST /api/events/[id]/claim-player", () => {
       where: { eventId_name: { eventId: id, name: "Anon" } },
     });
     expect(anonRating).toBeNull();
+  });
+
+  it("rejects a stranger on a password-locked event, then allows the matching invite token", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const stranger = await seedUser({ name: "Stranger", email: "stranger-claim@test.com" });
+    const id = await seedEvent({ ownerId: owner.id, accessPassword: hashPassword("secret") });
+    const ep = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Anon" } });
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: new Date(Date.now() + 86_400_000) },
+    });
+    const invite = await testPrisma.playerInvite.create({
+      data: { gameId: game.id, eventPlayerId: ep.id, invitedByUserId: owner.id, token: "claim-invite-token" },
+    });
+
+    mockAuth(stranger.id, stranger.name);
+    const denied = await claimPlayerEndpoint(ctx({ id }, { playerId: ep.id }));
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).locked).toBe(true);
+    expect((await testPrisma.eventPlayer.findUnique({ where: { id: ep.id } }))?.userId).toBeNull();
+
+    const allowed = await claimPlayerEndpoint(ctx({ id }, { playerId: ep.id, inviteToken: invite.token }));
+    expect(allowed.status).toBe(200);
+    expect((await testPrisma.eventPlayer.findUnique({ where: { id: ep.id } }))?.userId).toBe(stranger.id);
+  });
+
+  it("refuses to claim a player with a settled game and leaves the snapshot and rating untouched", async () => {
+    const user = await seedUser({ name: "Claimer" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent();
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+    const snapshot = JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Anon", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    await testPrisma.gameHistory.create({
+      data: {
+        eventId: id,
+        dateTime: new Date(),
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        teamsSnapshot: snapshot,
+        scoreOne: 1,
+        scoreTwo: 0,
+        eloProcessed: true,
+      },
+    });
+    await testPrisma.playerRating.create({
+      data: { eventId: id, name: "Anon", rating: 1100, gamesPlayed: 1, wins: 1 },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+
+    const after = await testPrisma.player.findUnique({ where: { id: p.id } });
+    expect(after?.userId).toBeNull();
+    expect(after?.name).toBe("Anon");
+    const history = await testPrisma.gameHistory.findFirst({ where: { eventId: id } });
+    expect(history?.teamsSnapshot).toBe(snapshot);
+    const rating = await testPrisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: id, name: "Anon" } },
+    });
+    expect(rating?.userId).toBeNull();
+  });
+
+  it("refuses to claim an archived player", async () => {
+    const user = await seedUser({ name: "Claimer" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent();
+    const p = await testPrisma.player.create({
+      data: { name: "Gone", eventId: id, archivedAt: new Date() },
+    });
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+    const after = await testPrisma.player.findUnique({ where: { id: p.id } });
+    expect(after?.userId).toBeNull();
+    expect(after?.name).toBe("Gone");
   });
 
   it("creates EventFollow when claiming a player", async () => {
