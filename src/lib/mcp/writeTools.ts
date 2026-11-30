@@ -1118,7 +1118,7 @@ export const WRITE_TOOLS: ToolDef[] = [
     name: "convocados_claim_player",
     title: "Claim player profile",
     description:
-      "Claim an anonymous player slot and link it to your account. Self-service; renames the player on the roster and teams. On a password-locked event, an existing settled result is refused.",
+      "Claim an anonymous player slot and link it to your account; renames the player on the roster and teams. On a password-locked event only the owner or an admin may claim, because the MCP caller cannot present the event password or an invite token; an existing settled result is also refused.",
     inputSchema: {
       type: "object",
       properties: {

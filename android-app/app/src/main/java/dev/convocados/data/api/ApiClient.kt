@@ -8,6 +8,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
+import io.ktor.client.plugins.cookies.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -36,6 +37,7 @@ class ApiClient @Inject constructor(
 
     private fun buildClient(engine: HttpClientEngine): HttpClient = HttpClient(engine) {
         install(ContentNegotiation) { json(this@ApiClient.json) }
+        install(HttpCookies)
         install(HttpTimeout) {
             requestTimeoutMillis = 15_000
             connectTimeoutMillis = 10_000

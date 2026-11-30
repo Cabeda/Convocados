@@ -8,10 +8,7 @@ export interface ClaimPlayerInput {
   playerId: string;
   userId: string;
   userName: string;
-  /**
-   * The incoming request, when the caller has one. Its `ev_access` cookie is
-   * the password capability for a locked Event; a direct/MCP caller omits it.
-   */
+  /** The incoming request; its `ev_access` cookie is the locked-Event capability. */
   request?: Request;
   /** The PlayerInvite token from an invite landing page. */
   inviteToken?: string | null;
@@ -253,7 +250,6 @@ export async function claimPlayer(
           }
         } catch { /* malformed JSON — skip */ }
       }
-
     });
   } catch (err: unknown) {
     if (err instanceof Error && err.message === "CLAIM_RACE") {

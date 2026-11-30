@@ -887,6 +887,17 @@ describe("POST /api/events/[id]/claim-player", () => {
     });
     expect(rating?.userId).toBe(user.id);
     expect(rating?.gamesPlayed).toBe(1);
+    const { recalculateAllRatings } = await import("~/lib/elo.server");
+    await recalculateAllRatings(id);
+    const replayed = await testPrisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: id, name: "Test User" } },
+    });
+    expect(replayed?.gamesPlayed).toBe(1);
+    expect(replayed?.wins).toBe(1);
+    const anonRating = await testPrisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: id, name: "Anon" } },
+    });
+    expect(anonRating).toBeNull();
   });
 
   it("does not let an EventInvite holder claim another player on a locked event", async () => {
