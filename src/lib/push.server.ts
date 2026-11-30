@@ -11,6 +11,12 @@ const log = createLogger("push");
 
 /** Max concurrent web-push sends per event to avoid overwhelming the connection pool */
 const PUSH_CONCURRENCY = 20;
+/**
+ * Bound every outbound push request (#1735). A stalled request would otherwise
+ * hold the drain indefinitely. A large fan-out can still outlive the queue's
+ * claim lease, so delivery is at-least-once, not exactly-once.
+ */
+const PUSH_FETCH_TIMEOUT_MS = 30_000;
 
 /** FCM HTTP v1 API endpoint */
 const FCM_API_URL = "https://fcm.googleapis.com/v1/projects/{projectId}/messages:send";
@@ -155,6 +161,7 @@ async function getFcmAccessToken(): Promise<string | null> {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -200,6 +207,7 @@ async function sendFcmMessage(token: string, title: string, body: string, data?:
           },
         },
       }),
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -391,6 +399,7 @@ export async function sendPushToEvent(
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                 pushPayload,
+                { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50) }, "Push notification sent");
             } catch (err: unknown) {
@@ -461,6 +470,7 @@ export async function sendPushToUser(
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                 pushPayload,
+                { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50), userId }, "User push sent");
             } catch (err: unknown) {
@@ -522,6 +532,7 @@ export async function sendTestPushToUserWebSubs({
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             pushPayload,
+            { timeout: PUSH_FETCH_TIMEOUT_MS },
           );
           return { id: sub.id, ok: true as const };
         } catch (err: unknown) {
