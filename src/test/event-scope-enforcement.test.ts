@@ -106,9 +106,13 @@ async function seedCost(eventId: string, linkedUserId?: string) {
 }
 
 function putCtx(eventId: string, token: string, body?: unknown) {
+  return ctxFor("PUT", eventId, token, body);
+}
+
+function ctxFor(method: string, eventId: string, token: string, body?: unknown) {
   return {
     request: new Request("http://localhost/api/test", {
-      method: "PUT",
+      method,
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
@@ -224,6 +228,27 @@ describe("event mutation scope enforcement", () => {
 
     expect((await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).title).toBe("Scope Event");
     expect(await prisma.gameHistory.findUnique({ where: { id: history.id } })).not.toBeNull();
+  });
+
+  it("lets a read-only token read through the seam, because a GET is not a mutation", async () => {
+    // The seam has ~50 callers including GETs (the webhook delivery log, the
+    // settlement read). Refusing a read:events token there would refuse the read
+    // the consent screen granted.
+    const event = await seedEvent(ownerId);
+    const authz = await authorizeEventMutation(ctxFor("GET", event.id, readToken).request as Request, event);
+    expect(authz).toMatchObject({ allowed: true, role: "owner" });
+  });
+
+  it("lets a manage:webhooks token write its webhook", async () => {
+    // Every advertised management scope is a write; only a reads-only token is
+    // refused. Pins the capability the consent screen named.
+    const webhooksToken = await mintToken(ownerId, "manage:webhooks");
+    const event = await seedEvent(ownerId);
+    const authz = await authorizeEventMutation(
+      ctxFor("POST", event.id, webhooksToken).request as Request,
+      event,
+    );
+    expect(authz).toMatchObject({ allowed: true, role: "owner" });
   });
 
   it("still treats a bearer token carrying the * scope as full access", async () => {

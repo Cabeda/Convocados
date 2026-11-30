@@ -8,8 +8,23 @@ import { checkAccess, type AccessResult } from "./eventAccess";
 /**
  * A bearer/API-key caller may mutate an Event only with at least one of these.
  * A session cookie carries `["*"]` and passes; a link holder sends no bearer.
+ *
+ * Every advertised management scope counts: the consent screen grants
+ * "Add and remove players", "Manage webhooks" and the like as writes, so
+ * denying them at the shared seam would refuse the capability the client was
+ * given. What this gate must stop is a token granted reads only (#1732).
  */
-export const EVENT_MUTATION_WRITE_SCOPES = ["write:events", "manage:payments"] as const;
+export const EVENT_MUTATION_WRITE_SCOPES = [
+  "write:events",
+  "manage:payments",
+  "manage:players",
+  "manage:teams",
+  "manage:webhooks",
+  "manage:push",
+] as const;
+
+/** Reads are not mutations: a GET through the seam keeps its read access. */
+const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
  * The role an event-mutation caller holds, resolved at the authorization seam.
@@ -29,8 +44,8 @@ export interface EventMutationAuthz {
    * Why a denial happened, when the client can act on it. `password_required`:
    * the Event is open by link but password-locked, so a client should route the
    * user to the password prompt instead of reporting an ownership problem.
-   * `insufficient_scope`: a bearer token without `write:events` or
-   * `manage:payments`, which the client must not retry as an ownership error.
+   * `insufficient_scope`: a bearer token carrying no write scope at all, which
+   * the client must not retry as an ownership error.
    */
   reason?: "password_required" | "insufficient_scope";
 }
@@ -97,8 +112,9 @@ export async function authorizeEventMutation(
   return { allowed: role !== "forbidden", role, isOwner, isAdmin, session, reason };
 }
 
-/** Whether the caller authenticated with a bearer/API key lacking both write scopes. */
+/** Whether the caller authenticated with a bearer/API key lacking every write scope. */
 async function lacksEventWriteScope(request: Request): Promise<boolean> {
+  if (!MUTATION_METHODS.has(request.method.toUpperCase())) return false;
   const authCtx = await authenticateRequest(request);
   if (!authCtx) return false;
   return !EVENT_MUTATION_WRITE_SCOPES.some((scope) => requireScope(authCtx, scope));
