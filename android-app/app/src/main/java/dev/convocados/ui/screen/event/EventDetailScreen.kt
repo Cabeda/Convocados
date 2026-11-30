@@ -78,7 +78,6 @@ import dev.convocados.ui.components.MatchEventItem
 import dev.convocados.ui.components.MatchEventPlayer
 import dev.convocados.ui.components.MatchEventsSection
 import dev.convocados.ui.screen.history.TennisSetEditor
-import dev.convocados.ui.screen.payments.PayerCard
 import dev.convocados.ui.screen.games.formatEventDateInTz
 import dev.convocados.ui.screen.games.formatRelativeDate
 import dev.convocados.ui.screen.games.sportEmoji
@@ -98,6 +97,8 @@ import dev.convocados.ui.screen.event.story.playAgainView
 import dev.convocados.ui.screen.event.story.weekdayOf
 import dev.convocados.ui.screen.event.story.ManageLineupSheet
 import dev.convocados.ui.screen.event.story.TeamsSection
+import dev.convocados.ui.screen.event.story.WhoCollects
+import dev.convocados.ui.screen.event.story.paymentDetailsUrl
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.screen.event.story.benchWithoutDrawn
 import dev.convocados.ui.screen.event.story.showRatings
@@ -1544,18 +1545,29 @@ fun EventDetailScreen(
                                 val share = cost?.let { perPlayerShare(it.totalAmount, ev.maxPlayers) }?.takeIf { it > 0 }
                                 val priceEach = if (cost != null && share != null) stringResource(R.string.story_price_each, formatMoney(share, cost.currency)) else null
                                 val priceTotal = if (cost != null && canEdit) stringResource(R.string.story_price_total, formatMoney(cost.totalAmount, cost.currency)) else null
-                                NextGameHeader(
-                                    ui = NextGameUi(
-                                        phase = gamePhase, startMs = startMs, endMs = endMs,
-                                        displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
-                                        timezone = ev.timezone, showLabel = recapVisible,
-                                        repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
-                                        priceEach = priceEach, priceTotal = priceTotal,
-                                        askForPrice = canEdit && ds.costLoaded && share == null,
-                                    ),
-                                    nowMs = nowMs,
-                                    onSetPrice = onPayments,
-                                )
+                                // The date and time, then the one line that says who collects the money: they belong together.
+                                Column {
+                                    NextGameHeader(
+                                        ui = NextGameUi(
+                                            phase = gamePhase, startMs = startMs, endMs = endMs,
+                                            displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
+                                            timezone = ev.timezone, showLabel = recapVisible,
+                                            repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
+                                            priceEach = priceEach, priceTotal = priceTotal,
+                                            askForPrice = canEdit && ds.costLoaded && share == null,
+                                        ),
+                                        nowMs = nowMs,
+                                        onSetPrice = onPayments,
+                                    )
+                                    WhoCollects(
+                                        eventId = eventId,
+                                        enabled = effectiveUser != null && cost != null && gamePhase.rosterOpen(),
+                                        canManage = canEdit,
+                                        recapVisible = recapVisible,
+                                        onChoose = onPayments,
+                                        onAddDetails = { path -> context.openInCustomTab(paymentDetailsUrl(viewModel.serverUrl(), path)) },
+                                    )
+                                }
                             }
                             // A one-off that has ended has no next game: "Play again?" stands in its place.
                             if (playAgain) {
@@ -1582,7 +1594,6 @@ fun EventDetailScreen(
                                     onDismissError = { playAgainError = null },
                                 )
                             }
-                            if (!playAgain) PayerCard(eventId)
                             if (effectiveUser?.name != null && rosterOpen) {
                                 val callerBalance = ds.balance?.callerBalance
                                 val debtGate = callerBalance != null && callerBalance.amount > 0 && (ds.balance?.enforcement ?: "off") != "off"

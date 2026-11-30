@@ -42,3 +42,7 @@ fun whoCollectsLine(state: PayerState?, canManage: Boolean): WhoCollectsLine {
         noDetails = collector != null && !mine && state.payerHasDetails == false,
     )
 }
+
+/** Where "Add payment details" goes: the server hands back a path on the site (`/users/{id}#payment-details`). */
+fun paymentDetailsUrl(serverUrl: String, path: String): String =
+    if (path.startsWith("http://") || path.startsWith("https://")) path else serverUrl.trimEnd('/') + "/" + path.trimStart('/')
