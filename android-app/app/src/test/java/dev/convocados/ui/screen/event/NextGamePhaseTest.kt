@@ -1,7 +1,9 @@
 package dev.convocados.ui.screen.event
 
 import dev.convocados.ui.screen.event.story.NextGamePhase
+import dev.convocados.data.api.EventDetail
 import dev.convocados.ui.screen.event.story.nextGamePhase
+import dev.convocados.ui.screen.event.story.nextGamePhaseOf
 import dev.convocados.ui.screen.event.story.rosterOpen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,5 +40,22 @@ class NextGamePhaseTest {
         assertFalse(NextGamePhase.SignupsSoon.rosterOpen())
         assertFalse(NextGamePhase.None.rosterOpen())
         assertFalse(NextGamePhase.Cancelled.rosterOpen())
+    }
+
+    private fun event(gameStatus: String? = null, recurring: Boolean = false) = EventDetail(
+        id = "e", title = "T", dateTime = "2026-11-27T18:00:00Z", maxPlayers = 10, durationMinutes = 60,
+        isRecurring = recurring, gameStatus = gameStatus,
+    )
+    private val kickoff = java.time.Instant.parse("2026-11-27T18:00:00Z").toEpochMilli()
+
+    @Test fun `an event payload maps to the phase through its game status and recurrence`() {
+        assertEquals(NextGamePhase.Open, nextGamePhaseOf(event(), kickoff - minute))
+        assertEquals(NextGamePhase.None, nextGamePhaseOf(event(), kickoff + 61 * minute))
+        assertEquals(NextGamePhase.SignupsSoon, nextGamePhaseOf(event(recurring = true), kickoff + 61 * minute))
+        assertEquals(NextGamePhase.Cancelled, nextGamePhaseOf(event(gameStatus = "cancelled"), kickoff - minute))
+    }
+
+    @Test fun `an unparseable date leaves the roster open rather than hiding it`() {
+        assertEquals(NextGamePhase.Open, nextGamePhaseOf(event().copy(dateTime = "soon"), kickoff))
     }
 }

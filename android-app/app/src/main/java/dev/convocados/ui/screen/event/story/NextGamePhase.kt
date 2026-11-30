@@ -1,5 +1,8 @@
 package dev.convocados.ui.screen.event.story
 
+import dev.convocados.data.api.EventDetail
+import java.time.Instant
+
 /**
  * What the next-game block shows for this moment of the game. A 1:1 port of
  * `nextGamePhase` in `src/lib/nextGame.ts`:
@@ -24,3 +27,15 @@ fun nextGamePhase(nowMs: Long, startMs: Long, durationMinutes: Int, weekly: Bool
  * it has ended and 409 once it is cancelled, so the controls are left out rather than shown to fail.
  */
 fun NextGamePhase.rosterOpen(): Boolean = this == NextGamePhase.Open || this == NextGamePhase.Live
+
+/** The phase of an event's current game, read from the payload (a weekly game repeats; "cancelled" is the game's status). */
+fun nextGamePhaseOf(event: EventDetail, nowMs: Long): NextGamePhase {
+    val startMs = runCatching { Instant.parse(event.dateTime).toEpochMilli() }.getOrNull() ?: return NextGamePhase.Open
+    return nextGamePhase(
+        nowMs = nowMs,
+        startMs = startMs,
+        durationMinutes = event.durationMinutes,
+        weekly = event.isRecurring,
+        cancelled = event.gameStatus == "cancelled",
+    )
+}

@@ -83,6 +83,8 @@ import dev.convocados.ui.screen.games.formatEventDateInTz
 import dev.convocados.ui.screen.games.formatRelativeDate
 import dev.convocados.ui.screen.games.sportEmoji
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
+import dev.convocados.ui.screen.event.story.nextGamePhaseOf
+import dev.convocados.ui.screen.event.story.rosterOpen
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
 import dev.convocados.util.buildRankExplainerUrl
@@ -1233,6 +1235,17 @@ fun EventDetailScreen(
             onAutoOpenPaymentConsumed()
         }
     }
+    // ADR 0025: an invite that could not be delivered (or "Share link") is handed to the share sheet.
+    val pendingShare = state.pendingShareInvite
+    LaunchedEffect(pendingShare) {
+        val invite = pendingShare ?: return@LaunchedEffect
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, invite.inviteUrl)
+        }
+        runCatching { context.startActivity(Intent.createChooser(send, inviteShareVia)) }
+        viewModel.dismissShareInvite()
+    }
     LaunchedEffect(autoOpenShare, event) {
         val ev = event ?: return@LaunchedEffect
         if (!autoOpenShare) return@LaunchedEffect
@@ -1311,6 +1324,11 @@ fun EventDetailScreen(
                 val isOnBench = myPlayer != null && ev.players.indexOf(myPlayer) >= ev.maxPlayers
                 val currentNames = ev.players.map { it.name.lowercase() }.toSet()
                 val fillFraction = if (ev.maxPlayers > 0) active.size.toFloat() / ev.maxPlayers else 0f
+                // The server refuses joins and adds once the game ended (403) or was cancelled (409): leave the controls out.
+                val gamePhase = remember(ev.dateTime, ev.durationMinutes, ev.isRecurring, ev.gameStatus, phaseUi.phase) {
+                    nextGamePhaseOf(ev, System.currentTimeMillis())
+                }
+                val rosterOpen = gamePhase.rosterOpen()
 
                 PullToRefreshBox(isRefreshing = ds.refreshing, onRefresh = { viewModel.refresh(eventId) }, modifier = Modifier.fillMaxSize().padding(padding)) {
                     Column(
@@ -1417,7 +1435,6 @@ fun EventDetailScreen(
                                 onEditScore = { id, s1, s2 -> editingScoreId = id; scoreOne = s1; scoreTwo = s2 },
                                 onScoreChange = { a, b -> scoreOne = a; scoreTwo = b },
                                 onSaveScore = { editingScoreId = null },
-                                onVoteMvp = { onHistoryClick(it) },
                                 onViewSeason = onSeasonDetail)
                             // Match events (ADR 0039): logged only once the game is settled.
                             val settledHistoryId = ds.postGame?.latestHistoryId
@@ -1464,7 +1481,7 @@ fun EventDetailScreen(
                                 val callerBalance = ds.balance?.callerBalance
                                 val hasDebt = callerBalance != null && callerBalance.amount > 0
                                 val enforcement = ds.balance?.enforcement ?: "off"
-                                if (myPlayer == null) {
+                                if (myPlayer == null && rosterOpen) {
                                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (hasDebt && enforcement != "off") Text(stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, ds.cost?.currency ?: "EUR"), callerBalance.gamesOwed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
@@ -1474,7 +1491,7 @@ fun EventDetailScreen(
                                             }
                                         }
                                     }
-                                } else {
+                                } else if (myPlayer != null) {
                                     Card {
                                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text(if (isOnBench) stringResource(R.string.on_bench) else stringResource(R.string.joined_as, myPlayer.name), color = if (isOnBench) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -1530,8 +1547,10 @@ fun EventDetailScreen(
                                         if (active.size >= 2) AssistChip(onClick = { viewModel.randomize(eventId, ev.balanced) }, label = { Text(stringResource(R.string.randomize)) }, leadingIcon = { Icon(Icons.Default.Shuffle, null, Modifier.size(16.dp)) })
                                     }
                                     // Add player first — the primary action, then the roster below it.
-                                    AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
-                                    HorizontalDivider()
+                                    if (rosterOpen) {
+                                        AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
+                                        HorizontalDivider()
+                                    }
                                     PlayerGroup(active, user, isOwner, false, viewModel, eventId, onUserClick)
                                     if (bench.isNotEmpty()) { HorizontalDivider(); Text(stringResource(R.string.bench_count, bench.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold); PlayerGroup(bench, user, isOwner, true, viewModel, eventId, onUserClick) }
                                     if (ev.invited.isNotEmpty()) {
@@ -1937,7 +1956,6 @@ private fun HeroWrapUp(
     onEditScore: (String, String, String) -> Unit,
     onScoreChange: (String, String) -> Unit,
     onSaveScore: () -> Unit,
-    onVoteMvp: (String) -> Unit,
     onViewSeason: (String) -> Unit,
 ) {
     val pg = state.postGame ?: return
@@ -2239,8 +2257,10 @@ private fun HeroWrapUp(
                                 }
                             }
                         }
-                    } else if (!pg.mvpComplete) {
-                        Button(onClick = { onVoteMvp(pg.latestHistoryId) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.post_game_vote_mvp_button)) }
+                    } else if (!pg.mvpComplete && mvpData == null) {
+                        // The vote affordance lives here, not on the History page (which has no voting): a failed
+                        // load is retried in place instead of sending the viewer somewhere they cannot vote.
+                        Button(onClick = { viewModel.loadMvp(eventId, pg.latestHistoryId) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.post_game_vote_mvp_button)) }
                     }
                 }
 
