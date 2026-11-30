@@ -89,7 +89,14 @@ async function settledGameEventPlayer(
       where: { ...activeParticipantsWhere(game.id), eventPlayer: { userId } },
       select: { eventPlayer: { select: { id: true, name: true } } },
     });
-    if (onTeams) return onTeams.eventPlayer;
+    // Once the game has a settled lineup, the drawn teams are the authority:
+    // being on the roster is not the same as having played this game.
+    const playedNames = new Set(
+      namesFromTeamsSnapshot(latestHistory?.teamsSnapshot).map(normalizeName),
+    );
+    if (onTeams && (playedNames.size === 0 || playedNames.has(normalizeName(onTeams.eventPlayer.name)))) {
+      return onTeams.eventPlayer;
+    }
 
     if (includePayments) {
       const onRoll = await prisma.gamePayment.findFirst({

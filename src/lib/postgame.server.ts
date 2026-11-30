@@ -9,7 +9,7 @@ import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type Vie
 import { summarizePayments } from "./paymentSummary";
 import { parseTeamsSnapshot } from "./gameSnapshot";
 import { findViewerName, isNameInList, namesFromTeamsSnapshot } from "./snapshotParticipants";
-import { isOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
+import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 
 /**
@@ -220,7 +220,7 @@ export async function computePostGameStatus(
   const playedAs = findViewerName(viewerNames, namesFromTeamsSnapshot(latestHistory?.teamsSnapshot));
   // An ended one-off has no history row until its first score: who played is who was on the live game's roster.
   const onLiveRoster = !latestHistory && gameEnded && !event.isRecurring && !!session?.user && event.currentGameId
-    ? await isOnLiveRoster(event.currentGameId, viewerNames)
+    ? await isLinkedOnLiveRoster(event.currentGameId, session.user.id)
     : false;
   const isPlayer = !!viewerPlayer || onLiveRoster;
 

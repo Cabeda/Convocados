@@ -176,19 +176,21 @@ const ENDED_CASES: EndedCase[] = [
     allowed: true,
   },
   {
+    // A name alone is not an identity: any account can adopt a roster name (#1723).
     label: "a roster player known only by the account name (nothing linked)",
     account: "Dina",
     seat: async (e, g) => onRoster(g, (await prisma.eventPlayer.create({ data: { eventId: e, name: "Dina" } })).id),
-    allowed: true,
+    allowed: false,
   },
   {
+    // The link must be on the seat that is acting, not on a same-named row.
     label: "a roster seat whose name matches a linked Player row",
     account: ACCOUNT,
     seat: async (e, g, u) => {
       await linkPlayer(e, u);
       return onRoster(g, (await prisma.eventPlayer.create({ data: { eventId: e, name: LEDGER } })).id);
     },
-    allowed: true,
+    allowed: false,
   },
   {
     label: "a linked row that is not on the live roster",

@@ -15,7 +15,7 @@ import { computeHistoryDeltas } from "./index";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { createLogger } from "../../../../../lib/logger.server";
 import { isSettledGameParticipant } from "../../../../../lib/participants.server";
-import { isOnLiveRoster, viewerRosterNames } from "../../../../../lib/viewerIdentity.server";
+import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
 import { getGameSettlement, syncGamePayments, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { perPlayerShare } from "../../../../../lib/gameCost";
@@ -288,13 +288,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   // participants when no snapshot has materialised yet. Claiming a spot in a
   // later game does NOT grant edit rights (issue #658).
   // The FIRST save of a game with no row yet also counts the live roster (the recap offers the score
-  // to exactly those players, drawn into a team or not), read through the same viewer identity.
-  const viewerNames = isOwner || isAdmin ? [] : await viewerRosterNames(event.id, session.user);
+  // to exactly those players, drawn into a team or not) — by linked userId only.
   const isParticipant = (await isSettledGameParticipant({
     sessionUser: session.user,
     event,
     latestHistory: entry,
-  })) || (!!lazyGame && !isOwner && !isAdmin && await isOnLiveRoster(lazyGame.id, viewerNames));
+  })) || (!!lazyGame && !isOwner && !isAdmin && await isLinkedOnLiveRoster(lazyGame.id, session.user.id));
 
   // The seam plus the password decide first; the participant allowance only
   // applies on an unlocked Event, where the Event accepted that capability.

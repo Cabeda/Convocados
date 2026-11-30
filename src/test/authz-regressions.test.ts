@@ -675,6 +675,34 @@ describe("password-locked Event mutations (#1727)", () => {
     expect(row.teamsSnapshot).toContain("other");
   });
 
+  it("refuses a renamed outsider on the live game's first save and lets the linked player save it", async () => {
+    // The lazy first save has no history row, so its participant check must be
+    // the linked roster row, not the account name (#1723).
+    const { userId: anaUserId, token: anaToken } = await seedUserWithToken("ana");
+    const event = await seedEvent({ ownerId });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "played" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const ana = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Ana", userId: anaUserId },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: ana.id, status: "active", order: 0 },
+    });
+
+    // Bruno renames himself to the roster name; he is not linked to any seat.
+    await prisma.user.update({ where: { id: otherUserId }, data: { name: "Ana" } });
+    expect(
+      (await patchHistory(ctx({ id: event.id, historyId: game.id }, { scoreOne: 0, scoreTwo: 9 }, otherToken, "PATCH"))).status,
+    ).toBe(403);
+    expect(await prisma.gameHistory.count({ where: { eventId: event.id } })).toBe(0);
+
+    expect(
+      (await patchHistory(ctx({ id: event.id, historyId: game.id }, { scoreOne: 3, scoreTwo: 1 }, anaToken, "PATCH"))).status,
+    ).toBe(200);
+  });
+
   it("still lets a roster player update teams on an UNLOCKED Event", async () => {
     const event = await seedEvent({ ownerId });
     await prisma.player.create({ data: { eventId: event.id, name: "Other", order: 0, userId: otherUserId } });
