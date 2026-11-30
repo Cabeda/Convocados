@@ -98,9 +98,10 @@ describe("MCP tools — scope and handlers", () => {
     expect(data.players.map((p: any) => p.name).sort()).toEqual(["Alice", "Bob"]);
   });
 
-  it("convocados_list_players hides rating from a follower but shows it to the owner", async () => {
+  it("convocados_list_players hides rating from a follower but shows it to the owner or admin", async () => {
     const owner = await prisma.user.create({ data: { id: "mcp2-rating-owner", name: "Owner", email: "mcp2ratingowner@test.com", emailVerified: true } });
     const follower = await prisma.user.create({ data: { id: "mcp2-rating-follower", name: "Follower", email: "mcp2ratingfollower@test.com", emailVerified: true } });
+    const admin = await prisma.user.create({ data: { id: "mcp2-rating-admin", name: "Admin", email: "mcp2ratingadmin@test.com", emailVerified: true } });
     const event = await prisma.event.create({
       data: {
         title: "Hidden ELO Event",
@@ -113,6 +114,7 @@ describe("MCP tools — scope and handlers", () => {
     });
     await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", rating: 1500 } });
     await prisma.eventFollow.create({ data: { eventId: event.id, userId: follower.id } });
+    await prisma.eventAdmin.create({ data: { eventId: event.id, userId: admin.id } });
 
     const call = (userId: string) => {
       mockAuth.mockResolvedValue({ userId, scopes: ["read:events"], authMethod: "oauth", clientId: "c1" });
@@ -133,6 +135,11 @@ describe("MCP tools — scope and handlers", () => {
     expect(ownerRes.status).toBe(200);
     const ownerData: any = JSON.parse((await ownerRes.json()).result.content[0].text);
     expect(ownerData.players[0].rating).toBe(1500);
+
+    const adminRes = await call(admin.id);
+    expect(adminRes.status).toBe(200);
+    const adminData: any = JSON.parse((await adminRes.json()).result.content[0].text);
+    expect(adminData.players[0].rating).toBe(1500);
   });
 
   it("convocados_get_history returns history entries", async () => {
