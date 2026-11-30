@@ -63,6 +63,7 @@ interface SeedOpts {
   status?: string;
   maxPlayers?: number;
   sport?: string;
+  durationMinutes?: number;
   latitude?: number;
   longitude?: number;
 }
@@ -77,6 +78,7 @@ async function seedEvent(opts: SeedOpts = {}) {
       isPublic: opts.isPublic ?? false,
       ownerId: opts.ownerId ?? null,
       ...(opts.sport ? { sport: opts.sport } : {}),
+      ...(opts.durationMinutes !== undefined ? { durationMinutes: opts.durationMinutes } : {}),
       ...(opts.latitude !== undefined ? { latitude: opts.latitude } : {}),
       ...(opts.longitude !== undefined ? { longitude: opts.longitude } : {}),
     },
@@ -133,7 +135,7 @@ describe("GET /api/me/home", () => {
     expect(body.upNext).toEqual([]);
   });
 
-  it("pins in_progress games first, then orders by kickoff ascending", async () => {
+  it("pins a game that kicked off 10 minutes ago, then orders by kickoff ascending", async () => {
     const user = await seedUser();
     authAs(user.id);
     await seedEvent({ title: "Later", ownerId: user.id, dateTime: new Date(Date.now() + 3 * DAY) });
@@ -141,13 +143,52 @@ describe("GET /api/me/home", () => {
     await seedEvent({
       title: "Live",
       ownerId: user.id,
-      dateTime: new Date(Date.now() - HOUR),
-      status: "in_progress",
+      dateTime: new Date(Date.now() - 10 * 60 * 1000),
+      // A status a production write path can produce; the phase comes from
+      // kickoff + duration, not from a seeded "in_progress".
+      status: "upcoming",
     });
     const res = await GET(ctx());
     const body = await res.json();
     expect(body.upNext.map((g: { title: string }) => g.title)).toEqual(["Live", "Sooner", "Later"]);
     expect(body.upNext[0].status).toBe("in_progress");
+  });
+
+  it("records a game as played after kickoff + duration, even with no score", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const ended = await seedEvent({
+      title: "Finished",
+      ownerId: user.id,
+      dateTime: new Date(Date.now() - 2 * HOUR),
+      durationMinutes: 60,
+      status: "upcoming",
+    });
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: ended.id } });
+    expect(game.status).toBe("played");
+  });
+
+  it("keeps a rescheduled game Up next when its old Game clock is in the past", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({
+      title: "Postponed",
+      ownerId: user.id,
+      // The occurrence the organizer moved to, the clock the card shows.
+      dateTime: new Date(Date.now() + DAY),
+    });
+    // The current Game still points at the old, rained-out kickoff.
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() - 2 * HOUR), status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext.map((g: { title: string }) => g.title)).toContain("Postponed");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("upcoming");
   });
 
   it("caps upNext at 3", async () => {
