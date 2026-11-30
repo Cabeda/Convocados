@@ -111,13 +111,20 @@ async function settledGameEventPlayer(
   // not override the roster: an absent player is absent, not re-authorized.
   if (game && (await hasDurableRows(game.id))) return null;
 
-  // Legacy rows with no durable link: match the frozen roster names to the
-  // account's own EventPlayer, then trust only that row's userId.
-  const linked = await prisma.eventPlayer.findMany({
-    where: { eventId: event.id, userId },
-    select: { id: true, name: true },
-  });
-  return linkedPlayerForRoster(latestHistory?.teamsSnapshot, linked);
+  // Legacy rows with no durable link: match the frozen roster names to a row
+  // this account is linked to (EventPlayer, or the legacy roster Player), then
+  // trust only that row's userId — never the self-editable User.name.
+  const [eventPlayers, players] = await Promise.all([
+    prisma.eventPlayer.findMany({
+      where: { eventId: event.id, userId },
+      select: { id: true, name: true },
+    }),
+    prisma.player.findMany({
+      where: { eventId: event.id, userId },
+      select: { id: true, name: true },
+    }),
+  ]);
+  return linkedPlayerForRoster(latestHistory?.teamsSnapshot, [...eventPlayers, ...players]);
 }
 
 /**
@@ -241,7 +248,7 @@ async function settledOccurrenceRosters(
   const gameIds = [...new Set([...gameByKey.values()].filter((id): id is string => !!id))];
   const eventIds = [...new Set(occurrences.map((o) => o.event.id))];
 
-  const [participants, onRoll, payers, linked] = await Promise.all([
+  const [participants, onRoll, payers, linkedEvents, linkedPlayers] = await Promise.all([
     gameIds.length
       ? prisma.gameParticipant.findMany({
           where: { gameId: { in: gameIds }, archivedAt: null, status: { not: "pending" } },
@@ -265,6 +272,10 @@ async function settledOccurrenceRosters(
       where: { eventId: { in: eventIds }, userId: { not: null } },
       select: { eventId: true, id: true, name: true, userId: true },
     }),
+    prisma.player.findMany({
+      where: { eventId: { in: eventIds }, userId: { not: null } },
+      select: { eventId: true, id: true, name: true, userId: true },
+    }),
   ]);
 
   const durable = new Set<string>();
@@ -279,7 +290,7 @@ async function settledOccurrenceRosters(
     participantsByGame.set(row.gameId, list);
   }
   const linkedByEvent = new Map<string, SettledOccurrenceRoster["linked"]>();
-  for (const p of linked) {
+  for (const p of [...linkedEvents, ...linkedPlayers]) {
     const list = linkedByEvent.get(p.eventId) ?? [];
     list.push({ id: p.id, name: p.name, userId: p.userId });
     linkedByEvent.set(p.eventId, list);

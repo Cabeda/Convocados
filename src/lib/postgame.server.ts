@@ -7,6 +7,10 @@ import { getWrapUpGameSettlement } from "./settlement.server";
 import { occurrencePaymentRoll } from "./paymentRoll.server";
 import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type ViewerRankStanding } from "./seasonRank.server";
 import { summarizePayments } from "./paymentSummary";
+import { parseTeamsSnapshot } from "./gameSnapshot";
+import { findViewerName, isNameInList, namesFromTeamsSnapshot } from "./snapshotParticipants";
+import { viewerRosterNames } from "./viewerIdentity.server";
+import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 
 /**
  * Shared post-game wrap-up status computation.
@@ -57,12 +61,67 @@ export interface PostGameStatusPayload {
   viewerPaymentSettled: boolean;
   /** Whether the Event already recurs — drives the post-game "make it recurring" prompt. */
   isRecurring: boolean;
+  /** Kickoff of the last game (latest history row, or the ended event itself); null when there is none or it was cancelled. */
+  lastGameDateTime: string | null;
+  /** Which team the viewer played for in the last game (0 = score one); null when they did not play or are signed out. */
+  viewerTeam: 0 | 1 | null;
+  /**
+   * Every name the viewer is known by on this event: the account name plus the roster names linked to their account.
+   * Static for a page visit, so the 15 s poll (`light`) leaves it out and the client keeps the one it was given.
+   */
+  viewerNames?: string[];
+  /** How many people played the last game (from its lineup snapshot); null when unknown. */
+  lastGamePlayerCount: number | null;
+  /** The collector has somewhere to send money to (payment methods resolve), so the card can offer "How to pay". Left out of a `light` read. */
+  payerHasPaymentDetails?: boolean;
+}
+
+export interface PostGameStatusOptions {
+  /**
+   * The 15 s poll. It answers every field that can change while the page is open and leaves out the
+   * ones that cannot (`viewerNames`, `payerHasPaymentDetails`): the client keeps what the page load gave it.
+   * The viewer's roster names are still needed to answer viewer-scoped fields (isPlayer, viewerTeam, payment
+   * settled), so a light read reuses the names it remembers; a full read always looks them up afresh.
+   */
+  light?: boolean;
+}
+
+const VIEWER_NAMES_TTL_MS = 5 * 60_000;
+const VIEWER_NAMES_MAX = 5_000;
+const viewerNamesCache = new Map<string, { names: string[]; expires: number }>();
+
+/** Forget every remembered viewer name (tests). */
+export const resetViewerNamesCache = () => viewerNamesCache.clear();
+
+/**
+ * The viewer's roster names. A full read (page load, after something the viewer did) looks them up and
+ * remembers them, so that is also the invalidation: a claim or a join is seen the next time the page
+ * reads the event. A light read (the poll) takes the remembered names while they are fresh.
+ */
+async function viewerNamesFor(eventId: string, userId: string, accountName: string, light: boolean): Promise<string[]> {
+  const key = `${eventId}\u0000${userId}\u0000${accountName}`;
+  const now = Date.now();
+  if (light) {
+    const hit = viewerNamesCache.get(key);
+    if (hit && hit.expires > now) return hit.names;
+  }
+  const names = await viewerRosterNames(eventId, { id: userId, name: accountName });
+  if (viewerNamesCache.size >= VIEWER_NAMES_MAX) {
+    for (const [k, v] of viewerNamesCache) if (v.expires <= now) viewerNamesCache.delete(k);
+    // Still full: drop the oldest entry (a Map iterates in insertion order).
+    if (viewerNamesCache.size >= VIEWER_NAMES_MAX) viewerNamesCache.delete(viewerNamesCache.keys().next().value as string);
+  }
+  viewerNamesCache.delete(key);
+  viewerNamesCache.set(key, { names, expires: now + VIEWER_NAMES_TTL_MS });
+  return names;
 }
 
 export async function computePostGameStatus(
   eventId: string,
   request: Request,
+  options: PostGameStatusOptions = {},
 ): Promise<PostGameStatusPayload | null> {
+  const light = !!options.light;
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, dateTime: true, durationMinutes: true, ownerId: true, mvpEnabled: true, teamOneName: true, teamTwoName: true, currentGameId: true, isRecurring: true },
@@ -93,6 +152,7 @@ export async function computePostGameStatus(
       gamePayments: null, gameConfig: null, seasonRank: null,
       rankStanding: null, viewerPaymentSettled: false,
       isRecurring: event.isRecurring ?? false,
+      lastGameDateTime: null, viewerTeam: null, viewerNames: [], lastGamePlayerCount: null, payerHasPaymentDetails: false,
     };
   }
   const hasScore = !!(latestHistory && latestHistory.scoreOne !== null && latestHistory.scoreTwo !== null);
@@ -150,6 +210,10 @@ export async function computePostGameStatus(
     ? await settledGamePlayer({ sessionUser: session.user, event, latestHistory })
     : null;
   const isPlayer = !!viewerPlayer;
+  // Display fields (viewerTeam, settled share) still read the names the account
+  // is known by; only who may ACT is decided by the linked EventPlayer above.
+  const viewerNames = session?.user ? await viewerNamesFor(event.id, session.user.id, session.user.name, light) : [];
+  const playedAs = findViewerName(viewerNames, namesFromTeamsSnapshot(latestHistory?.teamsSnapshot));
 
   // ─── MVP voting completion ──────────────────────────────────────────
   let mvpComplete = true;
@@ -339,7 +403,7 @@ export async function computePostGameStatus(
         scoreTwo: latestHistory.scoreTwo,
         teamsSnapshot: latestHistory.teamsSnapshot,
       },
-      session.user.name,
+      playedAs ?? session.user.name,
     );
   }
 
@@ -355,7 +419,7 @@ export async function computePostGameStatus(
         isFriendly: latestHistory.isFriendly,
         teamsSnapshot: latestHistory.teamsSnapshot,
       },
-      session.user.name,
+      playedAs ?? session.user.name,
     );
   }
 
@@ -364,12 +428,17 @@ export async function computePostGameStatus(
   // admins keep the task open until every share is in.
   let viewerPaymentSettled = false;
   if (session?.user && !isSettlementAdmin) {
-    const viewerName = session.user.name;
     const rows = wrapUpSettlement?.rows ?? [];
-    const mine = rows.find((r) => r.name === viewerName);
-    const isReceiver = (wrapUpSettlement?.payerName ?? null) === viewerName;
+    const mine = rows.find((r) => isNameInList(viewerNames, r.name));
+    const isReceiver = isNameInList(viewerNames, wrapUpSettlement?.payerName ?? null);
     viewerPaymentSettled = !isReceiver && !!mine && !mine.isPayer && mine.status === "paid";
   }
+
+  // Whether the collector has somewhere to send money to: drives the card's "How to pay" link.
+  // Static for a page visit, so the poll skips the lookup.
+  const staticFields = light
+    ? {}
+    : { viewerNames, payerHasPaymentDetails: await collectorHasPaymentDetails(event.id, wrapUpSettlement) };
 
   return {
     gameEnded, hasScore, hasCost, allPaid, allComplete, isParticipant, isPlayer,
@@ -389,5 +458,32 @@ export async function computePostGameStatus(
     rankStanding,
     viewerPaymentSettled,
     isRecurring: event.isRecurring ?? false,
+    lastGameDateTime: latestHistory
+      ? latestHistory.dateTime.toISOString()
+      : gameEnded ? event.dateTime.toISOString() : null,
+    viewerTeam: session?.user ? viewerTeamIndex(latestHistory?.teamsSnapshot ?? null, viewerNames) : null,
+    lastGamePlayerCount: namesFromTeamsSnapshot(latestHistory?.teamsSnapshot).length || null,
+    ...staticFields,
   };
+}
+
+/** Whether the collector of a tracked game has somewhere to send money to. A courtesy: it never fails the status. */
+async function collectorHasPaymentDetails(
+  eventId: string,
+  settlement: { mode: string; payerName: string | null; gameId: string } | null,
+): Promise<boolean> {
+  if (!settlement || settlement.mode !== "tracked" || !settlement.payerName) return false;
+  try {
+    return (await resolvePaymentDetails(eventId, settlement.gameId)).methods.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The index of the team (0 = score one) whose snapshot lineup contains any of `names`, or null. */
+function viewerTeamIndex(teamsSnapshot: string | null, names: readonly string[]): 0 | 1 | null {
+  const teams = parseTeamsSnapshot(teamsSnapshot);
+  if (!teams) return null;
+  const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
+  return idx === 0 || idx === 1 ? idx : null;
 }

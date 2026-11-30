@@ -22,6 +22,19 @@ on:
         required: false
         type: string
 
+# One review at a time, never two. Serialised rather than cancel-in-progress:
+# the janitor dispatches `factory-review` twice per tick, so cancelling the
+# in-flight run lets a tick kill the review it just picked — observed 2026-11-27
+# on #1881, where a 45-second-old review was cancelled and wrote no verdict.
+# Queueing wastes at most one run; cancelling loses the work and posts nothing.
+# One read per Change. The shared key kept a single pending run in the group and
+# cancelled every other dispatch, so a batch of eight reviews ran one and dropped
+# seven. Two reads of the same Change still serialise; different Changes do not
+# contend for anything — the role is read-only.
+concurrency:
+  group: factory-review-${{ inputs.pr || github.event.pull_request.number || 'pick' }}
+  cancel-in-progress: false
+
 # Everything flows through the App token minted in the job below. The
 # default GITHUB_TOKEN needs no scope and must not carry one: it sits in
 # the runner environment for the whole run, so its scopes are blast radius
@@ -148,7 +161,9 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.FACTORY_APP_ID }}
+          # `app-id` is deprecated in v3; GitHub accepts the App ID as the JWT
+          # issuer under the new name, so no new variable is needed.
+          client-id: ${{ vars.FACTORY_APP_ID }}
           private-key: ${{ secrets.FACTORY_APP_KEY }}
           # The action refuses to start on a token without contents write, and
           # a factory PR's actor is the App, whose repo permission is `none` —
@@ -160,9 +175,15 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - name: Review the Change
-        # The real budget. A step that times out exits non-zero, and this absorbs
-        # it, so the job — and therefore the Change's check list — stays green.
-        timeout-minutes: 25
+        # 20. The 12-minute cap was fitted to docs-only diffs (3-5 min) and killed
+        # real code reviews mid-exploration: run 46071914557 was still reading
+        # `cancelEvent.server.ts` at 11 minutes and wrote no verdict, which the
+        # gate reads as "no review has named its head". 20 leaves room for a code
+        # diff while still halving the old 25, and the prompt below keeps the
+        # exploration bounded.
+        # A step that times out exits non-zero, and `continue-on-error` absorbs
+        # it, so the job stays green and the verdict step reports the miss.
+        timeout-minutes: 20
         # Advisory, not a gate: see factory-issue.yml for why.
         continue-on-error: true
         uses: anomalyco/opencode/github@latest
@@ -192,6 +213,16 @@ jobs:
             the Gates, which already passed. Report findings with `path:line` and the concrete
             failure each one causes. Treat migrations, auth and tokens, the scheduler, workflows
             and deploy config, and coverage-threshold edits as Hard Block: report, do not judge.
+
+            Start from `gh pr diff <number>` and open only the files the diff names, one read
+            each. At most six reads in total, and every read must answer a question the diff
+            raised. Do not survey the repository: the Change is the subject, and exploring past it
+            spends the review's minutes without changing the verdict.
+
+            Do not install, build, or run anything: no `pnpm install`, `pnpm test`, `pnpm typecheck`,
+            Gradle, Playwright or Lighthouse. Those results already exist as checks on the Change and
+            reading them is free; producing them again spends the review's minute budget and is not
+            review. Read the diff and the files it names, then argue.
 
             You may not approve, merge, push, or touch a human branch: the Fixer writes, you judge.
             Put `<!-- factory:findings -->` on its own line in the body when it carries at least one
@@ -240,17 +271,34 @@ jobs:
             if [ -n "$verdict" ]; then echo "<!-- factory:verdict:$verdict -->"; fi
             echo "<!-- factory:reviewed:$head:$sig -->"
           } > .factory-review/post.md
-          # GitHub refuses a review on a PR the App authored; a comment carries
-          # the same markers and the merge reads both surfaces.
-          gh pr review "$PR" --repo "$GITHUB_REPOSITORY" --comment --body-file .factory-review/post.md \
-            || gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file .factory-review/post.md
+          # The comment carries the whole review, in the thread a human reads.
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file .factory-review/post.md
+          # Then the formal review, which is what `required_approving_review_count`
+          # reads and what a `REQUEST_CHANGES` blocks on. GitHub refuses a review
+          # by the author, so this only lands on Changes opened by a person —
+          # `deliver.ts` opens new ones with `FACTORY_PAT` for exactly this.
+          # A refusal here is not a failure: the signed verdict and the check
+          # still decide, and older App-authored Changes keep the comment path.
+          case "$verdict" in
+            approve) flag="--approve"; note="Approved — the review is in the comment above." ;;
+            refuse)
+              flag="--request-changes"
+              note="Changes requested — the findings are in the comment above."
+              ;;
+            *) flag=""; note="" ;;
+          esac
+          if [ -n "$flag" ]; then
+            gh pr review "$PR" --repo "$GITHUB_REPOSITORY" "$flag" --body "$note" \
+              || echo "::warning title=Reviewer::GitHub refused the formal review (App-authored Change)"
+          fi
 
       - name: Record the verdict
-        # Informational, not a gate. The merge decision is the signature: the
-        # gate accepts only a verdict signed over this head, so a review that
-        # wrote nothing is refused there with or without a red check here.
-        # A refusal is a legitimate outcome too — reddening the Change for it
-        # made every refused PR look broken to a human reading the list.
+        # This check IS the gate: `reviewer` is a required status check, so a
+        # refusal must fail it. Anything else makes "Verdict: refuse" a comment
+        # next to a green tick, which is a review nobody has to answer.
+        #
+        # A missing verdict fails too. Silence is not approval, and a Change
+        # whose review never finished has not been read.
         if: always()
         id: verdict
         run: |
@@ -259,9 +307,11 @@ jobs:
           case "$verdict" in
             approve) echo "::notice title=Reviewer::approve" ;;
             refuse)
-              echo "::warning title=Reviewer::refuse — the findings are in the review comment"
+              echo "::error title=Reviewer::refuse — the findings are in the review comment"
+              exit 1
               ;;
             *)
-              echo "::warning title=Reviewer::no verdict was written — the review did not finish; the merge gate reads that as a refusal"
+              echo "::error title=Reviewer::no verdict was written — the review did not finish"
+              exit 1
               ;;
           esac

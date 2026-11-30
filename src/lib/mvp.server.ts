@@ -101,7 +101,7 @@ export async function buildMvpSummaries(
   let sessionPlayerIds: string[] = [];
   let sessionEventPlayers: { name: string }[] = [];
   if (session?.user?.id) {
-    const [userPlayers, userEventPlayers] = await Promise.all([
+    const [userPlayers, userEventPlayers, userPlayerRows] = await Promise.all([
       prisma.player.findMany({
         where: { eventId: event.id, userId: session.user.id },
         select: { id: true },
@@ -110,9 +110,14 @@ export async function buildMvpSummaries(
         where: { eventId: event.id, userId: session.user.id },
         select: { name: true },
       }),
+      // A roster Player row linked to the account is the same link as an EventPlayer.
+      prisma.player.findMany({
+        where: { eventId: event.id, userId: session.user.id },
+        select: { name: true },
+      }),
     ]);
     sessionPlayerIds = userPlayers.map((p) => p.id);
-    sessionEventPlayers = userEventPlayers;
+    sessionEventPlayers = [...userEventPlayers, ...userPlayerRows];
   }
 
   const now = Date.now();
