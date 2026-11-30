@@ -75,3 +75,13 @@ fun benchWithoutDrawn(bench: List<Player>, teams: List<TeamResult>, normalize: (
     val inTeams = teams.flatMap { t -> t.members.map { normalize(it.name) } }.toSet()
     return bench.filter { normalize(it.name) !in inTeams }
 }
+
+/** "Ana M." for each name: whole words only. Names that would collide stay in full. A port of `shortNames`. */
+fun shortNames(names: List<String>): List<String> {
+    val short = names.map { full ->
+        val words = full.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.size < 2) full.trim() else "${words.first()} ${words.last().codePointAt(0).let { String(Character.toChars(it)) }.uppercase()}."
+    }
+    val seen = short.groupingBy { it.lowercase() }.eachCount()
+    return short.mapIndexed { i, s -> if ((seen[s.lowercase()] ?: 0) > 1) names[i].trim() else s }
+}

@@ -11,6 +11,7 @@ import dev.convocados.ui.screen.event.story.benchWithoutDrawn
 import dev.convocados.ui.screen.event.story.defaultTeamName
 import dev.convocados.ui.screen.event.story.drawGateOpen
 import dev.convocados.ui.screen.event.story.drawStep
+import dev.convocados.ui.screen.event.story.shortNames
 import dev.convocados.ui.screen.event.story.showRatings
 import dev.convocados.ui.screen.event.story.teamTitle
 import dev.convocados.ui.screen.event.story.teamsBlockVisible
@@ -96,5 +97,19 @@ class TeamsLogicTest {
         val bench = listOf(player("5", "Bench One"), player("6", "Ana M"))
         assertEquals(listOf("Bench One"), benchWithoutDrawn(bench, teams, ::normalizeForMatch).map { it.name })
         assertEquals(bench, benchWithoutDrawn(bench, emptyList(), ::normalizeForMatch))
+    }
+
+    @Test fun `short names keep the first word whole and drop the last to an initial`() {
+        assertEquals(listOf("Ana M.", "Bruno", "Rui C."), shortNames(listOf("Ana Maria Silva Mendes", "Bruno", "Rui Costa")))
+        assertEquals(listOf("Ana S.", "Bruno", "João A."), shortNames(listOf("Ana Silva", "  Bruno ", "João Pedro Albuquerque")))
+    }
+
+    @Test fun `names that would collide stay in full`() {
+        assertEquals(listOf("Ana Silva", "Ana Souza"), shortNames(listOf("Ana Silva", "Ana Souza")))
+        assertEquals(listOf("Ana Mendes Costa", "Ana Costa"), shortNames(listOf("Ana Mendes Costa", "Ana Costa")))
+    }
+
+    @Test fun `a CJK name is one word and an initial outside the BMP is one whole character`() {
+        assertEquals(listOf("李小龍", "Ana \uD83D\uDE00."), shortNames(listOf("李小龍", "Ana \uD83D\uDE00")))
     }
 }
