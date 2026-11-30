@@ -1068,6 +1068,47 @@ describe("MCP write tools — update_event", () => {
     expect(updated?.dateTime.toISOString()).toBe("2099-06-15T18:00:00.000Z");
   });
 
+  it("uses the event's timezone when the reschedule omits one", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // No timezone argument: 18:00 wall-clock follows the Event's Lisbon zone.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("keeps the instant of a basic-format offset dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00:00+0500",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // +0500 names the instant: 18:00+05:00 is 13:00Z, not wall-clock in Lisbon.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T13:00:00.000Z");
+  });
+
+  it("parses a date-only dateTime as an absolute date", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T00:00:00.000Z");
+  });
+
   it("rejects a non-owner", async () => {
     const owner = await createOwner();
     const other = await createOwner();

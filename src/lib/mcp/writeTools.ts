@@ -52,6 +52,20 @@ function bestEffort(work: Promise<unknown>): Promise<unknown> {
 const VALID_PAYMENT_STATUSES = ["pending", "sent", "paid"] as const;
 const VALID_RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
 
+/**
+ * A `datetime-local` wall-clock value: `YYYY-MM-DDTHH:mm` with optional seconds.
+ * Anything else (`Z`, an offset, or a bare date) names its own instant and must
+ * not be re-interpreted in the event timezone.
+ */
+const WALL_CLOCK_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+function parseEventDateTime(raw: string, timezone: string): Date {
+  if (WALL_CLOCK_RE.test(raw) && timezone !== "UTC") {
+    return new Date(fromDateTimeLocalValue(raw.slice(0, 16), timezone));
+  }
+  return new Date(raw);
+}
+
 /** Fetch the event and verify the actor owns it or is an event admin. */
 async function requireEventAccess(ctx: AuthContext, eventId: string) {
   const event = await prisma.event.findUnique({ where: { id: eventId } });
@@ -338,13 +352,7 @@ async function createEvent(args: Record<string, unknown>, ctx: AuthContext) {
     // fall back to UTC silently
   }
 
-  let dateTime: Date;
-  const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
-  if (!looksLikeUtc && timezone !== "UTC") {
-    dateTime = new Date(fromDateTimeLocalValue(dateTimeRaw, timezone));
-  } else {
-    dateTime = new Date(dateTimeRaw);
-  }
+  const dateTime = parseEventDateTime(dateTimeRaw, timezone);
   if (isNaN(dateTime.getTime())) throw new McpError("Invalid date/time.", -32602, 400);
   if (dateTime < new Date()) throw new McpError("Event must be in the future.", -32602, 400);
 
@@ -449,14 +457,10 @@ async function updateEvent(args: Record<string, unknown>, ctx: AuthContext) {
   }
   if (args.dateTime !== undefined) {
     const dateTimeRaw = String(args.dateTime);
-    const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
     const timezone = data.timezone ?? event.timezone ?? "UTC";
     // Mirror create_event: a wall-clock dateTime is in the event's timezone,
     // while an explicit UTC/offset input already names its instant.
-    const dateTime =
-      !looksLikeUtc && timezone !== "UTC"
-        ? new Date(fromDateTimeLocalValue(dateTimeRaw, timezone))
-        : new Date(dateTimeRaw);
+    const dateTime = parseEventDateTime(dateTimeRaw, timezone);
     if (isNaN(dateTime.getTime())) throw new McpError("Invalid dateTime", -32602, 400);
     if (dateTime.getTime() <= Date.now()) throw new McpError("dateTime must be in the future", -32602, 400);
     data.dateTime = dateTime;
