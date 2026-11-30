@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Container, Paper, Typography, Box, Stack, Button, Chip, Alert,
   Divider, List, ListItem, ListItemText, CircularProgress, Snackbar,
@@ -93,6 +93,19 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // "Who collects?" on the event page lands here with ?collect=1: the question for the coming game is already open, once.
+  const collectAsked = useRef(typeof window !== "undefined" && new URLSearchParams(window.location.search).get("collect") === "1");
+  useEffect(() => {
+    if (!collectAsked.current || !data) return;
+    collectAsked.current = false;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("collect");
+    window.history.replaceState(null, "", url);
+    const mayConfigure = data.viewerRole === "owner" || data.viewerRole === "admin";
+    const coming = data.games.find((g) => g.gameId === data.currentGameId);
+    if (mayConfigure && coming) setConfigGame(coming);
+  }, [data]);
 
   const runAction = async (run: () => Promise<unknown>) => {
     setBusy(true);

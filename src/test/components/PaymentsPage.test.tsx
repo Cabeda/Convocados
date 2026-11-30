@@ -153,3 +153,29 @@ describe("PaymentsPage payer card (moved here from the event header)", () => {
     await waitFor(() => expect(requests).toContain("POST /api/events/e1/payments/payer/claim"));
   });
 });
+
+describe("PaymentsPage — 'Who collects?' from the event page opens the question for the coming game", () => {
+  afterEach(() => window.history.pushState({}, "", "/"));
+
+  it("opens the payer dialog for the coming game, once, and clears the link's mark", async () => {
+    window.history.pushState({}, "", "/events/e1/payments?collect=1");
+    mockFetch({ [SETTLEMENT_URL]: summary({ viewerRole: "owner" }) });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("does not open it for a player, who may not choose, or without the mark", async () => {
+    window.history.pushState({}, "", "/events/e1/payments?collect=1");
+    mockFetch({ [SETTLEMENT_URL]: summary({ viewerRole: "player" }) });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByRole("heading", { name: /unsettled games/i });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    cleanup();
+    window.history.pushState({}, "", "/events/e1/payments");
+    mockFetch({ [SETTLEMENT_URL]: summary({ viewerRole: "owner" }) });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByRole("heading", { name: /unsettled games/i });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});

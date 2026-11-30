@@ -29,6 +29,7 @@ export function PageSection({ gap = "page", sx, children, ...rest }: Props) {
 export const nextArea = { gridArea: "next", minWidth: 0 } as const;
 export const rosterArea = {
   gridArea: "roster", minWidth: 0, mt: { xs: SECTION_SPACING.nested, md: 0 },
-  // The first section of the column starts level with the title; the live-region before it (never seen) does not count.
-  "& > [data-gap=nested]": { mt: { md: 0 } },
+  // The area's own margin (phone) or the grid row (desktop) is the whole gap above its first section: that section adds none, and the
+  // live-region before it (never seen) does not count. Without this the phone had 64px between "You're in" and "Teams".
+  "& > [data-gap=nested]:first-of-type": { mt: 0 },
 } as const;

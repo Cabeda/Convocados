@@ -191,7 +191,7 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
                     <Box
                       component="li" key={player.name} data-testid={`team-player-${player.name}`} data-motion={arriving ? "arriving" : undefined} data-you={me ? "true" : undefined}
                       sx={{
-                        display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.5, minHeight: canEdit || pressable ? 44 : 36, opacity: drag?.name === player.name ? 0.3 : 1,
+                        display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.5, minHeight: 44, opacity: drag?.name === player.name ? 0.3 : 1,
                         ...(reveal ? { animation: `tbName ${FADE_MS}ms ${EASE} ${delay}ms both`, "@keyframes tbName": { from: { opacity: 0 }, to: { opacity: 1 } }, [CALM]: { animation: "none" } } : {}),
                         ...(arriving ? { animation: "team-player-arrival 650ms cubic-bezier(0.22, 1, 0.36, 1) both" } : {}),
                       }}
