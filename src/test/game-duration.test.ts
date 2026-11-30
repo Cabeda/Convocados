@@ -151,7 +151,8 @@ describe("gamePhase", () => {
 
 // ── isGameEnded helper ──────────────────────────────────────────────────────
 
-describe("isGameEnded", () => {  it("returns false when game is in the future", () => {
+describe("isGameEnded", () => {
+  it("returns false when game is in the future", () => {
     const dateTime = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2h from now
     expect(isGameEnded(dateTime, 60)).toBe(false);
   });
@@ -355,11 +356,11 @@ describe("PUT /api/events/:id/duration", () => {
  * Read Wear's real sport-duration table, not a copy of it: if the watch changes
  * when a game ends, this fixture must fail rather than agree with a stale literal.
  */
+const WEAR_DATETIME_UTIL =
+  "android-app/wear/src/main/java/dev/convocados/wear/util/DateTimeUtil.kt";
+
 function readWearDurations(): { bySport: Map<string, number>; fallback: number } {
-  const file = path.resolve(
-    process.cwd(),
-    "android-app/wear/src/main/java/dev/convocados/wear/util/DateTimeUtil.kt",
-  );
+  const file = path.resolve(process.cwd(), WEAR_DATETIME_UTIL);
   const source = readFileSync(file, "utf8");
   const block = source.match(
     /fun sportDurationMinutes\([^)]*\)[^{]*\{([\s\S]*?)\n\}/,
@@ -383,6 +384,20 @@ function readWearDurations(): { bySport: Map<string, number>; fallback: number }
   return { bySport, fallback };
 }
 
+/**
+ * Read the boundary rule Wear's own `gameListTimeState` applies, not a copy of
+ * it: the watch ends a game at kickoff + the sport duration, with a game LIVE
+ * from kickoff until then. If Wear changes that rule (for example a fixed
+ * 60-minute end), these assertions fail instead of the web disagreeing quietly.
+ */
+function readWearPhaseClassifier(): string {
+  const file = path.resolve(process.cwd(), WEAR_DATETIME_UTIL);
+  const source = readFileSync(file, "utf8");
+  const block = source.match(/fun gameListTimeState\([\s\S]*?\n\}/)?.[0];
+  if (!block) throw new Error("gameListTimeState classifier not found in DateTimeUtil.kt");
+  return block;
+}
+
 describe("web and Wear agree on a game's phase", () => {
   it("uses the same default duration for every sport Wear names", () => {
     const { bySport } = readWearDurations();
@@ -397,7 +412,16 @@ describe("web and Wear agree on a game's phase", () => {
     expect(getDefaultDurationMinutes("other")).toBe(fallback);
   });
 
-  it("classifies upcoming, live and ended like Wear for the same kickoff and duration", () => {
+  it("classifies upcoming, live and ended with the rule Wear's gameListTimeState declares", () => {
+    const classifier = readWearPhaseClassifier();
+    // The end boundary must come from the sport duration, never a fixed number.
+    expect(classifier).toMatch(
+      /val end = start\.plus\(sportDurationMinutes\(sport\)\.toLong\(\), ChronoUnit\.MINUTES\)/,
+    );
+    expect(classifier).toMatch(/now\.isBefore\(start\) -> GameListTimeState\.UPCOMING/);
+    expect(classifier).toMatch(/now\.isBefore\(end\) -> GameListTimeState\.LIVE/);
+    expect(classifier).toMatch(/else -> GameListTimeState\.ENDED/);
+
     const { bySport } = readWearDurations();
     const start = new Date("2027-01-01T19:00:00Z");
     const at = (offsetMs: number) => new Date(start.getTime() + offsetMs);

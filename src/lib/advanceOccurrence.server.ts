@@ -63,7 +63,14 @@ export async function syncOccurrenceTime(
         select: { id: true, status: true },
       });
       if (game) {
-        const phase = gamePhase({ dateTime, status: game.status }, durationMinutes);
+        // An explicit edit re-times the Game, so classify from the new clock
+        // rather than the reader's sticky "played": a Game moved into the live
+        // window (or extended past now) must become visible again. Only a
+        // cancellation is terminal.
+        const phase =
+          game.status === "cancelled"
+            ? "cancelled"
+            : gamePhase({ dateTime, status: null }, durationMinutes);
         await prisma.game.update({
           where: { id: game.id },
           data: { dateTime, status: phase },

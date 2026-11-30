@@ -117,7 +117,8 @@ test.describe("Recap layout on a phone (390 x 667)", () => {
         const names = (await page.getByTestId("last-game-recap").locator("p").first().boundingBox())!;
         expect(eyebrow.y + eyebrow.height, "eyebrow ends above the team names").toBeLessThanOrEqual(Math.min(board.y, names.y) + 1);
         // The three tiles: same top, same height, and their label rows start at the same y.
-        const tiles = await page.getByTestId("last-game-recap").locator("a[href$='/history'], a[href$='/payments'], a[href$='/rankings']").evaluateAll((els) =>
+        // Scope to the links grid: the recap also carries task links to /payments.
+        const tiles = await page.getByTestId("recap-links").locator("a").evaluateAll((els) =>
           els.map((el) => ({ top: el.getBoundingClientRect().top, h: el.getBoundingClientRect().height, label: (el.children[1] as HTMLElement).getBoundingClientRect().top })));
         expect(tiles).toHaveLength(3);
         for (const tile of tiles) {

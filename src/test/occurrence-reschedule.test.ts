@@ -152,6 +152,19 @@ describe("occurrence-time writes move the stored deadline", () => {
     expect(updated.dateTime.toISOString()).toBe(moved.toISOString());
     expect(updated.status).toBe("upcoming");
   });
+
+  it("revives a played Game when an explicit edit brings it back into the live window", async () => {
+    const moved = await seedWeekly({ dateTime: new Date(Date.now() - 2 * 60 * 60 * 1000) });
+    await prisma.game.update({ where: { id: moved.game.id }, data: { status: "played" } });
+    const live = new Date(Date.now() - 10 * 60 * 1000);
+    expect((await updateDateTime(putCtx(moved.event.id, { dateTime: live.toISOString() }))).status).toBe(200);
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: moved.game.id } })).status).toBe("in_progress");
+
+    const extended = await seedWeekly({ dateTime: new Date(Date.now() - 70 * 60 * 1000) });
+    await prisma.game.update({ where: { id: extended.game.id }, data: { status: "played" } });
+    expect((await updateDuration(putCtx(extended.event.id, { durationMinutes: 120 }))).status).toBe(200);
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: extended.game.id } })).status).toBe("in_progress");
+  });
 });
 
 describe("the advance sweep refuses an occurrence that has not happened", () => {
