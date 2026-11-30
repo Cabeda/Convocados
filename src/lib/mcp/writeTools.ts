@@ -19,7 +19,7 @@ import { getDefaultDurationMinutes } from "../sports";
 import { scheduleEventReminders } from "../scheduler.server";
 import { syncOccurrenceTime } from "../advanceOccurrence.server";
 import { announceEventDetailsChange } from "../eventDetailsAnnouncement.server";
-import { fromDateTimeLocalValue } from "../timezones";
+import { fromDateTimeLocalValue, toDateTimeLocalValue } from "../timezones";
 import { cancelCurrentGame, CancelError } from "../cancelEvent.server";
 import { upsertRsvp, RsvpIdentityConflictError } from "../rsvp.server";
 import { enqueueRsvpAnswerNotification } from "../rsvp-notifications.server";
@@ -53,15 +53,28 @@ const VALID_PAYMENT_STATUSES = ["pending", "sent", "paid"] as const;
 const VALID_RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
 
 /**
- * A `datetime-local` wall-clock value: `YYYY-MM-DDTHH:mm` with optional seconds.
+ * A `datetime-local` wall-clock value: exactly `YYYY-MM-DDTHH:mm`. The
+ * converter reads only hours and minutes, so a value with seconds cannot be
+ * represented; it is rejected below rather than silently truncated.
  * Anything else (`Z`, an offset, or a bare date) names its own instant and must
  * not be re-interpreted in the event timezone.
  */
-const WALL_CLOCK_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+const WALL_CLOCK_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const LOCAL_WITH_SECONDS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)$/;
 
 function parseEventDateTime(raw: string, timezone: string): Date {
   if (WALL_CLOCK_RE.test(raw) && timezone !== "UTC") {
-    return new Date(fromDateTimeLocalValue(raw.slice(0, 16), timezone));
+    const parsed = new Date(fromDateTimeLocalValue(raw, timezone));
+    // The converter normalises an impossible date (2099-02-30 -> 2099-03-02);
+    // rejecting the round-trip mismatch keeps the handler's error contract and
+    // cannot silently move a game.
+    if (toDateTimeLocalValue(parsed, timezone) !== raw) {
+      throw new McpError("Invalid dateTime", -32602, 400);
+    }
+    return parsed;
+  }
+  if (LOCAL_WITH_SECONDS_RE.test(raw) && timezone !== "UTC") {
+    throw new McpError("Invalid dateTime", -32602, 400);
   }
   return new Date(raw);
 }
