@@ -50,16 +50,24 @@ export interface Verdict {
   reason: string;
 }
 
-export function decideNudge(issue: BlockedIssue, now: number): Verdict {
+/**
+ * The start of the current quiet period: the later of the label and the last
+ * comment a person wrote. One definition, so the nudge and the sentence it
+ * posts can never disagree about the interval.
+ */
+export function quietSince(issue: BlockedIssue): number {
   const blockedAt = issue.blockedAt ? Date.parse(issue.blockedAt) : Number.NaN;
-  // Unknown start means unknown age. Failing open here is how a fresh Block got
-  // nudged within the hour.
-  if (Number.isNaN(blockedAt)) return { nudge: false, reason: "cannot tell when it was blocked" };
-
   const lastHuman = issue.comments
     .filter((c) => !isBot(c.author))
     .reduce((newest, c) => Math.max(newest, Date.parse(c.createdAt) || 0), 0);
-  const since = Math.max(blockedAt, lastHuman);
+  return Math.max(blockedAt, lastHuman);
+}
+
+export function decideNudge(issue: BlockedIssue, now: number): Verdict {
+  const since = quietSince(issue);
+  // Unknown start means unknown age. Failing open here is how a fresh Block got
+  // nudged within the hour; NaN propagates through max above.
+  if (Number.isNaN(since)) return { nudge: false, reason: "cannot tell when it was blocked" };
 
   const age = now - since;
   if (age < NUDGE_AFTER_MS) {
@@ -77,11 +85,10 @@ export function decideNudge(issue: BlockedIssue, now: number): Verdict {
 }
 
 export function nudgeBody(issue: BlockedIssue, now: number): string {
-  const since = Date.parse(issue.blockedAt ?? "");
-  const days = Math.floor((now - since) / 86_400_000);
+  const days = Math.floor((now - quietSince(issue)) / 86_400_000);
   return [
     NUDGE_MARKER,
-    `**Awaiting a decision.** This Issue has been \`${BLOCKED_LABEL}\` for ${days} days with no comment from a person since.`,
+    `**Awaiting a decision.** This Issue has been \`${BLOCKED_LABEL}\` with no comment from a person for ${days} days.`,
     "Pick one: clear the label to let the factory try again, close it as not worth doing, or say what is missing.",
   ].join("\n\n");
 }

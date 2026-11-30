@@ -69,10 +69,12 @@ export function deliveryPlan(
  * It is a pointer to the run log, not a diagnosis: the action's own error text
  * is not available to a later job.
  */
-export function describeAgentOutcome(raw: string | null | undefined): string {
+export function describeAgentOutcome(raw: string | null | undefined, hasHandoff = false): string {
   switch (raw?.trim()) {
     case "success":
-      return "The agent step finished but left no handoff.";
+      return hasHandoff
+        ? "The agent step finished and wrote its handoff."
+        : "The agent step finished but left no handoff.";
     case "failure":
       return "The agent step **failed** — the action's error is in the run log.";
     case "cancelled":
@@ -82,6 +84,16 @@ export function describeAgentOutcome(raw: string | null | undefined): string {
     default:
       return "";
   }
+}
+
+/** The note for a Blocked run whose branch was pushed but not opened as a Change. */
+export function preservedNote(branch: string, raw: string | null | undefined): string {
+  return [
+    `**Blocked.** No Change was opened, but the work is preserved on \`${branch}\`.`,
+    describeAgentOutcome(raw, true),
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function read(dir: string, file: string): string | null {
@@ -130,7 +142,8 @@ function main(): number {
   const summary = read(dir, "comment.md")?.trim() ?? "";
   const bundle = path.join(dir, "change.bundle");
   const bodyFile = path.join(dir, "pr-body.md");
-  const agentNote = describeAgentOutcome(read(dir, "agent-outcome"));
+  const agentOutcome = read(dir, "agent-outcome");
+  const agentNote = describeAgentOutcome(agentOutcome);
   const gh = (args: string[]) => run("gh", args);
 
   /**
@@ -187,11 +200,7 @@ function main(): number {
   }
 
   if (!plan.openChange) {
-    return blocked(
-      [`**Blocked.** No Change was opened, but the work is preserved on \`${handoff.branch}\`.`, agentNote]
-        .filter(Boolean)
-        .join(" "),
-    );
+    return blocked(preservedNote(handoff.branch, agentOutcome));
   }
   if (!existsSync(bodyFile)) {
     return blocked(

@@ -14,7 +14,7 @@ import {
   NUDGE_MARKER,
   nudgeBody,
 } from "../../scripts/factory/blocked-nudge";
-import { describeAgentOutcome } from "../../scripts/factory/deliver";
+import { describeAgentOutcome, preservedNote } from "../../scripts/factory/deliver";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-11-29T12:00:00Z");
@@ -84,6 +84,15 @@ describe("a Blocked Issue is nudged after seven quiet days, not before", () => {
     expect(nudgeBody(issue(), NOW)).toContain(NUDGE_MARKER);
     expect(nudgeBody(issue(), NOW)).toContain("8 days");
   });
+
+  it("reports the quiet window, not the time since the label was applied", () => {
+    // Blocked 14 days ago, but a person replied 9 days ago: the interval it may
+    // honestly quote is 9, and claiming 14 would read as if the reply were ignored.
+    const comments = [{ body: "looking at it", createdAt: ago(9), author: "Cabeda" }];
+    const body = nudgeBody(issue({ blockedAt: ago(14), comments }), NOW);
+    expect(body).toContain("9 days");
+    expect(body).not.toContain("14 days");
+  });
 });
 
 describe("the janitor's nudge is code, not a prompt", () => {
@@ -106,6 +115,14 @@ describe("a Blocked comment says how the agent step ended", () => {
     expect(describeAgentOutcome("cancelled")).toContain("cancelled");
     expect(describeAgentOutcome("skipped")).toContain("skipped");
     expect(describeAgentOutcome("success")).toContain("left no handoff");
+  });
+
+  it("does not call a deliberate Blocked handoff missing work", () => {
+    // success + status=blocked + a real branch: the branch was pushed, so the
+    // note must not contradict the sentence above it.
+    const note = preservedNote("factory/1785-do-the-thing", "success");
+    expect(note).toContain("work is preserved on `factory/1785-do-the-thing`");
+    expect(note).not.toContain("left no handoff");
   });
 
   it("says nothing when the workflow did not record it", () => {
