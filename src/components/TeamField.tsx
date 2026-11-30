@@ -1,87 +1,151 @@
-import { useMemo, useRef, useState } from "react";
-import {
-  Box, Button, Chip, Snackbar, Typography, alpha, useTheme, Stack, Avatar,
-  Select, MenuItem, FormControl,
-} from "@mui/material";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Box, Button, Chip, FormControl, MenuItem, Select, Snackbar, Typography, alpha } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
 import GroupsIcon from "@mui/icons-material/Groups";
-import type { Imatch } from "~/lib/random";
+import type { Imatch, Player } from "~/lib/random";
 import { useT } from "~/lib/useT";
 import { crewColor } from "~/lib/crewColors";
+import { shortNames } from "~/lib/nextGame";
+import { teamTitle } from "~/lib/teamsView";
+import type { TranslationKey } from "~/lib/i18n";
 import type { CrewHeaderChip, CrewRef } from "./team/types";
 import { applyFormationLayout, firstFreeSlot, placePlayer, setFormation } from "~/lib/teams";
-import { getDefaultFormation, getFormation, getFormationsForSport } from "~/lib/formations";
-import {
-  TeamDragGhost,
-  teamMotionKeyframes,
-  useTeamDrag,
-} from "./team/useTeamDrag";
+import { getDefaultFormation, getFormation, getFormationsForSport, type FormationSlot } from "~/lib/formations";
+import { TeamDragGhost, useTeamDrag } from "./team/useTeamDrag";
+import { NUMERAL_FONT, srOnly, tappable } from "./event/story/styles";
 
 interface Props {
   matches: Imatch[];
   onResultChange: (matches: Imatch[]) => void;
+  /** Number under a name: only passed when the game is balanced and the organizer has not hidden it. */
   ratingsMap?: Record<string, number>;
   /** Increment when a server-side randomization starts to animate the reshuffle. */
   shuffleKey?: number;
   /** Event sport id — drives which formations are offered. */
   sport?: string | null;
-  /** When false, the field is read-only (no drag, no formation change). */
+  /** When false, the field is read-only (no moves, no formation change). */
   canEdit?: boolean;
+  /** Drag as well as tap: only for a mouse or trackpad, never a thumb. */
+  drag?: boolean;
+  /** The viewer's team (0 or 1) and the name on their row: highlighted. */
+  viewerTeam?: number | null;
+  viewerName?: string | null;
+  /** The person's preferred position, only passed when positions are on. */
+  positions?: Record<string, string | null | undefined>;
   /** Crew per lineup player (omitted = not a Season participant). */
   crewMap?: Record<string, CrewRef | null>;
   /** Per team half, the Crew(s) represented on that side with their projection. */
   crewChipsByTeamIndex?: CrewHeaderChip[][];
 }
 
-const TOKEN_TEXT = "#16241b";
+const CALM = "@media (prefers-reduced-motion: reduce)";
+const POSITION_KEYS: Record<string, TranslationKey> = { GK: "positionGk", DEF: "positionDef", MID: "positionMid", FWD: "positionFwd" };
+
+/** A marker is never narrower than this or wider than that; the gap between neighbours is fixed. */
+const MARKER_MIN = 72;
+const MARKER_MAX = 128;
+const GAP = 6;
+/** Pitch border (2) + pitch padding (6) + half padding (8), on each side. */
+const SIDE_INSET = 32;
+const PITCH_MAX_WIDTH = 600;
+
+/** The slots of a formation grouped into lines (goal-keeper line first), by the depth they share. */
+export function linesOfSlots(slots: readonly FormationSlot[]): number[][] {
+  const lines: number[][] = [];
+  let depth: number | null = null;
+  slots.forEach((slot, index) => {
+    if (depth === null || Math.abs(slot.x - depth) > 1e-6) {
+      lines.push([]);
+      depth = slot.x;
+    }
+    lines[lines.length - 1].push(index);
+  });
+  return lines;
+}
 
 /**
- * Field view of the randomized teams. Two halves of a sport pitch, one per
- * team. Each team has a formation whose slots are fixed points on the half;
- * dragging a player onto a slot places (or swaps) them, and dragging across
- * halves moves them between teams.
+ * How many markers share a line's row. They fill the width in equal columns and, when they do not fit,
+ * wrap into balanced rows (five become 3 + 2, never 4 + 1), so no marker is ever squeezed over its neighbour.
+ */
+export function columnsFor(count: number, width: number): number {
+  const fits = Math.max(1, Math.floor((width + GAP) / (MARKER_MIN + GAP)));
+  const perRow = Math.min(count, fits);
+  return Math.ceil(count / Math.ceil(count / perRow));
+}
+
+function useInlineSize(): [React.RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(340);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setWidth(el.clientWidth || 340);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+interface Spot {
+  key: string;
+  /** The formation slot this spot is, or null for someone the formation has no room for. */
+  slot: number | null;
+  player?: Player;
+}
+
+/** The pitch is green with the page's own primary: a wash in light, a deeper one in dark, so names keep their contrast. */
+const surface = (theme: Theme) => alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.16 : 0.11);
+const chalk = (theme: Theme) => alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.5 : 0.4);
+
+/**
+ * Pitch view of the drawn teams. One half per team, stacked: the first team defends the top goal and attacks
+ * down, the second the bottom goal and attacks up, so the two meet at the halfway line. Each half is its
+ * formation's lines (goalkeeper, defence, midfield, attack), and each line is a row of equal-width markers that wraps
+ * on a narrow screen. Nothing is positioned by percentage, so markers cannot collide; the pitch grows with its content.
+ * A tap moves a person to the other team; with a mouse a marker can also be dragged onto a spot or the other half.
  */
 export function TeamField({
-  matches,
-  onResultChange,
-  ratingsMap,
-  shuffleKey = 0,
-  sport = null,
-  canEdit = true,
-  crewMap,
-  crewChipsByTeamIndex,
+  matches, onResultChange, ratingsMap, shuffleKey = 0, sport = null, canEdit = true, drag: dragEnabled = true,
+  viewerTeam = null, viewerName = null, positions, crewMap, crewChipsByTeamIndex,
 }: Props) {
-  const theme = useTheme();
   const t = useT();
-  const isDark = theme.palette.mode === "dark";
-
-  const TEAM_COLORS = [theme.palette.primary, theme.palette.secondary];
   const formations = getFormationsForSport(sport);
-  const slotRefs = useRef<Record<string, HTMLElement | null>>({});
+  const slotsRef = useRef<Record<string, HTMLElement | null>>({});
+  const [pitchRef, pitchWidth] = useInlineSize();
+  const lineWidth = Math.max(MARKER_MIN, pitchWidth - SIDE_INSET);
 
-  // Legacy teams may predate formations/slots. Lay them out on the sport's
-  // default formation so the pitch renders correctly before any interaction;
-  // the first move persists the resolved layout.
+  // Legacy teams may predate formations/slots. Lay them out on the sport's default formation so the pitch
+  // renders correctly before any interaction; the first move persists the resolved layout.
   const layout = useMemo(() => applyFormationLayout(matches, sport), [matches, sport]);
+  const formationFor = (team: Imatch) => getFormation(sport, team.formation) ?? getDefaultFormation(sport);
 
-  const formationFor = (team: Imatch) =>
-    getFormation(sport, team.formation) ?? getDefaultFormation(sport);
+  const shorts = useMemo(() => {
+    const all = layout.flatMap((m) => m.players.map((p) => p.name));
+    const map = new Map<string, string>();
+    shortNames(all).forEach((s, i) => map.set(all[i], s));
+    return map;
+  }, [layout]);
 
-  const [undoMove, setUndoMove] = useState<{
-    message: string;
-    previous: Imatch[];
-    expected: Imatch[];
-  } | null>(null);
+  const labelOf = (name: string, index: number) => {
+    const title = teamTitle(name, index);
+    return title.custom ? title.name : t(index === 0 ? "tbTeam1" : "tbTeam2");
+  };
 
-  // A tap drops the player into the other half's first free slot, the same
-  // mobile-safe move the list view offers; a drag still lands on any slot.
+  const [undoMove, setUndoMove] = useState<{ message: string; previous: Imatch[]; expected: Imatch[] } | null>(null);
+
+  // A tap drops the person into the other half's first free slot, the same one-tap move the list offers.
   const moveToOtherHalf = (playerName: string, fromTeam: string) => {
-    const target = layout.find((m) => m.team !== fromTeam);
+    const targetIndex = layout.findIndex((m) => m.team !== fromTeam);
+    const target = layout[targetIndex];
     if (!target) return;
     const slot = firstFreeSlot(target.players, formationFor(target).slots.length) ?? 0;
     const updated = placePlayer(layout, playerName, fromTeam, target.team, slot);
     if (updated === layout) return;
     setUndoMove({
-      message: t("playerMovedToTeam", { name: playerName, team: target.team }),
+      message: t("playerMovedToTeam", { name: shorts.get(playerName) ?? playerName, team: labelOf(target.team, targetIndex) }),
       previous: layout,
       expected: updated,
     });
@@ -89,7 +153,7 @@ export function TeamField({
   };
 
   const slotAtPoint = (x: number, y: number): { team: string; slot: number } | null => {
-    for (const [key, el] of Object.entries(slotRefs.current)) {
+    for (const [key, el] of Object.entries(slotsRef.current)) {
       if (!el) continue;
       const rect = el.getBoundingClientRect();
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
@@ -101,16 +165,8 @@ export function TeamField({
   };
 
   const {
-    drag,
-    activeDropZone,
-    playerMotion,
-    isShuffling,
-    zonesRef,
-    cancelDrag,
-    zoneAtPoint,
-    handlePointerDown,
-    handlePointerMove,
-    handlePointerUp,
+    drag, activeDropZone, playerMotion, isShuffling, zonesRef, cancelDrag, zoneAtPoint,
+    handlePointerDown, handlePointerMove, handlePointerUp,
   } = useTeamDrag({
     matches: layout,
     onResultChange,
@@ -132,331 +188,308 @@ export function TeamField({
     onTap: (activeDrag) => moveToOtherHalf(activeDrag.name, activeDrag.team),
   });
 
+  const interactive = canEdit && layout.length === 2;
+
+  const renderMarker = (spot: Spot, team: Imatch, teamIdx: number, columns: number) => {
+    const basis = {
+      flex: `0 0 calc((100% - ${(columns - 1) * GAP}px) / ${columns})`,
+      maxWidth: MARKER_MAX,
+      minWidth: 0,
+      boxSizing: "border-box",
+    } as const;
+    const slotRef = spot.slot !== null
+      ? (el: HTMLElement | null) => { slotsRef.current[`${team.team}:${spot.slot}`] = el; }
+      : undefined;
+
+    if (!spot.player) {
+      return (
+        <Box
+          key={spot.key} aria-hidden data-testid={`field-slot-${team.team}-${spot.slot}`} ref={slotRef}
+          sx={{
+            ...basis, minHeight: 44, borderRadius: "12px",
+            border: "1.5px dashed", borderColor: chalk, bgcolor: (theme: Theme) => alpha(theme.palette.background.paper, 0.35),
+          }}
+        />
+      );
+    }
+
+    const { player } = spot;
+    const full = player.name;
+    const short = shorts.get(full) ?? full;
+    const me = !!viewerName && viewerTeam === teamIdx && full === viewerName;
+    const other = layout.find((m) => m.team !== team.team);
+    const otherLabel = other ? labelOf(other.team, teamIdx === 0 ? 1 : 0) : "";
+    const rating = ratingsMap?.[full];
+    const position = positions?.[full];
+    const positionKey = position ? POSITION_KEYS[position] : undefined;
+    const crew = crewMap?.[full];
+    const arriving = playerMotion?.name === full && playerMotion.destinationTeam === team.team;
+    const dragged = drag?.name === full && drag.team === team.team;
+    const youTag = me ? ` (${t("ngYouTag")})` : "";
+
+    const body = (
+      <>
+        <Typography
+          component="span" aria-hidden
+          sx={{ display: "block", fontSize: "1.0625rem", fontWeight: me ? 700 : 400, lineHeight: 1.2, overflowWrap: "anywhere", textWrap: "balance" }}
+        >
+          {short}
+        </Typography>
+        {(rating !== undefined || (positions && positionKey)) && (
+          <Typography
+            component="span" aria-hidden
+            sx={{ display: "block", mt: 0.25, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1rem", lineHeight: 1.1, letterSpacing: "0.02em", fontVariantNumeric: "tabular-nums" }}
+          >
+            {[positions && position && positionKey ? position : null, rating !== undefined ? Math.round(rating) : null].filter((v) => v !== null).join(" ")}
+          </Typography>
+        )}
+      </>
+    );
+
+    const common = {
+      ...basis,
+      position: "relative",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "center",
+      textAlign: "center",
+      minHeight: 44,
+      px: 0.75,
+      py: 0.5,
+      borderRadius: "12px",
+      font: "inherit",
+      m: 0,
+      border: "1px solid",
+      borderColor: me ? "primary.main" : (theme: Theme) => alpha(theme.palette.text.primary, 0.2),
+      borderLeft: crew ? `4px solid ${crewColor(crew.crewId)}` : undefined,
+      bgcolor: me ? "primary.main" : "background.paper",
+      color: me ? "primary.contrastText" : "text.primary",
+      boxShadow: (theme: Theme) => `0 1px 2px ${alpha(theme.palette.common.black, theme.palette.mode === "dark" ? 0.5 : 0.14)}`,
+      opacity: dragged ? 0.3 : 1,
+      userSelect: "none",
+      animation: arriving ? "pf-arrive 400ms ease-out both" : undefined,
+      [CALM]: { animation: "none" },
+    } as const;
+
+    return (
+      <Box
+        key={spot.key} ref={slotRef} data-testid={`field-player-${full}`} data-you={me ? "true" : undefined}
+        data-motion={arriving ? "arriving" : undefined} title={crew?.crewName ? `${full} · ${crew.crewName}` : full}
+        {...(interactive
+          ? {
+              component: "button" as const,
+              type: "button" as const,
+              "aria-label": `${t("movePlayerToTeam", { name: full, team: otherLabel })}${youTag}`,
+              // A press that ends where it began is a tap, handled by the drag hook for a mouse; a thumb and a key use click.
+              onClick: (e: React.MouseEvent) => {
+                if (dragEnabled && e.detail > 0) return;
+                moveToOtherHalf(full, team.team);
+              },
+              onPointerDown: dragEnabled ? (e: React.PointerEvent) => handlePointerDown(e, full, team.team) : undefined,
+            }
+          : {})}
+        sx={{
+          ...common,
+          ...(interactive
+            ? { ...tappable, cursor: dragEnabled ? (drag ? "grabbing" : "grab") : "pointer", touchAction: dragEnabled ? "none" : "manipulation", appearance: "none" }
+            : {}),
+        }}
+      >
+        {body}
+        {!interactive && <Box component="span" sx={srOnly}>{full}{youTag}</Box>}
+        {rating !== undefined && <Box component="span" sx={srOnly}>{t("tbRating", { n: Math.round(rating) })}</Box>}
+        {positions && position && positionKey && <Box component="span" sx={srOnly}>{t(positionKey)}</Box>}
+      </Box>
+    );
+  };
+
   return (
     <>
       <TeamDragGhost drag={drag} />
       <Box
+        ref={pitchRef}
         data-testid="team-field"
         data-shuffling={isShuffling ? "true" : "false"}
         data-dragging={drag ? "true" : "false"}
         data-can-edit={canEdit ? "true" : "false"}
         data-shuffle-key={shuffleKey}
-        sx={{
-          position: "relative",
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          gap: { xs: 0.75, sm: 1.5 },
-          p: { xs: 0.75, sm: 1.5 },
-          borderRadius: 3,
-          overflow: "hidden",
-          background: isDark
-            ? "linear-gradient(160deg, #16351f 0%, #102618 100%)"
-            : "linear-gradient(160deg, #2f8f4e 0%, #246f3d 100%)",
-          border: `1px solid ${alpha(theme.palette.common.black, 0.25)}`,
-          "&::after": {
-            content: '""',
-            position: "absolute",
-            top: "50%",
-            left: "50%",
-            width: 64,
-            height: 64,
-            borderRadius: "50%",
-            border: `2px solid ${alpha("#ffffff", isDark ? 0.25 : 0.35)}`,
-            transform: "translate(-50%, -50%)",
-            pointerEvents: "none",
-          },
-          ...teamMotionKeyframes,
-        }}
         onPointerMove={drag ? handlePointerMove : undefined}
         onPointerUp={drag ? handlePointerUp : undefined}
         onPointerCancel={cancelDrag}
+        sx={{
+          maxWidth: PITCH_MAX_WIDTH,
+          mx: "auto",
+          display: "flex",
+          flexDirection: "column",
+          p: "6px",
+          borderRadius: 3,
+          border: "2px solid",
+          borderColor: chalk,
+          bgcolor: surface,
+          "@keyframes pf-arrive": { from: { opacity: 0.2 }, to: { opacity: 1 } },
+          "@keyframes pf-shuffle": { "0%": { opacity: 1 }, "40%": { opacity: 0.25 }, "100%": { opacity: 1 } },
+        }}
       >
-        <Box
-          aria-hidden
-          data-testid="field-center-line"
-          sx={{
-            position: "absolute",
-            top: "4%",
-            bottom: "4%",
-            left: "50%",
-            width: 2,
-            bgcolor: alpha("#ffffff", isDark ? 0.25 : 0.35),
-            pointerEvents: "none",
-          }}
-        />
         {layout.map((team, teamIdx) => {
-          const colors = TEAM_COLORS[teamIdx % TEAM_COLORS.length];
-          const isActive = activeDropZone === team.team;
-          const n = team.players.length;
-          const accentColor = colors.main;
+          const attacksUp = teamIdx === 1;
           const formation = formationFor(team);
           const slotCount = formation.slots.length;
-          const isPlaced = (p: Imatch["players"][number]) =>
-            typeof p.slot === "number" && p.slot < slotCount;
-          const placed = team.players.filter(isPlaced);
-          const unplaced = team.players.filter((p) => !isPlaced(p));
-          const teamAvgElo = ratingsMap && n > 0
-            ? Math.round(team.players.reduce((sum, p) => sum + (ratingsMap[p.name] ?? 1000), 0) / n)
-            : null;
-          const slotPlayer = (slotIdx: number) => placed.find((p) => p.slot === slotIdx);
+          const placed = new Map<number, Player>();
+          const unplaced: Player[] = [];
+          for (const p of team.players) {
+            if (typeof p.slot === "number" && p.slot < slotCount && !placed.has(p.slot)) placed.set(p.slot, p);
+            else unplaced.push(p);
+          }
+          const lines: Spot[][] = linesOfSlots(formation.slots).map((group) =>
+            group
+              .map((slot): Spot => ({ key: `slot-${slot}`, slot, player: placed.get(slot) }))
+              // An open spot is only worth drawing for someone who can fill it.
+              .filter((spot) => spot.player || canEdit),
+          );
+          // Someone the formation has no room for joins the front line rather than a label of their own.
+          const front = lines.filter((l) => l.length > 0).at(-1) ?? lines[lines.length - 1];
+          for (const p of unplaced) front.push({ key: `extra-${p.name}`, slot: null, player: p });
 
-          const tokenPosition = (slotIdx: number) => {
-            const slot = formation.slots[slotIdx];
-            const left = (teamIdx === 0 ? slot.x : 1 - slot.x) * 100;
-            return { left: `${left}%`, top: `${slot.y * 100}%` };
-          };
-
-          const renderToken = (
-            player: Imatch["players"][number],
-            index: number,
-            slotIdx: number | null,
-          ) => {
-            const isBeingDragged = drag?.name === player.name && drag?.team === team.team;
-            const isArriving = playerMotion?.name === player.name
-              && playerMotion.destinationTeam === team.team;
-            const crew = crewMap?.[player.name];
-            return (
-              <Box
-                key={player.name}
-                data-testid={`field-player-${player.name}`}
-                data-motion={isArriving ? "arriving" : undefined}
-                title={crew?.crewName ?? undefined}
-                ref={slotIdx !== null
-                  ? (el: HTMLElement | null) => { slotRefs.current[`${team.team}:${slotIdx}`] = el; }
-                  : undefined}
-                onPointerDown={canEdit ? (e) => handlePointerDown(e, player.name, team.team) : undefined}
-                sx={{
-                  ...(slotIdx !== null
-                    ? { position: "absolute", ...tokenPosition(slotIdx), transform: "translate(-50%, -50%)", maxWidth: "46%" }
-                    : { maxWidth: "100%" }),
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 0.5,
-                  pl: 0.5,
-                  pr: 1,
-                  py: 0.4,
-                  borderRadius: 5,
-                  bgcolor: "#f7fbf8",
-                  color: TOKEN_TEXT,
-                  borderLeft: crew ? `3px solid ${crewColor(crew.crewId)}` : "3px solid transparent",
-                  boxShadow: isDark ? "0 2px 8px rgba(0,0,0,0.5)" : 2,
-                  cursor: canEdit ? (drag ? "grabbing" : "grab") : "default",
-                  touchAction: "none",
-                  userSelect: "none",
-                  zIndex: isBeingDragged ? 0 : 2,
-                  opacity: isBeingDragged ? 0.3 : 1,
-                  transition: "opacity 0.15s, box-shadow 0.15s",
-                  "&:hover": { boxShadow: 4 },
-                  animation: isArriving
-                    ? "team-player-arrival 650ms cubic-bezier(0.22, 1, 0.36, 1) both"
-                    : undefined,
-                }}
-              >
-                <Avatar
-                  sx={{
-                    width: 20,
-                    height: 20,
-                    fontSize: "0.65rem",
-                    fontWeight: 700,
-                    bgcolor: crew ? crewColor(crew.crewId) : alpha(accentColor, isDark ? 0.35 : 0.18),
-                    color: crew ? "#ffffff" : (isDark ? "#ffffff" : TOKEN_TEXT),
-                  }}
-                >
-                  {index + 1}
-                </Avatar>
-                <Typography
-                  variant="body2"
-                  fontWeight={600}
-                  noWrap
-                  sx={{ fontSize: "0.78rem", color: TOKEN_TEXT }}
-                >
-                  {player.name}
-                </Typography>
-                {ratingsMap && (
-                  <Typography
-                    variant="caption"
-                    sx={{ color: "rgba(0,0,0,0.55)", fontWeight: 700, fontSize: "0.68rem" }}
-                  >
-                    {Math.round(ratingsMap[player.name] ?? 1000)}
-                  </Typography>
-                )}
-              </Box>
-            );
-          };
+          const label = labelOf(team.team, teamIdx);
+          const mine = viewerTeam === teamIdx;
+          const n = team.players.length;
+          const avg = ratingsMap && n > 0 ? Math.round(team.players.reduce((sum, p) => sum + (ratingsMap[p.name] ?? 1000), 0) / n) : null;
+          const active = activeDropZone === team.team;
 
           return (
-            <Box
-              key={team.team}
-              data-testid="field-half"
-              data-team={team.team}
-              ref={(el: HTMLElement | null) => { zonesRef.current[team.team] = el; }}
-              sx={{
-                position: "relative",
-                zIndex: 1,
-                display: "flex",
-                flexDirection: "column",
-                gap: 0.75,
-                p: { xs: 0.75, sm: 1.25 },
-                borderRadius: 2,
-                border: isActive
-                  ? "2px solid #ffffff"
-                  : drag
-                    ? `2px dashed ${alpha("#ffffff", 0.4)}`
-                    : `2px solid ${alpha("#ffffff", 0.15)}`,
-                bgcolor: isActive ? alpha("#ffffff", 0.18) : alpha("#ffffff", 0.05),
-                transition: "border-color 0.2s, background-color 0.2s",
-              }}
-            >
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", rowGap: 0.5 }}>
-                <Typography
-                  variant="subtitle1"
-                  fontWeight={700}
-                  noWrap
-                  title={team.team}
-                  sx={{ color: "#ffffff", textShadow: "0 1px 2px rgba(0,0,0,0.45)", minWidth: 0, flex: "1 1 auto" }}
+            <Box key={team.team} sx={{ display: "flex", flexDirection: "column" }}>
+              <Box
+                role="group" aria-label={label} data-testid="field-half" data-team={team.team} data-viewer-team={mine ? "true" : undefined}
+                ref={(el: HTMLElement | null) => { zonesRef.current[team.team] = el; }}
+                sx={{
+                  display: "flex",
+                  flexDirection: attacksUp ? "column-reverse" : "column",
+                  gap: 1,
+                  p: 1,
+                  borderRadius: 2,
+                  bgcolor: active ? (theme: Theme) => alpha(theme.palette.primary.main, 0.2) : "transparent",
+                  outline: drag ? "2px dashed" : "none",
+                  outlineColor: active ? "primary.main" : chalk,
+                  outlineOffset: "-2px",
+                  transition: "background-color 120ms ease",
+                  [CALM]: { transition: "none" },
+                }}
+              >
+                <Box
+                  sx={{
+                    display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5, minHeight: 44, pb: 0.25,
+                    borderBottom: attacksUp ? 0 : "2px solid", borderTop: attacksUp ? "2px solid" : 0, borderColor: mine ? "primary.main" : chalk,
+                  }}
                 >
-                  {team.team}
-                </Typography>
-                <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", rowGap: 0.5 }}>
+                  <Typography
+                    component="span" title={label}
+                    sx={{ flex: "1 1 auto", minWidth: 0, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.25rem", lineHeight: 1.2, overflowWrap: "anywhere", color: mine ? "primary.main" : "text.primary" }}
+                  >
+                    {label}
+                  </Typography>
+                  {mine && <Box component="span" sx={srOnly}> ({t("ngYouTag")})</Box>}
+                  <Typography component="span" sx={{ fontSize: "0.875rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+                    {n === 1 ? t("playerCount", { n }) : t("playerCountPlural", { n })}
+                  </Typography>
+                  {avg !== null && (
+                    <Typography
+                      component="span" data-testid={`field-half-elo-${team.team}`}
+                      sx={{ fontSize: "0.875rem", color: "text.secondary", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {t("tbRating", { n: avg })}
+                    </Typography>
+                  )}
                   {(crewChipsByTeamIndex?.[teamIdx] ?? []).map((c) => {
-                    const col = crewColor(c.crewId);
                     const up = c.passed > 0;
                     const down = c.passed < 0;
                     return (
                       <Chip
-                        key={c.crewId}
-                        data-testid={`field-crew-chip-${c.crewId}`}
-                        icon={<GroupsIcon />}
-                        label={`${c.name} ${t("stakesPreviewPts", { n: Math.round(c.roundScore) })}${
-                          up ? ` ▲${c.passed}` : down ? ` ▼${Math.abs(c.passed)}` : ""
-                        } · #${c.positionAfter}`}
-                        size="small"
+                        key={c.crewId} data-testid={`field-crew-chip-${c.crewId}`} icon={<GroupsIcon />} size="small"
+                        label={`${c.name} ${t("stakesPreviewPts", { n: Math.round(c.roundScore) })}${up ? ` ▲${c.passed}` : down ? ` ▼${Math.abs(c.passed)}` : ""} · #${c.positionAfter}`}
                         sx={{
-                          display: { xs: "none", sm: "inline-flex" },
-                          bgcolor: alpha(col, 0.4),
-                          color: "#ffffff",
-                          fontWeight: 700,
-                          fontSize: "0.68rem",
-                          height: 22,
-                          "& .MuiChip-icon": { color: "inherit", fontSize: 13 },
+                          display: { xs: "none", sm: "inline-flex" }, bgcolor: alpha(crewColor(c.crewId), 0.25), color: "text.primary", fontWeight: 700, fontSize: "0.75rem", height: 24,
+                          "& .MuiChip-icon": { color: "inherit", fontSize: 14 },
                         }}
                       />
                     );
                   })}
-                  <Chip
-                    label={n === 1 ? t("playerCount", { n }) : t("playerCountPlural", { n })}
-                    size="small"
-                    sx={{
-                      bgcolor: alpha("#ffffff", 0.22),
-                      color: "#ffffff",
-                      fontWeight: 600,
-                      fontSize: "0.7rem",
-                      height: 22,
-                    }}
-                  />
-                  {teamAvgElo !== null && (
-                    <Chip
-                      data-testid={`field-half-elo-${team.team}`}
-                      label={`Elo ${teamAvgElo}`}
-                      size="small"
-                      sx={{
-                        bgcolor: alpha("#ffffff", 0.22),
-                        color: "#ffffff",
-                        fontWeight: 700,
-                        fontSize: "0.7rem",
-                        height: 22,
-                      }}
-                    />
+                  {formations.length > 1 && (
+                    canEdit ? (
+                      <FormControl size="small" variant="standard" sx={{ minWidth: 84, flex: "none" }}>
+                        <Select
+                          data-testid={`field-formation-${team.team}`}
+                          value={formation.id}
+                          onChange={(e) => {
+                            const next = getFormation(sport, e.target.value);
+                            if (!next) return;
+                            onResultChange(setFormation(layout, team.team, next.id, next.slots.length));
+                          }}
+                          disableUnderline
+                          inputProps={{ "aria-label": `${t("formation")} ${label}` }}
+                          MenuProps={{ disableScrollLock: true }}
+                          sx={{
+                            minHeight: 44, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem", color: "text.primary",
+                            bgcolor: (theme: Theme) => alpha(theme.palette.background.paper, 0.7), borderRadius: 2, px: 1.25,
+                            "& .MuiSelect-select": { py: 1, display: "flex", alignItems: "center", minHeight: "unset" },
+                            ...tappable,
+                          }}
+                        >
+                          {formations.map((f) => (
+                            <MenuItem key={f.id} value={f.id} sx={{ minHeight: 44, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem" }}>
+                              {f.id}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                    ) : (
+                      <Typography component="span" data-testid={`field-formation-${team.team}`} sx={{ fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem", color: "text.secondary" }}>
+                        {formation.id}
+                      </Typography>
+                    )
                   )}
-                </Stack>
-              </Stack>
+                </Box>
 
-              {formations.length > 1 && (
-                <FormControl size="small" variant="standard" sx={{ minWidth: 84 }}>
-                  <Select
-                    data-testid={`field-formation-${team.team}`}
-                    value={formation.id}
-                    disabled={!canEdit}
-                    onChange={(e) => {
-                      const next = getFormation(sport, e.target.value);
-                      if (!next) return;
-                      onResultChange(setFormation(layout, team.team, next.id, next.slots.length));
-                    }}
-                    disableUnderline
-                    inputProps={{ "aria-label": t("formation") }}
-                    sx={{
-                      color: "#ffffff",
-                      fontWeight: 700,
-                      fontSize: "0.85rem",
-                      bgcolor: alpha("#ffffff", 0.18),
-                      borderRadius: 1,
-                      px: 1,
-                      "& .MuiSelect-select": { py: 0.4 },
-                      "& .MuiSvgIcon-root": { color: "#ffffff" },
-                    }}
-                  >
-                    {formations.map((f) => (
-                      <MenuItem key={f.id} value={f.id} sx={{ fontWeight: 600 }}>
-                        {f.id}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              )}
-
-              <Box
-                sx={{
-                  position: "relative",
-                  flex: 1,
-                  minHeight: { xs: 150, sm: 190 },
-                  animation: isShuffling
-                    ? "team-player-shuffle 700ms cubic-bezier(0.22, 1, 0.36, 1) both"
-                    : undefined,
-                  animationDelay: isShuffling ? `${teamIdx * 55}ms` : undefined,
-                }}
-              >
-                {formation.slots.map((_, slotIdx) => {
-                  const occupant = slotPlayer(slotIdx);
-                  if (occupant) return renderToken(occupant, slotIdx, slotIdx);
-                  return (
-                    <Box
-                      key={`slot-${slotIdx}`}
-                      data-testid={`field-slot-${team.team}-${slotIdx}`}
-                      ref={(el: HTMLElement | null) => { slotRefs.current[`${team.team}:${slotIdx}`] = el; }}
-                      sx={{
-                        position: "absolute",
-                        ...tokenPosition(slotIdx),
-                        transform: "translate(-50%, -50%)",
-                        width: 22,
-                        height: 22,
-                        borderRadius: "50%",
-                        border: `1.5px dashed ${alpha("#ffffff", 0.5)}`,
-                        bgcolor: alpha("#ffffff", 0.08),
-                      }}
-                    />
-                  );
-                })}
-              </Box>
-
-              {unplaced.length > 0 && (
                 <Box
-                  data-testid={`field-unplaced-${team.team}`}
+                  data-testid="field-lines"
                   sx={{
+                    position: "relative",
                     display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: 0.5,
-                    pt: 0.5,
-                    borderTop: `1px dashed ${alpha("#ffffff", 0.25)}`,
+                    flexDirection: attacksUp ? "column-reverse" : "column",
+                    gap: `${GAP + 2}px`,
+                    animation: isShuffling ? `pf-shuffle 600ms ease-in-out ${teamIdx * 50}ms both` : undefined,
+                    [CALM]: { animation: "none" }
                   }}
                 >
-                  <Typography
-                    variant="caption"
-                    sx={{ color: alpha("#ffffff", 0.7), fontWeight: 600, mr: 0.5 }}
-                  >
-                    {t("unplacedPlayers")}
-                  </Typography>
-                  {unplaced.map((p, i) => renderToken(p, i, null))}
+                  {lines.filter((l) => l.length > 0).map((line, lineIdx) => {
+                    const columns = columnsFor(line.length, lineWidth);
+                    return (
+                      <Box
+                        key={line[0].key} data-testid="field-line"
+                        sx={{
+                          position: "relative", display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "stretch", gap: `${GAP}px`,
+                          // The goal area: chalk round the goalkeeper's own line, under the marker and never over a name.
+                          ...(lineIdx === 0 && line.length === 1 ? {
+                            "&::before": {
+                              content: '""', position: "absolute", top: -4, bottom: -4, left: "50%", width: "min(62%, 220px)", transform: "translateX(-50%)",
+                              border: "2px solid", borderColor: chalk, borderRadius: attacksUp ? "10px 10px 0 0" : "0 0 10px 10px",
+                              [attacksUp ? "borderBottom" : "borderTop"]: 0, pointerEvents: "none",
+                            },
+                          } : {}),
+                        }}
+                      >
+                        {line.map((spot) => renderMarker(spot, team, teamIdx, columns))}
+                      </Box>
+                    );
+                  })}
+                </Box>
+              </Box>
+
+              {teamIdx < layout.length - 1 && (
+                <Box aria-hidden data-testid="field-halfway" sx={{ display: "flex", alignItems: "center", gap: 0, height: 52, px: 0.5 }}>
+                  <Box sx={{ flex: 1, borderTop: "2px solid", borderColor: chalk }} />
+                  <Box sx={{ width: 44, height: 44, borderRadius: "50%", border: "2px solid", borderColor: chalk, flex: "none" }} />
+                  <Box sx={{ flex: 1, borderTop: "2px solid", borderColor: chalk }} />
                 </Box>
               )}
             </Box>
@@ -473,14 +506,12 @@ export function TeamField({
         sx={{ bottom: { xs: 88, sm: 24 } }}
         action={
           <Button
-            color="inherit"
-            size="small"
+            color="inherit" size="small" sx={{ minHeight: 44, ...tappable }}
             onClick={() => {
               const undo = undoMove;
               setUndoMove(null);
               if (!undo) return;
-              // Only undo if the lineup is still the one the move produced.
-              // A randomize or another edit in between must survive.
+              // Only undo if the lineup is still the one the move produced: a randomize or another edit in between survives.
               if (JSON.stringify(layout) !== JSON.stringify(undo.expected)) return;
               onResultChange(undo.previous);
             }}

@@ -135,6 +135,7 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
                   <TeamField
                     matches={matches} onResultChange={(next) => void teams.save(next)} shuffleKey={teams.shuffleVersion} ratingsMap={ratings}
                     sport={event.sport} canEdit={perms.canEditTeams}
+                    drag={pointerFine} viewerTeam={viewerTeam} viewerName={row?.name ?? null} positions={positions}
                     crewMap={stakes.hasLineups ? stakes.crewMap : undefined} crewChipsByTeamIndex={stakes.crewChips}
                   />
                 </Box>
