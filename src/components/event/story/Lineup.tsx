@@ -3,13 +3,14 @@ import { Box, Chip, Typography } from "@mui/material";
 import { useT } from "~/lib/useT";
 import type { TranslationKey } from "~/lib/i18n";
 import type { Player } from "../types";
-import { EASE, NUMERAL_FONT, focusRing, srOnly, tonal } from "./styles";
+import { EASE, focusRing, srOnly, tonal } from "./styles";
+import { display, typo } from "./typeScale";
 
 const CALM = "@media (prefers-reduced-motion: reduce)";
 const POSITION_KEYS: Record<string, TranslationKey> = { GK: "positionGk", DEF: "positionDef", MID: "positionMid", FWD: "positionFwd" };
 
 /** The one heading style of the page's sections: "Line-up", "Teams", "Bench". */
-export const sectionHeading = { fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.3, m: 0, textWrap: "balance" } as const;
+export const sectionHeading = { ...typo.section, m: 0, textWrap: "balance" } as const;
 
 /**
  * Names that appeared after the first paint, and only those: they slide in. Nothing animates on first load,
@@ -70,11 +71,11 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
         const body = (
           <>
             {numbered && (
-              <Box component="span" aria-hidden sx={{ flex: "none", width: "1.75rem", fontFamily: NUMERAL_FONT, fontSize: "1.125rem", fontWeight: 600, lineHeight: 1, fontVariantNumeric: "tabular-nums", color: me ? "primary.main" : "text.secondary" }}>
+              <Box component="span" aria-hidden sx={{ flex: "none", width: "1.75rem", ...display.sm, fontWeight: 600, color: me ? "primary.main" : "text.secondary" }}>
                 {i + 1}
               </Box>
             )}
-            <Box component="span" sx={{ flex: 1, minWidth: 0, fontSize: "1.0625rem", lineHeight: 1.3, overflowWrap: "anywhere", fontWeight: me ? 700 : 400, color: me ? "primary.main" : "text.primary" }}>
+            <Box component="span" sx={{ flex: 1, minWidth: 0, ...typo.body, overflowWrap: "anywhere", fontWeight: me ? 700 : 400, color: me ? "primary.main" : "text.primary" }}>
               {player.name}
               {me && !pressable && <Box component="span" sx={srOnly}> ({t("ngYouTag")})</Box>}
             </Box>
@@ -136,7 +137,7 @@ export function SectionHead({ id, title, note, end }: HeadProps) {
     <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", columnGap: 1.5, minHeight: 44 }}>
       <Box sx={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 1.25, minWidth: 0 }}>
         <Typography id={id} component="h3" sx={sectionHeading}>{title}</Typography>
-        {note && <Typography component="span" data-testid="section-note" sx={{ fontSize: "1rem", lineHeight: 1.3, color: "text.secondary" }}>{note}</Typography>}
+        {note && <Typography component="span" data-testid="section-note" sx={{ ...typo.caption, color: "text.secondary" }}>{note}</Typography>}
       </Box>
       {end}
     </Box>
@@ -153,14 +154,14 @@ export function LineupCount({ n, max }: { n: number; max: number }) {
   const [opened] = useState(n);
   const ticks = n !== opened;
   return (
-    <Box data-testid="lineup-count" sx={{ display: "inline-flex", alignItems: "baseline", fontFamily: NUMERAL_FONT, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>
+    <Box data-testid="lineup-count" sx={{ display: "inline-flex", alignItems: "baseline", ...display.sm, lineHeight: 1 }}>
       <Box
         component="span" key={n} aria-hidden
-        sx={{ fontSize: "2rem", fontWeight: 700, ...(ticks ? { animation: `lineupTick 180ms ${EASE}`, "@keyframes lineupTick": { from: { opacity: 0, transform: "translateY(4px)" }, to: { opacity: 1, transform: "none" } }, [CALM]: { animation: "none" } } : {}) }}
+        sx={{ ...display.md, ...(ticks ? { animation: `lineupTick 180ms ${EASE}`, "@keyframes lineupTick": { from: { opacity: 0, transform: "translateY(4px)" }, to: { opacity: 1, transform: "none" } }, [CALM]: { animation: "none" } } : {}) }}
       >
         {n}
       </Box>
-      <Box component="span" aria-hidden sx={{ fontSize: "1.25rem", fontWeight: 600, color: "text.secondary" }}>/{max}</Box>
+      <Box component="span" aria-hidden sx={{ ...display.sm, fontWeight: 600, color: "text.secondary" }}>/{max}</Box>
       <Box component="span" sx={srOnly}>{t("ngLineupAria", { n, max })}</Box>
     </Box>
   );

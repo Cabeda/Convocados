@@ -24,7 +24,7 @@ describe("menuGroups", () => {
     const all = ids({ canEdit: true, isAuthenticated: true });
     expect(all).toEqual(expect.arrayContaining(["cancel", "ratings", "settings"] satisfies MenuItemId[]));
     const manage = menuGroups({ ...base, canEdit: true }).at(-1);
-    expect(manage).toEqual({ id: "manage", items: ["lineup", "settings", "cancel"] });
+    expect(manage).toEqual({ id: "manage", items: ["edit", "lineup", "settings", "cancel"] });
   });
 
   it("leaves Payments out where the page would only say sign in or players only", () => {
@@ -33,7 +33,7 @@ describe("menuGroups", () => {
   });
 
   it("puts Manage lineup in the Manage group for the organizer only, before Settings", () => {
-    expect(menuGroups({ ...base, canEdit: true }).at(-1)).toEqual({ id: "manage", items: ["lineup", "settings", "cancel"] });
+    expect(menuGroups({ ...base, canEdit: true }).at(-1)).toEqual({ id: "manage", items: ["edit", "lineup", "settings", "cancel"] });
     expect(ids({ canEdit: false, isAuthenticated: true })).not.toContain("lineup");
   });
 
@@ -131,5 +131,17 @@ describe("canViewPrice", () => {
   it("is not for a bystander, whom the server would refuse with a 403 on every load", () => {
     expect(canViewPrice({ canEdit: false, isParticipant: false, isOwnerless: false, isPublic: false })).toBe(false);
     expect(canViewPrice({ canEdit: false, isParticipant: false, isOwnerless: true, isPublic: true })).toBe(false);
+  });
+
+  it("offers Follow first in You while the game can still be followed, signed in or not", () => {
+    const you = (o: object) => menuGroups({ ...base, ...o }).find((g) => g.id === "you")?.items;
+    expect(you({ canFollow: true, isAuthenticated: false })).toEqual(["follow"]);
+    expect(you({ canFollow: true, isAuthenticated: true })).toEqual(["follow", "notifications"]);
+    expect(you({ canFollow: false, isAuthenticated: true })).toEqual(["notifications"]);
+  });
+
+  it("repeats Edit details in Manage, so a phone user finds it without the pencil", () => {
+    expect(menuGroups({ ...base, canEdit: true }).find((g) => g.id === "manage")?.items[0]).toBe("edit");
+    expect(menuGroups({ ...base, canEdit: false }).find((g) => g.id === "manage")).toBeUndefined();
   });
 });

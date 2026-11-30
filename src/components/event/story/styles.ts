@@ -4,7 +4,7 @@ import { alpha, type Theme } from "@mui/material/styles";
  * The few style fragments every tappable on the story cards shares, so a button,
  * a link tile and a stepper all feel the same under a thumb and under a keyboard.
  */
-export const NUMERAL_FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
+export { NUMERAL_FONT } from "./typeScale";
 
 export const EASE = "cubic-bezier(.2,.8,.2,1)";
 

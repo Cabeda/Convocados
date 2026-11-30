@@ -3,7 +3,8 @@ import { Alert, Box, Button, Typography } from "@mui/material";
 import { useLocale } from "~/lib/useT";
 import { playAgainView } from "~/lib/teamsView";
 import { PageSection } from "./PageSection";
-import { ACTION_HEIGHT, tappable } from "./styles";
+import { ACTION_HEIGHT, BOARD_MAX_WIDTH, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 interface Props {
   canManage: boolean;
@@ -27,15 +28,15 @@ export function PlayAgain({ canManage, ownerName, busy, error, onMakeWeekly, onD
 
   return (
     <PageSection gap="major" aria-labelledby="play-again-heading" data-testid="play-again">
-      <Typography id="play-again-heading" component="h2" sx={{ fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.3, textWrap: "balance" }}>{t("paTitle")}</Typography>
+      <Typography id="play-again-heading" component="h2" sx={{ ...typo.section, textWrap: "balance" }}>{t("paTitle")}</Typography>
       {view.kind === "manage" ? (
         <>
-          <Typography sx={{ mt: 0.5, fontSize: "1rem", lineHeight: 1.45, color: "text.secondary", textWrap: "pretty" }}>{t("paManage")}</Typography>
+          <Typography sx={{ mt: 0.5, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("paManage")}</Typography>
           {error && <Alert severity="error" onClose={onDismissError} sx={{ mt: 1.5 }}>{error}</Alert>}
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 1.5 }}>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 1.5, maxWidth: BOARD_MAX_WIDTH }}>
             <Button
               ref={weeklyRef} variant="contained" disableElevation disabled={busy} aria-busy={busy || undefined} onClick={onMakeWeekly}
-              sx={{ minHeight: 56, borderRadius: 999, textTransform: "none", fontSize: "1.0625rem", fontWeight: 700, ...tappable }}
+              sx={{ minHeight: 56, borderRadius: 999, textTransform: "none", ...typo.section, ...tappable }}
             >
               {t("recurrenceMakeWeekly")}
             </Button>
@@ -48,7 +49,7 @@ export function PlayAgain({ canManage, ownerName, busy, error, onMakeWeekly, onD
           </Box>
         </>
       ) : (
-        <Typography sx={{ mt: 0.5, fontSize: "1rem", lineHeight: 1.45, color: "text.secondary", textWrap: "pretty" }}>
+        <Typography sx={{ mt: 0.5, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>
           {view.owner ? t("paAsk", { owner: view.owner }) : t("paAskNobody")}
         </Typography>
       )}

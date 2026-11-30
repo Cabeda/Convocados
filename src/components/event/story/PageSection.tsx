@@ -15,8 +15,20 @@ type Props = Omit<ComponentProps<typeof Box>, "component" | "children"> & { gap?
 
 export function PageSection({ gap = "page", sx, children, ...rest }: Props) {
   return (
-    <Box component="section" data-gap={gap} sx={{ mt: SECTION_SPACING[gap], maxWidth: "32rem", ...(sx as object) }} {...rest}>
+    <Box component="section" data-gap={gap} sx={{ mt: SECTION_SPACING[gap], ...(sx as object) }} {...rest}>
       {children}
     </Box>
   );
 }
+
+/**
+ * Where the Next game block's two halves sit on the event page's grid (see EventPage): `next` is the date, the viewer's answer
+ * and the ways to add people; `roster` is the line-up or teams, the bench and who is invited. Below a tablet they stack in that
+ * order, 32px apart; from `md` the roster is the right column. The DOM order is the reading order at every width.
+ */
+export const nextArea = { gridArea: "next", minWidth: 0 } as const;
+export const rosterArea = {
+  gridArea: "roster", minWidth: 0, mt: { xs: SECTION_SPACING.nested, md: 0 },
+  // The first section of the column starts level with the title; the live-region before it (never seen) does not count.
+  "& > [data-gap=nested]": { mt: { md: 0 } },
+} as const;

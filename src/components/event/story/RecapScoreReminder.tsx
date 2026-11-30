@@ -8,6 +8,7 @@ import { AddScoreSteppers } from "./AddScoreSteppers";
 import { useOptimisticAction } from "./useOptimisticAction";
 import { reminderSx } from "./RecapReminder";
 import { ACTION_HEIGHT, EASE, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 export interface RecapScoreReminderProps {
   eventId: string;
@@ -86,13 +87,13 @@ export function RecapScoreReminder(p: RecapScoreReminderProps) {
     >
       {p.saved ? (
         <Box ref={statusRef} role="status" tabIndex={-1} sx={{ flex: "1 1 10rem", minWidth: 0, outline: "none" }}>
-          <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.35 }}>{t("recapScoreSaved")}</Typography>
+          <Typography sx={{ ...typo.section }}>{t("recapScoreSaved")}</Typography>
         </Box>
       ) : (
         <>
           <Box sx={{ flex: "1 1 10rem", minWidth: 0 }}>
-            <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.35 }}>{t("recapAddScoreTitle")}</Typography>
-            <Typography sx={{ fontSize: "0.875rem", color: "text.secondary", lineHeight: 1.4 }}>{t("recapAddScoreSub")}</Typography>
+            <Typography sx={{ ...typo.section }}>{t("recapAddScoreTitle")}</Typography>
+            <Typography sx={{ ...typo.fine, color: "text.secondary" }}>{t("recapAddScoreSub")}</Typography>
           </Box>
           <Button
             ref={triggerRef} variant={open ? "outlined" : "contained"} disableElevation

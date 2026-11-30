@@ -9,6 +9,7 @@ import type { EventData } from "../types";
 import { AnonymousPlayerIcon, PlayerAvatar } from "../PlayerIdentity";
 import { tappable } from "./styles";
 import type { InviteRef } from "./useInviteActions";
+import { typo } from "./typeScale";
 
 type Invited = NonNullable<EventData["invited"]>[number];
 type Declined = NonNullable<EventData["declined"]>[number];
@@ -57,7 +58,7 @@ export function WaitingRow({ invited, declined, canManage, resendingId, retracti
       <Button
         aria-expanded={open} aria-controls={id} onClick={() => { setNow(Date.now()); setOpen((o) => !o); }}
         endIcon={open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-        sx={{ minHeight: 44, ml: -1.5, px: 1.5, textTransform: "none", fontSize: "1rem", fontWeight: 700, color: "text.secondary", borderRadius: 999, ...tappable }}
+        sx={{ minHeight: 44, ml: -1.5, px: 1.5, textTransform: "none", ...typo.label, color: "text.secondary", borderRadius: 999, ...tappable }}
       >
         {summary}
       </Button>
@@ -65,7 +66,7 @@ export function WaitingRow({ invited, declined, canManage, resendingId, retracti
         <Box id={id} data-testid="waiting-list">
           {invited.length > 0 && (
             <Box component="section" aria-label={t("ngInvitedHeading")}>
-              <Typography component="h3" sx={{ fontSize: "0.875rem", fontWeight: 600, color: "text.secondary" }}>{t("ngInvitedHeading")}</Typography>
+              <Typography component="h3" sx={{ ...typo.section }}>{t("ngInvitedHeading")}</Typography>
               {invited.map((inv) => {
                 const inviteId = inv.inviteId ?? inv.id;
                 const channels = sentChannels(inv.channels);
@@ -74,8 +75,8 @@ export function WaitingRow({ invited, declined, canManage, resendingId, retracti
                   <Box key={inv.id} sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1, borderTop: 1, borderColor: "divider", minHeight: 52, py: 0.5 }}>
                     <Who name={inv.name} userId={inv.userId} image={inv.image} />
                     <Box sx={{ flex: "1 1 8rem", minWidth: 0 }}>
-                      <Typography sx={{ fontSize: "1rem", lineHeight: 1.35, overflowWrap: "anywhere" }}>{inv.name}</Typography>
-                      <Typography component="div" sx={{ fontSize: "0.875rem", color: "text.secondary", display: "flex", flexWrap: "wrap", gap: 0.5 }} data-testid={`invite-how-${inviteId}`}>
+                      <Typography sx={{ ...typo.caption, overflowWrap: "anywhere" }}>{inv.name}</Typography>
+                      <Typography component="div" sx={{ ...typo.fine, color: "text.secondary", display: "flex", flexWrap: "wrap", gap: 0.5 }} data-testid={`invite-how-${inviteId}`}>
                         {channels.length > 0
                           ? channels.map((c) => <Chip key={c.key} size="small" variant="outlined" label={t(c.labelKey)} data-testid={`invite-channel-${c.key}-${inviteId}`} />)
                           : t("ngInvitedByLink")}
@@ -106,11 +107,11 @@ export function WaitingRow({ invited, declined, canManage, resendingId, retracti
           )}
           {declined.length > 0 && (
             <Box component="section" aria-label={t("ngDeclinedHeading")} sx={{ mt: invited.length > 0 ? 1 : 0 }}>
-              <Typography component="h3" sx={{ fontSize: "0.875rem", fontWeight: 600, color: "text.secondary" }}>{t("ngDeclinedHeading")}</Typography>
+              <Typography component="h3" sx={{ ...typo.section }}>{t("ngDeclinedHeading")}</Typography>
               {declined.map((d) => (
                 <Box key={d.id} sx={{ display: "flex", alignItems: "center", gap: 1, borderTop: 1, borderColor: "divider", minHeight: 44 }}>
                   <Who name={d.name} userId={d.userId} image={d.image} />
-                  <Typography sx={{ fontSize: "1rem", color: "text.secondary", overflowWrap: "anywhere" }}>{d.name}</Typography>
+                  <Typography sx={{ ...typo.caption, color: "text.secondary", overflowWrap: "anywhere" }}>{d.name}</Typography>
                 </Box>
               ))}
             </Box>

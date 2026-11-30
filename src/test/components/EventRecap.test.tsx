@@ -68,7 +68,8 @@ describe("EventRecap", () => {
     mount({ ...base, isPlayer: false, viewerTeam: null, isParticipant: false, gamePayments: null },
       { viewerName: "Zed" });
     expect(await screen.findByRole("button", { name: "Show details of the last game" })).toBeInTheDocument();
-    expect(screen.getByTestId("recap-header-label")).toHaveTextContent("Foxes won");
+    expect(screen.queryByTestId("recap-strip-outcome")).toBeNull(); // the score line already says who won; the strip adds a word only about the viewer
+    expect(screen.getByTestId("score-one")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show details of the last game" }));
     expect(screen.queryByRole("button", { name: "I've paid" })).toBeNull();
   });

@@ -3,7 +3,8 @@ import { Box, Button, IconButton, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import RemoveIcon from "@mui/icons-material/Remove";
 import { useT } from "~/lib/useT";
-import { BOARD_MAX_WIDTH, NUMERAL_FONT, PANEL_ACTION_HEIGHT, ACTION_HEIGHT, tappable } from "./styles";
+import { BOARD_MAX_WIDTH, PANEL_ACTION_HEIGHT, ACTION_HEIGHT, tappable } from "./styles";
+import { display, typo } from "./typeScale";
 
 export interface AddScoreSteppersProps {
   /** Id the "Add score" toggle points at (aria-controls). */
@@ -27,8 +28,8 @@ function Stepper({ team, value, onChange, focusRef }: {
   const ring = { border: 1, borderColor: "divider", width: 48, height: 48, ...tappable };
   return (
     <Box sx={{ minWidth: 0, textAlign: "center" }}>
-      <Typography sx={{ fontSize: "1rem", lineHeight: 1.25, overflowWrap: "break-word", textWrap: "balance", fontWeight: 700 }}>{team}</Typography>
-      <Typography component="div" aria-live="polite" sx={{ fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "4.5rem", lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>{value}</Typography>
+      <Typography sx={{ ...typo.label, overflowWrap: "break-word", textWrap: "balance" }}>{team}</Typography>
+      <Typography component="div" aria-live="polite" sx={{ ...display.lg }}>{value}</Typography>
       <Box sx={{ display: "flex", justifyContent: "center", gap: 1.5 }}>
         <IconButton ref={focusRef} aria-label={t("recapScoreLess", { team })} onClick={() => onChange(Math.max(0, value - 1))} sx={ring}><RemoveIcon /></IconButton>
         <IconButton aria-label={t("recapScoreMore", { team })} onClick={() => onChange(value + 1)} sx={ring}><AddIcon /></IconButton>
@@ -64,11 +65,11 @@ export function AddScoreSteppers({ panelId, teamOneName, teamTwoName, initial, s
         <Stepper team={teamOneName} value={one} onChange={change(setOne)} focusRef={firstRef} />
         <Stepper team={teamTwoName} value={two} onChange={change(setTwo)} />
       </Box>
-      {startError && <Typography role="alert" sx={{ color: "error.main", fontSize: "0.9375rem", pt: 1 }}>{t("recapScoreSaveError")}</Typography>}
+      {startError && <Typography role="alert" sx={{ color: "error.main", ...typo.caption, pt: 1 }}>{t("recapScoreSaveError")}</Typography>}
       <Box sx={{ display: "flex", gap: 1, mt: 1.5, alignItems: "center" }}>
         <Button
           variant="contained" disableElevation onClick={save}
-          sx={{ flex: 1, minHeight: PANEL_ACTION_HEIGHT, borderRadius: 999, fontSize: "1.0625rem", fontWeight: 700, textTransform: "none", ...tappable }}
+          sx={{ flex: 1, minHeight: PANEL_ACTION_HEIGHT, borderRadius: 999, ...typo.section, textTransform: "none", ...tappable }}
         >
           {confirmZero ? t("recapSaveZeroConfirm") : t("recapSaveScore")}
         </Button>

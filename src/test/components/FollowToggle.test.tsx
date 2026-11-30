@@ -66,7 +66,10 @@ describe("FollowToggle", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ error: "no" }, 500)));
     renderWithTheme(<FollowToggle eventId="e1" onToast={() => {}} />);
     const button = screen.getByRole("button", { name: "Follow game" });
-    await waitFor(() => expect(button).toHaveAttribute("title", "Couldn't check whether you follow this game. Reload the page to try again."));
+    await waitFor(() => expect(button).toBeDisabled());
+    await userEvent.setup().hover(button.parentElement);
+    await waitFor(() => expect(button.closest("span")).toBeTruthy());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Couldn't check whether you follow this game. Reload the page to try again.");
     expect(button).toBeDisabled();
   });
 

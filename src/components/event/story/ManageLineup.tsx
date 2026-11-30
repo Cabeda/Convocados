@@ -10,6 +10,7 @@ import { splitRoster } from "~/lib/rosterCapacity";
 import type { Player } from "../types";
 import { AnonymousPlayerIcon, PlayerAvatar } from "../PlayerIdentity";
 import { tappable } from "./styles";
+import { typo } from "./typeScale";
 
 const POSITIONS = [["", "positionNone"], ["GK", "positionGk"], ["DEF", "positionDef"], ["MID", "positionMid"], ["FWD", "positionFwd"]] as const;
 
@@ -55,7 +56,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       {player.userId
         ? <PlayerAvatar userId={player.userId} name={player.name} image={player.image} size={24} clickable={false} />
         : <span title={t("anonymousPlayer")}><AnonymousPlayerIcon /></span>}
-      <Typography sx={{ flex: "1 1 4rem", minWidth: 0, fontSize: "1rem", overflowWrap: "anywhere" }}>
+      <Typography sx={{ flex: "1 1 4rem", minWidth: 0, ...typo.caption, overflowWrap: "anywhere" }}>
         {index < maxPlayers ? `${index + 1}. ` : `${index - maxPlayers + 1}. `}{player.name}
       </Typography>
       {positionsEnabled && (
@@ -79,17 +80,17 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
 
   return (
     <Stack spacing={2}>
-      <Typography sx={{ fontSize: "1rem", color: "text.secondary", textWrap: "pretty" }}>{t("ngManageHint", { n: maxPlayers })}</Typography>
+      <Typography sx={{ ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngManageHint", { n: maxPlayers })}</Typography>
       {error && <Alert severity="error" onClose={onDismissError}>{error}</Alert>}
       {players.length === 0 ? (
         <Typography>{t("ngManageEmpty")}</Typography>
       ) : (
         <Box>
-          <Typography component="h2" sx={{ fontSize: "1rem", fontWeight: 700 }}>{t("ngManagePlaying", { n: active.length, max: maxPlayers })}</Typography>
+          <Typography component="h2" sx={{ ...typo.label }}>{t("ngManagePlaying", { n: active.length, max: maxPlayers })}</Typography>
           <Box component="ul" sx={{ m: 0, p: 0 }}>{active.map((p, i) => row(p, i))}</Box>
           {bench.length > 0 && (
             <>
-              <Typography component="h2" sx={{ mt: 2, fontSize: "1rem", fontWeight: 700 }}>{t("ngBenchHeading", { n: bench.length })}</Typography>
+              <Typography component="h2" sx={{ mt: 2, ...typo.label }}>{t("ngBenchHeading", { n: bench.length })}</Typography>
               <Box component="ul" sx={{ m: 0, p: 0 }}>{bench.map((p, i) => row(p, maxPlayers + i))}</Box>
             </>
           )}

@@ -17,6 +17,7 @@ import { useSelfReport } from "./useSelfReport";
 import { useOptimisticAction } from "./useOptimisticAction";
 import { useMvpResult } from "./useMvpResult";
 import { EASE, focusRing, motion, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 export interface LastGameRecapProps {
   eventId: string;
@@ -186,7 +187,7 @@ export function LastGameRecap(p: LastGameRecapProps) {
             secondary={task.hasPaymentDetails ? { label: t("recapHowToPay"), href: `/events/${eventId}/payments` } : undefined}
             action={t("recapPayAction")} onAction={() => pay(task)}
           >
-            {selfReport.failed && <Typography role="alert" sx={{ color: "error.main", fontSize: "0.9375rem", px: 2, pb: 1.5 }}>{t("recapPayError")}</Typography>}
+            {selfReport.failed && <Typography role="alert" sx={{ color: "error.main", ...typo.caption, px: 2, pb: 1.5 }}>{t("recapPayError")}</Typography>}
           </RecapTaskRow>
         );
       case "nopayer":
@@ -234,7 +235,9 @@ export function LastGameRecap(p: LastGameRecapProps) {
   // One sentence about a missing score: the add-score row says it, so the summary stays quiet there.
   const showSummary = expanded && !scoreOpen && !(!hasScore && scoreTask);
   const showAllDoneRow = done.length === 0 && pending === 0 && role === "played" && hasScore;
-  const headerText = expanded ? (allDoneNow ? t("recapAllDone") : lastGame) : `${lastGame} · ${p.outcome ?? p.summary}`;
+  const headerText = expanded && allDoneNow ? t("recapAllDone") : lastGame;
+  // The score line already says who won. The strip adds a word only when it is about YOU ("You won"), never a restatement.
+  const stripOutcome = !expanded && status.viewerTeam != null ? (p.outcome ?? null) : null;
   const rollOnChange = done.some((d) => d.kind === "score");
 
   return (
@@ -246,24 +249,27 @@ export function LastGameRecap(p: LastGameRecapProps) {
         data-testid="recap-scoreboard"
         onClick={expanded ? undefined : p.onToggle}
         sx={{
-          px: 2, pt: expanded ? 1.5 : 1, pb: expanded ? 2.5 : 1, cursor: expanded ? "default" : "pointer",
-          display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", columnGap: 1, rowGap: expanded ? 0.5 : 0, alignItems: "center",
-          gridTemplateAreas: expanded ? '"label toggle" "board board" "summary summary"' : '"board toggle" "label toggle"',
+          px: 2, pt: expanded ? 1.5 : 0.5, pb: expanded ? 2.5 : 1.5, cursor: expanded ? "default" : "pointer",
+          display: "grid", gridTemplateColumns: expanded ? "minmax(0, 1fr) auto" : "minmax(0, 1fr) auto auto", columnGap: 1, rowGap: expanded ? 0.5 : 0, alignItems: "center",
+          gridTemplateAreas: expanded ? '"label toggle" "board board" "summary summary"' : '"label outcome toggle" "board board board"',
           ...motion("padding"),
         }}
       >
         <Typography
           id="recap-heading" component="h2" key={allDoneNow ? "done" : "label"} data-testid="recap-header-label"
-          sx={{ gridArea: "label", fontSize: expanded ? "0.9375rem" : "0.8125rem", color: allDoneNow ? "primary.main" : "text.secondary", fontWeight: allDoneNow ? 700 : 400, minHeight: expanded ? 44 : undefined, display: "flex", alignItems: "center", py: expanded ? 0.5 : 0, lineHeight: 1.3, ...(allDoneNow ? fadeIn : {}) }}
+          sx={{ gridArea: "label", ...(expanded ? typo.section : typo.caption), color: allDoneNow ? "primary.main" : expanded ? "text.primary" : "text.secondary", minHeight: 44, display: "flex", alignItems: "center", py: expanded ? 0.5 : 0, ...(allDoneNow ? fadeIn : {}) }}
         >
           {headerText}
         </Typography>
+        {stripOutcome && (
+          <Typography data-testid="recap-strip-outcome" sx={{ gridArea: "outcome", ...typo.label, textAlign: "right", textWrap: "balance" }}>{stripOutcome}</Typography>
+        )}
         {(!expanded || p.canCollapse) && (
           <Button
             aria-expanded={expanded} aria-controls={detailsId} aria-label={t(expanded ? "recapHideAria" : "recapShowAria")}
             onClick={(e) => { e.stopPropagation(); p.onToggle(); }}
             endIcon={expanded ? <ExpandMoreIcon sx={{ transform: "rotate(180deg)" }} /> : undefined}
-            sx={{ gridArea: "toggle", minHeight: 44, minWidth: 44, mr: -1, textTransform: "none", fontWeight: 700, fontSize: "0.9375rem", ...(expanded ? {} : { px: 0 }), ...tappable }}
+            sx={{ gridArea: "toggle", minHeight: 44, minWidth: 44, mr: -1, textTransform: "none", ...typo.label, ...(expanded ? {} : { px: 0 }), ...tappable }}
           >
             {expanded ? t("recapHide") : <ExpandMoreIcon />}
           </Button>
@@ -280,11 +286,11 @@ export function LastGameRecap(p: LastGameRecapProps) {
         </Box>
         {showSummary && (
           <Box sx={{ gridArea: "summary", mt: 1 }}>
-            <Typography role="status" sx={{ fontSize: "1.0625rem", fontWeight: 700, textWrap: "pretty" }}>{p.summary}</Typography>
+            <Typography role="status" sx={{ ...typo.section, textWrap: "pretty" }}>{p.summary}</Typography>
             {winners && (
               <Box
                 data-testid="recap-mvp-result" role="img" aria-label={t("recapMvpResultAria", { name: winners.join(", ") })}
-                sx={{ display: "flex", alignItems: "center", gap: 0.75, mt: 0.5, color: "text.secondary", fontSize: "0.9375rem" }}
+                sx={{ display: "flex", alignItems: "center", gap: 0.75, mt: 0.5, color: "text.secondary", ...typo.caption }}
               >
                 <EmojiEventsIcon aria-hidden fontSize="small" sx={{ color: "attention.ring" }} />
                 <span aria-hidden>{t("recapMvpResult", { name: winners.join(", ") })}</span>

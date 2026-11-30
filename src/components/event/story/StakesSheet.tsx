@@ -6,6 +6,7 @@ import StakesPreview from "../../StakesPreview";
 import type { PlayerStake } from "../../team/types";
 import type { useTeamsState } from "./useTeamsState";
 import { tappable } from "./styles";
+import { typo } from "./typeScale";
 
 type Stakes = ReturnType<typeof useTeamsState>["stakes"];
 
@@ -42,7 +43,7 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
       }}
     >
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pl: 2.5, pr: 0.5, pt: 1 }}>
-        <Typography id="stakes-title" component="h2" sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{t("stakesPreviewTitle")}</Typography>
+        <Typography id="stakes-title" component="h2" sx={{ ...typo.section }}>{t("stakesPreviewTitle")}</Typography>
         <IconButton aria-label={t("ngCloseAria")} onClick={onClose} sx={{ width: 44, height: 44, ...tappable }}><CloseIcon /></IconButton>
       </Box>
       <Box sx={{ px: 2.5, pb: 2.5 }}>
@@ -58,7 +59,7 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
         )}
         <StakesPreview seasonName={data.seasonName} roundAvailable={data.roundAvailable} roundsCounted={data.roundsCounted} scenario={stakes.scenario} liveRoundScore={stakes.liveCrewScore} />
         {mine && data.rankEnabled && (
-          <Typography data-testid="stakes-you" sx={{ mt: 1.5, fontSize: "1rem" }}>
+          <Typography data-testid="stakes-you" sx={{ mt: 1.5, ...typo.caption }}>
             {mine.provisional ? t("seasonRankProvisional") : t("stakesPreviewRankDelta", { delta: `${mine.rpDelta > 0 ? "+" : ""}${mine.rpDelta}` })}
             {" · "}{t("stakesPreviewPts", { n: mine.contribution })}
           </Typography>
@@ -66,7 +67,7 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
         {stakes.scenario && (
           <Box component="ul" sx={{ listStyle: "none", m: 0, mt: 1.5, p: 0 }}>
             {stakes.scenario.players.map((p) => (
-              <Box component="li" key={p.name} sx={{ display: "flex", justifyContent: "space-between", gap: 1, minHeight: 32, alignItems: "center", fontSize: "1rem" }}>
+              <Box component="li" key={p.name} sx={{ display: "flex", justifyContent: "space-between", gap: 1, minHeight: 32, alignItems: "center", ...typo.caption }}>
                 <span>{p.name}{crewOf(p.name) ? <Box component="span" sx={{ color: "text.secondary" }}> · {crewOf(p.name)}</Box> : null}</span>
                 <Box component="span" sx={{ color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>{t("stakesPreviewPts", { n: stakeOf(p.name)?.contribution ?? p.contribution })}</Box>
               </Box>

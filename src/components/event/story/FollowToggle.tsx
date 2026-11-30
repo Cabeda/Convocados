@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@mui/material";
+import { Box, Button, Tooltip } from "@mui/material";
 import BookmarkIcon from "@mui/icons-material/Bookmark";
 import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
 import { useT } from "~/lib/useT";
 import { enableDevicePush } from "~/lib/devicePush";
 import { apiRequest } from "~/lib/api/client";
-import { pillAction, pillActionQuiet } from "./styles";
+import { iconAction } from "./styles";
+import { typo } from "./typeScale";
 
-interface Props {
-  eventId: string;
-  onToast: (message: string) => void;
+export interface Follow {
+  following: boolean;
+  /** `ready` once the server has said which; until then the button is disabled. */
+  known: Known;
+  toggle: () => Promise<void>;
 }
 
-type Known = "loading" | "failed" | "ready";
+type Known = "idle" | "loading" | "failed" | "ready";
 
 /**
  * Follow = the game shows in My Games and its changes reach you. Unfollowing keeps a
@@ -20,20 +23,23 @@ type Known = "loading" | "failed" | "ready";
  * It reads "Follow game" or "Following", and stays disabled until the server has said which,
  * so a failed lookup never passes for "not following". A tap flips it at once and flips
  * back, with a plain sentence, if the server says no.
+ *
+ * The state lives in this hook because two controls drive it: the title row's button and the ⋮ sheet's row.
  */
-export function FollowToggle({ eventId, onToast }: Props) {
+export function useFollow(eventId: string, enabled: boolean, onToast: (message: string) => void): Follow {
   const t = useT();
   const [following, setFollowing] = useState(false);
   const [known, setKnown] = useState<Known>("loading");
   const busyRef = useRef(false);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     apiRequest("GET /api/events/{id}/follow", { params: { id: eventId } })
       .then((d) => { if (!alive) return; setFollowing(!!(d as { following?: boolean }).following); setKnown("ready"); })
       .catch(() => alive && setKnown("failed"));
     return () => { alive = false; };
-  }, [eventId]);
+  }, [eventId, enabled]);
 
   const toggle = async () => {
     if (busyRef.current || known !== "ready") return;
@@ -57,14 +63,45 @@ export function FollowToggle({ eventId, onToast }: Props) {
     }
   };
 
+  return { following, known, toggle };
+}
+
+interface ButtonProps {
+  /** Signed in: the toggle. Signed out: null, and a press asks to sign in instead. */
+  follow: Follow | null;
+  onSignIn: () => void;
+}
+
+/**
+ * Follow, in the title row beside Share and More. An icon button with a tooltip and an accessible name below `md`;
+ * the icon and its word from `md` up, where there is room for words.
+ */
+export function FollowButton({ follow, onSignIn }: ButtonProps) {
+  const t = useT();
+  const following = !!follow?.following;
+  const label = t(following ? "followingGame" : "followGame");
+  const tip = !follow ? t("signInToFollow") : follow.known === "failed" ? t("followLoadFailed") : label;
   return (
-    <Button
-      onClick={toggle} disabled={known !== "ready"} aria-busy={known === "loading"}
-      title={known === "failed" ? t("followLoadFailed") : undefined}
-      startIcon={following ? <BookmarkIcon /> : <BookmarkBorderIcon />}
-      sx={following ? pillActionQuiet : pillAction}
-    >
-      {t(following ? "followingGame" : "followGame")}
-    </Button>
+    <Tooltip title={tip}>
+      <span>
+        <Button
+          aria-label={label} onClick={follow ? () => void follow.toggle() : onSignIn} disabled={!!follow && follow.known !== "ready"}
+          aria-busy={follow?.known === "loading" || undefined} aria-haspopup={follow ? undefined : "dialog"}
+          sx={{
+            ...iconAction, minWidth: 44, px: { xs: 0, md: 1.5 }, width: { xs: 44, md: "auto" }, gap: 0.5, borderRadius: { xs: "50%", md: 999 },
+            textTransform: "none", ...typo.label, color: following ? "primary.main" : "text.primary",
+          }}
+        >
+          {following ? <BookmarkIcon /> : <BookmarkBorderIcon />}
+          <Box component="span" sx={{ display: { xs: "none", md: "inline" } }}>{label}</Box>
+        </Button>
+      </span>
+    </Tooltip>
   );
+}
+
+/** Follow for someone who is signed in, as one control (the hook and the button together). */
+export function FollowToggle({ eventId, onToast }: { eventId: string; onToast: (message: string) => void }) {
+  const follow = useFollow(eventId, true, onToast);
+  return <FollowButton follow={follow} onSignIn={() => {}} />;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { Box, Button, Link, Typography } from "@mui/material";
 import { ACTION_HEIGHT, DEEP_LINK_MARGIN, EASE, focusRing, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 export interface RecapTaskRowProps {
   title: string;
@@ -94,12 +95,12 @@ export function RecapTaskRow({
       <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1.5, rowGap: 0.5, minHeight: 64, px: 2, py: 0.5 }}>
         <Marker done={done} needsYou={dot} />
         <Box sx={{ flex: "1 1 10rem", minWidth: 0, py: 1 }}>
-          <Typography sx={{ fontSize: "1.0625rem", lineHeight: 1.35, fontWeight: done ? 400 : 700, color: done ? "text.secondary" : "text.primary", textWrap: "balance" }}>{title}</Typography>
-          {sub && <Typography sx={{ fontSize: "0.875rem", lineHeight: 1.4, color: "text.secondary", textWrap: "pretty" }}>{sub}</Typography>}
+          <Typography sx={{ ...typo.body, fontWeight: done ? 400 : 700, color: done ? "text.secondary" : "text.primary", textWrap: "balance" }}>{title}</Typography>
+          {sub && <Typography sx={{ ...typo.fine, color: "text.secondary", textWrap: "pretty" }}>{sub}</Typography>}
           {secondary && !done && (
             <Link
               href={secondary.href} underline="always"
-              sx={{ display: "inline-flex", alignItems: "center", minHeight: 44, fontSize: "0.9375rem", fontWeight: 700, borderRadius: 1, ...focusRing }}
+              sx={{ display: "inline-flex", alignItems: "center", minHeight: 44, ...typo.label, borderRadius: 1, ...focusRing }}
             >
               {secondary.label}
             </Link>
@@ -109,7 +110,7 @@ export function RecapTaskRow({
           <Button
             ref={actionRef} variant={isToggle && expanded ? "outlined" : "contained"} disableElevation {...actionProps}
             {...(isToggle ? { "aria-expanded": expanded, "aria-controls": panelId } : {})}
-            sx={{ minHeight: ACTION_HEIGHT, minWidth: 44, px: 2.5, ml: "auto", borderRadius: 999, fontSize: "1rem", fontWeight: 700, textTransform: "none", whiteSpace: "nowrap", ...tappable }}
+            sx={{ minHeight: ACTION_HEIGHT, minWidth: 44, px: 2.5, ml: "auto", borderRadius: 999, ...typo.label, textTransform: "none", whiteSpace: "nowrap", ...tappable }}
           >
             {action}
           </Button>

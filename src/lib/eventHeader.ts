@@ -9,7 +9,7 @@ import { COMMON_TIMEZONES, dateFormatTag } from "./timezones";
 export type MenuItemId =
   | "ics" | "gcal" | "cancel"
   | "history" | "seasons" | "attendance" | "log" | "ratings" | "payments" | "watch"
-  | "notifications" | "lineup" | "settings";
+  | "notifications" | "lineup" | "settings" | "follow" | "edit";
 
 export type MenuGroupId = "game" | "back" | "you" | "manage";
 
@@ -29,6 +29,8 @@ export interface MenuInput {
   /** Phone with teams drawn: the watch scorer can start. */
   canWatch: boolean;
   isCancelled: boolean;
+  /** Follow is offered (not on a cancelled game). It is in the sheet as well as the title row, so a phone user finds it twice. */
+  canFollow?: boolean;
   /**
    * The payments page would show something to this viewer. A signed-out viewer of an owned game, or a
    * stranger, gets only "sign in" or "players only" there, so the row is left out rather than leading nowhere.
@@ -48,9 +50,9 @@ export function menuGroups(i: MenuInput): MenuGroup[] {
     ...(i.paymentsReachable ? (["payments"] as const) : []),
     ...(i.canWatch ? (["watch"] as const) : []),
   ];
-  const you: MenuItemId[] = i.isAuthenticated ? ["notifications"] : [];
+  const you: MenuItemId[] = [...(i.canFollow ? (["follow"] as const) : []), ...(i.isAuthenticated ? (["notifications"] as const) : [])];
   // Cancel game is the destructive row: last, away from the calendar rows it used to sit beside.
-  const manage: MenuItemId[] = i.canEdit ? ["lineup", "settings", ...(i.isCancelled ? [] : (["cancel"] as const))] : [];
+  const manage: MenuItemId[] = i.canEdit ? ["edit", "lineup", "settings", ...(i.isCancelled ? [] : (["cancel"] as const))] : [];
   const groups: MenuGroup[] = [
     { id: "game", items: game }, { id: "back", items: back },
     { id: "you", items: you }, { id: "manage", items: manage },

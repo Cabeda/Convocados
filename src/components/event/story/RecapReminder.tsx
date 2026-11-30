@@ -4,6 +4,7 @@ import { useLocale } from "~/lib/useT";
 import { formatMoneyCompact } from "~/lib/money";
 import type { RecapTask } from "~/lib/eventStory";
 import { ACTION_HEIGHT, EASE, focusRing, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 export interface RecapReminderProps {
   eventId: string;
@@ -52,12 +53,12 @@ export function RecapReminder({ eventId, currency, task, onPay, failed, reported
       }}
     >
       <Box sx={{ flex: "1 1 10rem", minWidth: 0 }} {...(reported ? { role: "status" } : {})}>
-        <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.35 }}>{reported ?? t("recapReminderTitle", { amount })}</Typography>
-        {!reported && <Typography sx={{ fontSize: "0.875rem", color: "text.secondary", lineHeight: 1.4 }}>{t("recapReminderSub", { payer: task?.payerName ?? "" })}</Typography>}
-        {failed && !reported && <Typography role="alert" sx={{ color: "error.main", fontSize: "0.9375rem" }}>{t("recapPayError")}</Typography>}
+        <Typography sx={{ ...typo.section }}>{reported ?? t("recapReminderTitle", { amount })}</Typography>
+        {!reported && <Typography sx={{ ...typo.fine, color: "text.secondary" }}>{t("recapReminderSub", { payer: task?.payerName ?? "" })}</Typography>}
+        {failed && !reported && <Typography role="alert" sx={{ color: "error.main", ...typo.caption }}>{t("recapPayError")}</Typography>}
         <Link
           href={`/events/${eventId}/payments`} underline="always"
-          sx={{ display: "inline-flex", alignItems: "center", minHeight: 44, fontSize: "0.9375rem", fontWeight: 700, borderRadius: 1, ...focusRing }}
+          sx={{ display: "inline-flex", alignItems: "center", minHeight: 44, ...typo.label, borderRadius: 1, ...focusRing }}
         >
           {t("recapLinkPayments")}
         </Link>

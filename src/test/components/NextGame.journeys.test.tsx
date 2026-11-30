@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import EventPage from "~/components/EventPage";
 import { formatDateInTz } from "~/lib/timezones";
+import { cssFor } from "../emotionCss";
 import { HOUR, WEEKLY, fakeServer, makeEvent, respond, type Row } from "./eventPageHarness";
 
 // Stable session identity — a fresh object per render re-triggers load effects.
@@ -33,106 +34,188 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+/**
+ * How many times the page names one person in full: as text, or — in a team's column, where the visible name is the short
+ * "Rui C." — as the name of the button that opens their options.
+ */
+const timesNamed = (name: string) =>
+  (document.body.textContent ?? "").split(name).length - 1 +
+  [...document.querySelectorAll(`[aria-label^="Options for ${name}"]`)].filter((el) => !(el.textContent ?? "").includes(name)).length;
+
+const NINE = ["Demo Organizer", "Joana Weiss", "Jack Weiss", "Rui Costa", "Beto Santos", "Marta Silva-Nogueira", "Luís Ferreira", "Kátia Lopes", "Nuno Alves"];
+const named = (names: string[]): Row[] => names.map((name, i) => ({ id: `n${i}`, name, userId: null }));
+const teamsOf = (names: string[]) => {
+  const half = Math.ceil(names.length / 2);
+  return [
+    { id: "t1", name: "Ninjas", members: names.slice(0, half).map((name, order) => ({ name, order })) },
+    { id: "t2", name: "Gunas", members: names.slice(half).map((name, order) => ({ name, order })) },
+  ];
+};
+
 describe("Next game — what the block says", () => {
-  it("names the next game, gives its date and time, and counts who is in", async () => {
+  it("names the next game with a date tile and a time, says how long it is, and counts who is in", async () => {
     renderPage({ players: rows(3) });
     expect(await screen.findByRole("heading", { level: 2, name: "Next game" })).toBeInTheDocument();
-    expect(screen.getByTestId("next-game-date")).toHaveTextContent(/·\s*\d{2}:\d{2}$/);
-    expect(screen.getByTestId("lineup-summary")).toHaveTextContent("3 of 10 are in · 7 spots left. Teams are drawn automatically when it's full.");
+    expect(screen.getByTestId("date-tile")).toHaveAccessibleName(/^\w+day \d{1,2} \w+$/);
+    expect(screen.getByTestId("next-game-time")).toHaveTextContent(/^\d{2}:\d{2}$/);
+    expect(screen.getByTestId("next-game-length")).toHaveTextContent("90 min");
+    const heading = screen.getByRole("heading", { level: 3, name: "Line-up" });
+    expect(heading.parentElement!.parentElement).toContainElement(screen.getByTestId("lineup-count"));
+    expect(screen.getByText("3 of 10 are in")).toBeInTheDocument();
   });
 
-  it("says '1 spot left' in the singular and 'It's full' when full", async () => {
-    renderPage({ players: rows(9) });
-    expect(await screen.findByTestId("lineup-summary")).toHaveTextContent("9 of 10 are in · 1 spot left.");
+  it("says the time once: the header, the tile and the line-up never repeat it", async () => {
+    renderPage({ players: rows(3), isRecurring: true, recurrenceRule: WEEKLY });
+    await screen.findByTestId("next-game-time");
+    const time = screen.getByTestId("next-game-time").textContent!;
+    expect((document.body.textContent ?? "").split(time).length - 1).toBe(1);
+    expect(screen.queryByText(/Weekly ·/)).not.toBeInTheDocument();
+  });
+
+  it("says how many are in once, in the line-up's heading row, and never as a sentence", async () => {
+    renderPage({ players: rows(3) });
+    await screen.findByTestId("lineup-count");
+    expect(screen.getAllByTestId("lineup-count")).toHaveLength(1);
+    expect(screen.getAllByText(/\b3 of 10\b/)).toHaveLength(1);
+    expect(screen.queryByText(/are in ·/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/places taken/)).not.toBeInTheDocument();
+  });
+
+  it("says the open places in the one dashed capsule that also adds a friend: '7 spots left', '1 spot left', and when it is full", async () => {
+    renderPage({ players: rows(3) });
+    expect(await screen.findByTestId("add-capsule")).toHaveTextContent("Add a friend7 spots left");
     cleanup();
-    renderPage({ players: rows(10) });
-    expect(await screen.findByTestId("lineup-summary")).toHaveTextContent("10 of 10 are in · It's full.");
+    renderPage({ players: rows(9) });
+    expect(await screen.findByTestId("add-capsule")).toHaveTextContent("Add a friend1 spot left");
+    cleanup();
+    renderPage({ maxPlayers: 4, players: rows(4) });
+    expect(await screen.findByTestId("add-capsule")).toHaveTextContent("Add a friendFull, goes on the bench");
   });
 
-  it("draws one slot per place, the viewer's own marked, each with the full name as its accessible name", async () => {
+  it("says teams are drawn automatically once, quietly, and only while it is not full and nothing is drawn", async () => {
+    renderPage({ players: rows(3) });
+    expect(await screen.findAllByText("Teams are drawn automatically once it's full.")).toHaveLength(1);
+    cleanup();
+    renderPage({ maxPlayers: 3, players: rows(3) });
+    await screen.findByTestId("lineup-count");
+    expect(screen.queryByTestId("auto-draw-note")).not.toBeInTheDocument();
+    cleanup();
+    renderPage({ players: named(NINE), teamResults: teamsOf(NINE) });
+    await screen.findByTestId("teams");
+    expect(screen.queryByTestId("auto-draw-note")).not.toBeInTheDocument();
+  });
+
+  it("lists every person once, in full, numbered, with the viewer's own row marked and named for what a tap does", async () => {
     renderPage({ players: [...rows(2), me, { id: "lk", name: "Linked Lia", userId: "u-lia" }] });
-    await screen.findByTestId("lineup-slots");
-    expect(screen.getAllByTestId("slot")).toHaveLength(3);
-    expect(screen.getAllByTestId("open-slot")).toHaveLength(6);
-    // A slot the viewer may open is a button named for what it does; one they may not touch is a picture with the name.
-    expect(screen.getByTestId("slot-me")).toHaveAccessibleName("Options for Jose Silva (you)");
-    expect(screen.getByTestId("slot-me")).toHaveAttribute("title", "Jose Silva");
-    for (const open of screen.getAllByTestId("open-slot")) expect(open).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByRole("img", { name: "Linked Lia" })).toBeInTheDocument();
+    const list = await screen.findByTestId("lineup-list");
+    const rowsIn = within(list).getAllByTestId("roster-row");
+    expect(rowsIn).toHaveLength(4);
+    expect(rowsIn.map((r) => r.textContent)).toEqual(["1Player 0", "2Player 1", "3Jose Silva", "4Linked Lia"]);
+    expect(rowsIn[2]).toHaveAttribute("data-me", "true");
+    // A name the viewer may open is a button named for what it does; a profile is reachable from every linked name.
+    expect(screen.getByRole("button", { name: "Options for Jose Silva (you)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Options for Linked Lia" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Options for Player 1" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "4 of 10 places taken" })).toBeInTheDocument();
+    // No initials, no avatars, no empty places drawn as circles.
+    expect(screen.queryByTestId("open-slot")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lineup-slots")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Who's in" })).not.toBeInTheDocument();
   });
 
-  it("lists the names behind the initials in 'Who's in', linking account players to their profile", async () => {
-    const user = userEvent.setup();
-    renderPage({ players: [{ id: "a", name: "Ana Maria", userId: "u-a" }, { id: "b", name: "Beto", userId: null }], positionsEnabled: false });
-    await user.click(await screen.findByRole("button", { name: "Who's in" }));
-    expect(screen.getByRole("link", { name: "Ana Maria" })).toHaveAttribute("href", "/users/u-a");
-    expect(screen.getByText("Beto")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Who's in" })).toHaveAttribute("aria-expanded", "true");
+  it("names nobody twice in any state of the roster: filling, one left, full with teams, early teams, bench", async () => {
+    const check = async (over: Record<string, unknown>, names: string[]) => {
+      renderPage(over);
+      await screen.findByTestId("lineup-count").catch(() => screen.findByTestId("teams"));
+      for (const name of names) expect(timesNamed(name), `${name} in ${JSON.stringify(Object.keys(over))}`).toBe(1);
+      cleanup();
+    };
+    const sixteen = [...NINE, "Ana Maria", "Ana Marta", "Pedro Gonçalves", "Inês Carvalho", "Tiago Ramos", "Sofia Mendes", "Diogo Pires"];
+    await check({ players: named(NINE) }, NINE);
+    await check({ players: named(sixteen.slice(0, 15)) }, sixteen.slice(0, 15));
+    await check({ players: named(sixteen), teamResults: teamsOf(sixteen) }, sixteen);
+    await check({ players: named(NINE), teamResults: teamsOf(NINE) }, NINE);
+    await check({ maxPlayers: 4, players: named(NINE.slice(0, 7)) }, NINE.slice(0, 7));
+    await check({ maxPlayers: 4, players: named(NINE.slice(0, 7)), teamResults: teamsOf(NINE.slice(0, 4)) }, NINE.slice(0, 7));
   });
 
-  it("shows a position chip in 'Who's in' only when the event uses positions", async () => {
-    const user = userEvent.setup();
+  it("shows a position chip only when the event uses positions", async () => {
     renderPage({ players: [{ id: "a", name: "Ana", userId: null, position: "GK" }], positionsEnabled: true });
-    await user.click(await screen.findByRole("button", { name: "Who's in" }));
-    expect(screen.getByText("Goalkeeper")).toBeInTheDocument();
+    expect(await screen.findByText("Goalkeeper")).toBeInTheDocument();
     cleanup();
     renderPage({ players: [{ id: "a", name: "Ana", userId: null, position: "GK" }], positionsEnabled: false });
-    await user.click(await screen.findByRole("button", { name: "Who's in" }));
+    await screen.findByTestId("lineup-list");
     expect(screen.queryByText("Goalkeeper")).not.toBeInTheDocument();
   });
 
+  it("says there is nobody yet, plainly, where the names will be", async () => {
+    renderPage({ players: [] });
+    expect(await screen.findByTestId("lineup-empty")).toHaveTextContent("Nobody is in yet.");
+    expect(screen.queryByTestId("lineup-list")).not.toBeInTheDocument();
+  });
+
+  it("falls back to one column where two will not fit, and to two where they do (the browser decides, in rem)", async () => {
+    renderPage({ players: rows(4) });
+    const list = await screen.findByTestId("lineup-list");
+    expect(cssFor(list)).toMatch(/columns:\s*9rem 2/);
+  });
+
   const BENCH = { maxPlayers: 2, players: [{ id: "a", name: "Ana Maria", userId: null }, { id: "b", name: "Bia", userId: null }, { id: "c", name: "Carlos Dias", userId: null }, { id: "d", name: "Duda Lima", userId: null }] };
-  const closeWhosIn = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole("button", { name: "Who's in", expanded: true }));
 
-  it("says the bench once: numbered in 'Who's in' while it is open, in one plain line once it is closed", async () => {
-    const user = userEvent.setup();
+  it("says the bench once: a numbered list under its own heading, in order", async () => {
     renderPage(BENCH);
-    // A bench is a reason to see the names: the list starts open, and the bench is in it, numbered.
-    expect(await screen.findByText("1. Carlos Dias")).toBeInTheDocument();
-    expect(screen.getByText("2. Duda Lima")).toBeInTheDocument();
-    expect(screen.queryByTestId("bench-line")).not.toBeInTheDocument();
-    await closeWhosIn(user);
-    expect(await screen.findByTestId("bench-line")).toHaveTextContent(/^Next up: Carlos D. and Duda L.$/);
-    expect(screen.queryByText("1. Carlos Dias")).not.toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { level: 3, name: "Bench (2)" });
+    const list = within(screen.getByTestId("bench")).getByTestId("bench-list");
+    expect(heading).toBeInTheDocument();
+    expect(within(list).getAllByTestId("roster-row").map((r) => r.textContent)).toEqual(["1Carlos Dias", "2Duda Lima"]);
+    expect(screen.queryByText(/Next up/)).not.toBeInTheDocument();
+    expect(timesNamed("Carlos Dias")).toBe(1);
   });
 
-  it("names the first three on the bench and counts the rest: 'and 1 more', 'and 2 more'", async () => {
-    const user = userEvent.setup();
-    const bench = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, name: ["Kátia Lima", "Luís Faria", "Marta Santos", "Nuno Reis", "Olga Pinto"][i], userId: null }));
-    renderPage({ maxPlayers: 2, players: [...rows(2), ...bench(4)] });
-    await closeWhosIn(user);
-    expect(await screen.findByTestId("bench-line")).toHaveTextContent(/^Next up: Kátia L., Luís F., Marta S. and 1 more$/);
-    cleanup();
-    localStorage.clear();
-    renderPage({ maxPlayers: 2, players: [...rows(2), ...bench(5)] });
-    await closeWhosIn(user);
-    expect(await screen.findByTestId("bench-line")).toHaveTextContent(/^Next up: Kátia L., Luís F., Marta S. and 2 more$/);
-  });
-
-  it("never calls somebody 'next up' while the drawn teams already name them", async () => {
-    const user = userEvent.setup();
-    const players = [...rows(2), { id: "b1", name: "Kátia Lima", userId: null }, { id: "b2", name: "Luís Faria", userId: null }];
+  it("does not put somebody on the bench while the drawn teams already name them", async () => {
+    const players = [...named(["Rui Costa", "Joana Weiss", "Kátia Lima", "Luís Faria"])];
     const teamResults = [
-      { id: "t1", name: "Ninjas", members: [{ name: "Player 0", order: 0 }, { name: "Kátia Lima", order: 1 }] },
-      { id: "t2", name: "Gunas", members: [{ name: "Player 1", order: 0 }] },
+      { id: "t1", name: "Ninjas", members: [{ name: "Rui Costa", order: 0 }, { name: "Kátia Lima", order: 1 }] },
+      { id: "t2", name: "Gunas", members: [{ name: "Joana Weiss", order: 0 }] },
     ];
     renderPage({ maxPlayers: 2, players, teamResults });
-    await closeWhosIn(user);
-    expect(await screen.findByTestId("bench-line")).toHaveTextContent(/^Next up: Luís F\.$/);
+    const bench = await screen.findByTestId("bench");
+    expect(within(bench).getAllByTestId("roster-row").map((r) => r.textContent)).toEqual(["1Luís Faria"]);
+    expect(timesNamed("Kátia Lima")).toBe(1);
   });
 
-  it("uses the singular verb for a bench of one", async () => {
-    const user = userEvent.setup();
+  it("lists somebody who joined after the draw on their own, so they are not lost", async () => {
+    const players = named(["Rui Costa", "Joana Weiss", "Late Joiner"]);
+    const teamResults = [
+      { id: "t1", name: "Ninjas", members: [{ name: "Rui Costa", order: 0 }] },
+      { id: "t2", name: "Gunas", members: [{ name: "Joana Weiss", order: 0 }] },
+    ];
+    renderPage({ players, teamResults });
+    const undrawn = await screen.findByTestId("undrawn");
+    expect(undrawn).toHaveTextContent("Not in a team yet");
+    expect(undrawn).toHaveTextContent("Late Joiner");
+    expect(timesNamed("Late Joiner")).toBe(1);
+  });
+
+  it("uses the singular for a bench of one", async () => {
     renderPage({ maxPlayers: 1, players: [{ id: "a", name: "Ana", userId: null }, { id: "c", name: "Carlos", userId: null }] });
-    await closeWhosIn(user);
-    expect(await screen.findByTestId("bench-line")).toHaveTextContent(/^Next up: Carlos$/);
+    expect(await screen.findByRole("heading", { level: 3, name: "Bench (1)" })).toBeInTheDocument();
+  });
+
+  it("hands a name's options to a tap: Profile for a linked player, Remove for an organizer, and Escape closes them", async () => {
+    const user = userEvent.setup();
+    renderPage({ ownerId: "u-1", players: [{ id: "lk", name: "Linked Lia", userId: "u-lia" }, ...rows(1)] });
+    await user.click(await screen.findByRole("button", { name: "Options for Linked Lia" }));
+    const options = await screen.findByRole("group", { name: "Options for Linked Lia" });
+    expect(within(options).getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/users/u-lia");
+    expect(within(options).getByRole("button", { name: "Remove Linked Lia" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Options for Linked Lia" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Options for Linked Lia" })).toHaveFocus());
   });
 });
 
 describe("Next game — the time", () => {
-  it("counts down inside the last day, in hours and minutes, under 'Game day · Today'", async () => {
+  it("counts down inside the last day, in hours and minutes, under the time, in one status line and with no 'Game day' label", async () => {
     // Freeze the clock: "+3h12m" crossed local midnight after 20:48 UTC and
     // made the event tomorrow, so this test failed every evening. Only Date is
     // faked, so waitFor's timers stay real.
@@ -140,17 +223,28 @@ describe("Next game — the time", () => {
     vi.setSystemTime(new Date("2026-12-03T10:00:00Z"));
     try {
       renderPage({ dateTime: new Date(Date.now() + 3 * HOUR + 12 * 60_000 - 5_000).toISOString() });
-      expect(await screen.findByRole("heading", { level: 2, name: "Game day" })).toBeInTheDocument();
-      expect(screen.getByTestId("next-game-date")).toHaveTextContent(/^Today · \d{2}:\d{2}$/);
+      await screen.findByTestId("next-game-time");
+      expect(screen.queryByText("Game day")).not.toBeInTheDocument();
+      expect(screen.getAllByText(/Starts in/)).toHaveLength(1);
+      expect(screen.getByTestId("next-game-time")).toHaveTextContent(/^\d{2}:\d{2}$/);
       expect(screen.getByTestId("next-game-sub")).toHaveTextContent("Starts in 3 h 12 min");
     } finally {
       vi.useRealTimers();
     }
   });
 
+  it("names another time zone next to the time, on its own line, and only when the viewer is not in it", async () => {
+    renderPage({ timezone: "Asia/Tokyo" });
+    expect(await screen.findByTestId("tz-label")).toHaveTextContent(/Tokyo|JST|Japan/);
+    cleanup();
+    renderPage({ timezone: "UTC" });
+    await screen.findByTestId("next-game-time");
+    expect(screen.queryByTestId("tz-label")).not.toBeInTheDocument();
+  });
+
   it("shows no countdown more than a day away", async () => {
     renderPage();
-    await screen.findByTestId("next-game-date");
+    await screen.findByTestId("next-game-time");
     expect(screen.queryByTestId("next-game-sub")).not.toBeInTheDocument();
   });
 
@@ -164,14 +258,15 @@ describe("Next game — the time", () => {
   it("after a weekly game ends it does not show the finished roster as the next game", async () => {
     renderPage({ isRecurring: true, recurrenceRule: WEEKLY, dateTime: new Date(Date.now() - 3 * HOUR).toISOString(), players: rows(5) });
     expect(await screen.findByText("Sign-ups open in a moment")).toBeInTheDocument();
-    expect(screen.queryByTestId("lineup-slots")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lineup")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rsvp-row")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "I'm in" })).not.toBeInTheDocument();
     // …and the date it names is a future one, not the day that just ended.
-    const finishedDay = formatDateInTz(new Date(Date.now() - 3 * HOUR), "en", "UTC", { weekday: "short", day: "numeric", month: "short" });
-    expect(finishedDay).toMatch(/\d/);
-    expect(screen.getByTestId("next-game-date").textContent).not.toContain(finishedDay);
-    expect(screen.getByTestId("next-game-date")).toHaveTextContent(/\d{2}:\d{2}$/);
+    const finished = new Date(Date.now() - 3 * HOUR);
+    const finishedDay = formatDateInTz(finished, "en", "UTC", { weekday: "long", day: "numeric", month: "long" });
+    expect(screen.getByTestId("date-tile")).not.toHaveAccessibleName(finishedDay);
+    expect(screen.getByTestId("date-tile")).toHaveAccessibleName(/^\w+day \d{1,2} \w+$/);
+    expect(screen.getByTestId("next-game-time")).toHaveTextContent(/^\d{2}:\d{2}$/);
   });
 
   it("after a one-off game ends there is no next game, so the block renders nothing", async () => {
@@ -226,14 +321,14 @@ describe("Next game — the RSVP row", () => {
     await user.click(await screen.findByRole("button", { name: "I'm in" }));
     // Optimistic: believed before the server answers.
     expect(await screen.findByText("You're in")).toBeInTheDocument();
-    expect(screen.getByTestId("slot-me")).toBeInTheDocument();
+    expect(screen.getByTestId("lineup-list")).toHaveTextContent("Jose Silva");
     release();
     await waitFor(() => expect(server.sent("POST", "/players")).toHaveLength(1));
     const call = server.sent("POST", "/players")[0];
     expect(call.body).toEqual({ name: "Jose Silva", linkToAccount: true });
     expect(call.headers["Idempotency-Key"]).toEqual(expect.any(String));
     expect(call.headers["X-Client-Id"]).toEqual(expect.any(String));
-    await waitFor(() => expect(screen.getByTestId("lineup-summary")).toHaveTextContent("3 of 10 are in"));
+    await waitFor(() => expect(screen.getByText("3 of 10 are in")).toBeInTheDocument());
     expect(screen.getByText("You're in")).toBeInTheDocument();
   });
 
@@ -258,8 +353,8 @@ describe("Next game — the RSVP row", () => {
     await user.click(await screen.findByRole("button", { name: "I'm in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add you to the game. Check your connection and try again.");
     expect(screen.queryByText("boom")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("slot-me")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("slot")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Options for Jose Silva/ })).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("roster-row")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "I'm in" })).toBeEnabled();
   });
 
@@ -278,7 +373,7 @@ describe("Next game — the RSVP row", () => {
     await user.click(await screen.findByRole("button", { name: "I'm in" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("slot-me")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Options for Jose Silva/ })).not.toBeInTheDocument();
   });
 
   it("opens the payment dialog before sending anything when the viewer's balance says so", async () => {
@@ -306,7 +401,7 @@ describe("Next game — the RSVP row", () => {
   it("does not treat an unlinked row that merely shares the viewer's name as the viewer", async () => {
     renderPage({ players: [{ id: "p-1", name: "José Silva", userId: null }] });
     expect(await screen.findByRole("button", { name: "I'm in" })).toBeInTheDocument();
-    expect(screen.queryByTestId("slot-me")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Options for Jose Silva/ })).not.toBeInTheDocument();
   });
 
   it("does not treat a linked row owned by another account as the viewer", async () => {
@@ -380,8 +475,9 @@ describe("Next game — changing your answer", () => {
     await user.click(await screen.findByTestId("leave-dialog-confirm"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save your answer");
     expect(screen.getByTestId("rsvp-status")).toHaveTextContent("You're in");
-    expect(screen.getAllByTestId("slot")).toHaveLength(3);
-    expect(screen.getAllByTestId("slot").map((n) => n.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Options for Player 0", "Options for Player 1", "Options for Player 5"]));
+    expect(screen.getAllByTestId("roster-row")).toHaveLength(4);
+    expect(screen.getByRole("button", { name: "Options for Player 0" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Options for Player 5" })).toBeInTheDocument();
   });
 
   it("warns about no replacement when it is within 48 hours and nobody is on the bench", async () => {
@@ -444,7 +540,7 @@ describe("Next game — who we are still waiting for", () => {
 
   it("is absent when nobody is waited for", async () => {
     renderPage();
-    await screen.findByTestId("lineup-slots");
+    await screen.findByTestId("lineup-count");
     expect(screen.queryByRole("button", { name: /invited|can't make it/ })).not.toBeInTheDocument();
   });
 
@@ -516,62 +612,30 @@ describe("Next game — the page around it", () => {
     window.dispatchEvent(new Event("focus"));
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByText("You're in")).toBeInTheDocument();
-    expect(screen.getByTestId("slot-me")).toBeInTheDocument();
+    expect(screen.getByTestId("lineup-list")).toHaveTextContent("Jose Silva");
     release();
-    await waitFor(() => expect(within(screen.getByTestId("lineup-slots")).getAllByTestId(/^slot/)).toHaveLength(2));
+    await waitFor(() => expect(within(screen.getByTestId("lineup-list")).getAllByTestId("roster-row")).toHaveLength(2));
   });
 });
 
-describe("Next game — telling people apart in the lineup", () => {
-  it("opens 'Who's in' by itself when two slots would show the same letters, and says the letters apart", async () => {
+describe("Next game — the line-up needs no key to read it", () => {
+  it("tells two people with the same initials apart by their whole names, with nothing to open first", async () => {
     renderPage({ players: [{ id: "a", name: "Joana Weiss", userId: null }, { id: "b", name: "Jack Weiss", userId: null }, { id: "c", name: "Rui Costa", userId: null }] });
-    const list = await screen.findByTestId("whos-in");
+    const list = await screen.findByTestId("lineup-list");
     expect(within(list).getByText("Joana Weiss")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Who's in" })).toHaveAttribute("aria-expanded", "true");
-    const letters = screen.getAllByTestId("slot").map((s) => s.textContent);
-    expect(letters).toEqual(["JoW", "JaW", "RC"]);
+    expect(within(list).getByText("Jack Weiss")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Who's in" })).not.toBeInTheDocument();
+    expect(localStorage.getItem("whos-in:evt-1")).toBeNull();
   });
 
-  it("starts closed when every slot is clear on its own, for someone who runs nothing", async () => {
-    renderPage({ players: [{ id: "a", name: "Ana Maria", userId: null }, { id: "b", name: "Beto Santos", userId: null }] });
-    await screen.findByTestId("lineup-slots");
-    expect(screen.queryByTestId("whos-in")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Who's in" })).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("starts open for the organizer, who has people to manage", async () => {
-    mockSession.data = { user: { id: "owner-9", name: "Sam" } };
-    renderPage({ players: [{ id: "a", name: "Ana Maria", userId: null }, { id: "b", name: "Beto Santos", userId: null }] });
-    expect(await screen.findByTestId("whos-in")).toBeInTheDocument();
-  });
-
-  it("remembers what the viewer chose for this event, both ways, over the default", async () => {
-    const user = userEvent.setup();
-    const two = [{ id: "a", name: "Joana Weiss", userId: null }, { id: "b", name: "Jack Weiss", userId: null }];
-    renderPage({ players: two });
-    await user.click(await screen.findByRole("button", { name: "Who's in" }));
-    expect(screen.queryByTestId("whos-in")).not.toBeInTheDocument();
-    expect(localStorage.getItem("whos-in:evt-1")).toBe("closed");
-    cleanup();
-    renderPage({ players: two });
-    await screen.findByTestId("lineup-slots");
-    expect(screen.queryByTestId("whos-in")).not.toBeInTheDocument();
-    cleanup();
-    localStorage.clear();
-    renderPage({ players: [{ id: "a", name: "Ana Maria", userId: null }] });
-    await user.click(await screen.findByRole("button", { name: "Who's in" }));
-    expect(localStorage.getItem("whos-in:evt-1")).toBe("open");
-    cleanup();
-    renderPage({ players: [{ id: "a", name: "Ana Maria", userId: null }] });
-    expect(await screen.findByTestId("whos-in")).toBeInTheDocument();
-  });
-
-  it("marks the viewer's own name by weight and by the slot, not with a third '(you)'", async () => {
+  it("marks the viewer's own name by weight and colour, not with a '(you)' anyone can see", async () => {
     mockSession.data = { user: { id: "u-1", name: "Jose Silva" } };
     renderPage({ players: [{ id: "a", name: "Jose Silva", userId: "u-1" }, { id: "b", name: "Joana Weiss", userId: null }, { id: "c", name: "Jack Weiss", userId: null }] });
-    const list = await screen.findByTestId("whos-in");
+    const list = await screen.findByTestId("lineup-list");
     expect(list).not.toHaveTextContent("(you)");
-    expect(within(list).getByRole("link", { name: "Jose Silva" })).toBeInTheDocument();
+    const mine = within(list).getAllByTestId("roster-row")[0];
+    expect(mine).toHaveAttribute("data-me", "true");
+    expect(within(mine).getByRole("button", { name: "Options for Jose Silva (you)" })).toBeInTheDocument();
   });
 });
 
@@ -584,12 +648,15 @@ describe("Next game — the finished game's teams are never the next game's", ()
 
   it("shows the teams for an open game", async () => {
     renderPage({ players: rows(4), teamResults });
-    expect(await screen.findByRole("heading", { level: 3, name: /^Teams for / })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Teams" })).toBeInTheDocument();
+    // They ARE the roster, grouped: the line-up is not drawn beside them.
+    expect(screen.queryByTestId("lineup")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lineup-count")).not.toBeInTheDocument();
   });
 
   it("shows the teams while the game is being played", async () => {
     renderPage({ players: rows(4), teamResults, dateTime: new Date(Date.now() - HOUR / 2).toISOString() });
-    expect(await screen.findByRole("heading", { level: 3, name: /^Teams for / })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Teams" })).toBeInTheDocument();
   });
 
   it("hides them between the end of a weekly game and its reset (signups soon), with the frozen roster", async () => {
@@ -616,18 +683,28 @@ describe("Next game — the finished game's teams are never the next game's", ()
 describe("Next game — a cancelled game keeps a read-only roster", () => {
   it("lists who was in, with no way to join, add or remove", async () => {
     renderPage({ gameStatus: "cancelled", players: [{ id: "a", name: "Ana Maria", userId: null }, { id: "b", name: "Beto", userId: null }], ownerId: "u-1" });
-    const list = await screen.findByTestId("whos-in");
+    const list = await screen.findByTestId("lineup-list");
     expect(within(list).getByText("Ana Maria")).toBeInTheDocument();
     expect(within(list).getByText("Beto")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "I'm in" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add a friend" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Options for/ })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("lineup-slots")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("add-capsule")).not.toBeInTheDocument();
+    // The date it was to be played on is still said, struck through, since the header no longer says it.
+    expect(screen.getByTestId("next-game-time")).toBeInTheDocument();
+  });
+
+  it("opens a linked name to its profile and to nothing else: no Remove on a game that is off", async () => {
+    const user = userEvent.setup();
+    renderPage({ gameStatus: "cancelled", players: [{ id: "a", name: "Ana Maria", userId: "u-a" }], ownerId: "u-1" });
+    await user.click(await screen.findByRole("button", { name: "Options for Ana Maria" }));
+    expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/users/u-a");
+    expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
   });
 
   it("says nothing extra when nobody was in", async () => {
     renderPage({ gameStatus: "cancelled", players: [] });
     await screen.findByRole("heading", { level: 2, name: "This game was cancelled" });
-    expect(screen.queryByTestId("whos-in")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lineup-list")).not.toBeInTheDocument();
   });
 });

@@ -40,7 +40,7 @@ describe("Play again — a one-off game that has ended", () => {
     expect(screen.getByRole("link", { name: "Plan another game" })).toHaveAttribute("href", "/");
     // Not the old chip and not an empty next game.
     expect(screen.queryByText("Weekly")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("lineup-slots")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lineup-list")).not.toBeInTheDocument();
   });
 
   it("tells everyone else who to ask, with no buttons", async () => {
@@ -61,7 +61,7 @@ describe("Play again — a one-off game that has ended", () => {
     expect(screen.queryByRole("heading", { name: "Play again?" })).not.toBeInTheDocument();
     cleanup();
     renderPage(oneOff({ dateTime: new Date(Date.now() + 2 * HOUR).toISOString() }));
-    await screen.findByTestId("lineup-slots");
+    await screen.findByTestId("lineup-list");
     expect(screen.queryByRole("heading", { name: "Play again?" })).not.toBeInTheDocument();
     cleanup();
     renderPage(oneOff({ gameStatus: "cancelled" }));

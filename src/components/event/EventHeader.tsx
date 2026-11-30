@@ -1,26 +1,24 @@
 /* eslint-disable @eslint-react/purity -- React Compiler hint, not a bug. Reading the clock during render is how "has the game ended" is decided. */
 import { useEffect, useRef, useState } from "react";
-import { Box, Button, Chip, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
-import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
+import { Box, Button, Chip, IconButton, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
-import PaymentsIcon from "@mui/icons-material/Payments";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { useLocale } from "~/lib/useT";
 import { googleCalendarUrl } from "~/lib/calendar";
 import { isGameEnded } from "~/lib/gameStatus";
 import { useLargeText } from "./story/useLargeText";
-import { useEventPrice } from "./story/useEventPrice";
-import { canViewPrice, menuGroups } from "~/lib/eventHeader";
+import { menuGroups } from "~/lib/eventHeader";
 import type { EventData } from "./types";
 import { MyNotificationsDialog } from "./MyNotificationsDialog";
-import { SignInButton } from "../SignInButton";
+import { SignInModal } from "../SignInModal";
 import { EventEditForm, type EditField, type EventEdits } from "./story/EventEditForm";
 import { EventInfoLines } from "./story/EventInfoLines";
 import { EventMenuSheet } from "./story/EventMenuSheet";
-import { FollowToggle } from "./story/FollowToggle";
+import { FollowButton, useFollow } from "./story/FollowToggle";
 import { HeaderToast, useHeaderToasts } from "./story/HeaderToast";
 import { ShareButton } from "./story/ShareButton";
-import { iconAction, pillAction, pillActionQuiet, tappable } from "./story/styles";
+import { iconAction, tappable } from "./story/styles";
+import { typo } from "./story/typeScale";
 
 const MENU_ID = "event-menu";
 const EDIT_ID = "event-edit-form";
@@ -34,8 +32,6 @@ interface Props {
   canEditSettings: boolean;
   isAuthenticated: boolean;
   isOwnerless: boolean;
-  /** A linked player on the roster: the server lets them read the price. */
-  isParticipant: boolean;
   hasTeams: boolean;
   gameStatus?: string | null;
   /** The organizer's share token, carried so subpages keep the Event page's access. */
@@ -52,9 +48,9 @@ interface Props {
 }
 
 /**
- * The top of the event page, flat on the page background: who (the title, with Share and ⋮), where and what it costs
- * (one place link, a price and a repeat pill), then two labelled pills — Follow game, and Edit details for an admin.
- * It never says WHEN: the Next game block right below owns the date and the time. Everything else lives in the ⋮ sheet.
+ * The top of the event page, flat on the page background: the title with its actions in one row (Edit for an admin, Share,
+ * Follow, More), and where it is (one place link). Nothing else: it never says WHEN, how long, how often or how much — the
+ * Next game lockup owns those, once. Everything else lives in the ⋮ sheet, which repeats Follow and Edit.
  */
 export function EventHeader({
   eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus, inviteToken,
@@ -67,6 +63,7 @@ export function EventHeader({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [claimFailed, setClaimFailed] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const { queue, push: setToast, next } = useHeaderToasts();
   const pencilRef = useRef<HTMLButtonElement>(null);
   const wasEditingRef = useRef(false);
@@ -109,6 +106,7 @@ export function EventHeader({
   };
 
   const cancelled = gameStatus === "cancelled";
+  const canFollow = !cancelled;
   const gameEnded = isGameEnded(event.dateTime, event.durationMinutes ?? 60);
   const groups = menuGroups({
     canEdit: canEditSettings, isOwnerless, isAuthenticated,
@@ -116,7 +114,7 @@ export function EventHeader({
     calendarOpen: !cancelled && !gameEnded,
     showAttendance: gameDate < new Date() || !!event.isRecurring,
     canWatch: isMobile && hasTeams,
-    isCancelled: cancelled,
+    isCancelled: cancelled, canFollow,
     paymentsReachable: isAuthenticated || (isOwnerless && !event.isPublic),
   });
   const googleCalendarHref = googleCalendarUrl({
@@ -126,19 +124,17 @@ export function EventHeader({
   });
 
   const largeText = useLargeText();
-  const mayViewPrice = canViewPrice({ canEdit: canEditSettings, isParticipant, isOwnerless, isPublic: !!event.isPublic });
-  const price = useEventPrice(eventId, mayViewPrice);
-  // An organizer whose game has no price yet is offered one, among the other things to do.
-  const askForPrice = canEditSettings && price.loaded && !(price.cost && price.cost.totalAmount > 0);
+  const follow = useFollow(eventId, isAuthenticated && canFollow, setToast);
+  const callbackURL = typeof window !== "undefined" ? window.location.pathname : `/events/${eventId}`;
 
   return (
     <Box component="header">
-      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
-        <Box sx={{ flex: 1, minWidth: 0, minHeight: 44, display: "flex", alignItems: "center", py: 0.5 }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", flexWrap: "wrap", columnGap: 1, rowGap: 0 }}>
+        <Box sx={{ flex: "1 1 10rem", minWidth: 0, minHeight: 44, display: "flex", alignItems: "center", py: 0.5 }}>
           <Typography
             component="h1" title={event.title}
             sx={{
-              fontSize: { xs: "1.5rem", sm: "1.75rem" }, fontWeight: 700, lineHeight: 1.15, m: 0,
+              ...typo.title, m: 0,
               overflowWrap: "anywhere", textWrap: "balance",
               // Three lines at most; the whole title is in the edit form and the tooltip. Not for large text: it is shown whole.
               ...(largeText ? {} : { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" }),
@@ -148,18 +144,30 @@ export function EventHeader({
           </Typography>
         </Box>
         {/* The icons' glyphs, not their 44px boxes, line up with the page edge. */}
-        <Box sx={{ display: "flex", flexShrink: 0, mr: -1.25 }}>
+        {/* From md the title has the column to itself and the actions are a row of their own under it, flush left. */}
+        <Box sx={{ display: "flex", flexShrink: 0, ml: { xs: "auto", md: -1.25 }, mr: { xs: -1.25, md: 0 }, flexBasis: { md: "100%" } }}>
+          {canEditSettings && (
+            <Tooltip title={t("editDateTime")}>
+              <IconButton
+                ref={pencilRef} aria-label={t("editDateTime")} aria-expanded={editing} aria-controls={editing ? EDIT_ID : undefined}
+                onClick={() => setEditing((v) => !v)} sx={iconAction}
+              >
+                <EditIcon />
+              </IconButton>
+            </Tooltip>
+          )}
           {!cancelled && (
             <ShareButton
               title={event.title} dateTime={gameDate} timezone={event.timezone} location={event.location}
               maxPlayers={event.maxPlayers} playerCount={event.players.length} onToast={setToast}
             />
           )}
+          {canFollow && <FollowButton follow={isAuthenticated ? follow : null} onSignIn={() => setSignInOpen(true)} />}
           <Tooltip title={t("moreActions")}>
             <Button
               aria-label={t("moreActions")} aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls={menuOpen ? MENU_ID : undefined}
               onClick={() => setMenuOpen(true)}
-              sx={{ ...iconAction, minWidth: 44, px: { xs: 0, md: 1.5 }, width: { xs: 44, md: "auto" }, gap: 0.5, borderRadius: { xs: "50%", md: 999 }, textTransform: "none", fontSize: "1rem", fontWeight: 600 }}
+              sx={{ ...iconAction, minWidth: 44, px: { xs: 0, md: 1.5 }, width: { xs: 44, md: "auto" }, gap: 0.5, borderRadius: { xs: "50%", md: 999 }, textTransform: "none", ...typo.label }}
             >
               <MoreVertIcon />
               <Box component="span" sx={{ display: { xs: "none", md: "inline" } }}>{t("moreActions")}</Box>
@@ -173,41 +181,16 @@ export function EventHeader({
       {editing
         ? <EventEditForm event={event} sport={sport} onSave={submit} onCancel={() => setEditing(false)} />
         : (
-          <EventInfoLines event={event} canEdit={canEditSettings} onAddLocation={() => setEditing(true)} canViewPrice={mayViewPrice} price={price} />
+          <EventInfoLines event={event} canEdit={canEditSettings} onAddLocation={() => setEditing(true)} />
         )}
 
       {isAuthenticated && isOwnerless && (
         <Box sx={{ mt: 1 }}>
           <Chip
             label={t("claimThisGame")} color="primary" variant="outlined" clickable disabled={claiming} onClick={claim}
-            sx={{ height: 44, borderRadius: 999, fontWeight: 600, fontSize: "1rem", ...tappable }}
+            sx={{ height: 44, borderRadius: 999, ...typo.label, ...tappable }}
           />
-          {claimFailed && <Typography role="alert" sx={{ mt: 0.5, color: "error.main", fontSize: "1rem", lineHeight: 1.4 }}>{t("claimFailed")}</Typography>}
-        </Box>
-      )}
-
-      {/* The words for what the glyphs above might leave a reader guessing at. */}
-      {(!cancelled || canEditSettings) && (
-        <Box sx={{ mt: 1.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
-          {!cancelled && (isAuthenticated
-            ? <FollowToggle eventId={eventId} onToast={setToast} />
-            : (
-              <SignInButton
-                callbackURL={typeof window !== "undefined" ? window.location.pathname : `/events/${eventId}`}
-                onSuccess={onSignedIn} startIcon={<BookmarkBorderIcon />} sx={pillAction}
-              >
-                {t("signInToFollow")}
-              </SignInButton>
-            ))}
-          {canEditSettings && (
-            <Button
-              ref={pencilRef} aria-expanded={editing} aria-controls={editing ? EDIT_ID : undefined}
-              onClick={() => setEditing((v) => !v)} startIcon={<EditIcon />} sx={pillActionQuiet}
-            >
-              {t("editDateTime")}
-            </Button>
-          )}
-          {askForPrice && <Button href={`/events/${eventId}/payments`} startIcon={<PaymentsIcon />} sx={pillActionQuiet}>{t("setPrice")}</Button>}
+          {claimFailed && <Typography role="alert" sx={{ mt: 0.5, color: "error.main", ...typo.caption }}>{t("claimFailed")}</Typography>}
         </Box>
       )}
 
@@ -215,7 +198,10 @@ export function EventHeader({
         open={menuOpen} onClose={() => setMenuOpen(false)} groups={groups} eventId={eventId} menuId={MENU_ID}
         owner={event.ownerId && event.ownerName ? { id: event.ownerId, name: event.ownerName } : null}
         googleCalendarHref={googleCalendarHref} inviteToken={inviteToken} onCancelGame={onCancelGame} onOpenNotifications={() => setNotificationsOpen(true)}
+        following={isAuthenticated ? follow.following : null}
+        onFollow={isAuthenticated ? () => void follow.toggle() : () => setSignInOpen(true)} onEdit={() => setEditing(true)}
       />
+      <SignInModal open={signInOpen} onClose={() => setSignInOpen(false)} callbackURL={callbackURL} onSuccess={() => { setSignInOpen(false); onSignedIn?.(); }} />
       <MyNotificationsDialog eventId={eventId} open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <HeaderToast queue={queue} onDone={next} />
     </Box>

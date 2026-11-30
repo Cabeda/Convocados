@@ -9,6 +9,7 @@ import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
 import { apiRequest } from "~/lib/api/client";
 import { addedNamesHere, forgetAdded } from "~/lib/addedHere";
 import { normalizeForMatch } from "~/lib/stringMatch";
+import { canViewPrice } from "~/lib/eventHeader";
 import type { EventData, Player } from "../types";
 import { ConfirmLeaveDialog, computeBenchEmptyAfter, computeWithin48h } from "../ConfirmLeaveDialog";
 import { InviteShareDialog } from "../InviteShareDialog";
@@ -17,7 +18,8 @@ import { AddCapsule } from "./AddCapsule";
 import { AddFriendPanel } from "./AddFriendPanel";
 import { LineupCount, RosterRows, SectionHead } from "./Lineup";
 import { NextGameHeader } from "./NextGameHeader";
-import { PageSection } from "./PageSection";
+import { GameMeta } from "./GameMeta";
+import { PageSection, nextArea, rosterArea } from "./PageSection";
 import { PlayAgain } from "./PlayAgain";
 import { PlayerOptions } from "./PlayerOptions";
 import { RsvpRow } from "./RsvpRow";
@@ -25,6 +27,7 @@ import { UndoToast } from "./UndoToast";
 import { WaitingRow } from "./WaitingRow";
 import { TeamsBlock } from "./TeamsBlock";
 import { srOnly, tappable } from "./styles";
+import { useEventPrice } from "./useEventPrice";
 import { useFriendActions } from "./useFriendActions";
 import { useFriendSuggestions } from "./useFriendSuggestions";
 import { useInviteActions } from "./useInviteActions";
@@ -35,6 +38,7 @@ import { usePaymentGate } from "./usePaymentGate";
 import { useRosterActions } from "./useRosterActions";
 import { useRosterAnnouncements } from "./useRosterAnnouncements";
 import { useRosterRemoval } from "./useRosterRemoval";
+import { typo } from "./typeScale";
 
 export interface NextGameProps {
   eventId: string;
@@ -48,6 +52,8 @@ export interface NextGameProps {
   setRsvp: (next: MyRsvp) => void;
   /** The recap still has something for the viewer: the RSVP is then the quiet variant, not THE action. */
   recapBlocking: boolean;
+  /** A recap of the last game (full, strip or reminder) is on the page above: only then does "Next game" need saying. */
+  recapVisible: boolean;
   deepLinkAction: string | null;
   notify: (message: string) => void;
   onSignedIn: () => void;
@@ -98,6 +104,10 @@ export function NextGame(p: NextGameProps) {
   });
   const invites = useInviteActions({ eventId: p.eventId, refetch: p.refetch, notify: p.notify });
   const gate = usePaymentGate(p.eventId);
+  const mayViewPrice = canViewPrice({
+    canEdit: perms.canEditSettings, isParticipant: perms.isParticipant, isOwnerless: perms.isOwnerless, isPublic: !!event.isPublic,
+  });
+  const price = useEventPrice(p.eventId, mayViewPrice);
   const removal = useRosterRemoval({ eventId: p.eventId, players: event.players, setEvent: p.setEvent, refetch: p.refetch, beginWrite, perms, notify: p.notify });
 
   const playAgain = usePlayAgain({
@@ -232,10 +242,12 @@ export function NextGame(p: NextGameProps) {
 
   if (phase === "none") {
     return (
-      <PlayAgain
-        canManage={perms.canEditSettings} ownerName={event.ownerName} busy={playAgain.busy} error={playAgain.error}
-        onMakeWeekly={() => void playAgain.makeWeekly()} onDismissError={playAgain.clearError}
-      />
+      <Box sx={nextArea}>
+        <PlayAgain
+          canManage={perms.canEditSettings} ownerName={event.ownerName} busy={playAgain.busy} error={playAgain.error}
+          onMakeWeekly={() => void playAgain.makeWeekly()} onDismissError={playAgain.clearError}
+        />
+      </Box>
     );
   }
   const hasTeams = event.teamResults.length > 0;
@@ -262,16 +274,22 @@ export function NextGame(p: NextGameProps) {
   if (phase === "cancelled") {
     const readOnly = { ...rows, canPress: (pl: Player) => !!pl.userId, options: (pl: Player) => <PlayerOptions id="player-options" player={pl} onClose={closeOptions} /> };
     return (
-      <PageSection gap="major" aria-label={t("lineupHeading")} data-testid="cancelled-roster">
-        <NextGameHeader phase="cancelled" date={new Date(startMs)} timezone={event.timezone} now={now} startMs={startMs} durationMinutes={durationMinutes} />
-        {active.length > 0 && (
-          <PageSection gap="nested" aria-labelledby="lineup-heading">
-            <SectionHead id="lineup-heading" title={t("lineupHeading")} end={<LineupCount n={active.length} max={event.maxPlayers} />} />
-            <RosterRows players={active} testId="lineup-list" ariaLabelledBy="lineup-heading" {...readOnly} />
-          </PageSection>
+      <>
+        <PageSection gap="major" aria-label={t("nextGame")} data-testid="cancelled-next" sx={nextArea}>
+          <NextGameHeader phase="cancelled" date={new Date(startMs)} timezone={event.timezone} now={now} startMs={startMs} showLabel={false} />
+        </PageSection>
+        {(active.length > 0 || waiting.length > 0) && (
+          <Box data-area="roster" data-testid="cancelled-roster" sx={rosterArea}>
+            {active.length > 0 && (
+              <PageSection gap="nested" aria-labelledby="lineup-heading">
+                <SectionHead id="lineup-heading" title={t("lineupHeading")} end={<LineupCount n={active.length} max={event.maxPlayers} />} />
+                <RosterRows players={active} testId="lineup-list" ariaLabelledBy="lineup-heading" {...readOnly} />
+              </PageSection>
+            )}
+            {waiting.length > 0 && <BenchList players={waiting} rows={readOnly} />}
+          </Box>
         )}
-        {waiting.length > 0 && <BenchList players={waiting} rows={readOnly} />}
-      </PageSection>
+      </>
     );
   }
 
@@ -292,11 +310,19 @@ export function NextGame(p: NextGameProps) {
   );
   const openAdd = () => { setAdding(true); setAddingEver(true); };
 
+  const meta = (
+    <GameMeta
+      eventId={p.eventId} recurrenceRule={event.recurrenceRule} durationMinutes={durationMinutes} maxPlayers={event.maxPlayers}
+      canEdit={perms.canEditSettings} canViewPrice={mayViewPrice} price={price}
+    />
+  );
+
   return (
-    <PageSection gap="major" aria-label={t("nextGame")} data-testid="next-game">
+    <>
+    <PageSection gap="major" aria-label={t("nextGame")} data-testid="next-game" sx={nextArea}>
       {/* Other people joining or leaving, read out politely by a screen reader; never shown. */}
       <Box role="status" aria-live="polite" aria-atomic data-testid="roster-announcement" sx={srOnly}>{announcement}</Box>
-      <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} durationMinutes={durationMinutes} />
+      <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} showLabel={p.recapVisible} meta={meta} />
 
       {phase !== "signupsSoon" && (
         <>
@@ -309,7 +335,7 @@ export function NextGame(p: NextGameProps) {
           {!viewer && !anonName && !adding && (
             <Button
               ref={addButtonRef} aria-controls="add-friend" aria-expanded={false} onClick={openAdd}
-              sx={{ mt: 0.5, minHeight: 44, minWidth: 0, px: 0, justifyContent: "flex-start", borderRadius: 999, textTransform: "none", fontWeight: 600, fontSize: "1rem", color: "text.secondary", ...tappable }}
+              sx={{ mt: 0.5, minHeight: 44, minWidth: 0, px: 0, justifyContent: "flex-start", borderRadius: 999, textTransform: "none", ...typo.label, color: "text.secondary", ...tappable }}
             >
               {t("ngAddJustName")}
             </Button>
@@ -317,57 +343,12 @@ export function NextGame(p: NextGameProps) {
           {!viewer && addPanel}
 
           {thatsYou && nameRow && (
-            <Typography data-testid="thats-you" role="status" sx={{ mt: 1.5, fontSize: "1rem", lineHeight: 1.45, textWrap: "pretty" }}>{t("ngThatsYou")}</Typography>
+            <Typography data-testid="thats-you" role="status" sx={{ mt: 1.5, ...typo.caption, textWrap: "pretty" }}>{t("ngThatsYou")}</Typography>
           )}
 
           {error && (
             <Alert severity="error" onClose={() => { roster.clearError(); invites.clearError(); removal.clearError(); }} sx={{ mt: 1.5 }}>{error}</Alert>
           )}
-
-          {event.maxPlayers > 0 && !hasTeams && (
-            <PageSection gap="nested" aria-labelledby="lineup-heading" data-testid="lineup">
-              <SectionHead id="lineup-heading" title={t("lineupHeading")} end={<LineupCount n={active.length} max={event.maxPlayers} />} />
-              {active.length === 0
-                ? <Typography data-testid="lineup-empty" sx={{ fontSize: "1rem", lineHeight: 1.45, color: "text.secondary", textWrap: "pretty" }}>{t("ngLineupEmpty")}</Typography>
-                : <RosterRows players={active} testId="lineup-list" ariaLabelledBy="lineup-heading" {...rows} />}
-            </PageSection>
-          )}
-
-          <TeamsBlock
-            event={event} perms={perms} viewer={viewer} refetch={p.refetch} notify={p.notify} count={active.length}
-            adminActions={(
-              <Button href={`/events/${p.eventId}/lineup`} sx={{ minHeight: 48, px: 1.5, textTransform: "none", fontSize: "1rem", fontWeight: 600, color: "text.secondary", borderRadius: 999, ...tappable }}>
-                {t("menuManageLineup")}
-              </Button>
-            )}
-            rowOptions={{
-              canPress: (name) => { const pl = event.players.find((x) => x.name === name); return !!pl && canPress(pl); },
-              selected: selection?.name ?? null,
-              onPress: (name) => { const pl = event.players.find((x) => x.name === name); if (pl) select(pl); },
-              render: (name) => (selectedPlayer?.name === name ? optionsFor(selectedPlayer) : null),
-            }}
-          >
-            {event.maxPlayers > 0 && (
-              <Box sx={{ mt: viewer ? 3 : 2 }}>
-                {viewer && (adding ? addPanel : <AddCapsule ref={addButtonRef} spotsLeft={spotsLeft} onOpen={openAdd} />)}
-                {!hasTeams && spotsLeft > 0 && (
-                  <Typography data-testid="auto-draw-note" sx={{ mt: viewer ? 1.5 : 0, fontSize: "1rem", lineHeight: 1.45, color: "text.secondary", textWrap: "pretty" }}>{t("ngAutoDraw")}</Typography>
-                )}
-              </Box>
-            )}
-            {undrawn.length > 0 && (
-              <Box component="section" aria-labelledby="undrawn-heading" data-testid="undrawn" sx={{ mt: 3 }}>
-                <SectionHead id="undrawn-heading" title={t("ngNotDrawn")} />
-                <RosterRows players={undrawn} numbered={false} ariaLabelledBy="undrawn-heading" {...rows} />
-              </Box>
-            )}
-            {waiting.length > 0 && <BenchList players={waiting} rows={rows} />}
-            <WaitingRow
-              invited={event.invited ?? []} declined={event.declined ?? []} canManage={perms.canManageInvites}
-              resendingId={invites.resendingId} retractingId={invites.retractingId} onResend={invites.resend} onRetract={invites.retract}
-            />
-            {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
-          </TeamsBlock>
         </>
       )}
 
@@ -404,5 +385,55 @@ export function NextGame(p: NextGameProps) {
         }}
       />
     </PageSection>
+
+    {phase !== "signupsSoon" && (
+      <Box data-area="roster" data-testid="roster-area" sx={rosterArea}>
+        {event.maxPlayers > 0 && !hasTeams && (
+          <PageSection gap="nested" aria-labelledby="lineup-heading" data-testid="lineup">
+            <SectionHead id="lineup-heading" title={t("lineupHeading")} end={<LineupCount n={active.length} max={event.maxPlayers} />} />
+            {active.length === 0
+              ? <Typography data-testid="lineup-empty" sx={{ ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngLineupEmpty")}</Typography>
+              : <RosterRows players={active} testId="lineup-list" ariaLabelledBy="lineup-heading" {...rows} />}
+          </PageSection>
+        )}
+
+        <TeamsBlock
+          event={event} perms={perms} viewer={viewer} refetch={p.refetch} notify={p.notify} count={active.length}
+          adminActions={(
+            <Button href={`/events/${p.eventId}/lineup`} sx={{ minHeight: 48, px: 1.5, textTransform: "none", ...typo.label, color: "text.secondary", borderRadius: 999, ...tappable }}>
+              {t("menuManageLineup")}
+            </Button>
+          )}
+          rowOptions={{
+            canPress: (name) => { const pl = event.players.find((x) => x.name === name); return !!pl && canPress(pl); },
+            selected: selection?.name ?? null,
+            onPress: (name) => { const pl = event.players.find((x) => x.name === name); if (pl) select(pl); },
+            render: (name) => (selectedPlayer?.name === name ? optionsFor(selectedPlayer) : null),
+          }}
+        >
+          {event.maxPlayers > 0 && (
+            <Box sx={{ mt: viewer ? 3 : 2 }}>
+              {viewer && (adding ? addPanel : <AddCapsule ref={addButtonRef} spotsLeft={spotsLeft} onOpen={openAdd} />)}
+              {!hasTeams && spotsLeft > 0 && (
+                <Typography data-testid="auto-draw-note" sx={{ mt: viewer ? 1.5 : 0, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngAutoDraw")}</Typography>
+              )}
+            </Box>
+          )}
+          {undrawn.length > 0 && (
+            <Box component="section" aria-labelledby="undrawn-heading" data-testid="undrawn" sx={{ mt: 3 }}>
+              <SectionHead id="undrawn-heading" title={t("ngNotDrawn")} />
+              <RosterRows players={undrawn} numbered={false} ariaLabelledBy="undrawn-heading" {...rows} />
+            </Box>
+          )}
+          {waiting.length > 0 && <BenchList players={waiting} rows={rows} />}
+          <WaitingRow
+            invited={event.invited ?? []} declined={event.declined ?? []} canManage={perms.canManageInvites}
+            resendingId={invites.resendingId} retractingId={invites.retractingId} onResend={invites.resend} onRetract={invites.retract}
+          />
+          {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
+        </TeamsBlock>
+      </Box>
+    )}
+    </>
   );
 }

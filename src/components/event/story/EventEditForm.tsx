@@ -7,6 +7,7 @@ import { COMMON_TIMEZONES, toDateTimeLocalValue } from "~/lib/timezones";
 import LocationAutocomplete from "../../LocationAutocomplete";
 import type { EventData } from "../types";
 import { ACTION_HEIGHT, focusRing } from "./styles";
+import { typo } from "./typeScale";
 
 export interface EventEdits {
   title?: string;
@@ -127,7 +128,7 @@ export function EventEditForm({ event, sport, onSave, onCancel }: Props) {
         </Stack>
       )}
 
-      {failed && <Typography role="alert" sx={{ color: "error.main", fontSize: "1rem", lineHeight: 1.4 }}>{t("editNotSaved")}</Typography>}
+      {failed && <Typography role="alert" sx={{ color: "error.main", ...typo.caption }}>{t("editNotSaved")}</Typography>}
       <Box sx={{ display: "flex", gap: 1 }}>
         <Button type="submit" variant="contained" disableElevation disabled={busy || nameMissing || dateMissing} sx={pill}>{t("saveDateTime")}</Button>
         <Button onClick={onCancel} disabled={busy} sx={{ ...pill, color: "text.secondary" }}>{t("cancelEdit")}</Button>

@@ -4,6 +4,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import { useT } from "~/lib/useT";
 import type { Player } from "../types";
 import { tappable } from "./styles";
+import { typo } from "./typeScale";
 
 interface Props {
   player: Player;
@@ -17,7 +18,7 @@ interface Props {
   onClaim?: () => void;
 }
 
-const action = { minHeight: 44, px: 1.5, textTransform: "none", fontWeight: 700, fontSize: "1rem", borderRadius: 999, ...tappable } as const;
+const action = { minHeight: 44, px: 1.5, textTransform: "none", ...typo.label, borderRadius: 999, ...tappable } as const;
 
 /**
  * What a tap on a name offers: their profile (when they have one), and "Remove" — "Leave" on the viewer's own name,

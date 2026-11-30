@@ -52,8 +52,10 @@ describe("EventPage — the header slice", () => {
   it("gives an upcoming game its Next game block, with the date in condensed numerals under a label", async () => {
     overrides = { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "FR" }) };
     renderWithTheme(<EventPage eventId="evt-1" />);
-    expect(await screen.findByRole("heading", { level: 2, name: "Next game" })).toBeInTheDocument();
-    expect(screen.getByTestId("next-game-date")).toHaveTextContent(/\d{2}:\d{2}$/);
+    expect(await screen.findByTestId("next-game-time")).toHaveTextContent(/^\d{2}:\d{2}$/);
+    expect(screen.getByTestId("date-tile")).toHaveAttribute("role", "img");
+    // No recap above it, so nothing to tell it apart from: the label is there for a screen reader and not for the eye.
+    expect(screen.getByRole("heading", { level: 2, name: "Next game" })).toBeInTheDocument();
   });
 
   it("a one-off game that has not been played yet is still the next game", async () => {
