@@ -336,6 +336,11 @@ describe("history PATCH dual-write to Game", () => {
     const caraRow = await prisma.gamePayment.findMany({ where: { gameId: game.id, eventPlayerId: caraId, archivedAt: null } });
     expect(caraRow).toHaveLength(1);
     const caraUserId = (await prisma.eventPlayer.findUniqueOrThrow({ where: { id: caraId } })).userId!;
+    // eslint-disable-next-line no-console
+    console.log("DEBUG", JSON.stringify({
+      payments: await prisma.gamePayment.findMany({ where: { gameId: game.id }, select: { playerName: true, amount: true, archivedAt: true } }),
+      ledger: await prisma.walletTransaction.findMany({ where: { eventId: event.id, eventInstanceId: game.id }, select: { reason: true, direction: true, amountCents: true, userId: true } }),
+    }));
     const caraDebits = await prisma.walletTransaction.findMany({
       where: { eventId: event.id, reason: "per_game_share", direction: "debit", eventInstanceId: game.id, userId: caraUserId },
     });
@@ -416,6 +421,57 @@ describe("history PATCH dual-write to Game", () => {
     expect((await getOutstandingBalance(event.id, "Bob")).amount).toBe(5);
   });
 
+  it("reconciles a legacy game once a cost edit has put it on the ledger", async () => {
+    // Editing the cost of a past game posts cost_adjustment rows without any
+    // per_game_share one. That game is no longer legacy: the next teams edit
+    // must charge a player who joined later on the ledger too, or Home reads 0.
+    const event = await seedEvent({ maxPlayers: 4 });
+    const game = await seedGame(event.id, { status: "played" });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const [aliceId, bobId] = await seedRoster(event.id, game.id, ["Alice", "Bob"]);
+    await linkUsers([["Alice", aliceId], ["Bob", bobId]]);
+    await prisma.eventCost.create({ data: { eventId: event.id, totalAmount: 20, currency: "EUR" } });
+
+    const opening = [
+      { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
+      { team: "Blues", players: [] as { name: string; order: number }[] },
+    ];
+    const history = await seedHistory(event.id, {
+      id: game.id,
+      dateTime: game.dateTime,
+      teamsSnapshot: JSON.stringify(opening),
+    });
+
+    const cost = await PATCH(ctx({ id: event.id, historyId: history.id }, { costTotalAmount: 24 }));
+    expect(cost.status).toBe(200);
+    expect(await prisma.walletTransaction.count({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "cost_adjustment" },
+    })).toBeGreaterThan(0);
+    expect(await prisma.walletTransaction.count({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "per_game_share" },
+    })).toBe(0);
+
+    // Cara joins the roster only after the cost edit, so the ledger has no row
+    // for her when the lineup gains her name.
+    const caraUser = await seedUser("Cara");
+    const cara = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Cara", userId: caraUser.id },
+    });
+    const withCara = [
+      { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
+      { team: "Blues", players: [{ name: "Cara", order: 0 }] },
+    ];
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: withCara }));
+    expect(res.status).toBe(200);
+
+    expect(await prisma.walletTransaction.count({
+      where: { eventId: event.id, reason: "per_game_share", direction: "debit", eventInstanceId: game.id, userId: caraUser.id },
+    })).toBe(1);
+    expect((await getOutstandingBalance(event.id, "Cara")).amount).toBe(6);
+    expect(await getGateBalance(event.id, "Cara")).toBe(6);
+    expect(cara.id).toBeTruthy();
+  });
+
   it("posts an idempotent correction credit when a played-game edit removes a charged player", async () => {
     // Removing a player must cancel their settled share with a cost_adjustment
     // credit, never by deleting the original debit. Re-adding them must post
@@ -440,6 +496,11 @@ describe("history PATCH dual-write to Game", () => {
     await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
 
     const caraUserId = (await prisma.eventPlayer.findUniqueOrThrow({ where: { id: caraId } })).userId!;
+    // eslint-disable-next-line no-console
+    console.log("DEBUG", JSON.stringify({
+      payments: await prisma.gamePayment.findMany({ where: { gameId: game.id }, select: { playerName: true, amount: true, archivedAt: true } }),
+      ledger: await prisma.walletTransaction.findMany({ where: { eventId: event.id, eventInstanceId: game.id }, select: { reason: true, direction: true, amountCents: true, userId: true } }),
+    }));
     expect(await prisma.walletTransaction.count({
       where: { eventId: event.id, reason: "per_game_share", direction: "debit", eventInstanceId: game.id, userId: caraUserId },
     })).toBe(1);

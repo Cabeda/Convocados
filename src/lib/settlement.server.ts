@@ -534,7 +534,11 @@ async function syncPlayedChargeDebits(
     const delta = row.direction === "debit" ? row.amountCents : -row.amountCents;
     netByUser.set(row.userId, (netByUser.get(row.userId) ?? 0) + delta);
   }
-  if (hasShareDebit.size === 0) return;
+  // A legacy game — one the ledger has never touched — is corrected on
+  // `GamePayment` only, never by inventing debt here. "Touched" means any
+  // charging row: a cost edit posts `cost_adjustment` rows without a
+  // `per_game_share` one, and that game is already on the ledger.
+  if (rows.length === 0) return;
 
   const postAdjustment = async (userId: string, amountCents: number, direction: "debit" | "credit") => {
     await postLedgerEntry(
