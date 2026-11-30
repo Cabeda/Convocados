@@ -31,6 +31,8 @@ export interface EventRecapProps {
   deepLinkAction: string | null;
   /** True while the recap is showing something the viewer still has to do (the RSVP below goes quiet). */
   onBlockingChange?: (blocking: boolean) => void;
+  /** True while the recap puts anything on the page above the next game (a recap, a strip or a reminder): "Next game" then needs its label. */
+  onShownChange?: (shown: boolean) => void;
   /** How the viewer's last game ended while the recap is on the page (for the tab title); null when there is nothing to say. */
   onResultChange?: (result: { outcome: "won" | "lost" | "draw"; mine: number; theirs: number } | null) => void;
 }
@@ -123,6 +125,11 @@ export function EventRecap(p: EventRecapProps) {
   const { onBlockingChange } = p;
   useEffect(() => { onBlockingChange?.(blocking); }, [blocking, onBlockingChange]);
 
+  const reminderShown = phase === "reminder" && (payTask?.kind === "pay" || !!reminderReported || !!scoreTask || scoreSavedHere);
+  const shown = !!status && !!lastGame && (phase === "full" || phase === "strip" || reminderShown);
+  const { onShownChange } = p;
+  useEffect(() => { onShownChange?.(shown); }, [shown, onShownChange]);
+
   const { onResultChange } = p;
   const viewerResult = useMemo(() => {
     if (!status || !status.hasScore || status.scoreOne === null || status.scoreTwo === null) return null;
@@ -181,6 +188,7 @@ export function EventRecap(p: EventRecapProps) {
         <RecapReminder
           eventId={p.eventId} currency={status.costCurrency} highlight={p.deepLinkAction === "pay"}
           task={payTask?.kind === "pay" ? payTask : null}
+          methods={status.payerPaymentMethods} payerHasDetails={!!status.payerHasPaymentDetails}
           failed={reminderReport.failed} reported={reminderReported}
           onPay={() => {
             if (payTask?.kind !== "pay") return;

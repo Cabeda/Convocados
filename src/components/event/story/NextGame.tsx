@@ -1,31 +1,34 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Alert, Box, Button, Typography } from "@mui/material";
-import PersonAddIcon from "@mui/icons-material/PersonAdd";
-import { useLocale } from "~/lib/useT";
+import { useLocale, useT } from "~/lib/useT";
 import { nextOccurrence, parseRecurrenceRule } from "~/lib/recurrence";
-import { benchLabelNames, canUndoRemoval, isGameDay, nextGamePhase, removeRule, rsvpView, slotLabels, type RemoveRule } from "~/lib/nextGame";
+import { canUndoRemoval, nextGamePhase, removeRule, rsvpView, type RemoveRule } from "~/lib/nextGame";
 import { teamTitle } from "~/lib/teamsView";
 import { splitRoster } from "~/lib/rosterCapacity";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
 import { apiRequest } from "~/lib/api/client";
 import { addedNamesHere, forgetAdded } from "~/lib/addedHere";
 import { normalizeForMatch } from "~/lib/stringMatch";
+import { canViewPrice } from "~/lib/eventHeader";
 import type { EventData, Player } from "../types";
 import { ConfirmLeaveDialog, computeBenchEmptyAfter, computeWithin48h } from "../ConfirmLeaveDialog";
 import { InviteShareDialog } from "../InviteShareDialog";
 import { PaymentNudgeDialog } from "../PaymentNudgeDialog";
+import { AddCapsule } from "./AddCapsule";
 import { AddFriendPanel } from "./AddFriendPanel";
-import { LineupSlots } from "./LineupSlots";
+import { LineupCount, RosterRows, SectionHead } from "./Lineup";
 import { NextGameHeader } from "./NextGameHeader";
-import { PageSection } from "./PageSection";
+import { GameMeta } from "./GameMeta";
+import { WhoCollects } from "./WhoCollects";
+import { PageSection, nextArea, rosterArea } from "./PageSection";
 import { PlayAgain } from "./PlayAgain";
 import { PlayerOptions } from "./PlayerOptions";
 import { RsvpRow } from "./RsvpRow";
 import { UndoToast } from "./UndoToast";
 import { WaitingRow } from "./WaitingRow";
 import { TeamsBlock } from "./TeamsBlock";
-import { WhosIn } from "./WhosIn";
-import { controlBorder, srOnly, tappable } from "./styles";
+import { srOnly, tappable } from "./styles";
+import { useEventPrice } from "./useEventPrice";
 import { useFriendActions } from "./useFriendActions";
 import { useFriendSuggestions } from "./useFriendSuggestions";
 import { useInviteActions } from "./useInviteActions";
@@ -36,7 +39,7 @@ import { usePaymentGate } from "./usePaymentGate";
 import { useRosterActions } from "./useRosterActions";
 import { useRosterAnnouncements } from "./useRosterAnnouncements";
 import { useRosterRemoval } from "./useRosterRemoval";
-import { useWhosInOpen } from "./useWhosInOpen";
+import { typo } from "./typeScale";
 
 export interface NextGameProps {
   eventId: string;
@@ -50,14 +53,30 @@ export interface NextGameProps {
   setRsvp: (next: MyRsvp) => void;
   /** The recap still has something for the viewer: the RSVP is then the quiet variant, not THE action. */
   recapBlocking: boolean;
+  /** A recap of the last game (full, strip or reminder) is on the page above: only then does "Next game" need saying. */
+  recapVisible: boolean;
   deepLinkAction: string | null;
   notify: (message: string) => void;
   onSignedIn: () => void;
 }
 
+type RowsProps = Parameters<typeof RosterRows>[0];
+
+/** The bench: a numbered queue, under the one heading style. */
+function BenchList({ players, rows }: { players: readonly Player[]; rows: Omit<RowsProps, "players"> }) {
+  const t = useT();
+  return (
+    <Box component="section" aria-labelledby="bench-heading" data-testid="bench" sx={{ mt: 3 }}>
+      <SectionHead id="bench-heading" title={t("ngBenchHeading", { n: players.length })} />
+      <RosterRows players={players} testId="bench-list" ariaLabelledBy="bench-heading" {...rows} />
+    </Box>
+  );
+}
+
 /**
- * The next game, flat on the page: its date, the viewer's answer, the lineup, the bench,
- * and who is still being waited for. Everything it decides lives in `src/lib/nextGame.ts`.
+ * The next game, flat on the page: its date, the viewer's answer, the line-up (or, once they are drawn, the teams: the
+ * same people, grouped, never listed twice), the bench, and who is still being waited for.
+ * Everything it decides lives in `src/lib/nextGame.ts`.
  */
 export function NextGame(p: NextGameProps) {
   const { t, locale } = useLocale();
@@ -86,6 +105,10 @@ export function NextGame(p: NextGameProps) {
   });
   const invites = useInviteActions({ eventId: p.eventId, refetch: p.refetch, notify: p.notify });
   const gate = usePaymentGate(p.eventId);
+  const mayViewPrice = canViewPrice({
+    canEdit: perms.canEditSettings, isParticipant: perms.isParticipant, isOwnerless: perms.isOwnerless, isPublic: !!event.isPublic,
+  });
+  const price = useEventPrice(p.eventId, mayViewPrice);
   const removal = useRosterRemoval({ eventId: p.eventId, players: event.players, setEvent: p.setEvent, refetch: p.refetch, beginWrite, perms, notify: p.notify });
 
   const playAgain = usePlayAgain({
@@ -106,21 +129,18 @@ export function NextGame(p: NextGameProps) {
   const [thatsYou, setThatsYou] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
-  // Add a friend: the panel, opened from the button or an open slot. Its lists are read the first time it opens.
+  // Add a friend: the panel, opened from the capsule (or "Or add just your name"). Its lists are read the first time it opens.
   const [adding, setAdding] = useState(false);
   const [addingEver, setAddingEver] = useState(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
-  // Options for one person (remove), opened from their slot or their row in "Who's in".
-  const [selection, setSelection] = useState<{ id: string; from: "slot" | "row" } | null>(null);
+  // Options for one person (their profile, remove), opened from their name in the line-up or in a team.
+  const [selection, setSelection] = useState<{ id: string; name: string } | null>(null);
   const [removeConfirm, setRemoveConfirm] = useState<{ player: Player; guest: boolean; benchEmptyAfter: boolean; within48h: boolean } | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
   const focusRow = () => rowRef.current?.focus();
 
   const { active, bench } = splitRoster(event.players, event.maxPlayers);
-  const [whosInOpen, setWhosInOpen] = useWhosInOpen(
-    p.eventId, perms.canEditSettings || bench.length > 0 || slotLabels(active.map((x) => x.name)).collides,
-  );
   const myRow = viewer ? event.players.find((x) => x.userId === viewer.id) ?? null : null;
   // A row an organizer added under the viewer's name before they signed in: theirs to leave or claim, never linked by guesswork (#1331).
   const nameRow = viewer && !myRow ? findSelfRosterRow(event.players, viewer) : null;
@@ -153,7 +173,7 @@ export function NextGame(p: NextGameProps) {
       // Not an error: that row is probably them. Open its options, with focus on Leave.
       roster.clearError();
       setThatsYou(true);
-      setSelection({ id: nameRow.id, from: active.some((x) => x.id === nameRow.id) ? "slot" : "row" });
+      setSelection({ id: nameRow.id, name: nameRow.name });
     } else if (outcome !== "busy") focusRow();
   };
   const askToLeave = (row: Player | null = myRow ?? nameRow) => {
@@ -179,8 +199,8 @@ export function NextGame(p: NextGameProps) {
   const closeOptions = () => {
     const was = selection;
     setSelection(null);
-    // Back to where the options were opened from, so a keyboard user keeps their place.
-    if (was) setTimeout(() => document.querySelector<HTMLElement>(`[data-trigger="${was.from}:${was.id}"]`)?.focus(), 0);
+    // Back to the name the options were opened from, so a keyboard user keeps their place. A name in the line-up is keyed by id, in a team by name.
+    if (was) setTimeout(() => [...document.querySelectorAll<HTMLElement>("[data-trigger]")].find((el) => el.dataset.trigger === `row:${was.id}` || el.dataset.trigger === `row:${was.name}`)?.focus(), 0);
   };
   const doRemove = async (player: Player) => {
     setSelection(null);
@@ -200,8 +220,8 @@ export function NextGame(p: NextGameProps) {
       player, guest: rule === "confirmGuest", benchEmptyAfter: computeBenchEmptyAfter(player.id, event.players, active, event.maxPlayers), within48h: computeWithin48h(event.dateTime),
     });
   };
-  const select = (player: Player, from: "slot" | "row") => {
-    if (selection?.id === player.id && selection.from === from) closeOptions(); else setSelection({ id: player.id, from });
+  const select = (player: Player) => {
+    if (selection?.id === player.id) closeOptions(); else setSelection({ id: player.id, name: player.name });
   };
   const decline = async () => { if (await roster.decline()) focusRow(); };
 
@@ -223,40 +243,72 @@ export function NextGame(p: NextGameProps) {
 
   if (phase === "none") {
     return (
-      <PlayAgain
-        canManage={perms.canEditSettings} ownerName={event.ownerName} busy={playAgain.busy} error={playAgain.error}
-        onMakeWeekly={() => void playAgain.makeWeekly()} onDismissError={playAgain.clearError}
-      />
+      <Box sx={nextArea}>
+        <PlayAgain
+          canManage={perms.canEditSettings} ownerName={event.ownerName} busy={playAgain.busy} error={playAgain.error}
+          onMakeWeekly={() => void playAgain.makeWeekly()} onDismissError={playAgain.clearError}
+        />
+      </Box>
     );
   }
-  // A cancelled game keeps its list for reading — who was in — and nothing to press.
+  const hasTeams = event.teamResults.length > 0;
+  // Whoever the drawn teams already name is playing, wherever the roster says they are: they are not "on the bench".
+  const inTeams = new Set(event.teamResults.flatMap((tr) => tr.members.map((m) => normalizeForMatch(m.name))));
+  const waiting = bench.filter((x) => !inTeams.has(normalizeForMatch(x.name)));
+  // Someone who joined after the draw is on the roster and in no team: they are listed on their own, not lost.
+  const undrawn = hasTeams ? active.filter((x) => !inTeams.has(normalizeForMatch(x.name))) : [];
+  const spotsLeft = Math.max(0, event.maxPlayers - active.length);
+  const error = roster.error ?? invites.error ?? removal.error;
+  const selectedPlayer = selection ? event.players.find((x) => x.id === selection.id) ?? null : null;
+
+  // What a tap on a name offers: their profile, and Remove or Leave when the page's rules allow it.
+  const canPress = (player: Player) => canRemove(player) || !!player.userId;
+  const optionsFor = (pl: Player) => (
+    <PlayerOptions
+      id="player-options" player={pl} onClose={closeOptions} disabled={removal.busy || claiming} self={isSelf(pl)}
+      onRemove={canRemove(pl) ? () => requestRemove(pl) : undefined} onClaim={nameRow?.id === pl.id ? () => void claim(pl) : undefined}
+    />
+  );
+  const rows = { viewerId: viewer?.id ?? null, positionsEnabled: !!event.positionsEnabled, canPress, selectedId: selection?.id ?? null, onPress: select, controlsId: "player-options", options: optionsFor };
+
+  // What the game costs, how often it repeats and how long it lasts belong to the Next game, called off or not.
+  const gameMeta = (
+    <GameMeta
+      eventId={p.eventId} recurrenceRule={event.recurrenceRule} durationMinutes={durationMinutes} maxPlayers={event.maxPlayers}
+      canEdit={perms.canEditSettings} canViewPrice={mayViewPrice} price={price}
+    />
+  );
+
+  // A cancelled game keeps its list for reading — who was in — and nothing to press but a profile.
   if (phase === "cancelled") {
+    const readOnly = { ...rows, canPress: (pl: Player) => !!pl.userId, options: (pl: Player) => <PlayerOptions id="player-options" player={pl} onClose={closeOptions} /> };
     return (
-      <PageSection gap="major" aria-label={t("ngWhosIn")} data-testid="cancelled-roster">
-        <WhosIn autoOpen playing={active} bench={bench} viewerId={viewer?.id ?? null} positionsEnabled={!!event.positionsEnabled} />
-      </PageSection>
+      <>
+        <PageSection gap="major" aria-label={t("nextGame")} data-testid="cancelled-next" sx={nextArea}>
+          <NextGameHeader phase="cancelled" date={new Date(startMs)} timezone={event.timezone} now={now} startMs={startMs} showLabel={false} meta={gameMeta} />
+        </PageSection>
+        {(active.length > 0 || waiting.length > 0) && (
+          <Box data-area="roster" data-testid="cancelled-roster" sx={rosterArea}>
+            {active.length > 0 && (
+              <PageSection gap="nested" aria-labelledby="lineup-heading">
+                <SectionHead id="lineup-heading" title={t("lineupHeading")} end={<LineupCount n={active.length} max={event.maxPlayers} />} />
+                <RosterRows players={active} testId="lineup-list" ariaLabelledBy="lineup-heading" {...readOnly} />
+              </PageSection>
+            )}
+            {waiting.length > 0 && <BenchList players={waiting} rows={readOnly} />}
+          </Box>
+        )}
+      </>
     );
   }
 
   const date = phase === "signupsSoon" && rule ? nextOccurrence(new Date(startMs), rule, new Date(now), event.timezone) : new Date(startMs);
-  const spotsLeft = Math.max(0, event.maxPlayers - active.length);
-  const summary = spotsLeft === 0 ? t("ngLineupFull", { max: event.maxPlayers })
-    : t(spotsLeft === 1 ? "ngLineupOpenOne" : "ngLineupOpen", { n: active.length, max: event.maxPlayers, left: spotsLeft });
-  // Whoever the drawn teams already name is playing, wherever the roster says they are: they are not "next up".
-  const inTeams = new Set(event.teamResults.flatMap((tr) => tr.members.map((m) => normalizeForMatch(m.name))));
-  const waiting = bench.filter((x) => !inTeams.has(normalizeForMatch(x.name)));
-  const benchNames = benchLabelNames(waiting.map((x) => x.name));
-  // "Next up: Kátia L., Luís F., Marta S. and 1 more" — a list of names, then how many more.
-  const nextUp = benchNames.more > 0
-    ? t(benchNames.more === 1 ? "ngNextUpMoreOne" : "ngNextUpMore", { names: benchNames.names.join(", "), n: benchNames.more })
-    : t("ngNextUp", { names: new Intl.ListFormat(locale, { type: "conjunction" }).format(benchNames.names) });
-  const error = roster.error ?? invites.error ?? removal.error;
 
   // Adding people. A signed-in viewer adds a friend; a signed-out one may add just their own name (an old, real path
   // for people without an account), offered quietly under the one primary action, Sign in.
   const anonName = !viewer && event.players.some((x) => !x.userId && addedHere.has(normalizeForMatch(x.name)));
   const addPanel = adding && (
-    <Box id="add-friend">
+    <Box id="add-friend" sx={{ mt: 2 }}>
       <AddFriendPanel
         variant={viewer ? "friend" : "self"}
         full={event.players.length >= event.maxPlayers} positionsEnabled={!!event.positionsEnabled} suggestions={suggestions} busy={friends.busy || roster.busy}
@@ -265,29 +317,27 @@ export function NextGame(p: NextGameProps) {
       />
     </Box>
   );
-  const addControl = (
+  const openAdd = () => { setAdding(true); setAddingEver(true); };
+
+  // Who collects the money is arranged while the game is ahead: when it ends, the reminder to pay goes out naming that
+  // person and carrying their link. Only for a game with a price, and not once it is over or called off.
+  const collectsAreAsked = !!viewer && mayViewPrice && !!price.cost && price.cost.totalAmount > 0 && (phase === "open" || phase === "live");
+  const meta = (
     <>
-      {!adding && (
-        <Button
-          ref={addButtonRef} aria-controls="add-friend" aria-expanded={false}
-          variant={viewer ? "outlined" : "text"} startIcon={viewer ? <PersonAddIcon /> : undefined}
-          onClick={() => { setAdding(true); setAddingEver(true); }}
-          sx={viewer
-            ? { mt: 1, mr: 1, minHeight: 48, borderRadius: 999, textTransform: "none", fontWeight: 700, color: "text.primary", borderColor: controlBorder, ...tappable }
-            : { mt: 0.5, minHeight: 44, px: 1.5, borderRadius: 999, textTransform: "none", fontWeight: 600, fontSize: "1rem", color: "text.secondary", ...tappable }}
-        >
-          {t(viewer ? "ngAddFriend" : "ngAddJustName")}
-        </Button>
-      )}
-      {addPanel}
+      {gameMeta}
+      <WhoCollects
+        eventId={p.eventId} enabled={collectsAreAsked} viewerName={viewer?.name ?? null} canManage={perms.canEditSettings}
+        recapVisible={p.recapVisible}
+      />
     </>
   );
 
   return (
-    <PageSection gap="major" aria-label={t("nextGame")} data-testid="next-game">
+    <>
+    <PageSection gap="major" aria-label={t("nextGame")} data-testid="next-game" sx={nextArea}>
       {/* Other people joining or leaving, read out politely by a screen reader; never shown. */}
       <Box role="status" aria-live="polite" aria-atomic data-testid="roster-announcement" sx={srOnly}>{announcement}</Box>
-      <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} />
+      <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} showLabel={p.recapVisible} meta={meta} />
 
       {phase !== "signupsSoon" && (
         <>
@@ -297,57 +347,23 @@ export function NextGame(p: NextGameProps) {
             onJoin={() => void join()} onDecline={() => void decline()} onLeave={() => askToLeave()}
           />
 
-          {!viewer && !anonName && addControl}
+          {!viewer && !anonName && !adding && (
+            <Button
+              ref={addButtonRef} aria-controls="add-friend" aria-expanded={false} onClick={openAdd}
+              sx={{ mt: 0.5, minHeight: 44, minWidth: 0, px: 0, justifyContent: "flex-start", borderRadius: 999, textTransform: "none", ...typo.label, color: "text.secondary", ...tappable }}
+            >
+              {t("ngAddJustName")}
+            </Button>
+          )}
+          {!viewer && addPanel}
 
           {thatsYou && nameRow && (
-            <Typography data-testid="thats-you" role="status" sx={{ mt: 1.5, fontSize: "1rem", lineHeight: 1.45, textWrap: "pretty" }}>{t("ngThatsYou")}</Typography>
+            <Typography data-testid="thats-you" role="status" sx={{ mt: 1.5, ...typo.caption, textWrap: "pretty" }}>{t("ngThatsYou")}</Typography>
           )}
 
           {error && (
             <Alert severity="error" onClose={() => { roster.clearError(); invites.clearError(); removal.clearError(); }} sx={{ mt: 1.5 }}>{error}</Alert>
           )}
-
-          {event.maxPlayers > 0 && (
-            <Box sx={{ mt: 2.5 }}>
-              <LineupSlots
-                players={active} maxPlayers={event.maxPlayers} viewerId={viewer?.id ?? null}
-                canPress={canRemove} selectedId={selection?.from === "slot" ? selection.id : null} onPress={(pl) => select(pl, "slot")}
-                controlsId="slot-options" onOpenSpot={() => { setAdding(true); setAddingEver(true); }}
-                options={(() => {
-                  const chosen = selection?.from === "slot" ? event.players.find((x) => x.id === selection.id) : null;
-                  return chosen ? <PlayerOptions id="slot-options" player={chosen} onRemove={() => requestRemove(chosen)} onClose={closeOptions} disabled={removal.busy} self={isSelf(chosen)} onClaim={nameRow?.id === chosen.id ? () => void claim(chosen) : undefined} /> : null;
-                })()}
-              />
-              <Typography data-testid="lineup-summary" sx={{ mt: 1.25, fontSize: "0.9375rem", lineHeight: 1.45, color: "text.secondary", textWrap: "pretty" }}>{summary}</Typography>
-              {/* The names are said once: while "Who's in" is open it lists the bench, numbered. */}
-              {waiting.length > 0 && !whosInOpen && (
-                <Typography data-testid="bench-line" sx={{ mt: 1, fontSize: "0.9375rem", lineHeight: 1.45, textWrap: "pretty" }}>
-                  {nextUp}
-                </Typography>
-              )}
-              <WhosIn
-                open={whosInOpen || selection?.from === "row"} onOpenChange={setWhosInOpen}
-                trailing={perms.canEditSettings && (
-                  <Button href={`/events/${p.eventId}/lineup`} sx={{ minHeight: 44, px: 1.25, textTransform: "none", fontSize: "1rem", fontWeight: 600, color: "text.secondary", borderRadius: 999, ...tappable }}>
-                    {t("menuManageLineup")}
-                  </Button>
-                )}
-                playing={active} bench={bench} viewerId={viewer?.id ?? null} positionsEnabled={!!event.positionsEnabled}
-                canSelect={canRemove} selectedId={selection?.from === "row" ? selection.id : null} onSelect={(pl) => select(pl, "row")}
-                options={(pl) => <PlayerOptions player={pl} onRemove={() => requestRemove(pl)} onClose={closeOptions} disabled={removal.busy || claiming} self={isSelf(pl)} onClaim={nameRow?.id === pl.id ? () => void claim(pl) : undefined} />}
-              />
-              <WaitingRow
-                invited={event.invited ?? []} declined={event.declined ?? []} canManage={perms.canManageInvites}
-                resendingId={invites.resendingId} retractingId={invites.retractingId} onResend={invites.resend} onRetract={invites.retract}
-              />
-              {viewer && addControl}
-              {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
-            </Box>
-          )}
-          <TeamsBlock
-            event={event} perms={perms} viewer={viewer} refetch={p.refetch} notify={p.notify}
-            date={date} gameDay={isGameDay(now, startMs, event.timezone)} count={active.length}
-          />
         </>
       )}
 
@@ -384,5 +400,55 @@ export function NextGame(p: NextGameProps) {
         }}
       />
     </PageSection>
+
+    {phase !== "signupsSoon" && (
+      <Box data-area="roster" data-testid="roster-area" sx={rosterArea}>
+        {event.maxPlayers > 0 && !hasTeams && (
+          <PageSection gap="nested" aria-labelledby="lineup-heading" data-testid="lineup">
+            <SectionHead id="lineup-heading" title={t("lineupHeading")} end={<LineupCount n={active.length} max={event.maxPlayers} />} />
+            {active.length === 0
+              ? <Typography data-testid="lineup-empty" sx={{ ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngLineupEmpty")}</Typography>
+              : <RosterRows players={active} testId="lineup-list" ariaLabelledBy="lineup-heading" {...rows} />}
+          </PageSection>
+        )}
+
+        <TeamsBlock
+          event={event} perms={perms} viewer={viewer} refetch={p.refetch} notify={p.notify} count={active.length}
+          adminActions={active.length > 0 ? (
+            <Button href={`/events/${p.eventId}/lineup`} sx={{ minHeight: 48, px: 1.5, textTransform: "none", ...typo.label, color: "text.secondary", borderRadius: 999, ...tappable }}>
+              {t("menuManageLineup")}
+            </Button>
+          ) : undefined}
+          rowOptions={{
+            canPress: (name) => { const pl = event.players.find((x) => x.name === name); return !!pl && canPress(pl); },
+            selected: selection?.name ?? null,
+            onPress: (name) => { const pl = event.players.find((x) => x.name === name); if (pl) select(pl); },
+            render: (name) => (selectedPlayer?.name === name ? optionsFor(selectedPlayer) : null),
+          }}
+        >
+          {event.maxPlayers > 0 && (
+            <Box sx={{ mt: viewer ? 3 : 2 }}>
+              {viewer && (adding ? addPanel : <AddCapsule ref={addButtonRef} spotsLeft={spotsLeft} onOpen={openAdd} />)}
+              {!hasTeams && spotsLeft > 0 && (
+                <Typography data-testid="auto-draw-note" sx={{ mt: viewer ? 1.5 : 0, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngAutoDraw")}</Typography>
+              )}
+            </Box>
+          )}
+          {undrawn.length > 0 && (
+            <Box component="section" aria-labelledby="undrawn-heading" data-testid="undrawn" sx={{ mt: 3 }}>
+              <SectionHead id="undrawn-heading" title={t("ngNotDrawn")} />
+              <RosterRows players={undrawn} numbered={false} ariaLabelledBy="undrawn-heading" {...rows} />
+            </Box>
+          )}
+          {waiting.length > 0 && <BenchList players={waiting} rows={rows} />}
+          <WaitingRow
+            invited={event.invited ?? []} declined={event.declined ?? []} canManage={perms.canManageInvites}
+            resendingId={invites.resendingId} retractingId={invites.retractingId} onResend={invites.resend} onRetract={invites.retract}
+          />
+          {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
+        </TeamsBlock>
+      </Box>
+    )}
+    </>
   );
 }

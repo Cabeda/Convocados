@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import EventPage from "~/components/EventPage";
-import { formatDateInTz } from "~/lib/timezones";
 import { HOUR, WEEKLY, fakeServer, makeEvent, respond, type Row } from "./eventPageHarness";
 
 const mockSession = { data: { user: { id: "u-1", name: "Jose Silva" } } as { user: { id: string; name: string } } | null, isPending: false, refetch: vi.fn() };
@@ -46,11 +45,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Teams — what the block says", () => {
-  it("heads the teams with the day and shows two columns with the viewer's own team underlined and named", async () => {
-    const dateTime = new Date(Date.now() + 5 * 24 * HOUR).toISOString();
-    renderPage(game({ dateTime }));
-    const day = formatDateInTz(new Date(dateTime), "en", "UTC", { weekday: "long" });
-    expect(await screen.findByRole("heading", { level: 3, name: `Teams for ${day}` })).toBeInTheDocument();
+  it("heads the teams 'Teams' (the day is the date tile's to say, once) and shows two columns with the viewer's own team underlined and named", async () => {
+    renderPage(game({ dateTime: new Date(Date.now() + 5 * 24 * HOUR).toISOString() }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Teams" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^Teams for/ })).not.toBeInTheDocument();
     expect(column("Team 1")).toHaveAttribute("data-viewer-team", "true");
     expect(column("Team 2")).not.toHaveAttribute("data-viewer-team");
     expect(within(column("Team 1")).getByTestId("team-player-Jose Silva")).toHaveAttribute("data-you", "true");
@@ -64,37 +62,20 @@ describe("Teams — what the block says", () => {
     expect(screen.getByRole("group", { name: "Team 2" })).toBeInTheDocument();
   });
 
-  it("says 'today' on game day", async () => {
-    const now = Date.now();
-    const sameDay = (ms: number) => new Date(ms).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
-    const dateTime = new Date(sameDay(now - 60_000) ? now - 60_000 : now + 60_000).toISOString();
-    renderPage(game({ dateTime }));
-    expect(await screen.findByRole("heading", { level: 3, name: "Teams for today" })).toBeInTheDocument();
-  });
-
   it("says the teams were drawn early when the list is not full, and not when it is", async () => {
     renderPage(game({ maxPlayers: 5 }));
-    expect(await screen.findByTestId("teams-drawn-early")).toHaveTextContent("Drawn early · 4 of 5 are in");
+    expect(await screen.findByTestId("section-note")).toHaveTextContent("Drawn early");
     cleanup();
     renderPage(game());
     await screen.findByTestId("team-columns");
-    expect(screen.queryByTestId("teams-drawn-early")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("section-note")).not.toBeInTheDocument();
   });
 
-  it("shows short names and keeps the whole name for a screen reader and a long press", async () => {
+  it("shows the whole name, as the line-up did before the draw: it does not shorten into 'Rui C.'", async () => {
     renderPage(game());
     const col = await screen.findByRole("group", { name: "Team 2" });
-    expect(within(col).getByText("Rui C.")).toBeInTheDocument();
     expect(within(col).getByText("Rui Costa")).toBeInTheDocument();
-    expect(within(col).getByTestId("team-player-Rui Costa").querySelector("[title]")).toHaveAttribute("title", "Rui Costa");
-  });
-
-  it("tells two people with the same short name apart", async () => {
-    const rows = [{ id: "a", name: "Ana Maria", userId: null }, { id: "b", name: "Ana Marta", userId: null }];
-    renderPage({ maxPlayers: 2, players: rows, teamResults: [{ id: "t1", name: "Ninjas", members: [{ name: "Ana Maria", order: 0 }] }, { id: "t2", name: "Gunas", members: [{ name: "Ana Marta", order: 0 }] }] });
-    await screen.findByTestId("team-columns");
-    expect(screen.getAllByText("Ana Maria").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Ana M.")).not.toBeInTheDocument();
+    expect(within(col).queryByText("Rui C.")).not.toBeInTheDocument();
   });
 
   it("shows a rating beside a name only for a balanced game that does not hide it, with no 'Elo' on the page", async () => {
@@ -124,7 +105,7 @@ describe("Teams — what the block says", () => {
 
   it("shows nothing for a game that has no teams, to a player", async () => {
     renderPage(game({ teamResults: [] }));
-    await screen.findByTestId("lineup-slots");
+    await screen.findByTestId("lineup");
     expect(screen.queryByTestId("teams")).not.toBeInTheDocument();
   });
 });
@@ -227,7 +208,7 @@ describe("Teams — drawing", () => {
     expect(server.sent("POST", "/randomize")).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Draw teams" }));
     await waitFor(() => expect(server.sent("POST", "/randomize")).toHaveLength(1));
-    expect(await screen.findByRole("heading", { level: 3, name: /^Teams for / })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Teams" })).toBeInTheDocument();
     expect(screen.getByTestId("teams-announcement")).toHaveTextContent("Teams are ready");
   });
 
@@ -269,12 +250,12 @@ describe("Teams — drawing", () => {
 
   it("is not offered to a player, to a signed-out visitor, or after a weekly game has ended", async () => {
     renderPage(game({ teamResults: [], players: four.slice(0, 3) }));
-    await screen.findByTestId("lineup-slots");
+    await screen.findByTestId("lineup");
     expect(screen.queryByRole("button", { name: /Draw/ })).not.toBeInTheDocument();
     cleanup();
     mockSession.data = null;
     renderPage(game({ teamResults: [], players: four.slice(0, 3) }));
-    await screen.findByTestId("lineup-slots");
+    await screen.findByTestId("lineup");
     expect(screen.queryByRole("button", { name: /Draw/ })).not.toBeInTheDocument();
     cleanup();
     asOwner();
@@ -299,7 +280,7 @@ describe("Teams — appearing", () => {
 
   it("unfolds and announces them when the last place fills while the page is open, then settles", async () => {
     renderPage(game({ players: four.slice(0, 3), teamResults: [] }));
-    await screen.findByTestId("lineup-slots");
+    await screen.findByTestId("lineup");
     expect(screen.queryByTestId("teams")).not.toBeInTheDocument();
     // Someone else takes the last place: the server fills the list and draws.
     server.state.event.players = four;
@@ -358,13 +339,14 @@ describe("Teams — what is at stake", () => {
 });
 
 describe("The page around the teams", () => {
-  it("keeps headings in order (title, then each section, then the teams inside the next game) and names every region", async () => {
+  it("keeps headings in order (title, then each section, then the teams) and names every region", async () => {
     renderPage(game());
     await screen.findByTestId("team-columns");
     const levels = screen.getAllByRole("heading").map((h) => Number(h.tagName.slice(1)));
     expect(levels[0]).toBe(1);
     levels.forEach((level, i) => { if (i > 0) expect(level - levels[i - 1]).toBeLessThanOrEqual(1); });
-    expect(screen.getByRole("region", { name: "Next game" })).toContainElement(screen.getByRole("heading", { level: 3, name: /^Teams for / }));
+    // The teams are their own region (the desktop grid puts them in the right-hand column, not inside the Next game lockup).
+    expect(screen.getByRole("region", { name: "Teams" })).toContainElement(screen.getByRole("heading", { level: 3, name: "Teams" }));
     for (const region of screen.getAllByRole("region")) expect(region).toHaveAccessibleName();
   });
 

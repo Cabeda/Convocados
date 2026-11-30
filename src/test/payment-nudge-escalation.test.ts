@@ -112,6 +112,8 @@ describe("processPaymentEscalation", () => {
       "Past Game",
       expect.stringContaining("5.00€"),
       expect.stringContaining("action=pay"),
+      undefined,
+      expect.objectContaining({ key: "payNudgeStage1" }),
     );
   });
 
@@ -171,17 +173,14 @@ describe("processPaymentEscalation", () => {
     expect(result.stage3Sent).toEqual(
       expect.arrayContaining([`${sentDebtor.id}:${event.id}`, `${pendingDebtor.id}:${event.id}`]),
     );
-    expect(mockSendPush).not.toHaveBeenCalledWith(
-      sentDebtor.id,
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-    );
+    expect(mockSendPush.mock.calls.some((call) => call[0] === sentDebtor.id)).toBe(false);
     expect(mockSendPush).toHaveBeenCalledWith(
       pendingDebtor.id,
       "Past Game",
       expect.stringContaining("1/3 players have paid. You're one of 2 who haven't."),
       expect.stringContaining("action=pay"),
+      undefined,
+      expect.objectContaining({ key: "payNudgeStage3" }),
     );
   });
 
@@ -341,6 +340,26 @@ describe("processPaymentEscalation", () => {
     expect(mockSendPush).not.toHaveBeenCalled();
     const trackers = await prisma.paymentNudgeStage.findMany({ where: { eventId: event.id } });
     expect(trackers).toHaveLength(0);
+  });
+
+  it("a run scoped to one event leaves every other event's trackers alone", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const debtorA = await seedUser({ name: "DebtorA" });
+    const settledB = await seedUser({ name: "SettledB" });
+    const eventA = await seedPastEvent(owner.id, 1);
+    const eventB = await seedPastEvent(owner.id, 1);
+    await seedOwedPayment(eventA.id, "DebtorA", 5, "pending", debtorA.id);
+    await seedOwedPayment(eventB.id, "SettledB", 5, "paid", settledB.id);
+    await prisma.paymentNudgeStage.create({ data: { eventId: eventB.id, userId: settledB.id, stage: 1 } });
+
+    await processPaymentEscalation({ eventId: eventA.id });
+
+    // The post-game job of event A must not do the maintenance tick's sweep of event B.
+    expect(await prisma.paymentNudgeStage.count({ where: { eventId: eventB.id } })).toBe(1);
+    expect(mockSendPush.mock.calls.map((c) => c[0])).toEqual([debtorA.id]);
+
+    await processPaymentEscalation();
+    expect(await prisma.paymentNudgeStage.count({ where: { eventId: eventB.id } })).toBe(0);
   });
 });
 

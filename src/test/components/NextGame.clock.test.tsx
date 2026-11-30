@@ -16,7 +16,7 @@ function Harness({ event, ...over }: { event: Record<string, unknown> } & Omit<P
   return (
     <NextGame
       eventId="evt-1" event={current} setEvent={setCurrent as unknown as NextGameProps["setEvent"]} refetch={async () => {}} beginWrite={() => () => {}}
-      viewer={{ id: "u-1", name: "Jose Silva" }} perms={perms} rsvp={null} setRsvp={() => {}} recapBlocking={false}
+      viewer={{ id: "u-1", name: "Jose Silva" }} perms={perms} rsvp={null} setRsvp={() => {}} recapBlocking={false} recapVisible={false}
       deepLinkAction={null} notify={() => {}} onSignedIn={() => {}}
       {...over}
     />

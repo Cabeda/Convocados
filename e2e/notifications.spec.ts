@@ -121,21 +121,21 @@ test.describe("Snackbar notifications", () => {
     expect(addRes.status()).toBe(200);
 
     await page.goto(`/events/${eventId}`);
-    await expect(page.getByTestId("lineup-slots")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("lineup-list")).toBeVisible({ timeout: 10_000 });
 
     // Tap the person's slot, then Remove: no dialog for an organizer taking off a guest.
-    await page.getByTestId("lineup-slots").getByRole("button", { name: "Options for UndoTestPlayer" }).click();
+    await page.getByTestId("lineup-list").getByRole("button", { name: "Options for UndoTestPlayer" }).click();
     await page.getByRole("button", { name: "Remove UndoTestPlayer" }).click();
 
     // The undo toast says who went and offers Undo; the person is off the lineup.
     const undo = page.getByTestId("undo-toast");
     await expect(undo).toBeVisible({ timeout: 5_000 });
     await expect(undo).toContainText("UndoTestPlayer removed");
-    await expect(page.getByRole("group", { name: "0 of 10 places taken" })).toBeVisible();
+    await expect(page.getByTestId("lineup-count")).toContainText("0 of 10 are in");
 
     // Undo puts them back.
     await undo.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByRole("group", { name: "1 of 10 places taken" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("lineup-count")).toContainText("1 of 10 are in", { timeout: 10_000 });
     await expect(undo).toBeHidden();
   });
 
@@ -335,13 +335,15 @@ test.describe("Per-event notification overrides", () => {
 test.describe("Follow game UI", () => {
   test.setTimeout(30_000);
 
-  test("a signed-out visitor is offered 'Sign in to follow'", async ({ page, request }) => {
+  test("a signed-out visitor is offered 'Follow game', which asks them to sign in first", async ({ page, request }) => {
     const eventId = await createEvent(withIp(request, uniqueIp()), "E2E Follow Signed Out Test");
 
     await page.goto(`/events/${eventId}`);
     await expect(page.getByRole("heading", { name: "E2E Follow Signed Out Test" })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole("button", { name: "Sign in to follow" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Follow game" })).toHaveCount(0);
+    // The action keeps one name; what it opens (the sign-in dialog) is said to assistive tech, and the tooltip says why.
+    const follow = page.getByRole("button", { name: "Follow game" });
+    await expect(follow).toBeVisible();
+    await expect(follow).toHaveAttribute("aria-haspopup", "dialog");
   });
 
   test("following a game flips the button to 'Following' and it stays followed after a reload", async ({ page }) => {

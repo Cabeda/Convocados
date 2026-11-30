@@ -682,6 +682,7 @@ async function notifyPayerChange(
   previousEventPlayerId: string | null,
   nextEventPlayerId: string | null,
   nextExternalName: string | null,
+  actorUserId: string | null,
 ): Promise<void> {
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { title: true } });
   if (!event) return;
@@ -701,7 +702,8 @@ async function notifyPayerChange(
   const incomingUrl = incoming?.userId ? `/users/${incoming.userId}#payment-details` : `/events/${eventId}`;
   const url = `/events/${eventId}`;
  
-  if (incoming?.userId && incoming.userId !== outgoing?.userId) {
+  // Whoever made the change already knows: a player who just claimed the role is not told they are the payer.
+  if (incoming?.userId && incoming.userId !== outgoing?.userId && incoming.userId !== actorUserId) {
     await enqueueNotification(eventId, "payer_assigned", {
       title: event.title,
       key: "payerAssignedBody",
@@ -712,7 +714,7 @@ async function notifyPayerChange(
     });
   }
 
-  if (outgoing?.userId && outgoing.userId !== incoming?.userId && incomingName) {
+  if (outgoing?.userId && outgoing.userId !== incoming?.userId && outgoing.userId !== actorUserId && incomingName) {
     await enqueueNotification(eventId, "payer_changed", {
       title: event.title,
       key: "payerChangedBody",
@@ -756,11 +758,17 @@ export async function notifyPayerStandDown(eventId: string, previousEventPlayerI
   });
 }
 
+/** Who is making the change, so they are not notified of what they just did themselves. */
+export interface PaymentConfigActor {
+  actorUserId?: string | null;
+}
+
 /** Set a game's payment mode + payer. Tracked requires exactly one payer ref. */
 export async function setPaymentConfig(
   eventId: string,
   gameId: string,
   config: PaymentConfig,
+  { actorUserId = null }: PaymentConfigActor = {},
 ): Promise<void> {
   const game = await prisma.game.findUnique({
     where: { id: gameId },
@@ -831,7 +839,7 @@ export async function setPaymentConfig(
     nextEventPlayerId !== (game.payerEventPlayerId ?? null) ||
     payerExternalName !== (game.payerExternalName ?? null);
   if (payerChanged) {
-    await notifyPayerChange(eventId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName).catch(
+    await notifyPayerChange(eventId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
       () => {},
     );
   }

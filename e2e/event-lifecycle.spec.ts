@@ -207,7 +207,7 @@ test.describe("Event page — RSVP and teams through the UI", () => {
 
     // The answer shows at once and the server has the viewer linked to their account.
     await expect(page.getByTestId("rsvp-status")).toHaveText("You're in", { timeout: 10_000 });
-    await expect(page.getByRole("group", { name: "1 of 10 places taken" })).toBeVisible();
+    await expect(page.getByTestId("lineup-count")).toContainText("1 of 10 are in");
     await expect.poll(async () => (await roster(ctx, id)).players.map((p) => p.name)).toEqual(["Rsvp Rita"]);
     expect((await roster(ctx, id)).players[0].userId).not.toBeNull();
 
@@ -230,13 +230,12 @@ test.describe("Event page — RSVP and teams through the UI", () => {
 
     // The fourth name fills the list, and the server draws the teams without anyone asking.
     await page.goto(`/events/${id}`);
-    const teams = page.getByTestId("teams");
     await expect(page.getByTestId("team-col")).toHaveCount(2, { timeout: 10_000 });
     for (const name of everyone) await expect(page.getByTestId(`team-player-${name}`)).toBeVisible();
     await expect.poll(async () => (await roster(ctx, id)).teamResults.flatMap((t) => t.members.map((m) => m.name)).sort()).toEqual(everyone);
 
     // Teams exist: the organizer's button now reads "Draw again" and asks first. Cancel keeps what is there.
-    await teams.getByRole("button", { name: "Draw again" }).click();
+    await page.getByRole("button", { name: "Draw again" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -244,7 +243,7 @@ test.describe("Event page — RSVP and teams through the UI", () => {
     await expect(page.getByTestId("team-col")).toHaveCount(2);
 
     // Confirming draws again: still two teams, still everybody, each on exactly one side.
-    await teams.getByRole("button", { name: "Draw again" }).click();
+    await page.getByRole("button", { name: "Draw again" }).first().click();
     await page.getByRole("dialog").getByRole("button", { name: "Draw again" }).click();
     await expect(page.getByRole("dialog")).toBeHidden({ timeout: 10_000 });
     await expect(page.getByTestId("team-col")).toHaveCount(2);
@@ -260,12 +259,12 @@ test.describe("Event page — RSVP and teams through the UI", () => {
     }
 
     await page.goto(`/events/${id}`);
-    await page.getByTestId("teams").getByRole("button", { name: "Draw teams now" }).click();
+    await page.getByRole("button", { name: "Draw teams now" }).click();
     const dialog = page.getByRole("dialog", { name: "Draw teams now?" });
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Draw teams" }).click();
 
     await expect(page.getByTestId("team-col")).toHaveCount(2, { timeout: 10_000 });
-    await expect(page.getByTestId("teams-drawn-early")).toBeVisible();
+    await expect(page.getByTestId("section-note")).toHaveText("Drawn early");
   });
 });

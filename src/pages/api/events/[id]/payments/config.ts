@@ -43,11 +43,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   const payerExternalName = typeof body.payerExternalName === "string" ? body.payerExternalName : undefined;
 
   try {
-    await setPaymentConfig(eventId, gameId, {
-      mode,
-      payerEventPlayerId,
-      payerExternalName,
-    });
+    await setPaymentConfig(
+      eventId,
+      gameId,
+      { mode, payerEventPlayerId, payerExternalName },
+      { actorUserId: authz.session?.user?.id ?? null },
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Invalid payment config.";
     return Response.json({ error: message }, { status: 400 });

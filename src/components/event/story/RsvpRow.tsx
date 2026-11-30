@@ -4,6 +4,7 @@ import { useT } from "~/lib/useT";
 import type { RsvpView } from "~/lib/nextGame";
 import { SignInButton } from "../../SignInButton";
 import { DEEP_LINK_MARGIN, EASE, focusRing, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 interface Props {
   view: RsvpView;
@@ -23,17 +24,16 @@ interface Props {
 }
 
 const pill = {
-  flex: 1, minHeight: 56, px: 3, borderRadius: 999, fontSize: "1.125rem", fontWeight: 700, textTransform: "none", whiteSpace: "nowrap",
-  ...tappable,
-  // Press feedback and the 200ms colour change when the recap's last task is done.
-  transition: `transform 80ms ease, opacity 80ms ease, background-color 200ms ${EASE}, color 200ms ${EASE}, border-color 200ms ${EASE}`,
-  "@media (prefers-reduced-motion: reduce)": { transition: "none", "&:active": { transform: "none" } },
-} as const;
+ flex: 1, minHeight: 56, px: 3, borderRadius: 999, ...typo.lead, textTransform: "none", whiteSpace: "nowrap",
+ ...tappable,
+ // Press feedback and the 200ms colour change when the recap's last task is done.
+ transition: `transform 80ms ease, opacity 80ms ease, background-color 200ms ${EASE}, color 200ms ${EASE}, border-color 200ms ${EASE}`,
+ "@media (prefers-reduced-motion: reduce)": { transition: "none", "&:active": { transform: "none" } } } as const;
 
 /** The pill for a choice between two: wraps its own words and drops under the other when two will not fit. */
 const choosePill = { ...pill, flex: "1 1 9rem", px: 2, whiteSpace: "normal", lineHeight: 1.2, py: 0.75, textWrap: "balance" } as const;
 
-const quiet = { minHeight: 44, px: 1.5, textTransform: "none", fontWeight: 700, fontSize: "1rem", color: "text.secondary", borderRadius: 999, ...tappable } as const;
+const quiet = { minHeight: 44, px: 1.5, textTransform: "none", ...typo.label, color: "text.secondary", borderRadius: 999, ...tappable } as const;
 
 /** The RSVP row: one question, or one answer with a way to change it. */
 export function RsvpRow({ view, emphasis, busy, eventId, onSignedIn, onJoin, onDecline, onLeave, highlight = false, rowRef }: Props) {
@@ -79,7 +79,7 @@ export function RsvpRow({ view, emphasis, busy, eventId, onSignedIn, onJoin, onD
           <Button disabled={busy} onClick={onDecline} sx={{ ...choosePill, color: "text.secondary" }}>{t("ngCantMakeIt")}</Button>
         </Stack>
         {view.full && (
-          <Typography data-testid="full-helper" sx={{ mt: 1, fontSize: "0.9375rem", lineHeight: 1.45, color: "text.secondary", textWrap: "pretty" }}>{t("ngFullHelper")}</Typography>
+          <Typography data-testid="full-helper" sx={{ mt: 1, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngFullHelper")}</Typography>
         )}
       </>
     );
@@ -91,8 +91,8 @@ export function RsvpRow({ view, emphasis, busy, eventId, onSignedIn, onJoin, onD
     body = (
       <>
         <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", minHeight: 56, columnGap: 1 }}>
-          <Typography data-testid="rsvp-status" sx={{ fontSize: "1.1875rem", lineHeight: 1.3, fontWeight: 700, color: view.kind === "out" ? "text.secondary" : "text.primary", textWrap: "balance" }}>{text}</Typography>
-          <Button ref={changeRef} aria-expanded={changing} aria-controls={panelId} disabled={busy} onClick={() => setChanging((c) => !c)} sx={{ ...quiet, flexShrink: 0, color: "primary.main" }}>
+          <Typography data-testid="rsvp-status" sx={{ ...typo.lead, color: view.kind === "out" ? "text.secondary" : "text.primary", textWrap: "balance" }}>{text}</Typography>
+          <Button ref={changeRef} aria-expanded={changing} aria-controls={panelId} disabled={busy} onClick={() => setChanging((c) => !c)} sx={{ ...quiet, minWidth: 0, maxWidth: "100%", color: "primary.main", whiteSpace: "normal", textAlign: "right" }}>
             {t("ngChange")}
           </Button>
         </Stack>

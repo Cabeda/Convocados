@@ -26,7 +26,7 @@ const baseEvent = {
 
 type Overrides = Partial<{
   event: Partial<EventData>; canEditSettings: boolean; isAuthenticated: boolean; isOwnerless: boolean;
-  gameStatus: string | null; isParticipant: boolean; onSignedIn: () => void; onCancelGame: () => void; onClaimOwnership: () => Promise<void>;
+  gameStatus: string | null; onSignedIn: () => void; onCancelGame: () => void; onClaimOwnership: () => Promise<void>;
   onSaveTitle: (t: string) => Promise<void>; onSaveLocation: (l: string) => Promise<void>;
   onSaveDateTime: (d: string, tz: string) => Promise<void>; onSaveSport: (s: string) => Promise<void>;
 }>;
@@ -44,7 +44,7 @@ function renderHeader(o: Overrides = {}) {
       eventId="evt-1" event={event} sport={event.sport} gameDate={new Date(event.dateTime)}
       canEditSettings={o.canEditSettings ?? false} isAuthenticated={o.isAuthenticated ?? true}
       isOwnerless={o.isOwnerless ?? false} hasTeams={false} gameStatus={o.gameStatus ?? null}
-      isParticipant={o.isParticipant ?? true} onSignedIn={o.onSignedIn}
+      onSignedIn={o.onSignedIn}
       onSaveTitle={props.onSaveTitle} onSaveLocation={props.onSaveLocation} onSaveDateTime={props.onSaveDateTime}
       onSaveSport={props.onSaveSport} onClaimOwnership={props.onClaimOwnership} onCancelGame={props.onCancelGame}
     />,
@@ -86,26 +86,37 @@ describe("EventHeader — the line-up of actions", () => {
     expect(screen.getByRole("button", { name: "Share with players" })).toBeInTheDocument();
   });
 
-  it("a signed-out header has Share and More, no Edit, and offers to sign in to follow", () => {
+  it("a signed-out header has Share, Follow and More, no Edit, and Follow asks to sign in", async () => {
+    const user = userEvent.setup();
     renderHeader({ isAuthenticated: false });
     expect(screen.getByRole("button", { name: "Share with players" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Follow game" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sign in to follow" })).toBeInTheDocument();
+    const follow = screen.getByRole("button", { name: "Follow game" });
+    expect(follow).toHaveAttribute("aria-haspopup", "dialog");
+    await user.click(follow);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/follow"), expect.anything());
   });
 
-  it("puts Follow and Edit as words in a quiet row under the info, and only Share and More beside the title", async () => {
+  it("offers Follow in the More sheet too: 'Sign in to follow' when signed out, 'Following' once followed", async () => {
+    const user = userEvent.setup();
+    renderHeader({ isAuthenticated: false });
+    const sheet = await openSheet(user);
+    expect(within(sheet).getByRole("button", { name: "Sign in to follow" })).toBeInTheDocument();
+  });
+
+  it("puts every action in the title row — Edit, Share, Follow, More — and nothing under the venue", async () => {
     renderHeader({ canEditSettings: true });
     const follow = await screen.findByRole("button", { name: "Follow game" });
-    const edit = screen.getByRole("button", { name: "Edit details" });
-    expect(follow).toHaveTextContent("Follow game");
-    expect(edit).toHaveTextContent("Edit details");
     const titleRow = screen.getByRole("heading", { level: 1 }).parentElement.parentElement;
-    expect(titleRow).toContainElement(screen.getByRole("button", { name: "Share with players" }));
-    expect(titleRow).toContainElement(screen.getByRole("button", { name: "More" }));
-    expect(titleRow).not.toContainElement(follow);
-    expect(titleRow).not.toContainElement(edit);
+    for (const name of ["Edit details", "Share with players", "Follow game", "More"]) {
+      expect(titleRow).toContainElement(screen.getByRole("button", { name }));
+    }
+    // Words from md up (CSS shows them); the name is there at every width.
+    expect(follow).toHaveTextContent("Follow game");
+    const buttons = within(screen.getByRole("banner")).getAllByRole("button");
+    expect(buttons.every((b) => titleRow.contains(b))).toBe(true);
   });
 
   it("keeps a very long title whole for readers: the full text is the heading name and the tooltip", () => {
@@ -198,51 +209,47 @@ describe("EventHeader — the line-up of actions", () => {
   });
 });
 
-describe("EventHeader — when and where", () => {
-  it("says a one-off's date, time and length once", () => {
-    renderHeader();
-    expect(screen.getByText(/^\w{3} \d+ \w+ · \d\d:\d\d · 90 min$/)).toBeInTheDocument();
-  });
-
-  it("says a weekly game repeats instead of giving one date", () => {
+describe("EventHeader — where, what it costs, whether it repeats", () => {
+  it("never says when the game is: the Next game block owns the date and the time", () => {
     renderHeader({ event: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "FR" }) } });
-    expect(screen.getByText(/^Weekly · \w{3} \d\d:\d\d · 90 min$/)).toBeInTheDocument();
+    expect(screen.queryByText(/\d\d:\d\d/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/90 min/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/·/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Weekly/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/each|total|Set price/)).not.toBeInTheDocument();
   });
 
-  it("names another time zone on its own line, with no dot left hanging", () => {
-    renderHeader({ event: { timezone: "Asia/Tokyo" } });
-    const tz = screen.getByTestId("tz-label");
-    expect(tz).toHaveTextContent(/Tokyo|JST|Japan/);
-    expect(tz.previousSibling?.textContent ?? "").not.toMatch(/·\s*$/);
+  it("makes the place ONE link: the venue first, the rest of the address under it, a maps URL behind it", () => {
+    renderHeader({ event: { location: "Campo da Luz, Rua das Flores 12, Lisboa" } });
+    const link = screen.getByRole("link", { name: /Campo da Luz/ });
+    expect(link).toHaveTextContent("Campo da Luz");
+    expect(link).toHaveTextContent("Rua das Flores 12, Lisboa");
+    expect(link).toHaveAttribute("href", expect.stringContaining("google.com/maps/search"));
+    expect(link.getAttribute("href")).toContain(encodeURIComponent("Campo da Luz, Rua das Flores 12, Lisboa"));
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(screen.getAllByRole("link", { name: /Campo da Luz/ })).toHaveLength(1);
   });
 
-  it("links the place to a map", () => {
-    renderHeader();
-    expect(screen.getByRole("link", { name: "Campo" })).toHaveAttribute("href", expect.stringContaining("google.com/maps"));
+  it("opens an address that is already a link as itself, under its host", () => {
+    renderHeader({ event: { location: "https://www.example.com/pitch/7" } });
+    const link = screen.getByRole("link", { name: /example\.com/ });
+    expect(link).toHaveAttribute("href", "https://www.example.com/pitch/7");
   });
 
-  it("shows a player their own share, and an organiser the share and the total", async () => {
-    cost = { totalAmount: 50, currency: "EUR" };
-    renderHeader();
-    expect(await screen.findByText("€5 each")).toBeInTheDocument();
-    expect(screen.queryByText(/total/)).not.toBeInTheDocument();
+  it("has no place row for a game without a place, and offers an organiser one that opens the form", async () => {
+    const user = userEvent.setup();
+    renderHeader({ event: { location: "" } });
+    expect(screen.queryByTestId("place-link")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("add-location")).not.toBeInTheDocument();
     cleanup();
-    cost = { totalAmount: 80, currency: "EUR" };
-    renderHeader({ canEditSettings: true, event: { maxPlayers: 16 } });
-    expect(await screen.findByText("€5 each · €80 total")).toBeInTheDocument();
+    renderHeader({ event: { location: "" }, canEditSettings: true });
+    await user.click(screen.getByTestId("add-location"));
+    expect(await screen.findByLabelText("Name")).toBeInTheDocument();
   });
 
-  it("holds the price's room, unseen and unread, until the answer is in", async () => {
-    cost = { totalAmount: 50, currency: "EUR" };
-    renderHeader();
-    const room = screen.getByTestId("price-room");
-    expect(room).toHaveAttribute("aria-hidden", "true");
-    expect(await screen.findByText("€5 each")).toBeInTheDocument();
-    expect(screen.queryByTestId("price-room")).not.toBeInTheDocument();
-  });
-
-  it("does not call the cost API for someone who is neither a player nor an organiser", async () => {
-    renderHeader({ isAuthenticated: true, isParticipant: false });
+  it("never asks for the price: the Next game lockup owns it", async () => {
+    renderHeader({ canEditSettings: true });
     await screen.findByRole("button", { name: "Follow game" });
     expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/cost"), expect.anything());
   });
@@ -260,31 +267,14 @@ describe("EventHeader — when and where", () => {
     } finally { root.style.fontSize = ""; }
   });
 
-  it("leaves the time out of the info line on game day: the next-game block says it once", () => {
-    renderHeader({ event: { dateTime: new Date(Date.now() + 60_000).toISOString(), durationMinutes: 90 } });
-    expect(screen.getByText(/· 90 min$/)).toBeInTheDocument();
-    expect(screen.queryByText(/\d\d:\d\d/)).not.toBeInTheDocument();
-  });
-
-  it("says just Ended once a one-off is over: the recap card keeps the day, so it is not said twice", () => {
-    renderHeader({ event: { dateTime: new Date(Date.now() - 5 * 86400_000).toISOString() } });
-    expect(screen.getByText("Ended")).toBeInTheDocument();
-  });
-
-  it("looks cancelled: the word Cancelled, the date struck through, no Share and no Follow", async () => {
+  it("looks cancelled: no Share and no Follow, and no date of its own to struck through (the Next game block shows it)", async () => {
     renderHeader({ gameStatus: "cancelled" });
-    expect(screen.getByText("Cancelled")).toBeInTheDocument();
-    const struck = screen.getByText(/· \d\d:\d\d · 90 min$/);
-    expect(struck.tagName).toBe("S");
     expect(screen.queryByRole("button", { name: "Share with players" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Follow game|Following/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d\d:\d\d/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
   });
 
-  it("does not ask for the price at all when signed out", () => {
-    renderHeader({ isAuthenticated: false, isParticipant: false });
-    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/cost"), expect.anything());
-  });
 });
 
 describe("EventHeader — chips", () => {
@@ -420,7 +410,7 @@ describe("EventHeader — the More sheet", () => {
     const sheet = await openSheet(user);
     const manage = within(sheet).getByRole("group", { name: "Manage" });
     const rows = [...manage.querySelectorAll("a, button")].map((r) => r.textContent);
-    expect(rows).toEqual(["Manage lineup", "Event settings", "Cancel game"]);
+    expect(rows).toEqual(["Edit details", "Manage lineup", "Event settings", "Cancel game"]);
     expect(within(sheet).queryByRole("group", { name: "This game" })?.textContent ?? "").not.toMatch(/Cancel game/);
   });
 
@@ -440,7 +430,7 @@ describe("EventHeader — the More sheet", () => {
 
   it("leaves Payments out for a signed-out viewer of an owned game, where it would be a dead end", async () => {
     const user = userEvent.setup();
-    renderHeader({ isAuthenticated: false, isParticipant: false });
+    renderHeader({ isAuthenticated: false });
     const sheet = await openSheet(user);
     expect(within(sheet).queryByRole("link", { name: "Payments" })).not.toBeInTheDocument();
     expect(within(sheet).getByRole("link", { name: "History and results" })).toBeInTheDocument();
@@ -448,7 +438,7 @@ describe("EventHeader — the More sheet", () => {
 
   it("keeps Payments for a signed-out viewer of a game nobody owns, which the link opens", async () => {
     const user = userEvent.setup();
-    renderHeader({ isAuthenticated: false, isParticipant: false, isOwnerless: true, event: { ownerId: null, ownerName: null } });
+    renderHeader({ isAuthenticated: false, isOwnerless: true, event: { ownerId: null, ownerName: null } });
     const sheet = await openSheet(user);
     expect(within(sheet).getByRole("link", { name: "Payments" })).toBeInTheDocument();
   });
