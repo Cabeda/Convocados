@@ -19,6 +19,7 @@ import { AddFriendPanel } from "./AddFriendPanel";
 import { LineupCount, RosterRows, SectionHead } from "./Lineup";
 import { NextGameHeader } from "./NextGameHeader";
 import { GameMeta } from "./GameMeta";
+import { WhoCollects } from "./WhoCollects";
 import { PageSection, nextArea, rosterArea } from "./PageSection";
 import { PlayAgain } from "./PlayAgain";
 import { PlayerOptions } from "./PlayerOptions";
@@ -310,11 +311,20 @@ export function NextGame(p: NextGameProps) {
   );
   const openAdd = () => { setAdding(true); setAddingEver(true); };
 
+  // Who collects the money is arranged while the game is ahead: when it ends, the reminder to pay goes out naming that
+  // person and carrying their link. Only for a game with a price, and not once it is over or called off.
+  const collectsAreAsked = !!viewer && mayViewPrice && !!price.cost && price.cost.totalAmount > 0 && (phase === "open" || phase === "live");
   const meta = (
-    <GameMeta
-      eventId={p.eventId} recurrenceRule={event.recurrenceRule} durationMinutes={durationMinutes} maxPlayers={event.maxPlayers}
-      canEdit={perms.canEditSettings} canViewPrice={mayViewPrice} price={price}
-    />
+    <>
+      <GameMeta
+        eventId={p.eventId} recurrenceRule={event.recurrenceRule} durationMinutes={durationMinutes} maxPlayers={event.maxPlayers}
+        canEdit={perms.canEditSettings} canViewPrice={mayViewPrice} price={price}
+      />
+      <WhoCollects
+        eventId={p.eventId} enabled={collectsAreAsked} viewerName={viewer?.name ?? null} canManage={perms.canEditSettings}
+        recapVisible={p.recapVisible}
+      />
+    </>
   );
 
   return (
