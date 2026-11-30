@@ -11,6 +11,7 @@ import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { hashPassword } from "~/lib/eventAccess";
+import { discoverableUpcomingWhere } from "~/lib/discoverableEvents.server";
 
 const mockGetSession = vi.fn().mockResolvedValue(null);
 const mockCheckEventAdmin = vi.fn().mockResolvedValue(false);
@@ -149,13 +150,19 @@ describe("GET /api/watch/events anonymous access (#1777)", () => {
     expect(raw).not.toContain("scoreOne");
   });
 
-  it("keeps an in-progress one-off game visible anonymously", async () => {
+  it("keeps an in-progress one-off game that the joinability helper would exclude", async () => {
     const inProgress = await seedEvent({
       title: "In Progress Game",
       hour: 11,
       memberName: "In Progress Member",
       score: [1, 0],
     });
+
+    const joinable = await prisma.event.findMany({
+      where: discoverableUpcomingWhere(FIXED_NOON),
+      select: { id: true },
+    });
+    expect(joinable.map((e) => e.id)).not.toContain(inProgress.id);
 
     const res = await GET(ctx());
     expect(res.status).toBe(200);
