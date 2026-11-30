@@ -90,7 +90,12 @@ import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.BenchList
 import dev.convocados.ui.screen.event.story.EventRecap
 import dev.convocados.ui.screen.event.story.LineupHeader
+import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
+import dev.convocados.ui.screen.event.story.PlayAgain
+import dev.convocados.ui.screen.event.story.playAgainShown
+import dev.convocados.ui.screen.event.story.playAgainView
+import dev.convocados.ui.screen.event.story.weekdayOf
 import dev.convocados.ui.screen.event.story.ManageLineupSheet
 import dev.convocados.ui.screen.event.story.TeamsSection
 import dev.convocados.ui.screen.event.story.TeamsUi
@@ -918,19 +923,22 @@ class EventDetailViewModel @Inject constructor(
     /**
      * Post-game "same again next week?": turn this one-off Event into a weekly
      * recurring one, then refresh the post-game status so the prompt settles.
-     * Mirrors the web RecurrencePrompt.
+     * Mirrors the web "Play again?" block. The event is read again on success, so the page shows the next game at once.
+     *
+     * [reportError] false leaves the failure to the caller (the Play again block says it in its own place, once).
      */
-    fun makeWeekly(eventId: String, onResult: (success: Boolean, message: String?) -> Unit) {
+    fun makeWeekly(eventId: String, reportError: Boolean = true, onResult: (success: Boolean, message: String?) -> Unit) {
         viewModelScope.launch {
             runCatching { api.setRecurrence(eventId, isRecurring = true, freq = "weekly", interval = 1) }
                 .onSuccess { resp ->
                     val pg = _state.value.postGame
                     if (pg != null) _state.value = _state.value.copy(postGame = pg.copy(isRecurring = resp.isRecurring))
+                    if (resp.isRecurring) runCatching { repository.refreshEventDetail(eventId) }
                     onResult(resp.isRecurring, null)
                 }
                 .onFailure { e ->
                     val msg = parseApiErrorMessage(e) ?: "Failed to save recurrence"
-                    _state.value = _state.value.copy(error = msg)
+                    if (reportError) _state.value = _state.value.copy(error = msg)
                     onResult(false, msg)
                 }
         }
@@ -1222,6 +1230,7 @@ fun EventDetailScreen(
     onHistoryClick: (String) -> Unit = {},
     onAllHistory: () -> Unit = {},
     onBackToGames: () -> Unit = {},
+    onPlanAnother: () -> Unit = {},
     viewModel: EventDetailViewModel = hiltViewModel(key = "event-detail-$eventId"),
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -1429,6 +1438,10 @@ fun EventDetailScreen(
                 var adding by remember { mutableStateOf(false) }
                 var manageOpen by remember { mutableStateOf(false) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
+                var playAgainBusy by remember { mutableStateOf(false) }
+                var playAgainError by remember { mutableStateOf<String?>(null) }
+                val scope = rememberCoroutineScope()
+                val playAgain = playAgainShown(gamePhase)
                 val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
                     menuGroups(
                         MenuInput(
@@ -1484,8 +1497,6 @@ fun EventDetailScreen(
                                 onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
                                 onShownChange = { recapVisible = it },
                             )
-                            // Growth loop: once the wrap-up is done, offer the owner a one-tap "same again next week".
-                            if (isOwner && ds.postGame?.allComplete == true && !ev.isRecurring) RecurrencePrompt(eventId, ds.postGame.isRecurring, viewModel)
                             // Match events (ADR 0039): logged only once the game is settled.
                             val settledHistoryId = ds.postGame?.latestHistoryId
                             if (settledHistoryId != null && ds.postGame.gameEnded == true && !usesStructuredTennisScore(ds.event.sport, null)) {
@@ -1546,7 +1557,32 @@ fun EventDetailScreen(
                                     onSetPrice = onPayments,
                                 )
                             }
-                            PayerCard(eventId)
+                            // A one-off that has ended has no next game: "Play again?" stands in its place.
+                            if (playAgain) {
+                                val nowEvery = stringResource(
+                                    R.string.story_pa_now_every,
+                                    weekdayOf(startMs, ev.timezone, LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()),
+                                )
+                                val failedText = stringResource(R.string.story_pa_failed)
+                                PlayAgain(
+                                    view = playAgainView(canEdit, ev.ownerName),
+                                    busy = playAgainBusy,
+                                    error = playAgainError,
+                                    onMakeWeekly = {
+                                        if (!playAgainBusy) {
+                                            playAgainBusy = true
+                                            playAgainError = null
+                                            viewModel.makeWeekly(eventId, reportError = false) { ok, _ ->
+                                                playAgainBusy = false
+                                                if (ok) scope.launch { snackbarHostState.showSnackbar(nowEvery, duration = SnackbarDuration.Short) } else playAgainError = failedText
+                                            }
+                                        }
+                                    },
+                                    onPlanAnother = onPlanAnother,
+                                    onDismissError = { playAgainError = null },
+                                )
+                            }
+                            if (!playAgain) PayerCard(eventId)
                             if (effectiveUser?.name != null && rosterOpen) {
                                 val callerBalance = ds.balance?.callerBalance
                                 val debtGate = callerBalance != null && callerBalance.amount > 0 && (ds.balance?.enforcement ?: "off") != "off"
@@ -1583,7 +1619,7 @@ fun EventDetailScreen(
                                     RemoveRule.None -> Unit
                                 }
                             }
-                            if (ev.maxPlayers > 0 && !teamsDrawn && gamePhase != NextGamePhase.SignupsSoon) {
+                            if (ev.maxPlayers > 0 && !teamsDrawn && gamePhase != NextGamePhase.SignupsSoon && !playAgain) {
                                 Column {
                                     LineupHeader(split.active.size, ev.maxPlayers)
                                     if (split.active.isEmpty()) {
@@ -1651,10 +1687,10 @@ fun EventDetailScreen(
                             }
                             // Whoever the drawn teams already name is playing wherever the roster says they are: not "on the bench".
                             val waiting = if (teamsDrawn) benchWithoutDrawn(split.bench, teams, ::normalizeForMatch) else split.bench
-                            if (waiting.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon) {
+                            if (waiting.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon && !playAgain) {
                                 BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
                             }
-                            WaitingRow(waitingCounts(ev.invited.size, ev.declined.size)) {
+                            if (!playAgain) WaitingRow(waitingCounts(ev.invited.size, ev.declined.size)) {
                                 Column {
                                     if (ev.invited.isNotEmpty()) {
                                         Text(stringResource(R.string.story_ng_invited_heading), style = StoryTextRole.Section.style())
@@ -1694,7 +1730,7 @@ fun EventDetailScreen(
                                     onDraw = { balanced -> viewModel.randomize(eventId, balanced) },
                                     adminActions = manageLineup,
                                 )
-                            } else {
+                            } else if (!playAgain) {
                                 manageLineup()
                             }
                             // History
@@ -1972,53 +2008,6 @@ internal fun usesStructuredTennisScore(eventSport: String?, history: GameHistory
     // from a structured editor that has been explicitly started. A blank
     // history has no scalar baseline, so it should open the set editor.
     return history?.scoreSets != null || history?.scoreOne == null || history.scoreTwo == null
-}
-
-/**
- * Post-game weekly-recurrence offer — Android parity with the web
- * `RecurrencePrompt`. Shows the settled state when the Event already repeats.
- */
-@Composable
-private fun RecurrencePrompt(eventId: String, isRecurring: Boolean, viewModel: EventDetailViewModel) {
-    var done by remember(isRecurring) { mutableStateOf(isRecurring) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (done) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Repeat, null, tint = MaterialTheme.colorScheme.primary)
-                    Text(stringResource(R.string.recurrence_already_on), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Text(stringResource(R.string.recurrence_prompt_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.recurrence_prompt_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (error != null) {
-                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-                Button(
-                    onClick = {
-                        busy = true
-                        error = null
-                        viewModel.makeWeekly(eventId) { success, message ->
-                            busy = false
-                            if (success) done = true else error = message
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Repeat, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.recurrence_make_weekly), fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

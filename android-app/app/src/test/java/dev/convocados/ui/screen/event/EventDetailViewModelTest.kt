@@ -939,6 +939,33 @@ class EventDetailViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
         coVerify { api.setRecurrence(eventId, true, "weekly", 1) }
+        // The page reads the event again (once on load, once after the change), so the next game shows at once.
+        coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
+    }
+
+    @Test
+    fun `makeWeekly can leave the failure to the caller instead of raising it twice`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchPostGameStatus(eventId) } returns
+            PostGameStatus(gameEnded = true, hasScore = true, allPaid = true, allComplete = true, isRecurring = false)
+        coEvery { api.setRecurrence(eventId, true, "weekly", 1) } throws ApiException(403, "Only the event owner can do this.")
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.makeWeekly(eventId, reportError = false) { ok, _ -> reported = ok }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            assertEquals(null, viewModel.state.value.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+        // Only the load read: a refusal changes nothing on the page.
+        coVerify(exactly = 1) { repository.refreshEventDetail(eventId) }
     }
 
     @Test

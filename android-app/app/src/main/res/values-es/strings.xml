@@ -140,10 +140,7 @@
     <string name="sport">Deporte</string>
     <string name="location_optional">Ubicación (opcional)</string>
     <string name="location_placeholder">ej. Campo del río, Pista 2</string>
-    <string name="recurrence_prompt_title">Otra vez la próxima semana?</string>
-    <string name="recurrence_prompt_body">Repite este partido automáticamente cada semana — jugadores y equipos se mantienen.</string>
     <string name="recurrence_make_weekly">Repetir semanalmente</string>
-    <string name="recurrence_already_on">Este evento se repite cada semana</string>
     <string name="location_usual_venues">Tus lugares habituales</string>
     <string name="location_use_my_location">Usar mi ubicación</string>
     <string name="location_pinned">Ubicación fijada en el mapa</string>
