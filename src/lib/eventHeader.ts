@@ -1,6 +1,6 @@
-import { createT, type Locale } from "./i18n";
+import type { createT, Locale } from "./i18n";
 import type { RecurrenceRule } from "./recurrence";
-import { dateFormatTag, formatDateInTz } from "./timezones";
+import { COMMON_TIMEZONES, dateFormatTag } from "./timezones";
 
 /**
  * What the ⋮ sheet on the event page offers, as data: one list per group, in
@@ -63,52 +63,48 @@ export function canViewPrice(i: { canEdit: boolean; isParticipant: boolean; isOw
   return i.canEdit || i.isParticipant || (i.isOwnerless && !i.isPublic);
 }
 
-export interface ScheduleInput {
-  rule: RecurrenceRule | null;
-  gameDate: Date;
-  timezone: string;
-  durationMinutes?: number | null;
-  /** A one-off whose game is over: say when it was, not when it starts. */
-  ended: boolean;
-  /** The game is today: the next-game block right below says "Today · 20:49", so this line leaves the time out. */
-  gameDay?: boolean;
-  locale: Locale;
+/**
+ * What a repeating game is called in the header's pill: "Weekly", "Every 2 weeks", "Every day"…
+ * A one-off has no pill, so it returns null. The when of the next game is the next-game block's job, not the header's.
+ */
+export function repeatLabel(rule: RecurrenceRule | null, t: ReturnType<typeof createT>): string | null {
+  if (!rule) return null;
+  const { freq, interval } = rule;
+  if (freq === "weekly") return interval === 1 ? t("headerWeekly") : t("everyNWeeks", { n: interval });
+  if (freq === "daily") return interval === 1 ? t("everyDay") : t("everyNDays", { n: interval });
+  if (freq === "yearly") return interval === 1 ? t("everyYear") : t("everyNYears", { n: interval });
+  return interval === 1 ? t("everyMonth") : t("everyNMonths", { n: interval });
 }
 
-const WEEKDAY_ORDER = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-
-/** A short weekday in the viewer's language. 2023-01-01 was a Sunday, so day 0 + n is weekday n. */
-const weekdayShort = (code: string, locale: Locale): string => {
-  const n = WEEKDAY_ORDER.indexOf(code.trim());
-  return new Intl.DateTimeFormat(dateFormatTag(locale), { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2023, 0, 1 + Math.max(n, 0))));
-};
+/** Sentence case in the viewer's language: Intl gives "monday" or "segunda-feira" in some locales. */
+export const sentenceCase = (s: string, locale: Locale) => s.charAt(0).toLocaleUpperCase(dateFormatTag(locale)) + s.slice(1);
 
 /**
- * The "when" line under the title as plain facts joined by dots, with no sentence to get wrong
- * in any language: "Weekly · Fri 20:49 · 90 min", "Fri, 4 Dec · 20:49", "Ended Fri, 4 Dec".
- * The words come from Intl, so casing and abbreviations follow each language.
+ * The venue and the address of a free-text location: "Campo da Luz, Lisboa" is "Campo da Luz" with "Lisboa" under it,
+ * and a link is its host. The first comma-separated part is the name people know the place by.
  */
-export function scheduleLabel(i: ScheduleInput, t: ReturnType<typeof createT>): string {
-  const day = (opts: Intl.DateTimeFormatOptions) => formatDateInTz(i.gameDate, i.locale, i.timezone, opts);
-  const time = i.gameDay ? "" : day({ hour: "2-digit", minute: "2-digit" });
-  const length = i.durationMinutes ? t("headerDuration", { n: i.durationMinutes }) : null;
+export interface VenueParts { venue: string; address: string | null }
 
-  if (i.rule) {
-    const { freq, interval, byDay } = i.rule;
-    if (freq === "weekly") {
-      const days = byDay ? byDay.split(",").map((d) => weekdayShort(d, i.locale)).join(", ") : day({ weekday: "short" });
-      const every = interval === 1 ? t("headerWeekly") : t("everyNWeeks", { n: interval });
-      return [every, `${days} ${time}`.trim(), length].filter(Boolean).join(" · ");
-    }
-    const every = freq === "daily" ? (interval === 1 ? t("everyDay") : t("everyNDays", { n: interval }))
-      : freq === "yearly" ? (interval === 1 ? t("everyYear") : t("everyNYears", { n: interval }))
-        : (interval === 1 ? t("everyMonth") : t("everyNMonths", { n: interval }));
-    const when = freq === "daily" ? time : `${day({ day: "numeric", month: "short" })} ${time}`.trim();
-    return [every, when, length].filter(Boolean).join(" · ");
+export function venueParts(location: string): VenueParts {
+  const text = location.trim();
+  if (/^https?:\/\//i.test(text)) {
+    try { return { venue: new URL(text).hostname.replace(/^www\./, ""), address: null }; } catch { /* not a URL after all: say it as written */ }
   }
+  const comma = text.indexOf(",");
+  if (comma <= 0) return { venue: text, address: null };
+  const rest = text.slice(comma + 1).trim();
+  return { venue: text.slice(0, comma).trim(), address: rest || null };
+}
 
-  // An ended one-off says so and nothing more: its date is on the recap card right below ("Last game · 28 Nov").
-  if (i.ended) return t("headerEnded");
-  const date = day({ weekday: "short", day: "numeric", month: "short" });
-  return [date, time, length].filter(Boolean).join(" · ");
+/** The link a place opens: the address itself when it is one, else a map search for it. */
+export const mapsHref = (location: string) =>
+  /^https?:\/\//i.test(location) ? location : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
+
+/**
+ * The viewer is in another time zone than the game: the name of the game's, so "16:43" is not misread.
+ * Null when they match (or the game has no zone of its own), which is nearly always.
+ */
+export function foreignTimezoneLabel(eventTimezone: string | null | undefined, viewerTimezone: string): string | null {
+  if (!eventTimezone || eventTimezone === "UTC" || eventTimezone === viewerTimezone) return null;
+  return COMMON_TIMEZONES.find((tz) => tz.value === eventTimezone)?.label ?? eventTimezone;
 }

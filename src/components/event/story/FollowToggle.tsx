@@ -5,7 +5,7 @@ import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
 import { useT } from "~/lib/useT";
 import { enableDevicePush } from "~/lib/devicePush";
 import { apiRequest } from "~/lib/api/client";
-import { textAction } from "./styles";
+import { pillAction, pillActionQuiet } from "./styles";
 
 interface Props {
   eventId: string;
@@ -62,7 +62,7 @@ export function FollowToggle({ eventId, onToast }: Props) {
       onClick={toggle} disabled={known !== "ready"} aria-busy={known === "loading"}
       title={known === "failed" ? t("followLoadFailed") : undefined}
       startIcon={following ? <BookmarkIcon /> : <BookmarkBorderIcon />}
-      sx={{ ...textAction, color: following ? "primary.main" : "text.secondary" }}
+      sx={following ? pillActionQuiet : pillAction}
     >
       {t(following ? "followingGame" : "followGame")}
     </Button>

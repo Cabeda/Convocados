@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Button, Chip, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
 import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
 import EditIcon from "@mui/icons-material/Edit";
+import PaymentsIcon from "@mui/icons-material/Payments";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { useLocale } from "~/lib/useT";
 import { googleCalendarUrl } from "~/lib/calendar";
 import { isGameEnded } from "~/lib/gameStatus";
-import { isGameDayNow } from "~/lib/nextGame";
 import { useLargeText } from "./story/useLargeText";
+import { useEventPrice } from "./story/useEventPrice";
 import { canViewPrice, menuGroups } from "~/lib/eventHeader";
 import type { EventData } from "./types";
 import { MyNotificationsDialog } from "./MyNotificationsDialog";
@@ -19,7 +20,7 @@ import { EventMenuSheet } from "./story/EventMenuSheet";
 import { FollowToggle } from "./story/FollowToggle";
 import { HeaderToast, useHeaderToasts } from "./story/HeaderToast";
 import { ShareButton } from "./story/ShareButton";
-import { iconAction, tappable, textAction } from "./story/styles";
+import { iconAction, pillAction, pillActionQuiet, tappable } from "./story/styles";
 
 const MENU_ID = "event-menu";
 const EDIT_ID = "event-edit-form";
@@ -51,9 +52,9 @@ interface Props {
 }
 
 /**
- * The top of the event page, flat on the page background: the title with Share and ⋮,
- * then when and where, then a quiet row of words — Follow game, and Edit for an admin.
- * Everything else lives in the ⋮ sheet.
+ * The top of the event page, flat on the page background: who (the title, with Share and ⋮), where and what it costs
+ * (one place link, a price and a repeat pill), then two labelled pills — Follow game, and Edit details for an admin.
+ * It never says WHEN: the Next game block right below owns the date and the time. Everything else lives in the ⋮ sheet.
  */
 export function EventHeader({
   eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus, inviteToken,
@@ -125,6 +126,10 @@ export function EventHeader({
   });
 
   const largeText = useLargeText();
+  const mayViewPrice = canViewPrice({ canEdit: canEditSettings, isParticipant, isOwnerless, isPublic: !!event.isPublic });
+  const price = useEventPrice(eventId, mayViewPrice);
+  // An organizer whose game has no price yet is offered one, among the other things to do.
+  const askForPrice = canEditSettings && price.loaded && !(price.cost && price.cost.totalAmount > 0);
 
   return (
     <Box component="header">
@@ -168,12 +173,7 @@ export function EventHeader({
       {editing
         ? <EventEditForm event={event} sport={sport} onSave={submit} onCancel={() => setEditing(false)} />
         : (
-          <EventInfoLines
-            eventId={eventId} event={event} gameDate={gameDate} canEdit={canEditSettings} cancelled={cancelled}
-            canViewPrice={canViewPrice({ canEdit: canEditSettings, isParticipant, isOwnerless, isPublic: !!event.isPublic })}
-            ended={gameEnded}
-            gameDay={isGameDayNow(gameDate.getTime(), event.timezone)}
-          />
+          <EventInfoLines event={event} canEdit={canEditSettings} onAddLocation={() => setEditing(true)} canViewPrice={mayViewPrice} price={price} />
         )}
 
       {isAuthenticated && isOwnerless && (
@@ -188,13 +188,13 @@ export function EventHeader({
 
       {/* The words for what the glyphs above might leave a reader guessing at. */}
       {(!cancelled || canEditSettings) && (
-        <Box sx={{ mt: 0.5, ml: -1.25, display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 0.5 }}>
+        <Box sx={{ mt: 1.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
           {!cancelled && (isAuthenticated
             ? <FollowToggle eventId={eventId} onToast={setToast} />
             : (
               <SignInButton
                 callbackURL={typeof window !== "undefined" ? window.location.pathname : `/events/${eventId}`}
-                onSuccess={onSignedIn} startIcon={<BookmarkBorderIcon />} sx={textAction}
+                onSuccess={onSignedIn} startIcon={<BookmarkBorderIcon />} sx={pillAction}
               >
                 {t("signInToFollow")}
               </SignInButton>
@@ -202,11 +202,12 @@ export function EventHeader({
           {canEditSettings && (
             <Button
               ref={pencilRef} aria-expanded={editing} aria-controls={editing ? EDIT_ID : undefined}
-              onClick={() => setEditing((v) => !v)} startIcon={<EditIcon />} sx={textAction}
+              onClick={() => setEditing((v) => !v)} startIcon={<EditIcon />} sx={pillActionQuiet}
             >
               {t("editDateTime")}
             </Button>
           )}
+          {askForPrice && <Button href={`/events/${eventId}/payments`} startIcon={<PaymentsIcon />} sx={pillActionQuiet}>{t("setPrice")}</Button>}
         </Box>
       )}
 

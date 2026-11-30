@@ -198,27 +198,52 @@ describe("EventHeader — the line-up of actions", () => {
   });
 });
 
-describe("EventHeader — when and where", () => {
-  it("says a one-off's date, time and length once", () => {
-    renderHeader();
-    expect(screen.getByText(/^\w{3} \d+ \w+ · \d\d:\d\d · 90 min$/)).toBeInTheDocument();
-  });
-
-  it("says a weekly game repeats instead of giving one date", () => {
+describe("EventHeader — where, what it costs, whether it repeats", () => {
+  it("never says when the game is: the Next game block owns the date and the time", () => {
     renderHeader({ event: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "FR" }) } });
-    expect(screen.getByText(/^Weekly · \w{3} \d\d:\d\d · 90 min$/)).toBeInTheDocument();
+    expect(screen.queryByText(/\d\d:\d\d/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/90 min/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/·/)).not.toBeInTheDocument();
   });
 
-  it("names another time zone on its own line, with no dot left hanging", () => {
-    renderHeader({ event: { timezone: "Asia/Tokyo" } });
-    const tz = screen.getByTestId("tz-label");
-    expect(tz).toHaveTextContent(/Tokyo|JST|Japan/);
-    expect(tz.previousSibling?.textContent ?? "").not.toMatch(/·\s*$/);
-  });
-
-  it("links the place to a map", () => {
+  it("puts a repeating game's repeat in a pill, and shows nothing for a one-off", () => {
+    renderHeader({ event: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "FR" }) } });
+    expect(screen.getByTestId("repeat-pill")).toHaveTextContent("Weekly");
+    cleanup();
+    renderHeader({ event: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 2, byDay: "FR" }) } });
+    expect(screen.getByTestId("repeat-pill")).toHaveTextContent("Every 2 weeks");
+    cleanup();
     renderHeader();
-    expect(screen.getByRole("link", { name: "Campo" })).toHaveAttribute("href", expect.stringContaining("google.com/maps"));
+    expect(screen.queryByTestId("repeat-pill")).not.toBeInTheDocument();
+  });
+
+  it("makes the place ONE link: the venue first, the rest of the address under it, a maps URL behind it", () => {
+    renderHeader({ event: { location: "Campo da Luz, Rua das Flores 12, Lisboa" } });
+    const link = screen.getByRole("link", { name: /Campo da Luz/ });
+    expect(link).toHaveTextContent("Campo da Luz");
+    expect(link).toHaveTextContent("Rua das Flores 12, Lisboa");
+    expect(link).toHaveAttribute("href", expect.stringContaining("google.com/maps/search"));
+    expect(link.getAttribute("href")).toContain(encodeURIComponent("Campo da Luz, Rua das Flores 12, Lisboa"));
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(screen.getAllByRole("link", { name: /Campo da Luz/ })).toHaveLength(1);
+  });
+
+  it("opens an address that is already a link as itself, under its host", () => {
+    renderHeader({ event: { location: "https://www.example.com/pitch/7" } });
+    const link = screen.getByRole("link", { name: /example\.com/ });
+    expect(link).toHaveAttribute("href", "https://www.example.com/pitch/7");
+  });
+
+  it("has no place row for a game without a place, and offers an organiser one that opens the form", async () => {
+    const user = userEvent.setup();
+    renderHeader({ event: { location: "" } });
+    expect(screen.queryByTestId("place-link")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("add-location")).not.toBeInTheDocument();
+    cleanup();
+    renderHeader({ event: { location: "" }, canEditSettings: true });
+    await user.click(screen.getByTestId("add-location"));
+    expect(await screen.findByLabelText("Name")).toBeInTheDocument();
   });
 
   it("shows a player their own share, and an organiser the share and the total", async () => {
@@ -229,7 +254,9 @@ describe("EventHeader — when and where", () => {
     cleanup();
     cost = { totalAmount: 80, currency: "EUR" };
     renderHeader({ canEditSettings: true, event: { maxPlayers: 16 } });
-    expect(await screen.findByText("€5 each · €80 total")).toBeInTheDocument();
+    const pill = await screen.findByTestId("price-pill");
+    expect(pill).toHaveTextContent("€5 each");
+    expect(pill).toHaveTextContent("€80 total");
   });
 
   it("holds the price's room, unseen and unread, until the answer is in", async () => {
@@ -260,24 +287,20 @@ describe("EventHeader — when and where", () => {
     } finally { root.style.fontSize = ""; }
   });
 
-  it("leaves the time out of the info line on game day: the next-game block says it once", () => {
-    renderHeader({ event: { dateTime: new Date(Date.now() + 60_000).toISOString(), durationMinutes: 90 } });
-    expect(screen.getByText(/· 90 min$/)).toBeInTheDocument();
-    expect(screen.queryByText(/\d\d:\d\d/)).not.toBeInTheDocument();
+  it("offers an organiser whose game has no price a labelled way to set one, and nobody else", async () => {
+    renderHeader({ canEditSettings: true });
+    expect(await screen.findByRole("link", { name: "Set price" })).toHaveAttribute("href", "/events/evt-1/payments");
+    cleanup();
+    renderHeader({ canEditSettings: false });
+    await screen.findByRole("button", { name: "Follow game" });
+    expect(screen.queryByRole("link", { name: "Set price" })).not.toBeInTheDocument();
   });
 
-  it("says just Ended once a one-off is over: the recap card keeps the day, so it is not said twice", () => {
-    renderHeader({ event: { dateTime: new Date(Date.now() - 5 * 86400_000).toISOString() } });
-    expect(screen.getByText("Ended")).toBeInTheDocument();
-  });
-
-  it("looks cancelled: the word Cancelled, the date struck through, no Share and no Follow", async () => {
+  it("looks cancelled: no Share and no Follow, and no date of its own to struck through (the Next game block shows it)", async () => {
     renderHeader({ gameStatus: "cancelled" });
-    expect(screen.getByText("Cancelled")).toBeInTheDocument();
-    const struck = screen.getByText(/· \d\d:\d\d · 90 min$/);
-    expect(struck.tagName).toBe("S");
     expect(screen.queryByRole("button", { name: "Share with players" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Follow game|Following/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d\d:\d\d/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
   });
 

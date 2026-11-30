@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { menuGroups, scheduleLabel, canViewPrice, type MenuInput, type MenuItemId } from "~/lib/eventHeader";
+import { menuGroups, repeatLabel, venueParts, mapsHref, foreignTimezoneLabel, canViewPrice, type MenuInput, type MenuItemId } from "~/lib/eventHeader";
 import { createT } from "~/lib/i18n";
 
 const base: MenuInput = {
@@ -65,43 +65,59 @@ describe("menuGroups", () => {
   });
 });
 
-describe("scheduleLabel", () => {
-  // Friday 4 Dec 2026, 20:49 in Lisbon (winter, UTC+0).
-  const friday = new Date("2026-12-04T20:49:00Z");
-  const label = (o: Partial<Parameters<typeof scheduleLabel>[0]> = {}, locale: "en" | "pt" | "de" = "en") =>
-    scheduleLabel({ rule: null, gameDate: friday, timezone: "Europe/Lisbon", durationMinutes: 90, ended: false, locale, ...o }, createT(locale));
+describe("repeatLabel", () => {
+  const label = (rule: Parameters<typeof repeatLabel>[0], locale: "en" | "pt" | "de" = "en") => repeatLabel(rule, createT(locale));
 
-  it("says a weekly game as three plain facts, with no sentence to get wrong", () => {
-    expect(label({ rule: { freq: "weekly", interval: 1, byDay: "FR" } })).toBe("Weekly · Fri 20:49 · 90 min");
+  it("is nothing for a one-off, so no pill is drawn", () => {
+    expect(label(null)).toBeNull();
   });
 
-  it("lets Intl write the weekday, so no locale gets a capital in the middle of a sentence or an `à … às`", () => {
-    const pt = label({ rule: { freq: "weekly", interval: 1, byDay: "FR" } }, "pt");
-    expect(pt).toMatch(/^Semanal · sex\w*\.? 20:49 · 90 min$/);
-    expect(pt).not.toMatch(/ à | às /);
+  it("names a weekly game and every other repeat in the viewer's language", () => {
+    expect(label({ freq: "weekly", interval: 1, byDay: "FR" })).toBe("Weekly");
+    expect(label({ freq: "weekly", interval: 2, byDay: "FR" })).toBe("Every 2 weeks");
+    expect(label({ freq: "daily", interval: 1 })).toBe("Every day");
+    expect(label({ freq: "monthly", interval: 1 })).toBe("Every month");
+    expect(label({ freq: "yearly", interval: 1 })).toBe("Every year");
+    expect(label({ freq: "weekly", interval: 1 }, "pt")).toBe("Semanal");
+  });
+});
+
+describe("venueParts", () => {
+  it("takes the first comma part as the venue and keeps the rest as the address", () => {
+    expect(venueParts("Campo da Luz, Lisboa")).toEqual({ venue: "Campo da Luz", address: "Lisboa" });
+    expect(venueParts("Pitch 7, Rua A 1, 1200 Lisboa")).toEqual({ venue: "Pitch 7", address: "Rua A 1, 1200 Lisboa" });
   });
 
-  it("lists several weekdays once", () => {
-    expect(label({ rule: { freq: "weekly", interval: 1, byDay: "TU,FR" } })).toBe("Weekly · Tue, Fri 20:49 · 90 min");
+  it("has no address line when there is no comma, or nothing after it", () => {
+    expect(venueParts("Campo")).toEqual({ venue: "Campo", address: null });
+    expect(venueParts("Campo,")).toEqual({ venue: "Campo", address: null });
   });
 
-  it("names the date of a one-off, with no `at`", () => {
-    expect(label()).toBe("Fri 4 Dec · 20:49 · 90 min");
+  it("does not split a leading comma: the text is the venue as written", () => {
+    expect(venueParts(", Lisboa")).toEqual({ venue: ", Lisboa", address: null });
   });
 
-  it("says just Ended for a one-off whose game is over: the date is on the recap below, and not said twice", () => {
-    expect(label({ ended: true })).toBe("Ended");
+  it("says a link as its host", () => {
+    expect(venueParts("https://www.example.com/pitch/7")).toEqual({ venue: "example.com", address: null });
+  });
+});
+
+describe("mapsHref", () => {
+  it("opens a link as itself and searches a place by its whole text", () => {
+    expect(mapsHref("https://maps.app.goo.gl/x")).toBe("https://maps.app.goo.gl/x");
+    expect(mapsHref("Campo, Lisboa")).toBe("https://www.google.com/maps/search/?api=1&query=Campo%2C%20Lisboa");
+  });
+});
+
+describe("foreignTimezoneLabel", () => {
+  it("is nothing when the viewer is in the game's zone, or the game has none", () => {
+    expect(foreignTimezoneLabel("Europe/Lisbon", "Europe/Lisbon")).toBeNull();
+    expect(foreignTimezoneLabel("UTC", "Europe/Lisbon")).toBeNull();
+    expect(foreignTimezoneLabel(null, "Europe/Lisbon")).toBeNull();
   });
 
-  it("leaves the time out on game day, because the next-game block right below says it", () => {
-    expect(label({ gameDay: true })).toBe("Fri 4 Dec · 90 min");
-    expect(label({ gameDay: true, rule: { freq: "weekly", interval: 1, byDay: "FR" } })).toBe("Weekly · Fri · 90 min");
-    expect(label({ gameDay: true, rule: { freq: "monthly", interval: 1 } })).toBe("Every month · 4 Dec · 90 min");
-    expect(label({ gameDay: false })).toBe("Fri 4 Dec · 20:49 · 90 min");
-  });
-
-  it("leaves the length out when there is none", () => {
-    expect(label({ durationMinutes: null })).toBe("Fri 4 Dec · 20:49");
+  it("names the game's zone for a viewer somewhere else", () => {
+    expect(foreignTimezoneLabel("Asia/Tokyo", "Europe/Lisbon")).toMatch(/Tokyo|JST|Japan/);
   });
 });
 
