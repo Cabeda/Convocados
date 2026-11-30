@@ -68,6 +68,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
         params: { title: event.title },
         url: `/events/${eventId}?action=pay`,
         spotsLeft: 0,
+        respectPreferences: true,
         recipientUserIds: [p.userId],
       });
     }

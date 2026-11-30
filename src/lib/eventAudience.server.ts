@@ -71,6 +71,15 @@ export interface ResolveEventAudienceOptions {
    */
   onlyUserIds?: Iterable<string>;
   /**
+   * Restrict the resolved audience to these users, keeping follower/owner
+   * resolution and the mute/role-tier verdict intact (#1791).
+   *
+   * A transactional receipt is addressed to one user but is still a player
+   * activity: unlike {@link onlyUserIds}, this intersection leaves the mute and
+   * role-tier resolution running. A named user outside the audience stays out.
+   */
+  includeOnly?: Iterable<string>;
+  /**
    * Drop everyone on the current Game's Roster, active or bench (#1750).
    *
    * A recruitment ping asks people to join; a player already in the game cannot
@@ -119,6 +128,13 @@ export async function resolveEventAudience(
     const capacity = await getRosterCapacity(eventId, event.maxPlayers, event.currentGameId);
     for (const member of [...capacity.active, ...capacity.bench]) {
       if (member.userId) recipientIds.delete(member.userId);
+    }
+  }
+
+  if (opts.includeOnly) {
+    const keep = new Set(opts.includeOnly);
+    for (const id of [...recipientIds]) {
+      if (!keep.has(id)) recipientIds.delete(id);
     }
   }
 

@@ -62,6 +62,12 @@ export interface NotificationJobPayload {
    * "who follows the event", so the drain must not re-derive its audience.
    */
   recipientUserIds?: string[];
+  /**
+   * When set with `recipientUserIds`, restrict the follower audience to those
+   * users instead of bypassing mute/role-tier resolution (#1791). A receipt is
+   * addressed to the payer but is still player activity, so their mutes apply.
+   */
+  respectPreferences?: boolean;
   /** Recruitment pings: deliver only to users off the current Game's Roster (#1750). */
   nonPlayingOnly?: boolean;
   /** Remove the owner even when they follow; a companion push covers them (#1750). */
@@ -408,7 +414,11 @@ async function _doDrain(): Promise<number> {
             // read this one list, so a channel cannot reach a different answer.
             const audience = await resolveJobAudience(job.eventId, type, {
               excludeUserIds: job.senderClientId ? [job.senderClientId] : [],
-              ...(payload.recipientUserIds ? { onlyUserIds: payload.recipientUserIds } : {}),
+              ...(payload.recipientUserIds
+                ? payload.respectPreferences
+                  ? { includeOnly: payload.recipientUserIds }
+                  : { onlyUserIds: payload.recipientUserIds }
+                : {}),
               ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
