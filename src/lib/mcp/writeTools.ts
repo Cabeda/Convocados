@@ -53,17 +53,46 @@ const VALID_PAYMENT_STATUSES = ["pending", "sent", "paid"] as const;
 const VALID_RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
 
 /**
- * A `datetime-local` wall-clock value: `YYYY-MM-DDTHH:mm` with optional seconds.
- * Anything else (`Z`, an offset, or a bare date) names its own instant and must
- * not be re-interpreted in the event timezone.
+ * A `datetime-local` wall-clock value: `YYYY-MM-DDTHH:mm` with optional seconds
+ * and fractional seconds. Anything else (`Z`, an offset, or a bare date) names
+ * its own instant and must not be re-interpreted in the event timezone.
  */
-const WALL_CLOCK_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+const WALL_CLOCK_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
 
 function parseEventDateTime(raw: string, timezone: string): Date {
-  if (WALL_CLOCK_RE.test(raw) && timezone !== "UTC") {
-    return new Date(fromDateTimeLocalValue(raw.slice(0, 16), timezone));
+  const match = WALL_CLOCK_RE.exec(raw);
+  if (!match) return new Date(raw);
+
+  const [, yearRaw, monthRaw, dayRaw, hourRaw, minuteRaw, secondRaw = "0", fractionRaw = "0"] = match;
+  const year = Number(yearRaw);
+  const month = Number(monthRaw);
+  const day = Number(dayRaw);
+  const hour = Number(hourRaw);
+  const minute = Number(minuteRaw);
+  const second = Number(secondRaw);
+  const millisecond = Number((fractionRaw + "000").slice(0, 3));
+
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) {
+    return new Date(NaN);
   }
-  return new Date(raw);
+  const calendar = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millisecond));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day ||
+    calendar.getUTCHours() !== hour ||
+    calendar.getUTCMinutes() !== minute ||
+    calendar.getUTCSeconds() !== second
+  ) {
+    return new Date(NaN);
+  }
+
+  // fromDateTimeLocalValue reads only hours and minutes, so add the finer
+  // components it cannot represent instead of silently dropping them.
+  const base = new Date(
+    fromDateTimeLocalValue(`${yearRaw}-${monthRaw}-${dayRaw}T${hourRaw}:${minuteRaw}`, timezone),
+  );
+  return new Date(base.getTime() + second * 1000 + millisecond);
 }
 
 /** Fetch the event and verify the actor owns it or is an event admin. */

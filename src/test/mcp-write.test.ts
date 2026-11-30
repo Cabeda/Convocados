@@ -1109,6 +1109,31 @@ describe("MCP write tools — update_event", () => {
     expect(updated?.dateTime.toISOString()).toBe("2099-06-15T00:00:00.000Z");
   });
 
+  it("preserves seconds in a wall-clock dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00:30",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // 18:00:30 wall-clock in Lisbon is 17:00:30Z — the seconds are not dropped.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:30.000Z");
+  });
+
+  it("rejects an impossible wall-clock date", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-02-30T10:00",
+    })));
+    expect(res.status).toBe(400);
+  });
+
   it("rejects a non-owner", async () => {
     const owner = await createOwner();
     const other = await createOwner();
