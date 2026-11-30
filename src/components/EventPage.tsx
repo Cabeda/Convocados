@@ -18,6 +18,7 @@ import {
 } from "./event";
 import { buildEventShareText, shareableUrl, shareEvent } from "./event/shareEvent";
 import type { EventData } from "./event";
+import { TWO_COLUMNS } from "./event/story/PageSection";
 import { EventRecap, lastRecapShape } from "./event/story/EventRecap";
 import { CancelledBanner } from "./event/story/CancelledBanner";
 import { RecapSkeleton } from "./event/story/RecapSkeleton";
@@ -46,7 +47,8 @@ const eventGrid = {
   display: "grid", mx: "auto", width: "100%", maxWidth: { xs: "none", sm: "40rem" },
   gridTemplateColumns: "minmax(0, 1fr)",
   gridTemplateAreas: '"notice" "head" "recap" "next" "roster" "push"',
-  "@media (min-width: 900px)": {
+  // In em, not px: a larger text size in the browser's settings moves this breakpoint with it, so big text gets one column too.
+  [TWO_COLUMNS]: {
     "&:has(> [data-area=roster])": {
       maxWidth: "70rem", columnGap: 5, gridTemplateColumns: "minmax(0, 5fr) minmax(0, 7fr)",
       gridTemplateRows: "auto auto auto auto auto 1fr",

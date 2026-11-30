@@ -122,7 +122,8 @@ test.describe("The event page's grid", () => {
     const id = await seed(page, "ended");
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/events/${id}`);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByTestId("event-grid")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Play again?" })).toBeVisible();
     const m = await layout(page);
     expect(m.roster, "there is no roster area").toBeNull();
     expect(m.columns).toBe(1);

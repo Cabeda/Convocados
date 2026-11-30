@@ -47,7 +47,7 @@ export const scoreDash = (small: boolean) => ({ fontSize: small ? "1.5rem" : "3r
 export const muted = { color: "text.secondary" } as const;
 
 /** Icon glyph sizes, so an icon is never sized by a stray number. */
-export const icon = { sm: { fontSize: 18 }, md: { fontSize: 20 }, lg: { fontSize: 22 } } as const;
+export const icon = { sm: { fontSize: "1.125rem" }, md: { fontSize: "1.25rem" }, lg: { fontSize: "1.375rem" } } as const;
 
 /**
  * Spacing steps, in MUI units (8px): `tight` between a label and its value, `related` between neighbours,
