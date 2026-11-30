@@ -112,6 +112,8 @@ describe("processPaymentEscalation", () => {
       "Past Game",
       expect.stringContaining("5.00€"),
       expect.stringContaining("action=pay"),
+      undefined,
+      expect.objectContaining({ key: "payNudgeStage1" }),
     );
   });
 

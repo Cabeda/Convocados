@@ -12,12 +12,12 @@ export type EndedOccurrence = {
 };
 
 /** Ended, non-cancelled Game rows on live Events that still have an unpaid share. */
-export async function findEndedPaymentOccurrences(now = new Date()): Promise<EndedOccurrence[]> {
+export async function findEndedPaymentOccurrences(now = new Date(), eventId?: string): Promise<EndedOccurrence[]> {
   const games = await prisma.game.findMany({
     where: {
       dateTime: { lt: now },
       status: { not: "cancelled" },
-      event: { archivedAt: null },
+      event: { archivedAt: null, ...(eventId ? { id: eventId } : {}) },
       payments: { some: { status: { in: ["pending", "sent"] }, archivedAt: null } },
     },
     select: {

@@ -6,6 +6,7 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { canReadEventFinances } from "~/lib/eventReadAccess.server";
 
 import { activeParticipantsWhere } from "~/lib/activeParticipants.server";
+import { resolvePaymentDetails } from "~/lib/paymentDetailsResolve.server";
 
 /**
  * GET /api/events/[id]/payments/payer
@@ -33,7 +34,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     return Response.json({ locked: true, error: "This event is locked." }, { status: 403 });
   }
   if (!event.currentGameId) {
-    return Response.json({ gameId: null, mode: "tracked", hasCost: false, payerName: null, isPayer: false, isRosterPlayer: false, vacant: false });
+    return Response.json({ gameId: null, mode: "tracked", hasCost: false, payerName: null, isPayer: false, isRosterPlayer: false, payerHasDetails: false, vacant: false });
   }
 
   const [game, cost, me] = await Promise.all([
@@ -55,7 +56,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   ]);
 
   if (!game) {
-    return Response.json({ gameId: null, mode: "tracked", hasCost: false, payerName: null, isPayer: false, isRosterPlayer: false, vacant: false });
+    return Response.json({ gameId: null, mode: "tracked", hasCost: false, payerName: null, isPayer: false, isRosterPlayer: false, payerHasDetails: false, vacant: false });
   }
 
   const vacant = Boolean(game.payerStoodDownAt);
@@ -73,6 +74,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     }
   }
 
+  // Only whether there is somewhere to pay, never what it is: the reminder is as useful as the link it carries, and
+  // the page can say so honestly without handing the details to everyone who can read the roster.
+  const payerHasDetails =
+    !vacant && Boolean(payerName) && (await resolvePaymentDetails(eventId, game.id)).methods.length > 0;
+
   return Response.json({
     gameId: game.id,
     mode: game.paymentMode === "untracked" ? "untracked" : "tracked",
@@ -82,6 +88,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     isRosterPlayer: canClaim,
     canClaim,
     payerDetailsUrl,
+    payerHasDetails,
     vacant,
   });
 };

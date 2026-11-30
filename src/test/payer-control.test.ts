@@ -324,6 +324,29 @@ describe("GET payer/index", () => {
     expect(json.vacant).toBe(false);
   });
 
+  it("says whether the payer has somewhere to be paid, without saying where", async () => {
+    const { event, ana } = await seed();
+    mockGetSession.mockResolvedValue({ user: { id: ana.id } });
+    expect((await (await getPayer(GET_CTX(event.id))).json()).payerHasDetails).toBe(false);
+
+    await testPrisma.user.update({
+      where: { id: ana.id },
+      data: { sharePaymentDetails: true, paymentDetails: JSON.stringify([{ type: "revolut_link", value: "https://revolut.me/ana" }]) },
+    });
+    const json = await (await getPayer(GET_CTX(event.id))).json();
+    expect(json.payerHasDetails).toBe(true);
+    expect(JSON.stringify(json)).not.toContain("revolut.me");
+  });
+
+  it("does not claim details for a payer who has shared none, even when the event lists some", async () => {
+    const { event, ana } = await seed();
+    await testPrisma.eventCost.create({
+      data: { eventId: event.id, totalAmount: 60, currency: "EUR", paymentMethods: JSON.stringify([{ type: "mbway", value: "912345678" }]) },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: ana.id } });
+    expect((await (await getPayer(GET_CTX(event.id))).json()).payerHasDetails).toBe(false);
+  });
+
   it("reports a vacant payer after a stand-down", async () => {
     const { event, ana } = await seed();
     mockGetSession.mockResolvedValue({ user: { id: ana.id } });
