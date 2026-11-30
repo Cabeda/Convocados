@@ -309,6 +309,38 @@ describe("TeamField", () => {
     expect(screen.getByText("Carol moved to Red")).toBeInTheDocument();
   });
 
+  it("moves rather than swaps when the other half has no free spot, so the teams change size", () => {
+    const onResultChange = vi.fn();
+    renderWithTheme(<TeamFieldHarness initial={sizedTeams(5)} sport="football-5v5" onResultChange={onResultChange} />);
+
+    fireEvent.click(screen.getByTestId("field-player-Ana Silva"));
+
+    const moved = onResultChange.mock.calls[0][0] as Imatch[];
+    expect(moved.find((m) => m.team === "Blue")!.players).toHaveLength(4);
+    expect(moved.find((m) => m.team === "Red")!.players).toHaveLength(6);
+    expect(within(screen.getByRole("group", { name: "Red" })).getByTestId("field-player-Ana Silva")).toBeInTheDocument();
+  });
+
+  it("still undoes after the server refilled the slots, but not after a different edit", () => {
+    const onResultChange = vi.fn();
+    const { rerender } = renderWithTheme(<TeamField matches={initialMatches} onResultChange={onResultChange} sport="football-5v5" />);
+
+    fireEvent.click(screen.getByTestId("field-player-Alice"));
+    const moved = onResultChange.mock.calls[0][0] as Imatch[];
+    // What the server sends back: the same people on the same teams, slots and order settled differently.
+    const settled = moved.map((m) => ({ ...m, players: [...m.players].reverse().map((p, i) => ({ ...p, order: i, slot: i })) }));
+    rerender(<TeamField matches={settled} onResultChange={onResultChange} sport="football-5v5" />);
+    fireEvent.click(screen.getByText("Undo"));
+    expect(onResultChange).toHaveBeenCalledTimes(2);
+
+    onResultChange.mockClear();
+    fireEvent.click(screen.getByTestId("field-player-Bob"));
+    const second = onResultChange.mock.calls[0][0] as Imatch[];
+    rerender(<TeamField matches={second.map((m) => ({ ...m, players: m.players.filter((p) => p.name !== "Carol") }))} onResultChange={onResultChange} sport="football-5v5" />);
+    fireEvent.click(screen.getByText("Undo"));
+    expect(onResultChange).toHaveBeenCalledTimes(1);
+  });
+
   it("names every marker for a screen reader, the viewer included", () => {
     renderWithTheme(<TeamFieldHarness viewerTeam={1} viewerName="Bob" />);
 

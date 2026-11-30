@@ -9,7 +9,7 @@ import { shortNames } from "~/lib/nextGame";
 import { teamTitle } from "~/lib/teamsView";
 import type { TranslationKey } from "~/lib/i18n";
 import type { CrewHeaderChip, CrewRef } from "./team/types";
-import { applyFormationLayout, firstFreeSlot, placePlayer, setFormation } from "~/lib/teams";
+import { applyFormationLayout, firstFreeSlot, movePlayer, placePlayer, setFormation } from "~/lib/teams";
 import { getDefaultFormation, getFormation, getFormationsForSport, type FormationSlot } from "~/lib/formations";
 import { TeamDragGhost, useTeamDrag } from "./team/useTeamDrag";
 import { NUMERAL_FONT, srOnly, tappable } from "./event/story/styles";
@@ -89,6 +89,10 @@ function useInlineSize(): [React.RefObject<HTMLDivElement | null>, number] {
   return [ref, width];
 }
 
+/** Which names are on which team, whatever order or slot they sit in. */
+const whoPlaysWhere = (matches: Imatch[]) =>
+  matches.map((m) => `${m.team}:${m.players.map((p) => p.name).sort().join("|")}`).join("/");
+
 interface Spot {
   key: string;
   /** The formation slot this spot is, or null for someone the formation has no room for. */
@@ -136,13 +140,19 @@ export function TeamField({
 
   const [undoMove, setUndoMove] = useState<{ message: string; previous: Imatch[]; expected: Imatch[] } | null>(null);
 
+  // Into the other half's first free slot; when it has none the person joins it unplaced, as in the list.
+  // Never into an occupied slot: that would swap them with someone and leave both teams the size they were.
+  const sendToHalf = (name: string, from: string, target: Imatch) => {
+    const slot = firstFreeSlot(target.players, formationFor(target).slots.length);
+    return slot === null ? movePlayer(layout, name, from, target.team) : placePlayer(layout, name, from, target.team, slot);
+  };
+
   // A tap drops the person into the other half's first free slot, the same one-tap move the list offers.
   const moveToOtherHalf = (playerName: string, fromTeam: string) => {
     const targetIndex = layout.findIndex((m) => m.team !== fromTeam);
     const target = layout[targetIndex];
     if (!target) return;
-    const slot = firstFreeSlot(target.players, formationFor(target).slots.length) ?? 0;
-    const updated = placePlayer(layout, playerName, fromTeam, target.team, slot);
+    const updated = sendToHalf(playerName, fromTeam, target);
     if (updated === layout) return;
     setUndoMove({
       message: t("playerMovedToTeam", { name: shorts.get(playerName) ?? playerName, team: labelOf(target.team, targetIndex) }),
@@ -181,8 +191,7 @@ export function TeamField({
       if (!teamHit || teamHit === activeDrag.team) return null;
       const target = layout.find((m) => m.team === teamHit);
       if (!target) return null;
-      const slot = firstFreeSlot(target.players, formationFor(target).slots.length) ?? 0;
-      const updated = placePlayer(layout, activeDrag.name, activeDrag.team, teamHit, slot);
+      const updated = sendToHalf(activeDrag.name, activeDrag.team, target);
       return updated === layout ? null : { updated, destinationTeam: teamHit };
     },
     onTap: (activeDrag) => moveToOtherHalf(activeDrag.name, activeDrag.team),
@@ -431,7 +440,7 @@ export function TeamField({
                           sx={{
                             minHeight: 44, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.125rem", color: "text.primary",
                             bgcolor: (theme: Theme) => alpha(theme.palette.background.paper, 0.7), borderRadius: 2, px: 1.25,
-                            "& .MuiSelect-select": { py: 1, display: "flex", alignItems: "center", minHeight: "unset" },
+                            "& .MuiSelect-select": { py: 0, minHeight: "44px !important", boxSizing: "border-box", display: "flex", alignItems: "center" },
                             ...tappable,
                           }}
                         >
@@ -511,8 +520,9 @@ export function TeamField({
               const undo = undoMove;
               setUndoMove(null);
               if (!undo) return;
-              // Only undo if the lineup is still the one the move produced: a randomize or another edit in between survives.
-              if (JSON.stringify(layout) !== JSON.stringify(undo.expected)) return;
+              // Only undo if the teams are still the ones the move produced: a randomize or another edit in between
+              // survives. Who is on which team decides it; the server may have refilled the slots since.
+              if (whoPlaysWhere(layout) !== whoPlaysWhere(undo.expected)) return;
               onResultChange(undo.previous);
             }}
           >
