@@ -37,6 +37,8 @@ interface Props {
   isParticipant: boolean;
   hasTeams: boolean;
   gameStatus?: string | null;
+  /** The organizer's share token, carried so subpages keep the Event page's access. */
+  inviteToken?: string | null;
   onSaveTitle: (title: string) => Promise<void>;
   onSaveLocation: (location: string) => Promise<void>;
   onSaveDateTime: (dateTime: string, timezone: string) => Promise<void>;
@@ -54,7 +56,7 @@ interface Props {
  * Everything else lives in the ⋮ sheet.
  */
 export function EventHeader({
-  eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus,
+  eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus, inviteToken,
   onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onCancelGame, onSignedIn,
 }: Props) {
   const { t } = useLocale();
@@ -211,7 +213,7 @@ export function EventHeader({
       <EventMenuSheet
         open={menuOpen} onClose={() => setMenuOpen(false)} groups={groups} eventId={eventId} menuId={MENU_ID}
         owner={event.ownerId && event.ownerName ? { id: event.ownerId, name: event.ownerName } : null}
-        googleCalendarHref={googleCalendarHref} onCancelGame={onCancelGame} onOpenNotifications={() => setNotificationsOpen(true)}
+        googleCalendarHref={googleCalendarHref} inviteToken={inviteToken} onCancelGame={onCancelGame} onOpenNotifications={() => setNotificationsOpen(true)}
       />
       <MyNotificationsDialog eventId={eventId} open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <HeaderToast queue={queue} onDone={next} />

@@ -218,6 +218,9 @@ export default function EventLogPage({ eventId }: { eventId: string }) {
   const t = useT();
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
+  const [inviteToken] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("inviteToken"),
+  );
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -228,9 +231,9 @@ export default function EventLogPage({ eventId }: { eventId: string }) {
   const fetchLogs = useCallback(async (cursor?: string | null) => {
     return (await apiRequest("GET /api/events/{id}/log", {
       params: { id: eventId },
-      query: { cursor: cursor ?? undefined },
+      query: { cursor: cursor ?? undefined, inviteToken: inviteToken ?? undefined },
     })) as { entries: LogEntry[]; hasMore: boolean; nextCursor: string | null };
-  }, [eventId]);
+  }, [eventId, inviteToken]);
 
   useEffect(() => {
     fetchLogs()

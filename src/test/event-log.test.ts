@@ -39,9 +39,36 @@ async function seedEvent(overrides: Record<string, unknown> = {}) {
   });
 }
 
+async function seedInviteToken(eventId: string, token: string) {
+  const invitee = await testPrisma.user.create({
+    data: { id: `u-${token}`, name: "Invitee", email: `${token}@example.com` },
+  });
+  const game = await testPrisma.game.create({
+    data: {
+      eventId,
+      dateTime: new Date(Date.now() + 86400_000),
+      status: "upcoming",
+    },
+  });
+  const eventPlayer = await testPrisma.eventPlayer.create({
+    data: { eventId, name: "Invitee", userId: invitee.id },
+  });
+  await testPrisma.playerInvite.create({
+    data: {
+      gameId: game.id,
+      eventPlayerId: eventPlayer.id,
+      invitedByUserId: invitee.id,
+      token,
+    },
+  });
+  return token;
+}
+
 beforeEach(async () => {
+  await testPrisma.playerInvite.deleteMany();
   await testPrisma.eventLog.deleteMany();
   await testPrisma.event.deleteMany();
+  await testPrisma.user.deleteMany();
 });
 
 // ─── logEvent helper ────────────────────────────────────────────────────────
@@ -202,6 +229,27 @@ describe("GET /api/events/:id/log", () => {
     const cookie = buildAccessCookie(null, event.id, accessPassword);
 
     const res = await GET(getCtx(event.id, undefined, cookie));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.entries).toHaveLength(1);
+    expect(body.entries[0].details).toEqual({ newTotal: 50, newShare: 5 });
+  });
+
+  it("serves a password-locked event's log to a caller holding a valid inviteToken", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await seedEvent({ accessPassword });
+    await testPrisma.eventLog.create({
+      data: {
+        eventId: event.id,
+        action: "history_cost_updated",
+        actor: "owner@example.com",
+        details: '{"newTotal":50,"newShare":5}',
+      },
+    });
+    const token = await seedInviteToken(event.id, "valid-invite-token");
+
+    const res = await GET(getCtx(event.id, { inviteToken: token }));
     const body = await res.json();
 
     expect(res.status).toBe(200);

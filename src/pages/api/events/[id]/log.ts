@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
+import { hasValidInviteToken } from "../../../../lib/invite.server";
 
 const PAGE_SIZE = 50;
 
@@ -29,6 +30,9 @@ export const GET: APIRoute = async ({ params, request }) => {
     const isEventAdmin = session?.user
       ? await checkEventAdmin(event.id, session.user.id)
       : false;
+    // The organizer's ?inviteToken= share path unlocks the Event page; the log
+    // must honor the same token or a shared link loses its Activity page.
+    const inviteTokenValid = await hasValidInviteToken(request, event.id);
 
     const access = checkAccess({
       eventOwnerId: event.ownerId,
@@ -36,7 +40,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       requestUserId: session?.user?.id ?? null,
       cookieHeader: request.headers.get("cookie"),
       eventId: event.id,
-      isInvited: isInvited || isEventAdmin,
+      isInvited: isInvited || isEventAdmin || inviteTokenValid,
     });
 
     if (!access.granted) {
