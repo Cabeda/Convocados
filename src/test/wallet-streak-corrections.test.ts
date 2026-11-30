@@ -28,6 +28,35 @@ describe("computeStreak ignores correction credits", () => {
     expect(streak).toBe(1);
   });
 
+  it("counts a game whose cost was lowered and then paid in full", () => {
+    // Charge 5, lower the cost to 3 (a 2 correction credit), pay 3.
+    const streak = computeStreak(
+      [
+        latest(),
+        latest({ reason: "cost_adjustment", direction: "credit", amountCents: 200 }),
+        latest({ reason: "payment_received", direction: "credit", amountCents: 300 }),
+      ],
+      OUTSTANDING_CLEARING_REASONS,
+      new Set(),
+    );
+    expect(streak).toBe(1);
+  });
+
+  it("counts a removed-then-re-added game once the net share is paid", () => {
+    // Debit 5, removal credit 5, re-add debit 5, then a 5 payment: net 5.
+    const streak = computeStreak(
+      [
+        latest(),
+        latest({ reason: "cost_adjustment", direction: "credit", amountCents: 500 }),
+        latest(),
+        latest({ reason: "payment_received", direction: "credit", amountCents: 500 }),
+      ],
+      OUTSTANDING_CLEARING_REASONS,
+      new Set(),
+    );
+    expect(streak).toBe(1);
+  });
+
   it("does not count a game where the share was only corrected away", () => {
     // Debit 500 + a 500 correction from removing the player: nothing was paid.
     const streak = computeStreak(
@@ -40,7 +69,8 @@ describe("computeStreak ignores correction credits", () => {
       OUTSTANDING_CLEARING_REASONS,
       new Set(),
     );
-    // The most recent game is not paid, so the streak stops there.
-    expect(streak).toBe(0);
+    // A fully corrected game is "no charge", so it neither counts nor breaks
+    // the streak; the older, genuinely paid game still counts.
+    expect(streak).toBe(1);
   });
 });

@@ -264,8 +264,12 @@ export function computeStreak(
 
   let streak = 0;
   for (const [, g] of sorted) {
-    if (g.debit === 0) continue; // no charge for this game (monthly-covered)
-    if (g.paidCredit >= g.debit) streak++;
+    // What this game actually charged: gross debits minus correction credits.
+    // A correction that lowers or reverses a charge is not a payment, and a
+    // game whose net charge is zero has nothing to pay.
+    const netCharge = g.debit - (g.credit - g.paidCredit);
+    if (netCharge <= 0) continue; // no charge for this game (monthly-covered)
+    if (g.paidCredit >= netCharge) streak++;
     else break;
   }
   return streak;
