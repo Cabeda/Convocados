@@ -429,6 +429,18 @@ data class PostGameStatus(
     val scoreTwo: Int? = null,
     val teamOneName: String = "",
     val teamTwoName: String = "",
+    /** An ended one-off with no history row yet: the live game its first score is saved on. */
+    val pendingGameId: String? = null,
+    /** Kickoff of the last game; null when there is none or it was cancelled. */
+    val lastGameDateTime: String? = null,
+    /** Which team the viewer played for in the last game (0 = score one); null when they did not play. */
+    val viewerTeam: Int? = null,
+    /** The account name plus the roster names linked to the viewer's account. */
+    val viewerNames: List<String> = emptyList(),
+    /** How many people played the last game; null when unknown. */
+    val lastGamePlayerCount: Int? = null,
+    /** The collector has payment details to show ("How to pay"). */
+    val payerHasPaymentDetails: Boolean = false,
 )
 
 @Serializable
