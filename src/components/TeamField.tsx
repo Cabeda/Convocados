@@ -42,7 +42,7 @@ const CALM = "@media (prefers-reduced-motion: reduce)";
 const POSITION_KEYS: Record<string, TranslationKey> = { GK: "positionGk", DEF: "positionDef", MID: "positionMid", FWD: "positionFwd" };
 
 /** A marker is never narrower than this or wider than that; the gap between neighbours is fixed. */
-const MARKER_MIN = 72;
+const MARKER_MIN = 76;
 const MARKER_MAX = 128;
 const GAP = 6;
 /** Pitch border (2) + pitch padding (6) + half padding (8), on each side. */
@@ -240,7 +240,7 @@ export function TeamField({
       <>
         <Typography
           component="span" aria-hidden
-          sx={{ display: "block", fontSize: "1.0625rem", fontWeight: me ? 700 : 400, lineHeight: 1.2, overflowWrap: "anywhere", textWrap: "balance" }}
+          sx={{ display: "block", fontSize: "1rem", fontWeight: me ? 700 : 400, lineHeight: 1.2, overflowWrap: "anywhere", textWrap: "balance" }}
         >
           {short}
         </Typography>
@@ -264,7 +264,7 @@ export function TeamField({
       justifyContent: "center",
       textAlign: "center",
       minHeight: 44,
-      px: 0.75,
+      px: 0.5,
       py: 0.5,
       borderRadius: "12px",
       font: "inherit",

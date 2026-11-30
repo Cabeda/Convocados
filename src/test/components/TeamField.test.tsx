@@ -441,7 +441,7 @@ describe("TeamField layout rules", () => {
     expect(columnsFor(5, 568)).toBe(5);
     expect(columnsFor(5, 256)).toBe(3);
     expect(columnsFor(4, 256)).toBe(2);
-    expect(columnsFor(5, 150)).toBe(2);
+    expect(columnsFor(5, 170)).toBe(2);
     expect(columnsFor(3, 10)).toBe(1);
   });
 });
