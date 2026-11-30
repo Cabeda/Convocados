@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createLogger } from "./logger.server";
+import { ensureSystemUserId, movePlayerLedger, systemUserId } from "./payerIdentity.server";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -59,6 +60,25 @@ export async function mergePlayerIdentity(
     tx.eventPlayer.findUnique({ where: { eventId_name: { eventId, name: sourceName } } }),
     tx.eventPlayer.findUnique({ where: { eventId_name: { eventId, name: targetName } } }),
   ]);
+
+  // Money follows the collapsed identity too (ADR 0026). Resolve the source ids
+  // from the pre-rename rows so the ledger is not lost when the row is deleted,
+  // and send it to the owner the surviving row will actually have.
+  const sourceUserIds = new Set<string>();
+  if (sourceEp?.userId) sourceUserIds.add(sourceEp.userId);
+  sourceUserIds.add(systemUserId(eventId, sourceName));
+  const sourceHasLedger = await tx.walletTransaction.findFirst({
+    where: { eventId, userId: { in: [...sourceUserIds] } },
+    select: { id: true },
+  });
+  if (sourceHasLedger) {
+    const survivingOwner =
+      mergedUserId ?? (sourceEp && !targetEp ? sourceEp.userId : (targetEp?.userId ?? null));
+    const toUserId = survivingOwner ?? (await ensureSystemUserId(eventId, targetName, tx));
+    for (const fromUserId of sourceUserIds) {
+      await movePlayerLedger(tx, { eventId, fromUserId, toUserId });
+    }
+  }
 
   // 1. Rewrite teamsSnapshot history.
   for (const h of histories) {

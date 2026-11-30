@@ -661,6 +661,22 @@ describe("Crew proposal invite and claim edge cases", () => {
     expect(claimedResponse.status).toBe(409);
     expect(mismatch.status).toBe(403);
   });
+
+  it("adopts an anonymous same-named EventPlayer on invite claim", async () => {
+    const event = await seedEvent();
+    const { season } = await seedSeason(event.id);
+    await prisma.user.create({ data: { id: "claiming-new", name: "Player 7", email: "claiming@example.test" } });
+    const anon = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Player 7" } });
+    await prisma.crewProposalInvite.create({
+      data: { seasonId: season.id, invitedByUserId: "crew-user-0", email: "claiming@example.test", token: "anon-token" },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: "claiming-new" } });
+
+    const response = await createProposal(context({ id: event.id, seasonId: season.id }, "POST", { action: "claim-invite", token: "anon-token" }));
+
+    expect(response.status).toBe(200);
+    expect((await prisma.eventPlayer.findUnique({ where: { id: anon.id } }))?.userId).toBe("claiming-new");
+  });
 });
 
 describe("Crew proposal decisions edge cases", () => {
