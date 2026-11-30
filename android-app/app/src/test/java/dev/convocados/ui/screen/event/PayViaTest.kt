@@ -71,6 +71,11 @@ class PayViaTest {
         assertEquals(PayHow.NoDetails, payHowOf(listOf(m("mbway", "912345678")), hasPaymentDetails = false, amount = 5.0, currency = "EUR"))
     }
 
+    @Test fun `an older server that does not say keeps the How to pay link, never a plain no-details`() {
+        assertEquals(PayHow.OpenPayments, payHowOf(emptyList(), hasPaymentDetails = null, amount = 5.0, currency = "EUR"))
+        assertTrue(payHowOf(listOf(m("mbway", "912345678")), hasPaymentDetails = null, amount = 5.0, currency = "EUR") is PayHow.Methods)
+    }
+
     @Test fun `details the server did not spell out keep the link to the payments page`() {
         assertEquals(PayHow.OpenPayments, payHowOf(emptyList(), hasPaymentDetails = true, amount = 5.0, currency = "EUR"))
     }

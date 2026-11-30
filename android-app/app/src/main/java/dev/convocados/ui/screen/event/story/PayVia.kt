@@ -79,11 +79,12 @@ sealed interface PayHow {
     data object OpenPayments : PayHow
 }
 
-fun payHowOf(methods: List<PaymentMethod>, hasPaymentDetails: Boolean, amount: Double, currency: String?): PayHow {
+fun payHowOf(methods: List<PaymentMethod>, hasPaymentDetails: Boolean?, amount: Double, currency: String?): PayHow {
     val items = payViaItems(methods, amount, currency)
     return when {
-        hasPaymentDetails && items.isNotEmpty() -> PayHow.Methods(items)
-        hasPaymentDetails -> PayHow.OpenPayments
-        else -> PayHow.NoDetails
+        hasPaymentDetails == false -> PayHow.NoDetails
+        items.isNotEmpty() -> PayHow.Methods(items)
+        // true with nothing to show, or unknown (an older server): the link to the payments page stays.
+        else -> PayHow.OpenPayments
     }
 }

@@ -141,8 +141,9 @@ fun EventRecap(
     val currency = pg.costCurrency ?: "EUR"
     val money: (Double) -> String = { formatMoney(it, currency) }
     val gameId = pg.gameConfig?.gameId
+    val payFailed = res.getString(R.string.story_collect_error)
     val onPaid: (RecapTask.Pay) -> Unit = { task ->
-        if (gameId != null) viewModel.selfReportPaid(eventId, gameId, task.eventPlayerId) { ok -> if (ok) justCompleted = true }
+        if (gameId != null) viewModel.selfReportPaid(eventId, gameId, task.eventPlayerId, payFailed) { ok -> if (ok) justCompleted = true }
     }
     val onSaveScore: (Int, Int) -> Unit = { a, b ->
         val target = pg.latestHistoryId ?: pg.pendingGameId

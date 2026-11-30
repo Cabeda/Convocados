@@ -69,6 +69,12 @@ class AppDatabaseMigrationTest {
             for (column in listOf("timezone", "durationMinutes", "isPublic", "isRecurring", "recurrenceRule", "nextResetAt", "ownerName", "gameStatus", "hasLastGame")) {
                 assertTrue("$column column should exist after migration", hasColumn(conn, "event_details", column))
             }
+            // The cached event row survives with the v10 defaults: nothing is lost, and nothing claims to be recurring.
+            assertEquals("Match", queryScalar(conn, "SELECT title FROM event_details WHERE id = 'e1'"))
+            assertEquals("", queryScalar(conn, "SELECT timezone FROM event_details WHERE id = 'e1'"))
+            assertEquals("60", queryScalar(conn, "SELECT durationMinutes FROM event_details WHERE id = 'e1'"))
+            assertEquals("0", queryScalar(conn, "SELECT isRecurring FROM event_details WHERE id = 'e1'"))
+            assertNull(queryScalar(conn, "SELECT gameStatus FROM event_details WHERE id = 'e1'"))
         } finally {
             db.close()
         }

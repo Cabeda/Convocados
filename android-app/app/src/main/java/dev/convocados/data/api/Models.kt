@@ -439,8 +439,8 @@ data class PostGameStatus(
     val viewerNames: List<String> = emptyList(),
     /** How many people played the last game; null when unknown. */
     val lastGamePlayerCount: Int? = null,
-    /** The collector has payment details to show ("How to pay"). */
-    val payerHasPaymentDetails: Boolean = false,
+    /** The collector has payment details to show ("How to pay"). Null from a server that predates the field: unknown, not "none". */
+    val payerHasPaymentDetails: Boolean? = null,
     /** How the collector can be paid, for someone in the game: only what they chose to share. */
     val payerPaymentMethods: List<PaymentMethod> = emptyList(),
 )

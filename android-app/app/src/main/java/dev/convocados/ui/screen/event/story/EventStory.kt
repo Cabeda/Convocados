@@ -90,7 +90,7 @@ data class RecapTasksInput(
     val payments: List<RecapPayment>?,
     val allPaid: Boolean,
     /** The collector has somewhere to send money to (drives the "How to pay" link). */
-    val payerHasPaymentDetails: Boolean = false,
+    val payerHasPaymentDetails: Boolean? = null,
     /** Tennis and padel are scored in sets, which the History page owns. */
     val setsScoring: Boolean = false,
 )
@@ -107,7 +107,8 @@ sealed interface RecapTask {
         val amount: Double,
         val payerName: String,
         val eventPlayerId: String,
-        val hasPaymentDetails: Boolean,
+        /** Null when the server did not say (an older server): the "How to pay" link stays. */
+        val hasPaymentDetails: Boolean?,
     ) : RecapTask
     data class NoPayer(override val needsYou: Boolean, val amount: Double, val canChoose: Boolean) : RecapTask
     /** The viewer is the one collecting: a count of who paid, and a nudge only when someone says they sent it. */

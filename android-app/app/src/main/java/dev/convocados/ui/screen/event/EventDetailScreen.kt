@@ -380,10 +380,10 @@ class EventDetailViewModel @Inject constructor(
     }
 
     /** "I've paid": tell the collector the viewer sent their share (settlement self-report), then re-read the status. */
-    fun selfReportPaid(eventId: String, gameId: String, eventPlayerId: String, onResult: (Boolean) -> Unit = {}) {
+    fun selfReportPaid(eventId: String, gameId: String, eventPlayerId: String, failureMessage: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val ok = runCatching { api.selfReportSent(eventId, gameId, eventPlayerId) }.isSuccess
-            if (ok) refreshPostGame(eventId) else _state.value = _state.value.copy(error = "Couldn't send that. Try again.")
+            if (ok) refreshPostGame(eventId) else _state.value = _state.value.copy(error = failureMessage)
             onResult(ok)
         }
     }
