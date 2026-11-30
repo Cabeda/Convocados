@@ -310,8 +310,22 @@ describe("payment chase after a recurring reset (#1767)", () => {
     expect((await processPaymentEscalation()).organizerAlerts).toEqual([`${debtor.id}:${event.id}`]);
   });
 
-  it("reads a played occurrence per currency for the payment email after a reset", async () => {
+  it("quotes the whole debt when one player owes on two occurrences of the same Event", async () => {
     const owner = await seedUser({ name: "Owner" });
+    const debtor = await seedUser({ name: "Debtor" });
+    const event = await seedPastEvent(owner.id, 170);
+    await seedOccurrenceDebt(event.id, 170, "Debtor", 5, "pending", debtor.id);
+    await seedOccurrenceDebt(event.id, 169, "Debtor", 5, "pending", debtor.id);
+    await advanceRecurringEvent(event.id);
+
+    await processPaymentEscalation();
+
+    // 5 + 5 in the same currency: the nudge must not quote one occurrence only.
+    const push = mockSendPush.mock.calls.find((call) => call[0] === debtor.id);
+    expect(push?.[2]).toContain("10.00");
+  });
+
+  it("reads a played occurrence per currency for the payment email after a reset", async () => {    const owner = await seedUser({ name: "Owner" });
     const debtor = await seedUser({ name: "Debtor" });
     const event = await seedPastEvent(owner.id, 24);
     const eur = await seedOccurrenceDebt(event.id, 24, "Debtor", 5, "pending", debtor.id);

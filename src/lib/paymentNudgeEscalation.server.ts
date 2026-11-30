@@ -47,6 +47,17 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
 
   const openEvents = await findEndedPaymentOccurrences(now);
   const activeUsersByEvent = new Map<string, Set<string>>();
+  // One nudge per Event+user quotes the whole debt in that currency: a user can
+  // owe on more than one ended occurrence of the same Event, and quoting only
+  // the occurrence the loop happened to reach understates it.
+  const owedByUserCurrency = new Map<string, number>();
+  for (const o of openEvents) {
+    for (const p of o.payments) {
+      if (p.status === "paid" || !p.userId) continue;
+      const key = `${o.eventId}::${p.userId}::${o.currency}`;
+      owedByUserCurrency.set(key, (owedByUserCurrency.get(key) ?? 0) + p.amount);
+    }
+  }
   for (const o of openEvents) {
     const users = activeUsersByEvent.get(o.eventId) ?? new Set<string>();
     o.payments.forEach((p) => p.status !== "paid" && p.userId && users.add(p.userId));
@@ -77,6 +88,8 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
       const userId = payment.userId;
       if (!userId) continue;
       activeUserIds.add(userId);
+      // The whole same-currency debt on this Event, not just this occurrence.
+      const owed = owedByUserCurrency.get(`${event.id}::${userId}::${currency}`) ?? payment.amount;
 
       // Get or create nudge stage tracker
       const tracker = await prisma.paymentNudgeStage.upsert({
@@ -107,7 +120,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
       const fireNudgeWebhook = (stage: 1 | 2 | 3) =>
         fireWebhooks(event.id, "payment_nudge", {
           stage,
-          amountCents: Math.round(payment.amount * 100),
+          amountCents: Math.round(owed * 100),
           currency,
           // Absent, not empty, when nothing is known: a subscriber must never
           // render "pay via []" for an event nobody configured.
@@ -118,7 +131,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
       // Stage progression based on time since game end
       if (tracker.stage === 0 && hoursSinceEnd >= STAGE_1_DELAY_H) {
         // Stage 1: soft nudge
-        if (wantsPush) await sendPushToUser(userId, event.title, `💸 You owe ${formatMoney(toCents(payment.amount), currency)} — tap to pay`, url);
+        if (wantsPush) await sendPushToUser(userId, event.title, `💸 You owe ${formatMoney(toCents(owed), currency)} — tap to pay`, url);
         await prisma.paymentNudgeStage.update({
           where: { eventId_userId: { eventId: event.id, userId } },
           data: { stage: 1, lastSentAt: now },
@@ -127,7 +140,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
         fireNudgeWebhook(1);
       } else if (tracker.stage === 1 && hoursSinceEnd >= STAGE_2_DELAY_H && hoursSinceLastSent >= STAGE_2_DELAY_H) {
         // Stage 2: follow-up
-        if (wantsPush) await sendPushToUser(userId, event.title, `⏰ Still pending — ${formatMoney(toCents(payment.amount), currency)} for ${event.title}`, url);
+        if (wantsPush) await sendPushToUser(userId, event.title, `⏰ Still pending — ${formatMoney(toCents(owed), currency)} for ${event.title}`, url);
         await prisma.paymentNudgeStage.update({
           where: { eventId_userId: { eventId: event.id, userId } },
           data: { stage: 2, lastSentAt: now },

@@ -100,9 +100,21 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     const pendingPayments = await getPlayersWithPendingPayments();
 
+    // One email per Event+user. The reminder log dedups on that pair, so two
+    // per-currency rows would race for the same slot — two mails, or none for
+    // the currency that lost — so they are folded into one mail here.
+    const byEventUser = new Map<string, typeof pendingPayments>();
+    for (const pp of pendingPayments) {
+      const key = `${pp.eventId}::${pp.userId}`;
+      const group = byEventUser.get(key);
+      if (group) group.push(pp);
+      else byEventUser.set(key, [pp]);
+    }
+
     await Promise.allSettled(
-      pendingPayments.map((pp) =>
+      [...byEventUser.values()].map((rows) =>
         limit(async () => {
+          const pp = rows[0];
           try {
             const shouldSend = await shouldSendPaymentReminder(pp.eventId, pp.userId);
             if (!shouldSend) return;
@@ -114,7 +126,7 @@ export const POST: APIRoute = async ({ request }) => {
             const eventUrl = `${APP_URL}/events/${pp.eventId}?action=pay`;
             await sendPaymentReminder(pp.email, {
               eventTitle: pp.eventTitle,
-              amount: formatMoney(toCents(pp.amount), pp.currency),
+              amount: rows.map((row) => formatMoney(toCents(row.amount), row.currency)).join(" + "),
               eventUrl,
             });
             await markPaymentReminderSent(pp.eventId, pp.userId);

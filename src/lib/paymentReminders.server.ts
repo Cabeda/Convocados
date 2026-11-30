@@ -10,7 +10,6 @@ export interface PendingPaymentPlayer {
   amount: number;
   currency: string;
 }
-
 /**
  * Find all authenticated players with pending payments for games that have been played.
  * Only fires after the game's dateTime + duration has passed (not before the game).
