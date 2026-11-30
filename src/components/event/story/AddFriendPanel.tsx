@@ -9,6 +9,7 @@ import { PlayerAvatar } from "../PlayerIdentity";
 import { playerInputPasswordManagerProps } from "../PlayerAutocomplete";
 import { controlBorder, tappable } from "./styles";
 import { isEmailLike, type FriendInput, type FriendResult } from "./useFriendActions";
+import { typo } from "./typeScale";
 
 const POSITIONS = [["", "positionNone"], ["GK", "positionGk"], ["DEF", "positionDef"], ["MID", "positionMid"], ["FWD", "positionFwd"]] as const;
 const COLLAPSED_PILLS = 8;
@@ -147,13 +148,13 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
       sx={{ mt: 1.5, border: 1, borderColor: "divider", borderRadius: "12px", p: 2 }}
     >
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <Typography component="h3" sx={{ fontSize: "1.125rem", fontWeight: 700 }}>{title}</Typography>
+        <Typography component="h3" sx={{ ...typo.lead }}>{title}</Typography>
         <IconButton aria-label={t("ngCloseAria")} onClick={onClose} sx={{ width: 44, height: 44, mr: -1, color: "text.secondary", ...tappable }}><CloseIcon /></IconButton>
       </Box>
 
       {naming ? (
         <Box data-testid="name-the-email" sx={{ mt: 1.5 }}>
-          <Typography sx={{ fontSize: "1rem", overflowWrap: "anywhere", color: "text.secondary" }}>{namingEmail}</Typography>
+          <Typography sx={{ ...typo.caption, overflowWrap: "anywhere", color: "text.secondary" }}>{namingEmail}</Typography>
           <TextField
             inputRef={fieldRef} autoFocus required fullWidth label={t("ngTheirName")} value={theirName} error={!!error} sx={{ mt: 1.5 }}
             onChange={(e) => { setTheirName(e.target.value); setError(""); }}
@@ -197,18 +198,18 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
 
       {!self && !several && !naming && shown.length > 0 && (
         <>
-          <Typography sx={{ fontSize: "0.9375rem", color: "text.secondary", mb: 0.75 }}>{t("ngPlayedBefore")}</Typography>
+          <Typography sx={{ ...typo.caption, color: "text.secondary", mb: 0.75 }}>{t("ngPlayedBefore")}</Typography>
           <Box data-testid="friend-chips" sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1.5 }}>
             {shown.map((s, i) => (
               <Button
                 key={s.userId ?? `name:${s.name}`} variant="outlined" disabled={busy} onClick={() => void addOne(s.name)}
                 aria-label={s.name} aria-describedby={s.reason ? `${id}-why-${i}` : undefined}
                 startIcon={s.image ? <PlayerAvatar userId={s.userId} name={s.name} image={s.image} size={20} clickable={false} /> : undefined}
-                sx={{ minHeight: 44, borderRadius: 999, textTransform: "none", fontSize: "0.9375rem", px: 1.75, py: 0.5, borderColor: controlBorder, color: "text.primary", ...tappable }}
+                sx={{ minHeight: 44, borderRadius: 999, textTransform: "none", ...typo.caption, px: 1.75, py: 0.5, borderColor: controlBorder, color: "text.primary", ...tappable }}
               >
                 <Box component="span" sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.2 }}>
                   <span>{s.name}</span>
-                  {s.reason && <Box component="span" id={`${id}-why-${i}`} sx={{ fontSize: "0.75rem", color: "text.secondary", fontWeight: 400 }}>{s.reason}</Box>}
+                  {s.reason && <Box component="span" id={`${id}-why-${i}`} sx={{ ...typo.fine, color: "text.secondary" }}>{s.reason}</Box>}
                 </Box>
               </Button>
             ))}
@@ -223,12 +224,12 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
 
       <Button
         ref={submitRef} variant="contained" fullWidth disableElevation disabled={!canSubmit || busy} onClick={submit}
-        sx={{ minHeight: 56, borderRadius: 999, fontSize: "1.125rem", fontWeight: 700, textTransform: "none", ...tappable }}
+        sx={{ minHeight: 56, borderRadius: 999, ...typo.lead, textTransform: "none", ...tappable }}
       >
         {several ? t("ngAddAll") : self ? t("ngAddMe") : full ? t("ngAddToBench") : t("ngAddToGame")}
       </Button>
       {full && (
-        <Typography sx={{ mt: 1, fontSize: "0.9375rem", color: "text.secondary", textWrap: "pretty" }}>{t("ngBenchExplain")}</Typography>
+        <Typography sx={{ mt: 1, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngBenchExplain")}</Typography>
       )}
 
       {!naming && !self && (

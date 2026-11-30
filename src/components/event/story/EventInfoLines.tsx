@@ -1,100 +1,68 @@
-import { Box, Link, Typography } from "@mui/material";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import { Box, Button, Typography } from "@mui/material";
 import LocationOnIcon from "@mui/icons-material/LocationOn";
-import { useLocale } from "~/lib/useT";
-import { parseRecurrenceRule } from "~/lib/recurrence";
-import { COMMON_TIMEZONES } from "~/lib/timezones";
-import { formatMoneyCompact } from "~/lib/money";
-import { perPlayerShare } from "~/lib/gameCost";
-import { scheduleLabel } from "~/lib/eventHeader";
+import NorthEastIcon from "@mui/icons-material/NorthEast";
+import { useT } from "~/lib/useT";
+import { mapsHref, venueParts } from "~/lib/eventHeader";
 import type { EventData } from "../types";
-import { focusRing, hitArea } from "./styles";
-import { useEventPrice } from "./useEventPrice";
+import { tappable, tonal } from "./styles";
+import { icon, muted, typo } from "./typeScale";
 
 interface Props {
-  eventId: string;
   event: EventData;
-  gameDate: Date;
-  /** Owner or event admin: may set the price and sees the total. */
+  /** Owner or event admin. */
   canEdit: boolean;
-  /** The server will answer a price request from this viewer (it answers 403 to everyone else). */
-  canViewPrice: boolean;
-  /** The game is over: a one-off says when it was instead of when it starts. */
-  ended: boolean;
-  cancelled: boolean;
-  /** The game is today: the next-game block says "Today · 20:49", so the time is not said twice here. */
-  gameDay?: boolean;
+  /** An organizer with no place yet: the row asks for one and opens the edit form. */
+  onAddLocation: () => void;
 }
 
-const line = { display: "flex", alignItems: "flex-start", gap: 0.75, color: "text.secondary", fontSize: "1rem", lineHeight: 1.5, textWrap: "pretty" } as const;
-const icon = { fontSize: 20, mt: "2px", flexShrink: 0 } as const;
-const link = { color: "primary.main", fontWeight: 600, ...hitArea, ...focusRing } as const;
-
-const mapsHref = (location: string) =>
-  /^https?:\/\//i.test(location) ? location : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
-
 /**
- * The two quiet lines under the title: when it happens, and where (with what it costs).
- * A weekly game says "Weekly · Fri 20:49 · 90 min", a one-off says its date, a finished one-off
- * says "Ended Fri, 4 Dec", and a cancelled game says so, with its date struck through.
- * The next real date of a weekly game is the next-game block's job, not this line's.
+ * Where the game is: ONE link row (a tonal pin, the venue's name, the rest of the address under it). Nothing else is said
+ * under the title. When it happens, how long it lasts, whether it repeats and what it costs are the Next game lockup's:
+ * each fact is said once on the page.
  */
-export function EventInfoLines({ eventId, event, gameDate, canEdit, canViewPrice, ended, cancelled, gameDay = false }: Props) {
-  const { locale, t } = useLocale();
-  const { loaded, cost } = useEventPrice(eventId, canViewPrice);
+export function EventInfoLines({ event, canEdit, onAddLocation }: Props) {
+  const t = useT();
+  const place = event.location ? venueParts(event.location) : null;
 
-  const rule = parseRecurrenceRule(event.recurrenceRule);
-  const schedule = scheduleLabel({ rule, gameDate, timezone: event.timezone, durationMinutes: event.durationMinutes, ended: ended && !rule, gameDay: gameDay && !ended && !cancelled, locale }, t);
-
-  // The viewer is in another timezone than the game: say which one the time is in.
-  const viewerTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const tzLabel = event.timezone && event.timezone !== "UTC" && event.timezone !== viewerTz
-    ? COMMON_TIMEZONES.find((tz) => tz.value === event.timezone)?.label ?? event.timezone
-    : null;
-
-  const total = cost && cost.totalAmount > 0 ? cost.totalAmount : null;
-  const share = total && event.maxPlayers > 0 ? perPlayerShare(total, event.maxPlayers) : null;
-  const money = (n: number) => formatMoneyCompact(n, cost?.currency, locale);
-  // A player sees their share; the person who runs the game sees the total as well.
-  const price = share
-    ? [t("priceEach", { amount: money(share) }), canEdit && total ? t("priceTotal", { amount: money(total) }) : null].filter(Boolean).join(" · ")
-    : null;
-  const askForPrice = canEdit && loaded && !price;
-  // Until the price is known, hold its room with invisible text of about its length: if it will wrap to a
-  // second line it does so from the first frame, instead of pushing the page down when it arrives.
-  const holdPriceRoom = canViewPrice && !loaded;
-  const showPlace = !!event.location || canEdit || !!price || holdPriceRoom;
-
-  return (
-    <Box sx={{ mt: 0.5, display: "grid", gap: 0.25 }}>
-      <Box sx={line}>
-        <AccessTimeIcon sx={icon} aria-hidden />
-        <span>
-          {cancelled
-            ? <><Box component="span" sx={{ fontWeight: 700, color: "text.primary" }}>{t("headerCancelled")}</Box>{" · "}<s>{schedule}</s></>
-            : schedule}
-          {/* Its own line, so no wrap can strand a "·" at the end of the one above. */}
-          {tzLabel && <Box component="span" sx={{ display: "block" }} data-testid="tz-label">{tzLabel}</Box>}
-        </span>
-      </Box>
-      {showPlace && (
-        <Box sx={line}>
-          <LocationOnIcon sx={icon} aria-hidden />
-          {/* Items wrap whole and carry no dots between them, so no line ever ends in a stray "·". */}
-          <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.25 }}>
-            {event.location
-              ? <Link href={mapsHref(event.location)} target="_blank" rel="noopener noreferrer" underline="always" sx={link}>{event.location}</Link>
-              : canEdit && <Typography component="span" sx={{ color: "text.secondary", font: "inherit" }}>{t("locationOptional")}</Typography>}
-            {price && <Box component="span" sx={{ whiteSpace: "nowrap" }}>{price}</Box>}
-            {holdPriceRoom && (
-              <Box component="span" aria-hidden data-testid="price-room" sx={{ whiteSpace: "nowrap", visibility: "hidden" }}>
-                {[t("priceEach", { amount: money(10) }), canEdit ? t("priceTotal", { amount: money(100) }) : null].filter(Boolean).join(" · ")}
-              </Box>
-            )}
-            {askForPrice && <Link href={`/events/${eventId}/payments`} underline="always" sx={link}>{t("setPrice")}</Link>}
-          </Box>
+  if (place && event.location) {
+    return (
+      <Box
+        component="a" href={mapsHref(event.location)} target="_blank" rel="noopener noreferrer" data-testid="place-link"
+        sx={{
+          display: "flex", alignItems: "center", gap: 1.5, minHeight: 56, mt: 1, py: 0.5, mr: -0.5, pr: 0.5, borderRadius: 3,
+          color: "text.primary", textDecoration: "none", ...tappable,
+          "& .place-go": { color: "text.secondary" },
+          "&:hover .place-go": { color: "primary.main" },
+        }}
+      >
+        <Pin />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography component="span" sx={{ display: "block", ...typo.section, overflowWrap: "anywhere", textWrap: "balance" }}>{place.venue}</Typography>
+          {place.address && (
+            <Typography component="span" sx={{ display: "block", ...typo.caption, ...muted, overflowWrap: "anywhere", textWrap: "pretty" }}>{place.address}</Typography>
+          )}
         </Box>
-      )}
+        <NorthEastIcon className="place-go" aria-hidden sx={{ ...icon.md, flexShrink: 0 }} />
+      </Box>
+    );
+  }
+  if (!canEdit) return null;
+  return (
+    <Button
+      onClick={onAddLocation} data-testid="add-location"
+      sx={{ justifyContent: "flex-start", gap: 1.5, minHeight: 56, mt: 1, px: 0, textTransform: "none", ...typo.label, ...muted, borderRadius: 3, ...tappable }}
+    >
+      <Pin />
+      {t("locationOptional")}
+    </Button>
+  );
+}
+
+/** The pin in its tonal disc: 40px, so the row's icon is big enough to be a thing and not a bullet. */
+function Pin() {
+  return (
+    <Box aria-hidden sx={{ width: 40, height: 40, flexShrink: 0, borderRadius: "50%", bgcolor: tonal, color: "primary.main", display: "grid", placeItems: "center" }}>
+      <LocationOnIcon sx={icon.lg} />
     </Box>
   );
 }

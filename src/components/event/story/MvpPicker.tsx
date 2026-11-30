@@ -3,6 +3,7 @@ import { Box, Button, FormControlLabel, Radio, RadioGroup, TextField, Typography
 import { useT } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
 import { ACTION_HEIGHT, PANEL_ACTION_HEIGHT, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 export interface MvpCandidate { id: string; name: string }
 
@@ -107,7 +108,7 @@ export function MvpPicker({ eventId, historyId, panelId, selfName, selfNames, in
               sx={{
                 m: 0, minHeight: 52, borderTop: 1, borderColor: "divider", "&:first-of-type": { borderTop: 0 },
                 "&:has(:focus-visible)": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
-                "& .MuiFormControlLabel-label": { fontSize: "1.0625rem", fontWeight: pick === p.id ? 700 : 400, overflowWrap: "anywhere" },
+                "& .MuiFormControlLabel-label": { ...typo.body, fontWeight: pick === p.id ? 700 : 400, overflowWrap: "anywhere" },
               }}
             />
           ))}
@@ -118,7 +119,7 @@ export function MvpPicker({ eventId, historyId, panelId, selfName, selfNames, in
           {t("recapMvpShowAll", { n: people.length })}
         </Button>
       )}
-      {startError && <Typography role="alert" sx={{ color: "error.main", fontSize: "0.9375rem", py: 0.5 }}>{t("recapMvpError")}</Typography>}
+      {startError && <Typography role="alert" sx={{ color: "error.main", ...typo.caption, py: 0.5 }}>{t("recapMvpError")}</Typography>}
       <Box
         sx={{
           position: "sticky", bottom: "env(safe-area-inset-bottom, 0px)", display: "flex", gap: 1, alignItems: "center",
@@ -127,7 +128,7 @@ export function MvpPicker({ eventId, historyId, panelId, selfName, selfNames, in
       >
         <Button
           ref={confirmRef} variant="contained" disableElevation disabled={!chosen} onClick={() => chosen && onVote(chosen)}
-          sx={{ flex: 1, minHeight: PANEL_ACTION_HEIGHT, borderRadius: 999, fontSize: "1.0625rem", fontWeight: 700, textTransform: "none", ...tappable }}
+          sx={{ flex: 1, minHeight: PANEL_ACTION_HEIGHT, borderRadius: 999, ...typo.section, textTransform: "none", ...tappable }}
         >
           {t("recapMvpConfirm")}
         </Button>

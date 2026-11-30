@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Box, Typography } from "@mui/material";
 import { useLocale } from "~/lib/useT";
 import { EASE } from "./styles";
+import { typo } from "./typeScale";
 
 const CALM = "@media (prefers-reduced-motion: reduce)";
 const LEAVE_MS = 220;
@@ -42,7 +43,7 @@ export function OfflineNotice({ since }: { since: number | null }) {
         }}
       >
         <Box sx={{ overflow: "clip", minHeight: 0 }}>
-          <Typography sx={{ pt: 1, fontSize: "0.9375rem", lineHeight: 1.4, color: "text.secondary", textWrap: "pretty" }}>
+          <Typography sx={{ pt: 1, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>
             {t("offlineShowing", { time })}
           </Typography>
         </Box>

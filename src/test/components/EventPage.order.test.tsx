@@ -108,14 +108,13 @@ describe("EventPage — the loading page holds only the room that will be used",
     expect(screen.getByTestId("recap-skeleton")).toBeInTheDocument();
   });
 
-  it("holds one slot per place once the server has said how many there are, not a pitch of 16", () => {
+  it("holds the roster's column with a few name bars, whatever the size of the game: names are not guessed at", () => {
     renderWithTheme(<EventPage eventId="evt-1" nextGameHint={{ maxPlayers: 6, phase: "open" }} />);
-    expect(screen.getAllByTestId("skeleton-slot")).toHaveLength(6);
-  });
-
-  it("holds a pitch of 16 until it knows better", () => {
+    expect(screen.getByTestId("roster-skeleton")).toHaveAttribute("data-area", "roster");
+    expect(screen.getAllByTestId("skeleton-row")).toHaveLength(6);
+    cleanup();
     renderWithTheme(<EventPage eventId="evt-1" />);
-    expect(screen.getAllByTestId("skeleton-slot")).toHaveLength(16);
+    expect(screen.getAllByTestId("skeleton-row")).toHaveLength(6);
   });
 
   it("holds no next game when the server said there is none (a one-off that has ended) or it is cancelled", () => {
@@ -129,7 +128,7 @@ describe("EventPage — the loading page holds only the room that will be used",
   it("holds only the date line when sign-ups are about to open: there is no lineup to draw yet", () => {
     renderWithTheme(<EventPage eventId="evt-1" nextGameHint={{ maxPlayers: 10, phase: "signupsSoon" }} />);
     expect(screen.getByTestId("next-game-skeleton")).toBeInTheDocument();
-    expect(screen.queryAllByTestId("skeleton-slot")).toHaveLength(0);
+    expect(screen.queryByTestId("roster-skeleton")).not.toBeInTheDocument();
   });
 
   it("holds the strip's smaller place when this viewer last saw the strip here", () => {

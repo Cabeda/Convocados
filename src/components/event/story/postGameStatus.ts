@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiRequest } from "~/lib/api/client";
 import type { SeasonRankMovement } from "~/lib/rankExplainer";
+import type { PaymentMethod } from "~/lib/paymentMethods";
 
 /** The last game's wrap-up state for the current viewer (GET /api/events/{id}/post-game-status). */
 export interface PostGameStatus {
@@ -43,6 +44,8 @@ export interface PostGameStatus {
   lastGamePlayerCount?: number | null;
   /** The collector has payment details to show ("How to pay"). */
   payerHasPaymentDetails?: boolean;
+  /** How the collector can be paid, for someone in the game: the pay row opens or copies it. */
+  payerPaymentMethods?: PaymentMethod[];
 }
 
 /** What the viewer has just done, believed before the server confirms it. */
@@ -111,7 +114,7 @@ export function usePostGameStatus(eventId: string, initial: PostGameStatus | nul
       })) as PostGameStatus;
       const prev = statusRef.current;
       const merged = light && prev
-        ? { ...next, viewerNames: next.viewerNames ?? prev.viewerNames, payerHasPaymentDetails: next.payerHasPaymentDetails ?? prev.payerHasPaymentDetails }
+        ? { ...next, viewerNames: next.viewerNames ?? prev.viewerNames, payerHasPaymentDetails: next.payerHasPaymentDetails ?? prev.payerHasPaymentDetails, payerPaymentMethods: next.payerPaymentMethods ?? prev.payerPaymentMethods }
         : next;
       statusRef.current = merged;
       setStatus(merged);

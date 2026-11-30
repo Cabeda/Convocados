@@ -7,6 +7,7 @@ import { summarizePayments } from "~/lib/paymentSummary";
 import { buildRankExplainerHref, outcomeFromScore, type RankOutcome } from "~/lib/rankExplainer";
 import type { PostGameStatus } from "./postGameStatus";
 import { tappable } from "./styles";
+import { typo } from "./typeScale";
 
 /**
  * Where the Ranking tile goes. The recap says "+143 points this season" in one plain line; the tile is
@@ -50,8 +51,8 @@ export function RecapLinks({ eventId, status, showPayments }: { eventId: string;
           }}
         >
           <Box aria-hidden sx={{ display: "flex", height: 20, color: "text.secondary" }}>{l.icon}</Box>
-          <Box sx={{ fontSize: "0.9375rem", fontWeight: 700, lineHeight: 1.25, textAlign: "center", overflowWrap: "break-word", maxWidth: "100%" }}>{l.label}</Box>
-          <Box sx={{ fontSize: "0.8125rem", color: "text.secondary", lineHeight: 1.3, textAlign: "center", maxWidth: "100%" }}>{l.sub}</Box>
+          <Box sx={{ ...typo.label, textAlign: "center", overflowWrap: "break-word", maxWidth: "100%" }}>{l.label}</Box>
+          <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{l.sub}</Box>
         </Button>
       ))}
     </Box>

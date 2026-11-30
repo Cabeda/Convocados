@@ -1,6 +1,6 @@
 /* eslint-disable @eslint-react/set-state-in-effect, react-hooks/set-state-in-effect -- Sync-from-server pattern: server data initializes local state, user interactions mutate it, server data resyncs on refetch. Setting from async fetch callbacks is also fine. */
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { Container, Typography, Stack, Button } from "@mui/material";
+import { Box, Container, Typography, Button } from "@mui/material";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useLocale } from "~/lib/useT";
@@ -18,6 +18,7 @@ import {
 } from "./event";
 import { buildEventShareText, shareableUrl, shareEvent } from "./event/shareEvent";
 import type { EventData } from "./event";
+import { TWO_COLUMNS } from "./event/story/PageSection";
 import { EventRecap, lastRecapShape } from "./event/story/EventRecap";
 import { CancelledBanner } from "./event/story/CancelledBanner";
 import { RecapSkeleton } from "./event/story/RecapSkeleton";
@@ -34,6 +35,27 @@ import { deriveEventPermissions } from "~/lib/eventView";
 
 
 // ── Main component ────────────────────────────────────────────────────────────
+
+/**
+ * The event page's layout. Below `sm` one column, as on a phone. From `sm` still one column, capped at 40rem and centred, so a
+ * tablet's content does not stretch. From `md`, when the roster has something to show, two columns (5/12 and 7/12): the story
+ * on the left (title, last game, next game and its answer), the people on the right (line-up or teams, bench, who is invited).
+ * The DOM order is the reading order (header, recap, next game, roster) at every width; the grid areas only place it.
+ * With no roster (a one-off that ended, a game between weeks) there is no second column and the first stays centred and capped.
+ */
+const eventGrid = {
+  display: "grid", mx: "auto", width: "100%", maxWidth: { xs: "none", sm: "40rem" },
+  gridTemplateColumns: "minmax(0, 1fr)",
+  gridTemplateAreas: '"notice" "head" "recap" "next" "roster" "push"',
+  // In em, not px: a larger text size in the browser's settings moves this breakpoint with it, so big text gets one column too.
+  [TWO_COLUMNS]: {
+    "&:has(> [data-area=roster])": {
+      maxWidth: "70rem", columnGap: 5, gridTemplateColumns: "minmax(0, 5fr) minmax(0, 7fr)",
+      gridTemplateRows: "auto auto auto auto auto 1fr",
+      gridTemplateAreas: '"notice notice" "head roster" "recap roster" "next roster" "push roster" "rest roster"',
+    },
+  },
+} as const;
 
 // #463 high-intent: pending RSVP + event kicking off within 48h.
 // Render the push prompt as a centered modal so it's harder to ignore.
@@ -73,6 +95,8 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
   const [cancelConfirmBusy, setCancelConfirmBusy] = useState(false);
   // The recap still has something for the viewer to do, so the RSVP is the quiet variant.
   const [recapBlocking, setRecapBlocking] = useState(false);
+  // The recap puts something above the next game: only then does the next game need its "Next game" label.
+  const [recapShown, setRecapShown] = useState(false);
 
   // The server renders a read-only event summary into the body so clients that
   // do not run JS (agents, crawlers) can read the event. Once this island
@@ -285,16 +309,21 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
     <ThemeModeProvider>
       <ResponsiveLayout>
         {/* One viewport tall at least, in this state and the next, so the footer is below the fold in both and never jumps into view. */}
-        <Container maxWidth="md" sx={{ py: 4, minHeight: "100dvh" }}>
-          <Stack sx={{ gap: 3 }}>
-            <HeaderSkeleton />
+        <Container maxWidth={false} sx={{ py: 4, minHeight: "100dvh" }}>
+          <Box sx={eventGrid}>
+            <Box sx={{ gridArea: "head", minWidth: 0, mb: 3 }}><HeaderSkeleton /></Box>
             {/* Only when a last game is known to exist (the page was told so, or this viewer has seen its recap here). */}
-            {(hasLastGame || lastRecapShape(eventId) !== null) && <RecapSkeleton strip={lastRecapShape(eventId) === "strip"} />}
-            {/* Only what will be there: as many places as the game has, and none for a game with no next game. */}
-            {(!nextGameHint || ["open", "live", "signupsSoon"].includes(nextGameHint.phase)) && (
-              <NextGameSkeleton maxPlayers={nextGameHint?.maxPlayers} headerOnly={nextGameHint?.phase === "signupsSoon"} />
+            {(hasLastGame || lastRecapShape(eventId) !== null) && (
+              <Box sx={{ gridArea: "recap", minWidth: 0, mb: 3 }}><RecapSkeleton strip={lastRecapShape(eventId) === "strip"} /></Box>
             )}
-          </Stack>
+            {/* Only what will be there: the roster's room, and none for a game with no next game. */}
+            {(!nextGameHint || ["open", "live", "signupsSoon"].includes(nextGameHint.phase)) && (
+              <NextGameSkeleton
+                maxPlayers={nextGameHint?.maxPlayers} headerOnly={nextGameHint?.phase === "signupsSoon"}
+                label={hasLastGame || lastRecapShape(eventId) !== null}
+              />
+            )}
+          </Box>
         </Container>
       </ResponsiveLayout>
     </ThemeModeProvider>
@@ -326,61 +355,64 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
   return (
     <ThemeModeProvider>
       <ResponsiveLayout>
-        <Container maxWidth="md" sx={{ py: 4, minHeight: "100dvh" }}>
-          <Stack sx={{ gap: 3 }}>
+        <Container maxWidth={false} sx={{ py: 4, minHeight: "100dvh" }}>
+          <Box data-testid="event-grid" sx={eventGrid}>
 
             {inviteToken && event && (
-              <InviteBanner token={inviteToken} eventId={event.id} onAccepted={fetchEvent} />
+              <Box sx={{ gridArea: "notice", mb: 3 }}>
+                <InviteBanner token={inviteToken} eventId={event.id} onAccepted={fetchEvent} />
+              </Box>
             )}
 
-            <div>
-            <EventHeader
-              eventId={eventId}
-              event={event}
-              sport={event.sport}
-              gameDate={gameDate}
-              canEditSettings={canEditSettings}
-              isAuthenticated={isAuthenticated}
-              isOwnerless={isOwnerless}
-              isParticipant={!!session?.user?.id && event.players.some((p) => p.userId === session.user.id)}
-              hasTeams={event.teamResults.length > 0}
-              gameStatus={event.gameStatus}
-              inviteToken={inviteToken}
-              onSaveTitle={handleSaveTitle}
-              onSaveLocation={handleSaveLocation}
-              onSaveDateTime={handleSaveDateTime}
-              onSaveSport={handleSaveSport}
-              onClaimOwnership={handleClaimOwnership}
-              onSignedIn={() => { refetchSession?.(); fetchEvent(); }}
-              onCancelGame={() => setCancelConfirmOpen(true)}
-            />
-            <OfflineNotice since={offlineSince} />
-            </div>
-
-            {cancelled && <CancelledBanner canManage={canEditSettings} />}
+            <Box sx={{ gridArea: "head", minWidth: 0, mb: 3 }}>
+              <EventHeader
+                eventId={eventId}
+                event={event}
+                sport={event.sport}
+                gameDate={gameDate}
+                canEditSettings={canEditSettings}
+                isAuthenticated={isAuthenticated}
+                isOwnerless={isOwnerless}
+                hasTeams={event.teamResults.length > 0}
+                gameStatus={event.gameStatus}
+                inviteToken={inviteToken}
+                onSaveTitle={handleSaveTitle}
+                onSaveLocation={handleSaveLocation}
+                onSaveDateTime={handleSaveDateTime}
+                onSaveSport={handleSaveSport}
+                onClaimOwnership={handleClaimOwnership}
+                onSignedIn={() => { refetchSession?.(); fetchEvent(); }}
+                onCancelGame={() => setCancelConfirmOpen(true)}
+              />
+              <OfflineNotice since={offlineSince} />
+              {cancelled && <Box sx={{ mt: 3 }}><CancelledBanner canManage={canEditSettings} /></Box>}
+            </Box>
 
             {/* Last game recap — for everyone (signed-out and non-players get the result).
                 Seeded from the initial payload so nothing flashes before the client fetch. */}
-            <EventRecap
-              eventId={eventId}
-              initialStatus={event?.postGameStatus ?? null}
-              viewerName={session?.user?.name ?? null}
-              isAuthenticated={isAuthenticated}
-              canManage={isOwner || isAdmin}
-              isRecurring={!!event.isRecurring}
-              hasLastGame={event.hasLastGame}
-              nextKickoff={event.dateTime}
-              timezone={event.timezone}
-              sport={event.sport}
-              deepLinkAction={deepLinkAction}
-              onBlockingChange={setRecapBlocking}
-              onResultChange={setLastResult}
-            />
+            <Box sx={{ gridArea: "recap", minWidth: 0, "&:empty": { display: "none" }, "&:not(:empty)": { mb: 3 } }}>
+              <EventRecap
+                eventId={eventId}
+                initialStatus={event?.postGameStatus ?? null}
+                viewerName={session?.user?.name ?? null}
+                isAuthenticated={isAuthenticated}
+                canManage={isOwner || isAdmin}
+                isRecurring={!!event.isRecurring}
+                hasLastGame={event.hasLastGame}
+                nextKickoff={event.dateTime}
+                timezone={event.timezone}
+                sport={event.sport}
+                deepLinkAction={deepLinkAction}
+                onBlockingChange={setRecapBlocking}
+                onShownChange={setRecapShown}
+                onResultChange={setLastResult}
+              />
+            </Box>
 
             <NextGame
               eventId={eventId} event={event} setEvent={setEvent} refetch={fetchEvent} beginWrite={beginWrite}
               viewer={session?.user ? { id: session.user.id, name: session.user.name } : null}
-              perms={perms} rsvp={myRsvp} setRsvp={setMyRsvp} recapBlocking={recapBlocking}
+              perms={perms} rsvp={myRsvp} setRsvp={setMyRsvp} recapBlocking={recapBlocking} recapVisible={recapShown}
               deepLinkAction={deepLinkAction} notify={setSnackbar}
               onSignedIn={() => { refetchSession?.(); fetchEvent(); }}
             />
@@ -388,10 +420,12 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
             {/* #457 Push prompt — the last, quietest thing on the page: one row after the next game, and only once the recap has
                 nothing left for the viewer. #463 high-intent (a pending RSVP within 48h) is still a modal, which asks at once. */}
             {(!recapBlocking || highIntentPush) && (
-              <PushPromptBanner quiet followCount={0} forceOnEventDetail={isAuthenticated} highIntent={highIntentPush} />
+              <Box sx={{ gridArea: "push", minWidth: 0, mt: 3, "&:empty": { display: "none" } }}>
+                <PushPromptBanner quiet followCount={0} forceOnEventDetail={isAuthenticated} highIntent={highIntentPush} />
+              </Box>
             )}
 
-          </Stack>
+          </Box>
         </Container>
 
         <EventDialogs

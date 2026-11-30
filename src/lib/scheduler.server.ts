@@ -264,6 +264,21 @@ async function _processPostGameJob(job: { id: string; eventId: string | null }) 
   if (outcome === "already-sent" || outcome === "archived") return;
   await drainNotificationQueue();
   await markReminderSent(job.eventId, "post-game");
+  await escalatePaymentsNow(job.eventId);
+}
+
+/**
+ * The game just ended: ask for the money now rather than at the next five-minute maintenance tick, with the payer
+ * the group set beforehand. The same escalation as the cron's, for this one event; each stage is claimed before it is
+ * sent, so whichever runs second finds nothing to do. A failure here never fails the post-game job — the cron retries.
+ */
+async function escalatePaymentsNow(eventId: string): Promise<void> {
+  try {
+    const { processPaymentEscalation } = await import("./paymentNudgeEscalation.server");
+    await processPaymentEscalation({ eventId });
+  } catch (err) {
+    log.error({ eventId, err }, "Payment nudge at game end failed; the cron will retry");
+  }
 }
 
 /**

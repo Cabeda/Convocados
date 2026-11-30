@@ -4,7 +4,7 @@ import { alpha, type Theme } from "@mui/material/styles";
  * The few style fragments every tappable on the story cards shares, so a button,
  * a link tile and a stepper all feel the same under a thumb and under a keyboard.
  */
-export const NUMERAL_FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
+export { NUMERAL_FONT } from "./typeScale";
 
 export const EASE = "cubic-bezier(.2,.8,.2,1)";
 
@@ -58,10 +58,29 @@ export const hitArea = {
   "&::after": { content: '""', position: "absolute", inset: "-10px -6px" },
 } as const;
 
-/** A small labelled action in the quiet row under the info lines: the words are visible, 44px tall. */
-export const textAction = {
-  minHeight: 44, px: 1.25, gap: 0.75, borderRadius: 999, textTransform: "none", fontSize: "1rem", fontWeight: 600,
-  color: "text.secondary", ...tappable,
+/**
+ * The page's quiet fill for things that sit on it without a border or a shadow: the date tile, the pin's circle,
+ * the price pill. A wash of the secondary colour, so it follows light and dark by itself.
+ * Secondary text on it keeps 4.5:1 in both modes.
+ */
+export const tonal = (theme: Theme) => alpha(theme.palette.secondary.main, theme.palette.mode === "dark" ? 0.16 : 0.12);
+
+/** The same wash in the primary colour, for the one thing a person is invited to do. */
+export const tonalPrimary = (theme: Theme, strength = 1) => alpha(theme.palette.primary.main, (theme.palette.mode === "dark" ? 0.16 : 0.12) * strength);
+
+/** A labelled action under the title (Follow game, Edit details): a tonal pill, 44px tall, with its icon and its words. */
+export const pillAction = {
+  minHeight: 44, px: 2, gap: 0.5, borderRadius: 999, textTransform: "none", fontSize: "1rem", fontWeight: 600, lineHeight: 1.25,
+  color: "primary.main", bgcolor: (theme: Theme) => tonalPrimary(theme),
+  "&:hover": { bgcolor: (theme: Theme) => tonalPrimary(theme, 1.6) },
+  "& .MuiButton-startIcon": { m: 0 },
+  ...tappable,
+} as const;
+
+/** The same pill for an action that is not the invitation: neutral instead of primary. */
+export const pillActionQuiet = {
+  ...pillAction, color: "text.primary", bgcolor: tonal,
+  "&:hover": { bgcolor: (theme: Theme) => alpha(theme.palette.secondary.main, theme.palette.mode === "dark" ? 0.26 : 0.2) },
 } as const;
 
 /**

@@ -229,7 +229,8 @@ describe("LastGameRecap — strip and toggle", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "I've paid" })).toBeNull(); // inert + aria-hidden, still in the DOM so it can animate open
     expect(screen.getByTestId("score-one")).toHaveTextContent("5"); // the same element, resized
-    expect(screen.getByTestId("recap-header-label")).toHaveTextContent(/^Last game · Wed 4 Mar · You won$/);
+    expect(screen.getByTestId("recap-header-label")).toHaveTextContent(/^Last game · Wed 4 Mar$/); // a quiet caption …
+    expect(screen.getByTestId("recap-strip-outcome")).toHaveTextContent(/^You won$/); // … and the outcome in its own line, not dot-joined onto it
   });
 
   it("opens from the strip with the toggle, and by tapping the scoreboard", () => {

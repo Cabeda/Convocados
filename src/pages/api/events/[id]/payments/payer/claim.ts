@@ -78,7 +78,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   try {
-    await setPaymentConfig(eventId, gameId, { mode: "tracked", payerEventPlayerId: me.id });
+    await setPaymentConfig(eventId, gameId, { mode: "tracked", payerEventPlayerId: me.id }, { actorUserId: userId });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Invalid payment config.";
     return Response.json({ error: message }, { status: 400 });

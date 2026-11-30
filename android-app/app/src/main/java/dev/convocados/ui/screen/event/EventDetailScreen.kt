@@ -1571,10 +1571,9 @@ fun EventDetailScreen(
                             }
                             // A one-off that has ended has no next game: "Play again?" stands in its place.
                             if (playAgain) {
-                                val nowEvery = stringResource(
-                                    R.string.story_pa_now_every,
-                                    weekdayOf(startMs, ev.timezone, LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()),
-                                )
+                                val configuration = LocalConfiguration.current
+                                val locale = remember(configuration) { configuration.locales[0] ?: java.util.Locale.getDefault() }
+                                val nowEvery = stringResource(R.string.story_pa_now_every, weekdayOf(startMs, ev.timezone, locale))
                                 val failedText = stringResource(R.string.story_pa_failed)
                                 PlayAgain(
                                     view = playAgainView(canEdit, ev.ownerName),

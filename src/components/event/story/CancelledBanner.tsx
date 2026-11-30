@@ -1,6 +1,7 @@
 import { Box, Button, Typography } from "@mui/material";
 import { useT } from "~/lib/useT";
 import { ACTION_HEIGHT, tappable } from "./styles";
+import { typo } from "./typeScale";
 
 /**
  * The game is off. Plain words, a bar in the error colour on the left, and what happens next:
@@ -10,10 +11,10 @@ export function CancelledBanner({ canManage }: { canManage: boolean }) {
   const t = useT();
   return (
     <Box component="section" aria-labelledby="cancelled-title" sx={{ borderLeft: "4px solid", borderColor: "error.main", pl: 2, py: 0.5 }}>
-      <Typography id="cancelled-title" component="h2" sx={{ fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.3, textWrap: "balance" }}>
+      <Typography id="cancelled-title" component="h2" sx={{ ...typo.section, textWrap: "balance" }}>
         {t("cancelledTitle")}
       </Typography>
-      <Typography sx={{ fontSize: "1rem", color: "text.secondary", lineHeight: 1.4, textWrap: "pretty" }}>
+      <Typography sx={{ ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>
         {t(canManage ? "cancelledBodyAdmin" : "cancelledBodyPlayer")}
       </Typography>
       {canManage && (

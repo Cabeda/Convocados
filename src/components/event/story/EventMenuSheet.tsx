@@ -15,10 +15,14 @@ import PaymentsIcon from "@mui/icons-material/Payments";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
 import SettingsIcon from "@mui/icons-material/Settings";
 import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
+import EditIcon from "@mui/icons-material/Edit";
+import BookmarkIcon from "@mui/icons-material/Bookmark";
+import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
 import { useT } from "~/lib/useT";
 import type { TranslationKey } from "~/lib/i18n";
 import type { MenuGroup, MenuGroupId, MenuItemId } from "~/lib/eventHeader";
 import { tappable } from "./styles";
+import { typo } from "./typeScale";
 
 interface Props {
   open: boolean;
@@ -33,6 +37,10 @@ interface Props {
   inviteToken?: string | null;
   onCancelGame: () => void;
   onOpenNotifications: () => void;
+  /** Follow, as the sheet shows it: null when signed out (the row then reads "Sign in to follow"). */
+  following: boolean | null;
+  onFollow: () => void;
+  onEdit: () => void;
 }
 
 const GROUP_LABEL: Record<MenuGroupId, TranslationKey> = {
@@ -44,6 +52,7 @@ const LABEL: Record<MenuItemId, TranslationKey> = {
   history: "menuHistory", seasons: "menuSeasons", attendance: "attendance", log: "activityLog",
   ratings: "menuRatings", payments: "paymentsPageTitle", watch: "watchScore",
   notifications: "myNotificationsMenu", lineup: "menuManageLineup", settings: "menuEventSettings",
+  follow: "followGame", edit: "editDateTime",
 };
 
 /** The two ways to add a game to a calendar say who each is for, in words people use. */
@@ -54,13 +63,13 @@ const ICON: Record<MenuItemId, ReactNode> = {
   history: <HistoryIcon />, seasons: <LeaderboardIcon />, attendance: <EmojiPeopleIcon />, log: <AssignmentIcon />,
   ratings: <EmojiEventsIcon />, payments: <PaymentsIcon />, watch: <SportsSoccerIcon />,
   notifications: <NotificationsIcon />, lineup: <FormatListNumberedIcon />, settings: <SettingsIcon />,
+  follow: <BookmarkBorderIcon />, edit: <EditIcon />,
 };
 
 const row = {
-  display: "flex", alignItems: "center", justifyContent: "flex-start", gap: 1.5, width: "100%", minHeight: 48, px: 2, py: 1,
-  textAlign: "left", fontSize: "1rem", color: "text.primary", textDecoration: "none", ...tappable,
-  "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
-} as const;
+ display: "flex", alignItems: "center", justifyContent: "flex-start", gap: 1.5, width: "100%", minHeight: 48, px: 2, py: 1,
+ textAlign: "left", ...typo.caption, color: "text.primary", textDecoration: "none", ...tappable,
+ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" } } as const;
 
 /**
  * Content that scrolls says so: a soft shadow at an edge that still has more behind it,
@@ -87,12 +96,14 @@ const scrollShadow = (th: Theme) => {
  * Groups of 48px rows under a visible Close; it closes on Close, Esc, swipe or a tap outside,
  * and on a short screen the rows scroll under it.
  */
-export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, inviteToken, onCancelGame, onOpenNotifications }: Props) {
+export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, inviteToken, onCancelGame, onOpenNotifications, following, onFollow, onEdit }: Props) {
   const t = useT();
   const theme = useTheme();
   const calm = useMediaQuery("(prefers-reduced-motion: reduce)");
   const side = useMediaQuery(theme.breakpoints.up("md"));
 
+  // Follow reads as what a tap will do: "Follow game", "Following", or "Sign in to follow" when signed out.
+  const labelOf = (id: MenuItemId) => (id === "follow" ? t(following === null ? "signInToFollow" : following ? "followingGame" : "followGame") : t(LABEL[id]));
   const link = (href: string, external = false) => ({ component: "a", href, onClick: onClose, ...(external ? { target: "_blank", rel: "noopener noreferrer" } : {}) });
   const target = (id: MenuItemId) => {
     const page = (name: string) => link(`/events/${eventId}/${name}${inviteToken ? `?inviteToken=${encodeURIComponent(inviteToken)}` : ""}`);
@@ -110,6 +121,8 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
       case "watch": return link(`/watch/${eventId}`, true);
       case "cancel": return { onClick: () => { onClose(); onCancelGame(); } };
       case "notifications": return { onClick: () => { onClose(); onOpenNotifications(); } };
+      case "follow": return { onClick: () => { onClose(); onFollow(); } };
+      case "edit": return { onClick: () => { onClose(); onEdit(); } };
     }
   };
 
@@ -133,7 +146,7 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
     >
       <Box sx={{ flex: "none", display: "flex", alignItems: "center", justifyContent: "space-between", pl: 2, pr: 0.5, pt: side ? 1 : 0.5 }}>
         {!side && <Box aria-hidden sx={{ position: "absolute", top: 8, left: "50%", ml: "-18px", width: 36, height: 4, borderRadius: 2, bgcolor: "divider" }} />}
-        <Typography component="span" sx={{ fontSize: "1.0625rem", fontWeight: 700, mt: side ? 0 : 1 }}>{t("moreActions")}</Typography>
+        <Typography component="span" sx={{ ...typo.section, mt: side ? 0 : 1 }}>{t("moreActions")}</Typography>
         <IconButton aria-label={t("closeMenu")} onClick={onClose} sx={{ width: 44, height: 44, mt: side ? 0 : 1, color: "text.primary", ...tappable }}>
           <CloseIcon />
         </IconButton>
@@ -147,18 +160,18 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
         )}
         {groups.map((g) => (
           <Box key={g.id} role="group" aria-labelledby={`menu-${g.id}`} sx={{ borderTop: 1, borderColor: "divider" }}>
-            <Typography id={`menu-${g.id}`} component="h2" sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: "0.875rem", fontWeight: 600, color: "text.secondary" }}>
+            <Typography id={`menu-${g.id}`} component="h2" sx={{ px: 2, pt: 1.5, pb: 0.5, ...typo.section }}>
               {t(GROUP_LABEL[g.id])}
             </Typography>
             {g.items.map((id) => (
               <ButtonBase key={id} sx={{ ...row, color: id === "cancel" ? "error.main" : "text.primary", fontWeight: id === "cancel" ? 600 : 400 }} {...target(id)}>
-                {ICON[id]}
+                {id === "follow" && following ? <BookmarkIcon /> : ICON[id]}
                 {SUB[id] ? (
                   <Box component="span" sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-                    <span>{t(LABEL[id])}</span>
-                    <Box component="span" sx={{ fontSize: "0.875rem", color: "text.secondary" }}>{t(SUB[id]!)}</Box>
+                    <span>{labelOf(id)}</span>
+                    <Box component="span" sx={{ ...typo.fine, color: "text.secondary" }}>{t(SUB[id]!)}</Box>
                   </Box>
-                ) : <span>{t(LABEL[id])}</span>}
+                ) : <span>{labelOf(id)}</span>}
               </ButtonBase>
             ))}
           </Box>

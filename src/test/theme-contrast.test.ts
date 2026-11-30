@@ -71,9 +71,9 @@ describe("the outline of a control shows at 3:1 on the page and on a card, in bo
     });
   }
 
-  it("is not the divider in the lineup's open spots, Add a friend or the chips", () => {
+  it("is not the divider in the Add a friend capsule, the draw button or the panel's chips", () => {
     const dir = resolve(__dirname, "../components/event/story");
-    for (const file of ["LineupSlots.tsx", "NextGame.tsx", "AddFriendPanel.tsx"]) {
+    for (const file of ["AddCapsule.tsx", "TeamsBlock.tsx", "AddFriendPanel.tsx"]) {
       const source = readFileSync(resolve(dir, file), "utf8");
       expect(source, file).toMatch(/controlBorder/);
     }

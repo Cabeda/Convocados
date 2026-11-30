@@ -93,15 +93,12 @@ async function addPlayerViaApi(request: APIRequestContext, eventId: string, name
   expect(res.status()).toBe(200);
 }
 
-/** "Who's in" lists the names; it starts folded on a plain game, so open it when it is not already. */
+/** The line-up lists the names, always open: wait for it. */
 async function openWhosIn(page: Page): Promise<void> {
-  const toggle = page.getByRole("button", { name: "Who's in" });
-  await expect(toggle).toBeVisible({ timeout: 10_000 });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await expect(page.getByTestId("whos-in")).toBeVisible();
+  await expect(page.getByTestId("lineup-list")).toBeVisible({ timeout: 10_000 });
 }
 
-const whosIn = (page: Page) => page.getByTestId("whos-in");
+const whosIn = (page: Page) => page.getByTestId("lineup-list");
 
 /** Open "Add a friend" and add one name; the panel stays open for the next one. */
 async function addFriendViaUi(page: Page, name: string): Promise<void> {
@@ -150,7 +147,7 @@ test.describe("Event page — add and remove players (issue #455)", () => {
     await openWhosIn(page);
     await expectRosterContains(page, request, eventId, target);
     expect(await getRoster(request, eventId)).toEqual([target]);
-    await expect(page.getByRole("group", { name: "1 of 10 places taken" })).toBeVisible();
+    await expect(page.getByTestId("lineup-count")).toContainText("1 of 10 are in");
   });
 
   test("a signed-in organizer adds friends one after another from the Add a friend panel", async ({ page, request }) => {
@@ -160,14 +157,13 @@ test.describe("Event page — add and remove players (issue #455)", () => {
 
     await page.goto(`/events/${eventId}`);
     for (const name of targets) await addFriendViaUi(page, name);
-    // "Who's in" appears with the first name.
     await openWhosIn(page);
 
     // The panel stayed open for the next person, so the whole group went in without reopening it.
     await expect(page.getByRole("group", { name: "Add a friend" })).toBeVisible();
     for (const name of targets) await expectRosterContains(page, request, eventId, name);
     expect(await getRoster(request, eventId)).toEqual(targets);
-    await expect(page.getByRole("group", { name: "3 of 10 places taken" })).toBeVisible();
+    await expect(page.getByTestId("lineup-count")).toContainText("3 of 10 are in");
   });
 
   test("typing a name and pressing Enter adds it straight away — no choice dialog, and an invite link is one tap away", async ({ page, request }) => {

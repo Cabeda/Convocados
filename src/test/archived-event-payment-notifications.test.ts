@@ -123,6 +123,8 @@ describe("processPaymentEscalation skips archived events", () => {
       "Past Game",
       expect.stringContaining("5.00€"),
       expect.stringContaining("action=pay"),
+      undefined,
+      expect.objectContaining({ key: "payNudgeStage1" }),
     );
   });
 });

@@ -317,6 +317,15 @@ export async function cleanupStalePushTokens(): Promise<{ appTokens: number; web
 }
 
 /**
+ * A push body kept as a translation key, so each device is told in its own language (`sub.locale` /
+ * `token.locale`, the same source `sendPushToEvent` reads). The plain `body` beside it is the English fallback.
+ */
+export interface PushText {
+  key: TranslationKey;
+  params: Record<string, string>;
+}
+
+/**
  * Send a push notification to a user's mobile devices via FCM.
  * `extras` are merged into the FCM data payload so the Android app can build
  * quick actions (e.g. inviteToken for ADR 0025 accept/decline).
@@ -327,11 +336,17 @@ async function sendAppPushToUser(
   body: string,
   url: string,
   extras?: Record<string, string>,
+  i18n?: PushText,
 ): Promise<void> {
   const tokens = await prisma.appPushToken.findMany({ where: { userId, platform: { in: FCM_PLATFORMS } } });
   if (tokens.length === 0) return;
 
-  const fcmMessages = tokens.map((t) => ({ token: t.token, title, body, data: { url, ...(extras ?? {}) } }));
+  const fcmMessages = tokens.map((t) => ({
+    token: t.token,
+    title,
+    body: i18n ? createT((t.locale as Locale) ?? "en")(i18n.key, i18n.params) : body,
+    data: { url, ...(extras ?? {}) },
+  }));
   await sendFcmBatch(fcmMessages);
 }
 
@@ -485,9 +500,11 @@ export async function sendPushToUser(
   body: string,
   url: string,
   extras?: Record<string, string>,
+  /** Say the body in each device's own language. `body` stays the English fallback. */
+  i18n?: PushText,
 ) {
   // Send to mobile app tokens via FCM
-  const appPushPromise = sendAppPushToUser(userId, title, body, url, extras);
+  const appPushPromise = sendAppPushToUser(userId, title, body, url, extras, i18n);
 
   // Send to web push subscriptions — requires VAPID keys
   let webPushPromise: Promise<void> = Promise.resolve();
@@ -511,11 +528,11 @@ export async function sendPushToUser(
       if (subs.length === 0) return;
 
       const limit = pLimit(PUSH_CONCURRENCY);
-      const pushPayload = JSON.stringify({ title, body, url });
-
       await Promise.allSettled(
         subs.map((sub) =>
           limit(async () => {
+            const localBody = i18n ? createT((sub.locale as Locale) ?? "en")(i18n.key, i18n.params) : body;
+            const pushPayload = JSON.stringify({ title, body: localBody, url });
             try {
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },

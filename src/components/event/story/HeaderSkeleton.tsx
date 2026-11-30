@@ -13,12 +13,22 @@ export function HeaderSkeleton() {
         <Box sx={{ flex: 1 }} />
         {[0, 1].map((i) => <Box key={i} sx={{ ...bar(28, 28), borderRadius: "50%", mx: "8px" }} />)}
       </Box>
-      <Box sx={{ mt: 0.5, display: "grid", gap: "2px" }}>
-        <Box sx={{ ...bar("70%", 24), maxWidth: 320 }} />
-        <Box sx={{ ...bar("50%", 24), maxWidth: 220 }} />
+      {/* The place row (a pin and two lines), the fact pills, the action pills: the heights the real header has. */}
+      <Box sx={{ mt: 1, display: "grid", gap: 1.5 }}>
+        <Box sx={{ minHeight: 56, display: "flex", alignItems: "center", gap: 1.5 }}>
+          <Box sx={{ ...bar(40, 40), borderRadius: "50%" }} />
+          <Box sx={{ display: "grid", gap: "4px", flex: 1 }}>
+            <Box sx={{ ...bar("45%", 20), maxWidth: 200 }} />
+            <Box sx={{ ...bar("30%", 18), maxWidth: 140 }} />
+          </Box>
+        </Box>
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <Box sx={{ ...bar(88, 32), borderRadius: 999 }} />
+          <Box sx={{ ...bar(88, 32), borderRadius: 999 }} />
+        </Box>
       </Box>
-      <Box sx={{ mt: 0.5, minHeight: 44, display: "flex", alignItems: "center" }}>
-        <Box sx={{ ...bar(120, 28), borderRadius: 999 }} />
+      <Box sx={{ mt: 1.5, minHeight: 44, display: "flex", alignItems: "center" }}>
+        <Box sx={{ ...bar(140, 44), borderRadius: 999 }} />
       </Box>
     </Box>
   );

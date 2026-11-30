@@ -218,20 +218,23 @@ test.describe("Accessibility settings", () => {
       .toMatchObject({ settled: true, atMostThreeLines: true, restIsCutOff: true });
   });
 
-  test("forced colors: filled slots keep a 2px outline in the text colour, and yours is the system highlight", async ({ page }) => {
+  test("forced colors: the Add a friend capsule keeps its dashed outline in the text colour, and the viewer's row differs by weight, not colour", async ({ page }) => {
     await page.emulateMedia({ forcedColors: "active" });
     const eventId = await finishedGameFuture(page, "Forced Viewer");
     await page.goto(`/events/${eventId}`);
-    const slots = page.getByTestId("lineup-slots");
-    await expect(slots).toBeVisible();
-    const probe = async (css: string) => page.evaluate((c) => { const d = document.createElement("div"); d.style.cssText = c; document.body.appendChild(d); const v = getComputedStyle(d); const out = { bg: v.backgroundColor, color: v.color }; d.remove(); return out; }, css);
+    const list = page.getByTestId("lineup-list");
+    await expect(list).toBeVisible();
+    const probe = async (css: string) => page.evaluate((c) => { const d = document.createElement("div"); d.style.cssText = c; document.body.appendChild(d); const v = getComputedStyle(d); const out = { color: v.color }; d.remove(); return out; }, css);
     const canvasText = (await probe("color: CanvasText")).color;
-    const highlight = (await probe("background-color: Highlight")).bg;
-    const other = await page.getByTestId("slot").first().evaluate((el) => { const v = getComputedStyle(el); return { w: v.borderTopWidth, c: v.borderTopColor, style: v.borderTopStyle }; });
-    expect(other).toEqual({ w: "2px", c: canvasText, style: "solid" });
-    const mine = await page.getByTestId("slot-me").evaluate((el) => { const v = getComputedStyle(el); return { w: v.borderTopWidth, bg: v.backgroundColor }; });
-    expect(mine.w).toBe("2px");
-    expect(mine.bg).toBe(highlight);
+    const capsule = await page.getByTestId("add-capsule").evaluate((el) => { const v = getComputedStyle(el); return { w: parseFloat(v.borderTopWidth), c: v.borderTopColor, style: v.borderTopStyle }; });
+    expect(capsule.style).toBe("dashed");
+    expect(capsule.w, "a real outline, not a hairline of zero").toBeGreaterThanOrEqual(1);
+    expect(capsule.c).toBe(canvasText);
+    // Colour is overridden in forced colours, so the viewer's own name has to stand out by weight alone.
+    const weight = (testid: string) => page.locator(testid).first().evaluate((el) => Number(getComputedStyle(el.querySelector("span:last-of-type") ?? el).fontWeight));
+    const mine = await weight('[data-testid="roster-row"][data-me="true"]');
+    const other = await weight('[data-testid="roster-row"]:not([data-me])');
+    expect(mine).toBeGreaterThan(other);
   });
 });
 
