@@ -183,8 +183,8 @@ describe("GET history list — batched MVP summaries", () => {
 
     const res = await GET(getCtx({ id: event.id }));
     const body = await res.json();
-    // The banner's settledGameEligibleVoters also reports 0: a Game row with no
-    // durable roster/payment rows is not bridged by the frozen snapshot.
-    expect(body.data[0].mvp.eligibleVoters).toBe(0);
+    // A Game row with no durable roster/payment rows is bridged through the
+    // frozen names, exactly like the player lookup: Alice is linked and counts.
+    expect(body.data[0].mvp.eligibleVoters).toBe(1);
   });
 });

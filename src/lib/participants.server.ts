@@ -319,7 +319,10 @@ export async function settledGameEligibleVotersByOccurrence(
   const out = new Map<string, number>();
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
-    if (roster.gameId) {
+    // Same bridge as settledGamePlayersByOccurrence: a Game with no durable
+    // rows is answered from the frozen names, so the count and the player
+    // lookup can never disagree about one occurrence.
+    if (roster.gameId && roster.durable) {
       const voters = new Set(
         roster.participants.map((p) => p.eventPlayer.userId).filter((id): id is string => !!id),
       );
