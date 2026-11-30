@@ -17,6 +17,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { mergePlayerIdentity } from "./mergePlayer.server";
+import { movePlayerLedger } from "./payerIdentity.server";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -212,7 +213,17 @@ export async function mergeUsers(tx: Tx, survivorId: string, absorbedId: string)
   await tx.oauthRefreshToken.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.oauthConsent.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.monthlySubscription.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
-  await tx.walletTransaction.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
+  // Any ledger row the per-event identity collapse above did not already move
+  // (same-name skip, or an event with no roster row) still needs its embedded
+  // idempotency key rewritten, or the next sync posts a second charge.
+  const absorbedLedgerEvents = await tx.walletTransaction.findMany({
+    where: { userId: absorbedId },
+    select: { eventId: true },
+    distinct: ["eventId"],
+  });
+  for (const { eventId } of absorbedLedgerEvents) {
+    await movePlayerLedger(tx, { eventId, fromUserId: absorbedId, toUserId: survivorId });
+  }
   await tx.playerInvite.updateMany({ where: { invitedByUserId: absorbedId }, data: { invitedByUserId: survivorId } });
   await tx.crewProposalInvite.updateMany(
     { where: { invitedByUserId: absorbedId }, data: { invitedByUserId: survivorId } },
