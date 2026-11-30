@@ -3,9 +3,8 @@ import { getUpcomingReminders, getPostGameReminders, markReminderSent, deliverRe
 import { enqueueNotification, drainNotificationQueue } from "~/lib/notificationQueue.server";
 import { cleanupStalePushTokens, sendPushToUser } from "~/lib/push.server";
 import { sendPaymentReminder } from "~/lib/email.server";
-import { formatMoney, toCents } from "~/lib/money";
 import { getNotificationPrefs, wantsPaymentReminderEmail } from "~/lib/notificationPrefs.server";
-import { getPlayersWithPendingPayments, shouldSendPaymentReminder, markPaymentReminderSent } from "~/lib/paymentReminders.server";
+import { getPlayersWithPendingPayments, shouldSendPaymentReminder, markPaymentReminderSent, foldPendingPaymentsForEmail, reminderAmountLabel } from "~/lib/paymentReminders.server";
 import { cleanupExpiredRateLimits } from "~/lib/apiRateLimit.server";
 import { expireUnconfirmed } from "~/lib/priority.server";
 import { expireOldCredits } from "~/lib/creditExpiry.server";
@@ -103,16 +102,8 @@ export const POST: APIRoute = async ({ request }) => {
     // One email per Event+user. The reminder log dedups on that pair, so two
     // per-currency rows would race for the same slot — two mails, or none for
     // the currency that lost — so they are folded into one mail here.
-    const byEventUser = new Map<string, typeof pendingPayments>();
-    for (const pp of pendingPayments) {
-      const key = `${pp.eventId}::${pp.userId}`;
-      const group = byEventUser.get(key);
-      if (group) group.push(pp);
-      else byEventUser.set(key, [pp]);
-    }
-
     await Promise.allSettled(
-      [...byEventUser.values()].map((rows) =>
+      foldPendingPaymentsForEmail(pendingPayments).map((rows) =>
         limit(async () => {
           const pp = rows[0];
           try {
@@ -126,7 +117,7 @@ export const POST: APIRoute = async ({ request }) => {
             const eventUrl = `${APP_URL}/events/${pp.eventId}?action=pay`;
             await sendPaymentReminder(pp.email, {
               eventTitle: pp.eventTitle,
-              amount: rows.map((row) => formatMoney(toCents(row.amount), row.currency)).join(" + "),
+              amount: reminderAmountLabel(rows),
               eventUrl,
             });
             await markPaymentReminderSent(pp.eventId, pp.userId);

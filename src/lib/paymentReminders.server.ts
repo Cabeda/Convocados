@@ -1,5 +1,6 @@
 import { prisma } from "./db.server";
 import { findEndedPaymentOccurrences } from "./paymentDebt.server";
+import { formatMoney, toCents } from "./money";
 
 export interface PendingPaymentPlayer {
   eventId: string;
@@ -42,6 +43,30 @@ export async function getPlayersWithPendingPayments(): Promise<PendingPaymentPla
     const email = emails.get(debt.userId);
     return email ? [{ ...debt, email }] : [];
   });
+}
+
+/**
+ * One mail per Event+user: the reminder log dedups on that pair, so the
+ * per-currency rows fold into one group instead of racing for the same slot.
+ */
+export function foldPendingPaymentsForEmail(
+  pending: readonly PendingPaymentPlayer[],
+): PendingPaymentPlayer[][] {
+  const byEventUser = new Map<string, PendingPaymentPlayer[]>();
+  for (const pp of pending) {
+    const key = `${pp.eventId}::${pp.userId}`;
+    const group = byEventUser.get(key);
+    if (group) group.push(pp);
+    else byEventUser.set(key, [pp as PendingPaymentPlayer]);
+  }
+  return [...byEventUser.values()];
+}
+
+/** The amount line for that one mail: each currency's own total, joined. */
+export function reminderAmountLabel(rows: readonly PendingPaymentPlayer[]): string {
+  return rows
+    .map((row) => formatMoney(toCents(row.amount), row.currency))
+    .join(" + ");
 }
 
 /**
