@@ -117,16 +117,18 @@ class EventHeaderLogicTest {
     // ── whoCollectsLine ───────────────────────────────────────────────────────
     private fun payer(
         mode: String = "tracked", hasCost: Boolean = true, name: String? = "Maria", isPayer: Boolean = false,
-        roster: Boolean = true, vacant: Boolean = false, url: String? = null,
-    ) = PayerState(gameId = "g", mode = mode, hasCost = hasCost, payerName = name, isPayer = isPayer, isRosterPlayer = roster, payerDetailsUrl = url, vacant = vacant)
+        roster: Boolean = true, vacant: Boolean = false, url: String? = null, details: Boolean? = true,
+    ) = PayerState(
+        gameId = "g", mode = mode, hasCost = hasCost, payerName = name, isPayer = isPayer, isRosterPlayer = roster,
+        payerDetailsUrl = url, payerHasDetails = details, vacant = vacant,
+    )
 
-    private fun shown(state: PayerState?, canManage: Boolean = false, details: Boolean? = true) =
-        whoCollectsLine(state, canManage, details) as WhoCollectsLine.Shown
+    private fun shown(state: PayerState?, canManage: Boolean = false) = whoCollectsLine(state, canManage) as WhoCollectsLine.Shown
 
     @Test fun `nothing to say without a price, with untracked payments, or while unknown`() {
-        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(null, false, null))
-        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(hasCost = false), false, null))
-        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(mode = "untracked"), false, null))
+        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(null, false))
+        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(hasCost = false), false))
+        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(mode = "untracked"), false))
     }
 
     @Test fun `a roster player may take over from someone else`() {
@@ -148,15 +150,15 @@ class EventHeaderLogicTest {
     }
 
     @Test fun `the collector can stand down and is told when they share no way to be paid`() {
-        val s = shown(payer(isPayer = true, url = "/profile"), details = false)
+        val s = shown(payer(isPayer = true, url = "/profile", details = false))
         assertTrue(s.mine); assertTrue(s.needsDetails)
         assertFalse(s.canClaim); assertFalse(s.canTakeOver)
-        assertFalse(shown(payer(isPayer = true, url = "/profile"), details = true).needsDetails)
+        assertFalse(shown(payer(isPayer = true, url = "/profile", details = true)).needsDetails)
     }
 
     @Test fun `everyone else is told plainly when the collector shares nothing`() {
-        assertTrue(shown(payer(), details = false).noDetails)
-        assertFalse(shown(payer(), details = null).noDetails)
+        assertTrue(shown(payer(details = false)).noDetails)
+        assertFalse(shown(payer(details = null)).noDetails)
     }
 
     @Test fun `only the organizer may name someone else`() {

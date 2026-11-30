@@ -28,7 +28,7 @@ sealed interface WhoCollectsLine {
     ) : WhoCollectsLine
 }
 
-fun whoCollectsLine(state: PayerState?, canManage: Boolean, payerHasDetails: Boolean?): WhoCollectsLine {
+fun whoCollectsLine(state: PayerState?, canManage: Boolean): WhoCollectsLine {
     if (state == null || state.mode == "untracked" || !state.hasCost) return WhoCollectsLine.Hidden
     val collector = if (!state.vacant) state.payerName else null
     val mine = collector != null && state.isPayer
@@ -38,7 +38,7 @@ fun whoCollectsLine(state: PayerState?, canManage: Boolean, payerHasDetails: Boo
         canClaim = !mine && state.isRosterPlayer && collector == null,
         canTakeOver = !mine && state.isRosterPlayer && collector != null,
         canChoose = canManage,
-        needsDetails = mine && payerHasDetails != true && !state.payerDetailsUrl.isNullOrBlank(),
-        noDetails = collector != null && !mine && payerHasDetails == false,
+        needsDetails = mine && state.payerHasDetails != true && !state.payerDetailsUrl.isNullOrBlank(),
+        noDetails = collector != null && !mine && state.payerHasDetails == false,
     )
 }

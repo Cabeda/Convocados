@@ -441,6 +441,16 @@ data class PostGameStatus(
     val lastGamePlayerCount: Int? = null,
     /** The collector has payment details to show ("How to pay"). */
     val payerHasPaymentDetails: Boolean = false,
+    /** How the collector can be paid, for someone in the game: only what they chose to share. */
+    val payerPaymentMethods: List<PaymentMethod> = emptyList(),
+)
+
+/** One way to pay the collector (phone, MB Way, Revolut tag or link, cash, other). Mirrors `PaymentMethod` on the web. */
+@Serializable
+data class PaymentMethod(
+    val type: String,
+    val value: String,
+    val label: String? = null,
 )
 
 @Serializable
@@ -714,6 +724,8 @@ data class PayerState(
     val isRosterPlayer: Boolean = false,
     val canClaim: Boolean = false,
     val payerDetailsUrl: String? = null,
+    /** The reminder has somewhere to send people. Whether, never where; null when the server does not say. */
+    val payerHasDetails: Boolean? = null,
     val vacant: Boolean = false,
 )
 
