@@ -188,6 +188,7 @@ export function EventRecap(p: EventRecapProps) {
         <RecapReminder
           eventId={p.eventId} currency={status.costCurrency} highlight={p.deepLinkAction === "pay"}
           task={payTask?.kind === "pay" ? payTask : null}
+          methods={status.payerPaymentMethods} payerHasDetails={!!status.payerHasPaymentDetails}
           failed={reminderReport.failed} reported={reminderReported}
           onPay={() => {
             if (payTask?.kind !== "pay") return;
