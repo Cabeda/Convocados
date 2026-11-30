@@ -714,4 +714,11 @@
     <string name="story_tb_player_count_other">%1$s players</string>
     <string name="story_tb_failed">Couldn\'t save the teams. Try again.</string>
     <string name="story_tb_draw_failed">Something went wrong.</string>
+    <string name="story_pa_title">Play again?</string>
+    <string name="story_pa_manage">Make this a weekly game, or plan one more.</string>
+    <string name="story_pa_ask">Ask %1$s to plan the next one.</string>
+    <string name="story_pa_ask_nobody">Ask the organizer to plan the next one.</string>
+    <string name="story_pa_failed">Couldn\'t make it weekly. Try again.</string>
+    <string name="story_pa_now_every">Now every %1$s</string>
+    <string name="story_pa_plan_another">Plan another game</string>
 </resources>
