@@ -56,17 +56,20 @@ event-detail:
     reorder-players: { web: true, android: true, wearos: false }
     known-players-autocomplete: { web: true, android: true, wearos: false }
     contact-picker-invite: { web: true, android: true, wearos: false }
-    # Slice 2 of the event-page redesign. Android keeps its own event screen for now;
-    # follow-up: bring the flat header, the ⋮ bottom sheet and the cancelled banner to EventDetailScreen.
+    # Slice 2 of the event-page redesign. Android: the flat header (title, Share, Follow, ⋮, admin pencil, one venue row that
+    # opens maps) and the ⋮ Material 3 bottom sheet (This game / Look back / You / Manage). Not on Android: the cancelled
+    # banner, Cancel game, the Google calendar row (the system calendar covers it) and the watch scorer.
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
-    flat-header-actions: { web: true, android: false, wearos: false }
-    more-sheet: { web: true, android: false, wearos: false }
-    # Slice 3: the next-game block (date and countdown, RSVP row, slot lineup, bench line, waiting row) and the
-    # organizer's manage-lineup page (reorder, positions, remove). Android keeps its list; follow-up: EventDetailScreen
-    # gets the same blocks, with reorder and positions behind a manage screen.
+    flat-header-actions: { web: true, android: true, wearos: false }
+    more-sheet: { web: true, android: true, wearos: false }
+    # Slice 3: the next-game block (date tile, numeral time, one status line, meta row, RSVP row, one typographic roster,
+    # dashed add capsule, bench line, waiting row, organizer-only Undo) and the organizer's manage-lineup tools.
+    # Android: the manage tools are a sheet (reorder with arrows, positions, remove); no drag, no "reset order". The RSVP row
+    # has no "Can't make it" for someone who is not on the list yet (no decline call in the app), and the add panel is the
+    # existing one opened from the capsule. Wear is next.
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
-    next-game-block: { web: true, android: false, wearos: false }
-    manage-lineup: { web: true, android: false, wearos: false }
+    next-game-block: { web: true, android: true, wearos: false }
+    manage-lineup: { web: true, android: true, wearos: false }
 
 teams:
   web: true
