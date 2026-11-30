@@ -137,6 +137,4 @@ relevant section or dialog. Service worker `notificationclick` already opens the
   `PaymentNudgeStage` before it is sent, so the cron and the job cannot both send it.
 - Stages 1 and 2 say whom to pay when the Game has a payer ("You owe €5 to Josie — tap to pay"), in each device's own
   language. With no payer, or a stood-down one, the text is the one above. The URL is still `?action=pay`.
-- Known limit, not changed here: escalation reads the Event's *current* Game, so once a recurring event advances to its next
-  occurrence, stages 2 and 3 for the previous Game's debts no longer fire. Stage 1 is unaffected, because it is sent before
-  the advance.
+- The chase reads every ended occurrence Game (`paymentDebt.server.ts`), so a recurring reset does not stop stages 2 and 3.
