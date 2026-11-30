@@ -5,6 +5,8 @@ import { formatMoneyCompact } from "~/lib/money";
 import type { RecapTask } from "~/lib/eventStory";
 import { ACTION_HEIGHT, EASE, focusRing, tappable } from "./styles";
 import { typo } from "./typeScale";
+import { PayVia } from "./PayVia";
+import type { PaymentMethod } from "~/lib/paymentMethods";
 
 export interface RecapReminderProps {
   eventId: string;
@@ -18,6 +20,10 @@ export interface RecapReminderProps {
   reported: string | null;
   /** Scroll here and pulse once (the `?action=pay` deep link). */
   highlight?: boolean;
+  /** How the collector can be paid; only what they shared. */
+  methods?: readonly PaymentMethod[];
+  /** The collector has somewhere to be paid. False says so, plainly, instead of leaving a dead end. */
+  payerHasDetails?: boolean;
 }
 
 const CALM = "@media (prefers-reduced-motion: reduce)";
@@ -29,7 +35,7 @@ export const reminderSx = {
 } as const;
 
 /** On game day the recap is gone; an unpaid share lingers as this one small row. */
-export function RecapReminder({ eventId, currency, task, onPay, failed, reported, highlight }: RecapReminderProps) {
+export function RecapReminder({ eventId, currency, task, onPay, failed, reported, highlight, methods = [], payerHasDetails = true }: RecapReminderProps) {
   const { locale, t } = useLocale();
   const ref = useRef<HTMLDivElement>(null);
   const amount = formatMoneyCompact(task?.amount ?? 0, currency, locale);
@@ -56,6 +62,12 @@ export function RecapReminder({ eventId, currency, task, onPay, failed, reported
         <Typography sx={{ ...typo.section }}>{reported ?? t("recapReminderTitle", { amount })}</Typography>
         {!reported && <Typography sx={{ ...typo.fine, color: "text.secondary" }}>{t("recapReminderSub", { payer: task?.payerName ?? "" })}</Typography>}
         {failed && !reported && <Typography role="alert" sx={{ color: "error.main", ...typo.caption }}>{t("recapPayError")}</Typography>}
+        {!reported && task && payerHasDetails && methods.length > 0 && (
+          <PayVia inset={false} methods={methods} amount={task.amount} currency={currency} />
+        )}
+        {!reported && task && !payerHasDetails && (
+          <Typography data-testid="pay-no-details" sx={{ ...typo.fine, color: "text.secondary" }}>{t("ngCollectNoDetails", { name: task.payerName })}</Typography>
+        )}
         <Link
           href={`/events/${eventId}/payments`} underline="always"
           sx={{ display: "inline-flex", alignItems: "center", minHeight: 44, ...typo.label, borderRadius: 1, ...focusRing }}

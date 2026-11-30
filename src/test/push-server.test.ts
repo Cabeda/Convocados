@@ -91,6 +91,28 @@ describe("sendPushToUser", () => {
     expect(sendNotification).toHaveBeenCalledTimes(2);
   });
 
+  it("says an i18n body in each subscription's own language, the plain body being the fallback", async () => {
+    process.env.VAPID_PUBLIC_KEY = "test-public";
+    process.env.VAPID_PRIVATE_KEY = "test-private";
+    const user = await seedUser("u-push-locale");
+    await prisma.pushSubscription.create({ data: { userId: user.id, endpoint: "https://pt.endpoint", p256dh: "a", auth: "b", locale: "pt" } });
+    await prisma.pushSubscription.create({ data: { userId: user.id, endpoint: "https://de.endpoint", p256dh: "c", auth: "d", locale: "de" } });
+
+    const { sendNotification } = await import("web-push");
+    vi.mocked(sendNotification).mockClear();
+    await sendPushToUser(user.id, "Title", "💸 You owe 5.00€ to Josie — tap to pay", "/url", undefined, {
+      key: "payNudgeStage1Payer", params: { amount: "5.00€", payer: "Josie" },
+    });
+
+    const bodies = Object.fromEntries(
+      vi.mocked(sendNotification).mock.calls.map(([sub, payload]) => [(sub as { endpoint: string }).endpoint, JSON.parse(payload as string).body]),
+    );
+    expect(bodies).toEqual({
+      "https://pt.endpoint": "💸 Deves 5.00€ a Josie — toca para pagar",
+      "https://de.endpoint": "💸 Du musst 5.00€ an Josie zahlen — tippe, um zu bezahlen",
+    });
+  });
+
   it("skips web push when no VAPID keys are configured", async () => {
     const prevPublic = process.env.VAPID_PUBLIC_KEY;
     const prevPrivate = process.env.VAPID_PRIVATE_KEY;

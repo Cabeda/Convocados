@@ -11,6 +11,7 @@ import { parseTeamsSnapshot } from "./gameSnapshot";
 import { findViewerName, isNameInList, namesFromTeamsSnapshot } from "./snapshotParticipants";
 import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
+import type { PaymentMethod } from "./paymentMethods";
 
 /**
  * Shared post-game wrap-up status computation.
@@ -79,6 +80,11 @@ export interface PostGameStatusPayload {
   lastGamePlayerCount: number | null;
   /** The collector has somewhere to send money to (payment methods resolve), so the card can offer "How to pay". Left out of a `light` read. */
   payerHasPaymentDetails?: boolean;
+  /**
+   * Where and how the collector can be paid (the same account the reminder points at), for someone who is part of the
+   * game: the pay row opens it or copies it. A visitor learns only that there are some. Left out of a `light` read.
+   */
+  payerPaymentMethods?: PaymentMethod[];
 }
 
 export interface PostGameStatusOptions {
@@ -445,9 +451,16 @@ export async function computePostGameStatus(
 
   // Whether the collector has somewhere to send money to: drives the card's "How to pay" link.
   // Static for a page visit, so the poll skips the lookup.
-  const staticFields = light
-    ? {}
-    : { viewerNames, payerHasPaymentDetails: await collectorHasPaymentDetails(event.id, wrapUpSettlement) };
+  let staticFields: { viewerNames?: string[]; payerHasPaymentDetails?: boolean; payerPaymentMethods?: PaymentMethod[] } = {};
+  if (!light) {
+    const methods = await collectorPaymentMethods(event.id, wrapUpSettlement);
+    staticFields = {
+      viewerNames,
+      payerHasPaymentDetails: methods.length > 0,
+      // Only people in the game get the details themselves (the cost route gates them the same way).
+      ...(isParticipant && methods.length > 0 ? { payerPaymentMethods: methods } : {}),
+    };
+  }
 
   return {
     gameEnded, hasScore, hasCost, allPaid, allComplete, isParticipant, isPlayer,
@@ -477,16 +490,16 @@ export async function computePostGameStatus(
   };
 }
 
-/** Whether the collector of a tracked game has somewhere to send money to. A courtesy: it never fails the status. */
-async function collectorHasPaymentDetails(
+/** Where the collector of a tracked game can be paid. A courtesy: it never fails the status. */
+async function collectorPaymentMethods(
   eventId: string,
   settlement: { mode: string; payerName: string | null; gameId: string } | null,
-): Promise<boolean> {
-  if (!settlement || settlement.mode !== "tracked" || !settlement.payerName) return false;
+): Promise<PaymentMethod[]> {
+  if (!settlement || settlement.mode !== "tracked" || !settlement.payerName) return [];
   try {
-    return (await resolvePaymentDetails(eventId, settlement.gameId)).methods.length > 0;
+    return (await resolvePaymentDetails(eventId, settlement.gameId)).methods;
   } catch {
-    return false;
+    return [];
   }
 }
 

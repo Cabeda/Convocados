@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { Box } from "@mui/material";
-import AccountBalanceWalletOutlinedIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import RepeatIcon from "@mui/icons-material/Repeat";
 import TimerOutlinedIcon from "@mui/icons-material/TimerOutlined";
@@ -50,9 +49,6 @@ export function GameMeta({ eventId, recurrenceRule, durationMinutes, maxPlayers,
   // Until the price is known, hold its room with an invisible item of about its size: the line is there from the first frame.
   const holdPriceRoom = canViewPrice && !loaded;
   const askForPrice = canEdit && loaded && !share;
-  // The organizer says who will collect the money while the game is still ahead: when it ends, the reminder to pay goes out with that
-  // person's link, with nothing left to do at the end of the night. Only once there is a price to collect.
-  const askWhoCollects = canEdit && !!share;
   if (!repeat && durationMinutes <= 0 && !share && !holdPriceRoom && !askForPrice) return null;
 
   return (
@@ -67,17 +63,6 @@ export function GameMeta({ eventId, recurrenceRule, durationMinutes, maxPlayers,
         </Item>
       )}
       {holdPriceRoom && <Item testId="price-room" hidden glyph={<PaymentsIcon sx={icon.md} />}>{t("priceEach", { amount: money(10) })}</Item>}
-      {askWhoCollects && (
-        <Box component="li" sx={{ display: "inline-flex" }}>
-          <Box
-            component="a" href={`/events/${eventId}/payments?collect=1`} data-testid="who-collects"
-            sx={{ ...item, minHeight: 44, color: "primary.main", textDecoration: "none", fontWeight: 700, borderRadius: 1, ...focusRing, "&:hover": { textDecoration: "underline" } }}
-          >
-            <AccountBalanceWalletOutlinedIcon aria-hidden sx={icon.md} />
-            {t("ngWhoCollects")}
-          </Box>
-        </Box>
-      )}
       {askForPrice && (
         <Box component="li" sx={{ display: "inline-flex" }}>
           <Box

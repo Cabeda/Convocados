@@ -14,7 +14,8 @@
  * a recurrence reset moves Event.dateTime forward, so it cannot date the chase.
  */
 import { prisma } from "./db.server";
-import { sendPushToUser } from "./push.server";
+import { sendPushToUser, type PushText } from "./push.server";
+import { createT } from "./i18n";
 import { getNotificationPrefs, wantsPaymentReminderPush } from "./notificationPrefs.server";
 import { findEndedPaymentOccurrences } from "./paymentDebt.server";
 import { fireWebhooks } from "./webhook.server";
@@ -38,14 +39,46 @@ export interface EscalationResult {
 }
 
 /**
- * Process all pending payment nudge escalations.
- * Called from the cron endpoint.
+ * Whom a debtor is told to pay: the Game's payer, unless the role is Vacant. Null reads as "nobody has said", and
+ * the nudge falls back to the text that does not name anyone.
  */
-export async function processPaymentEscalation(): Promise<EscalationResult> {
+async function collectorName(gameId: string): Promise<string | null> {
+  const game = await prisma.game.findUnique({
+    where: { id: gameId },
+    select: { paymentMode: true, payerStoodDownAt: true, payerExternalName: true, payerEventPlayer: { select: { name: true } } },
+  });
+  if (!game || game.paymentMode === "untracked" || game.payerStoodDownAt) return null;
+  return game.payerEventPlayer?.name ?? game.payerExternalName?.trim() ?? null;
+}
+
+/** A push body as the English fallback plus the key each device renders in its own language. */
+function nudgeText(key: PushText["key"], params: Record<string, string>): { body: string; i18n: PushText } {
+  return { body: createT("en")(key, params), i18n: { key, params } };
+}
+
+/**
+ * Take a stage for ourselves before saying anything about it. The cron and the occurrence's post-game job can reach
+ * the same debtor in the same moment; only the one whose compare-and-swap lands sends the push.
+ */
+async function claimStage(eventId: string, userId: string, from: number, data: Record<string, unknown>): Promise<boolean> {
+  const won = await prisma.paymentNudgeStage.updateMany({ where: { eventId, userId, stage: from, organiserAlert: false }, data });
+  return won.count === 1;
+}
+
+export interface EscalationScope {
+  /** Only this event: the occurrence's post-game job calls it the moment the game ends. */
+  eventId?: string;
+}
+
+/**
+ * Process all pending payment nudge escalations.
+ * Called from the cron endpoint, and for one event from its post-game job.
+ */
+export async function processPaymentEscalation(scope: EscalationScope = {}): Promise<EscalationResult> {
   const now = new Date();
   const result: EscalationResult = { stage1Sent: [], stage2Sent: [], stage3Sent: [], organizerAlerts: [] };
 
-  const openEvents = await findEndedPaymentOccurrences(now);
+  const openEvents = await findEndedPaymentOccurrences(now, scope.eventId);
   const activeUsersByEvent = new Map<string, Set<string>>();
   // One nudge per Event+user quotes the whole debt in that currency: a user can
   // owe on more than one ended occurrence of the same Event, and quoting only
@@ -73,6 +106,8 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
     // Where the money goes, resolved once per event (ADR 0055) so every nudge
     // in this run names the same account the announcement did.
     const { methods: paymentMethods } = await resolvePaymentDetails(event.id, event.currentGameId);
+    // Who to pay, named in the push so the debtor knows before opening it.
+    const payerName = await collectorName(event.currentGameId);
     const totalPayments = gamePayments.length;
     const paidCount = gamePayments.filter((p) => p.status === "paid").length;
 
@@ -138,42 +173,42 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
         }).catch(() => {});
       };
 
-      // Stage progression based on time since game end
+      // Stage progression based on time since game end. Each stage is claimed before it is sent.
+      const amount = formatMoney(toCents(owed), currency);
       if (tracker.stage === 0 && hoursSinceEnd >= STAGE_1_DELAY_H) {
         // Stage 1: soft nudge
-        if (wantsPush && !selfReported) await sendPushToUser(userId, event.title, `💸 You owe ${formatMoney(toCents(owed), currency)} — tap to pay`, url);
-        await prisma.paymentNudgeStage.update({
-          where: { eventId_userId: { eventId: event.id, userId } },
-          data: { stage: 1, lastSentAt: now },
-        });
+        if (!(await claimStage(event.id, userId, 0, { stage: 1, lastSentAt: now }))) continue;
+        if (wantsPush && !selfReported) {
+          const text = payerName
+            ? nudgeText("payNudgeStage1Payer", { amount, payer: payerName })
+            : nudgeText("payNudgeStage1", { amount });
+          await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
+        }
         result.stage1Sent.push(`${userId}:${event.id}`);
         fireNudgeWebhook(1);
       } else if (tracker.stage === 1 && hoursSinceEnd >= STAGE_2_DELAY_H && hoursSinceLastSent >= STAGE_2_DELAY_H) {
         // Stage 2: follow-up
-        if (wantsPush && !selfReported) await sendPushToUser(userId, event.title, `⏰ Still pending — ${formatMoney(toCents(owed), currency)} for ${event.title}`, url);
-        await prisma.paymentNudgeStage.update({
-          where: { eventId_userId: { eventId: event.id, userId } },
-          data: { stage: 2, lastSentAt: now },
-        });
+        if (!(await claimStage(event.id, userId, 1, { stage: 2, lastSentAt: now }))) continue;
+        if (wantsPush && !selfReported) {
+          const text = payerName
+            ? nudgeText("payNudgeStage2Payer", { amount, payer: payerName, title: event.title })
+            : nudgeText("payNudgeStage2", { amount, title: event.title });
+          await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
+        }
         result.stage2Sent.push(`${userId}:${event.id}`);
         fireNudgeWebhook(2);
       } else if (tracker.stage === 2 && hoursSinceEnd >= STAGE_3_DELAY_H && hoursSinceLastSent >= STAGE_3_DELAY_H - STAGE_2_DELAY_H) {
         // Stage 3: social proof
-        const unpaidCount = totalPayments - paidCount;
-        const body = `${paidCount}/${totalPayments} players have paid. You're one of ${unpaidCount} who haven't.`;
-        if (wantsPush && !selfReported) await sendPushToUser(userId, event.title, body, url);
-        await prisma.paymentNudgeStage.update({
-          where: { eventId_userId: { eventId: event.id, userId } },
-          data: { stage: 3, lastSentAt: now },
-        });
+        if (!(await claimStage(event.id, userId, 2, { stage: 3, lastSentAt: now }))) continue;
+        if (wantsPush && !selfReported) {
+          const text = nudgeText("payNudgeStage3", { paid: String(paidCount), total: String(totalPayments), unpaid: String(totalPayments - paidCount) });
+          await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
+        }
         result.stage3Sent.push(`${userId}:${event.id}`);
         fireNudgeWebhook(3);
       } else if (tracker.stage === 3 && hoursSinceEnd >= ORGANIZER_ALERT_DELAY_H && hoursSinceLastSent >= ORGANIZER_ALERT_DELAY_H - STAGE_3_DELAY_H) {
         // Organizer alert — stop nudging, tell the owner
-        await prisma.paymentNudgeStage.update({
-          where: { eventId_userId: { eventId: event.id, userId } },
-          data: { organiserAlert: true },
-        });
+        if (!(await claimStage(event.id, userId, 3, { organiserAlert: true }))) continue;
         result.organizerAlerts.push(`${userId}:${event.id}`);
         eventOrganizerAlerts.push(`${userId}:${event.id}`);
         // A self-reported payer is awaiting the organizer's confirmation, not
@@ -238,7 +273,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
   // would linger after the debt is fully settled.
   const activeEventIds = new Set(openEvents.map((o) => o.eventId));
   const trackedEventIds = await prisma.paymentNudgeStage
-    .findMany({ select: { eventId: true } })
+    .findMany({ where: scope.eventId ? { eventId: scope.eventId } : {}, select: { eventId: true } })
     .then((rows) => [...new Set(rows.map((r) => r.eventId))])
     .catch(() => [] as string[]);
   for (const eventId of trackedEventIds) {

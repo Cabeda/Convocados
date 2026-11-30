@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
+import { cssFor } from "../emotionCss";
 import { EventRecap, type EventRecapProps } from "~/components/event/story/EventRecap";
 import type { PostGameStatus } from "~/components/event/story/postGameStatus";
 
@@ -142,6 +143,72 @@ describe("EventRecap", () => {
     await screen.findByText("You still owe €5");
     await waitFor(() => expect(scroll).toHaveBeenCalled());
     expect(screen.getByRole("link", { name: "Payments" })).toHaveAttribute("href", "/events/e1/payments");
+  });
+
+  describe("the pay row says how to pay, with the collector's own methods", () => {
+    const withMethods = {
+      ...base, payerHasPaymentDetails: true,
+      payerPaymentMethods: [
+        { type: "revolut_tag", value: "maria" },
+        { type: "mbway", value: "912345678" },
+        { type: "phone", value: "+351912345678" },
+        { type: "cash", value: "At the pitch" },
+      ],
+    };
+
+    it("offers Revolut with the amount filled in, a call, a copy for MB Way, and cash as words", async () => {
+      mount(withMethods);
+      await screen.findByText("You owe €5");
+      const revolut = screen.getByRole("link", { name: "Pay with Revolut" });
+      expect(revolut).toHaveAttribute("href", "https://revolut.me/maria?amount=5.00&currency=EUR");
+      expect(revolut).toHaveAttribute("target", "_blank");
+      expect(revolut).toHaveAttribute("rel", expect.stringContaining("noopener"));
+      expect(screen.getByRole("link", { name: "Call +351912345678" })).toHaveAttribute("href", "tel:+351912345678");
+      expect(screen.getByText("MB Way 912345678")).toBeInTheDocument();
+      expect(screen.getByText("Cash: At the pitch")).toBeInTheDocument();
+      // The generic page is no longer the only way in.
+      expect(screen.queryByRole("link", { name: "How to pay" })).toBeNull();
+    });
+
+    it("copies the MB Way number and says so", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      mount(withMethods);
+      fireEvent.click(await screen.findByRole("button", { name: "Copy MB Way 912345678" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("912345678"));
+      expect(await screen.findByText("Copied!", { selector: "button" })).toBeInTheDocument();
+    });
+
+    it("keeps every way to pay at 44px", async () => {
+      mount(withMethods);
+      await screen.findByText("You owe €5");
+      for (const el of [screen.getByRole("link", { name: "Pay with Revolut" }), screen.getByRole("button", { name: "Copy MB Way 912345678" })]) {
+        expect(cssFor(el)).toMatch(/min-height:\s*44px/);
+      }
+    });
+
+    it("on game day the reminder carries them too", async () => {
+      mount(withMethods, { nextKickoff: hours(2), deepLinkAction: "pay" });
+      await screen.findByText("You still owe €5");
+      expect(screen.getByRole("link", { name: "Pay with Revolut" })).toBeInTheDocument();
+    });
+
+    it("says plainly when the collector has not said how to pay, instead of a dead end", async () => {
+      mount({ ...base, payerHasPaymentDetails: false });
+      await screen.findByText("You owe €5");
+      expect(screen.getByTestId("pay-no-details")).toHaveTextContent("Maria hasn't said how to pay yet");
+      expect(screen.queryByRole("link", { name: "How to pay" })).toBeNull();
+      cleanup();
+      mount({ ...base, payerHasPaymentDetails: false }, { nextKickoff: hours(2) });
+      await screen.findByText("You still owe €5");
+      expect(screen.getByTestId("pay-no-details")).toBeInTheDocument();
+    });
+
+    it("keeps the How to pay link when details exist but were not handed over (a visitor)", async () => {
+      mount({ ...base, payerHasPaymentDetails: true });
+      await screen.findByText("You owe €5");
+      expect(screen.getByRole("link", { name: "How to pay" })).toHaveAttribute("href", "/events/e1/payments");
+    });
   });
 
   it("the reminder says what you reported once you tap I've paid", async () => {

@@ -9,6 +9,7 @@ import { pendingTaskCount, type RecapRole, type RecapTask } from "~/lib/eventSto
 import { SignInButton } from "../../SignInButton";
 import type { Optimistic, PostGameStatus } from "./postGameStatus";
 import { Scoreboard } from "./Scoreboard";
+import { PayVia } from "./PayVia";
 import { RecapTaskRow } from "./RecapTaskRow";
 import { RecapLinks } from "./RecapLinks";
 import { MvpPicker, type MvpCandidate } from "./MvpPicker";
@@ -146,6 +147,7 @@ export function LastGameRecap(p: LastGameRecapProps) {
     }).then((ok) => { if (ok) p.onChanged(); });
   };
 
+  const payMethods = status.payerPaymentMethods ?? [];
   const pay = (task: Extract<RecapTask, { kind: "pay" }>) => {
     const title = t("recapPayReported", { amount: money(task.amount), payer: task.payerName });
     void selfReport.report(task.eventPlayerId, {
@@ -184,9 +186,16 @@ export function LastGameRecap(p: LastGameRecapProps) {
           <RecapTaskRow
             key={key} needsYou={task.needsYou} highlight={p.highlightPay}
             title={t("recapPayTitle", { amount: money(task.amount) })} sub={t("recapPaySub", { payer: task.payerName })}
-            secondary={task.hasPaymentDetails ? { label: t("recapHowToPay"), href: `/events/${eventId}/payments` } : undefined}
+            secondary={task.hasPaymentDetails && payMethods.length === 0 ? { label: t("recapHowToPay"), href: `/events/${eventId}/payments` } : undefined}
             action={t("recapPayAction")} onAction={() => pay(task)}
           >
+            <PayVia methods={payMethods} amount={task.amount} currency={status.costCurrency} />
+            {/* Said plainly, so nobody taps through to a page with nothing on it. */}
+            {!task.hasPaymentDetails && (
+              <Typography data-testid="pay-no-details" sx={{ ...typo.fine, color: "text.secondary", px: 2, pl: 6, pb: 1.5 }}>
+                {t("ngCollectNoDetails", { name: task.payerName })}
+              </Typography>
+            )}
             {selfReport.failed && <Typography role="alert" sx={{ color: "error.main", ...typo.caption, px: 2, pb: 1.5 }}>{t("recapPayError")}</Typography>}
           </RecapTaskRow>
         );

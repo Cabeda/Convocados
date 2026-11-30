@@ -59,16 +59,10 @@ describe("GameMeta — what stays the same from game to game, said once", () => 
     expect(screen.queryByRole("link", { name: "Set price" })).not.toBeInTheDocument();
   });
 
-  it("lets the organiser say who collects, as soon as there is a price: the pay reminder at the end goes with that person's link", () => {
+  it("leaves 'who collects' to its own line under the meta, not a link among the facts", () => {
     render({ canEdit: true, canViewPrice: true, maxPlayers: 16, price: { loaded: true, cost: { totalAmount: 80, currency: "EUR" } } });
-    expect(screen.getByRole("link", { name: "Who collects?" })).toHaveAttribute("href", "/events/evt-1/payments?collect=1");
-    cleanup();
-    // Not for a player, and not before there is anything to collect.
-    render({ canEdit: false, canViewPrice: true, price: { loaded: true, cost: { totalAmount: 50, currency: "EUR" } } });
-    expect(screen.queryByRole("link", { name: "Who collects?" })).not.toBeInTheDocument();
-    cleanup();
-    render({ canEdit: true, canViewPrice: true });
-    expect(screen.queryByRole("link", { name: "Who collects?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /collect/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((i) => i.textContent)).toEqual(["60 min", "€5 each€80 total"]);
   });
 
   it("renders nothing at all when there is nothing to say", () => {

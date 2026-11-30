@@ -155,6 +155,43 @@ describe("post-game-status: recap fields", () => {
     expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).payerHasPaymentDetails).toBe(true);
   });
 
+  it("hands the payer's ways to be paid only to someone who is part of the game", async () => {
+    const event = await prisma.event.create({
+      data: { title: "Pay", location: "P", dateTime: kickoff, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", payerExternalName: "Maria" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const ana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: "u-ana-m" } }).catch(async () => {
+      await prisma.user.create({ data: { id: "u-ana-m", name: "Ana", email: "ana-m@example.com", emailVerified: true } });
+      return prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: "u-ana-m" } });
+    });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ana.id, order: 0 } });
+    await prisma.gamePayment.create({ data: { gameId: game.id, eventPlayerId: ana.id, playerName: "Ana", amount: 5, status: "pending" } });
+    await prisma.eventCost.create({
+      data: { eventId: event.id, totalAmount: 10, currency: "EUR", paymentMethods: JSON.stringify([{ type: "mbway", value: "911111111" }, { type: "revolut_link", value: "https://revolut.me/maria" }]) },
+    });
+
+    // A signed-out visitor learns that there are details, never what they are.
+    const visitor = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(visitor.payerHasPaymentDetails).toBe(true);
+    expect(visitor).not.toHaveProperty("payerPaymentMethods");
+
+    // A player of that game gets them, to open or copy.
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-m", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const player = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(player.payerPaymentMethods).toEqual([
+      { type: "mbway", value: "911111111" },
+      { type: "revolut_link", value: "https://revolut.me/maria" },
+    ]);
+
+    // The poll leaves them out, like every field that cannot change while the page is open.
+    const poll = await (await getPostGameStatus({ request: new Request("http://localhost/api/test?poll=1"), params: { id: event.id } } as any)).json();
+    expect(poll).not.toHaveProperty("payerPaymentMethods");
+  });
+
   it("counts how many people played the last game", async () => {
     const event = await seedLastGame();
     expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).lastGamePlayerCount).toBe(2);
