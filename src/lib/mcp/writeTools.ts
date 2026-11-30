@@ -18,6 +18,7 @@ import { applyRosterChange } from "../applyRosterChange.server";
 import { getDefaultDurationMinutes } from "../sports";
 import { scheduleEventReminders } from "../scheduler.server";
 import { syncOccurrenceTime } from "../advanceOccurrence.server";
+import { announceEventDetailsChange } from "../eventDetailsAnnouncement.server";
 import { fromDateTimeLocalValue } from "../timezones";
 import { cancelCurrentGame, CancelError } from "../cancelEvent.server";
 import { upsertRsvp, RsvpIdentityConflictError } from "../rsvp.server";
@@ -485,6 +486,22 @@ async function updateEvent(args: Record<string, unknown>, ctx: AuthContext) {
   // Reschedule reminder jobs and move the occurrence deadline with the new time.
   if (data.dateTime) {
     await syncOccurrenceTime(event, { dateTime: data.dateTime });
+  }
+
+  // Only a real time or place change is announced; a same-value edit is a no-op.
+  const dateTimeChanged = data.dateTime !== undefined && data.dateTime.getTime() !== event.dateTime.getTime();
+  const locationChanged = data.location !== undefined && data.location !== event.location;
+  if (dateTimeChanged || locationChanged) {
+    // Announce the facts that were actually written: a combined reschedule +
+    // rename/capacity edit must not push the pre-update title or spotsLeft.
+    await announceEventDetailsChange(
+      {
+        ...event,
+        title: data.title ?? event.title,
+        maxPlayers: data.maxPlayers ?? event.maxPlayers,
+      },
+      ctx.userId,
+    );
   }
 
   bestEffort(logEvent(eventId, "event_updated", null, ctx.userId, {

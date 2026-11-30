@@ -15,9 +15,9 @@ import { computeHistoryDeltas } from "./index";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { createLogger } from "../../../../../lib/logger.server";
 import { isSettledGameParticipant } from "../../../../../lib/participants.server";
-import { isOnLiveRoster, viewerRosterNames } from "../../../../../lib/viewerIdentity.server";
+import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
-import { getGameSettlement, syncGamePayments, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
+import { getGameSettlement, syncGamePaymentsTx, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { perPlayerShare } from "../../../../../lib/gameCost";
 import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
@@ -288,14 +288,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   // participants when no snapshot has materialised yet. Claiming a spot in a
   // later game does NOT grant edit rights (issue #658).
   // The FIRST save of a game with no row yet also counts the live roster (the recap offers the score
-  // to exactly those players, drawn into a team or not), read through the same viewer identity.
-  const viewerNames = isOwner || isAdmin ? [] : await viewerRosterNames(event.id, session.user);
+  // to exactly those players, drawn into a team or not) — by linked userId only.
   const isParticipant = (await isSettledGameParticipant({
     sessionUser: session.user,
     event,
     latestHistory: entry,
-    viewerNames,
-  })) || (!!lazyGame && !isOwner && !isAdmin && await isOnLiveRoster(lazyGame.id, viewerNames));
+  })) || (!!lazyGame && !isOwner && !isAdmin && await isLinkedOnLiveRoster(lazyGame.id, session.user.id));
 
   // The seam plus the password decide first; the participant allowance only
   // applies on an unlocked Event, where the Event accepted that capability.
@@ -413,48 +411,47 @@ export const PATCH: APIRoute = async ({ params, request }) => {
           data: { costTotalAmount: newTotal, costCurrency },
         });
 
-        // ADR 0019: Write cost_adjustment correction rows for post-migration games
-        const existingDebits = await tx.walletTransaction.findMany({
-          where: { eventId: params.id, eventInstanceId: game.id, reason: "per_game_share", direction: "debit" },
-          select: { userId: true, amountCents: true },
+        // ADR 0019: reconcile every player this game charges, whether their
+        // rows are `per_game_share` or `cost_adjustment`. Branching on the
+        // row reason left a mixed game's corrections-only players un-repriced,
+        // and a second identical edit doubled the debt.
+        const chargeRows = await tx.walletTransaction.findMany({
+          where: { eventId: params.id, eventInstanceId: game.id, reason: { in: ["per_game_share", "cost_adjustment"] } },
+          select: { userId: true, direction: true, amountCents: true },
         });
+        const netByUser = new Map<string, number>();
+        for (const row of chargeRows) {
+          const signed = row.direction === "debit" ? row.amountCents : -row.amountCents;
+          netByUser.set(row.userId, (netByUser.get(row.userId) ?? 0) + signed);
+        }
 
-        if (existingDebits.length > 0) {
-          for (const debit of existingDebits) {
-            const delta = newShareCents - debit.amountCents;
-            if (delta === 0) continue;
-            await postLedgerEntry({
-              eventId: params.id!,
-              userId: debit.userId,
-              amountCents: Math.abs(delta),
-              currency: costCurrency,
-              direction: delta > 0 ? "debit" : "credit",
-              reason: "cost_adjustment",
-              eventInstanceId: game.id,
-              markedById: session.user.id,
-            }, tx);
-          }
-        } else {
-          // ADR 0019 §6: Unlinked players — resolve from GameParticipant and write corrections
-          const participants = await tx.gameParticipant.findMany({
-            where: { gameId: game.id, archivedAt: null },
-            include: { eventPlayer: { select: { userId: true, name: true } } },
-          });
-          for (const gp of participants) {
-            const userId = gp.eventPlayer.userId;
-            if (!userId) continue; // truly anonymous — no ledger possible
-            // No original debit exists, so the full newShareCents is the adjustment
-            await postLedgerEntry({
-              eventId: params.id!,
-              userId,
-              amountCents: newShareCents,
-              currency: costCurrency,
-              direction: "debit",
-              reason: "cost_adjustment",
-              eventInstanceId: game.id,
-              markedById: session.user.id,
-            }, tx);
-          }
+        // Who this game charges: its active roll, plus anyone still carrying a
+        // positive net from an earlier charge. A removed player (archived roll,
+        // net zero) is left alone.
+        const roll = await tx.gamePayment.findMany({
+          where: { gameId: game.id, archivedAt: null },
+          select: { eventPlayer: { select: { userId: true } } },
+        });
+        const targets = new Set<string>();
+        for (const row of roll) if (row.eventPlayer.userId) targets.add(row.eventPlayer.userId);
+        for (const [userId, net] of netByUser) if (net > 0) targets.add(userId);
+
+        for (const userId of targets) {
+          const currentCents = netByUser.get(userId) ?? 0;
+          const delta = newShareCents - currentCents;
+          if (delta === 0) continue;
+          // A player with no charge and no active seat was never part of this game.
+          if (currentCents <= 0 && !roll.some((r) => r.eventPlayer.userId === userId)) continue;
+          await postLedgerEntry({
+            eventId: params.id!,
+            userId,
+            amountCents: Math.abs(delta),
+            currency: costCurrency,
+            direction: delta > 0 ? "debit" : "credit",
+            reason: "cost_adjustment",
+            eventInstanceId: game.id,
+            markedById: session.user.id,
+          }, tx);
         }
 
         // Update GamePayment rows
@@ -558,10 +555,14 @@ export const PATCH: APIRoute = async ({ params, request }) => {
 
   // Everything above is checked: only now does the first save make the row, with the patch in it.
   await ensureEntry(patch);
-  const updated = await prisma.gameHistory.update({ where: { id: historyId }, data: patch });
+
+  const updated = await prisma.$transaction(async (tx) => {
+  const entryAfter = await tx.gameHistory.update({ where: { id: historyId }, data: patch });
 
   // Dual-write the occurrence data to the Game model (ADR 0016) so readers
-  // that migrated off GameHistory never see a stale score/status/roster.
+  // that migrated off GameHistory never see a stale score/status/roster. The
+  // teams mirror and its settlement re-sync share this transaction, so a torn
+  // write can never leave the roll and the ledger disagreeing.
   if (mirrorGame) {
     const scoreChanged =
       status !== undefined ||
@@ -570,7 +571,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       scoreSetsProvided ||
       clearStructuredScore;
     if (scoreChanged) {
-      await prisma.game.update({
+      await tx.game.update({
         where: { id: mirrorGame.id },
         data: {
           ...(status !== undefined && { status }),
@@ -583,19 +584,23 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     }
     if (teamsSnapshot !== undefined) {
       await applyTeamsSnapshotToGame(
-        { id: mirrorGame.id, eventId: params.id ?? "", dateTime: updated.dateTime },
-        updated.teamsSnapshot,
+        { id: mirrorGame.id, eventId: params.id ?? "", dateTime: entryAfter.dateTime },
+        entryAfter.teamsSnapshot,
+        tx,
       );
       // Keep the durable payment roll aligned with the lineup this edit just
       // wrote. A team move can leave a player's GameParticipant order past the
       // bench; without a re-sync their GamePayment row stays stale or archived
       // even though they played.
-      await syncGamePayments(mirrorGame.id, params.id ?? "");
+      await syncGamePaymentsTx(tx, mirrorGame.id, params.id ?? "");
     }
     if (paymentsSnapshot !== undefined) {
-      await mirrorPaymentsSnapshotToGame(mirrorGame, updated.paymentsSnapshot, params.id ?? "");
+      await mirrorPaymentsSnapshotToGame(mirrorGame, entryAfter.paymentsSnapshot, params.id ?? "", tx);
     }
   }
+
+  return entryAfter;
+  });
 
   // Log activity for each type of change
   const actor = session.user.name ?? session.user.email ?? "Unknown";

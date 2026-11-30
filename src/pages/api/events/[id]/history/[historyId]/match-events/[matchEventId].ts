@@ -4,8 +4,7 @@ import { getSession } from "../../../../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../../../lib/eventLog.server";
 import { deriveScoreFromGoals, type MatchEventTeam } from "../../../../../../../lib/matchEvents";
-import { namesFromTeamsSnapshot } from "../../../../../../../lib/snapshotParticipants";
-import { viewerNameOnRoster } from "../../../../../../../lib/viewerIdentity.server";
+import { isSettledGameParticipant } from "../../../../../../../lib/participants.server";
 import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../../../../lib/eventAuthz.server";
 
 /**
@@ -35,9 +34,10 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const passwordHeld = event.accessPassword
     ? await hasEventPasswordAccess(request, event, session)
     : false;
-  // A participant is any name their account is linked to on this event.
-  const isParticipant = !!session?.user &&
-    !!(await viewerNameOnRoster(params.id ?? "", session.user, namesFromTeamsSnapshot(history.teamsSnapshot)));
+  // A participant is the account's linked roster row, never their editable name.
+  const isParticipant = session?.user
+    ? await isSettledGameParticipant({ sessionUser: session.user, event, latestHistory: history })
+    : false;
   if (!authz.isOwner && !authz.isAdmin && !passwordHeld && !(isParticipant && !event.accessPassword)) {
     return eventMutationDenied(
       event.accessPassword ? { ...authz, reason: "password_required" } : authz,

@@ -14,6 +14,7 @@ import { prisma } from "~/lib/db.server";
 const sendPushToEvent = vi.fn().mockResolvedValue(undefined);
 vi.mock("~/lib/push.server", () => ({
   sendPushToEvent: (...args: unknown[]) => sendPushToEvent(...args),
+  getPushTimeoutCount: () => 0,
 }));
 
 import { drainNotificationQueue } from "~/lib/notificationQueue.server";

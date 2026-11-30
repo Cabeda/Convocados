@@ -156,7 +156,7 @@ export function sumTransactionAmountCents(txs: readonly WalletTx[]): number {
  * ADR 0019 — shared core for getGateBalance and getOutstandingBalance.
  *
  * - Sums debits where reason ∈ MONEY_CHARGING_REASONS
- * - Subtracts credits where reason ∈ the provided clearingReasons set
+ * - Subtracts charging credits (a charge correction) and clearing credits
  * - Returns cents owed (positive = debt, negative = overpay/credit)
  */
 export function computeMoneyBalance(
@@ -165,10 +165,9 @@ export function computeMoneyBalance(
 ): number {
   let balance = 0;
   for (const tx of txs) {
-    if (MONEY_CHARGING_REASONS.has(tx.reason) && tx.direction === "debit") {
-      balance += tx.amountCents;
-    }
-    if (clearingReasons.has(tx.reason) && tx.direction === "credit") {
+    if (tx.direction === "debit") {
+      if (MONEY_CHARGING_REASONS.has(tx.reason)) balance += tx.amountCents;
+    } else if (MONEY_CHARGING_REASONS.has(tx.reason) || clearingReasons.has(tx.reason)) {
       balance -= tx.amountCents;
     }
   }
@@ -188,10 +187,9 @@ export function computeMoneyBalanceForGame(
   let balance = 0;
   for (const tx of txs) {
     if (tx.eventInstanceId !== gameId) continue;
-    if (MONEY_CHARGING_REASONS.has(tx.reason) && tx.direction === "debit") {
-      balance += tx.amountCents;
-    }
-    if (clearingReasons.has(tx.reason) && tx.direction === "credit") {
+    if (tx.direction === "debit") {
+      if (MONEY_CHARGING_REASONS.has(tx.reason)) balance += tx.amountCents;
+    } else if (MONEY_CHARGING_REASONS.has(tx.reason) || clearingReasons.has(tx.reason)) {
       balance -= tx.amountCents;
     }
   }
@@ -205,8 +203,8 @@ function buildPerGameAggregates(
   txs: readonly WalletTx[],
   clearingReasons: ReadonlySet<WalletTxReason>,
   excludeInstanceIds?: ReadonlySet<string>,
-): Map<string, { debit: number; credit: number; latest: Date }> {
-  const games = new Map<string, { debit: number; credit: number; latest: Date }>();
+): Map<string, { debit: number; credit: number; paidCredit: number; latest: Date }> {
+  const games = new Map<string, { debit: number; credit: number; paidCredit: number; latest: Date }>();
 
   for (const tx of txs) {
     const key = tx.eventInstanceId;
@@ -214,13 +212,18 @@ function buildPerGameAggregates(
     // ADR 0019 §3: skip legacy rows where eventInstanceId = eventId
     if (excludeInstanceIds?.has(key)) continue;
 
-    if (!games.has(key)) games.set(key, { debit: 0, credit: 0, latest: tx.createdAt });
+    if (!games.has(key)) games.set(key, { debit: 0, credit: 0, paidCredit: 0, latest: tx.createdAt });
     const g = games.get(key)!;
     if (MONEY_CHARGING_REASONS.has(tx.reason) && tx.direction === "debit") {
       g.debit += tx.amountCents;
     }
-    if (clearingReasons.has(tx.reason) && tx.direction === "credit") {
+    if ((MONEY_CHARGING_REASONS.has(tx.reason) || clearingReasons.has(tx.reason)) && tx.direction === "credit") {
       g.credit += tx.amountCents;
+    }
+    // A correction credit (a removed player, a cheaper cost) is not a payment:
+    // the streak must not count it as one.
+    if (clearingReasons.has(tx.reason) && tx.direction === "credit") {
+      g.paidCredit += tx.amountCents;
     }
     if (tx.createdAt > g.latest) g.latest = tx.createdAt;
   }
@@ -261,8 +264,12 @@ export function computeStreak(
 
   let streak = 0;
   for (const [, g] of sorted) {
-    if (g.debit === 0) continue; // no charge for this game (monthly-covered)
-    if (g.credit >= g.debit) streak++;
+    // What this game actually charged: gross debits minus correction credits.
+    // A correction that lowers or reverses a charge is not a payment, and a
+    // game whose net charge is zero has nothing to pay.
+    const netCharge = g.debit - (g.credit - g.paidCredit);
+    if (netCharge <= 0) continue; // no charge for this game (monthly-covered)
+    if (g.paidCredit >= netCharge) streak++;
     else break;
   }
   return streak;
