@@ -105,9 +105,7 @@ describe("push sends are bounded in time (#1736)", () => {
     const user = await seedUser("u-web-timeout");
     const event = await seedEvent("evt-web-timeout", user.id);
     await prisma.eventFollow.create({ data: { eventId: event.id, userId: user.id } });
-    await prisma.pushSubscription.create({
-      data: { userId: user.id, endpoint: "https://timeout.endpoint", p256dh: "a", auth: "b", locale: "en" },
-    });
+    await prisma.pushSubscription.create({ data: { userId: user.id, endpoint: "https://timeout.endpoint", p256dh: "a", auth: "b", locale: "en" } });
 
     await sendPushToUser(user.id, "Title", "Body", "/url");
     await sendPushToEvent(event.id, "Title", "notifyGameReminder2h", { title: "Push Timeout" }, "/events/evt", 3);
@@ -125,10 +123,8 @@ describe("push sends are bounded in time (#1736)", () => {
     const user = await seedUser("u-web-count");
     const event = await seedEvent("evt-web-count", user.id);
     await prisma.eventFollow.create({ data: { eventId: event.id, userId: user.id } });
-    await prisma.pushSubscription.create({
-      data: { userId: user.id, endpoint: "https://count.endpoint", p256dh: "a", auth: "b", locale: "en" },
-    });
-    mockSendNotification.mockRejectedValue(new Error("Socket timeout"));
+    await prisma.pushSubscription.create({ data: { userId: user.id, endpoint: "https://count.endpoint", p256dh: "a", auth: "b", locale: "en" } });
+    mockSendNotification.mockRejectedValue(Object.assign(new Error("connect ETIMEDOUT 1.2.3.4:443"), { code: "ETIMEDOUT" }));
 
     const before = getPushTimeoutCount();
     await sendPushToUser(user.id, "Title", "Body", "/url");

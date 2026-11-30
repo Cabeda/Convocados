@@ -31,8 +31,10 @@ export function getPushTimeoutCount(): number {
 }
 
 function isTimeoutError(err: unknown): boolean {
-  const e = err as { name?: string; message?: string } | null;
+  const e = err as { name?: string; message?: string; code?: string } | null;
+  // web-push rejects a Node socket timeout as `code: "ETIMEDOUT"` (message "connect ETIMEDOUT …").
   return e?.name === "TimeoutError" || e?.name === "AbortError" ||
+    e?.code === "ETIMEDOUT" || e?.code === "ESOCKETTIMEDOUT" ||
     /timeout|timed out|aborted/i.test(e?.message ?? "");
 }
 
