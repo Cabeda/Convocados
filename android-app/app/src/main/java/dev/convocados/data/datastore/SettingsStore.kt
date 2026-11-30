@@ -29,6 +29,9 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     // GameHistory id of the game the reveal described. A Set so dismissing one
     // game's reveal never suppresses another's.
     private val DISMISSED_RANK_REVEALS_KEY = stringSetPreferencesKey("dismissed_rank_reveals")
+    // Last games whose full recap the viewer has already opened ("<eventId>:<gameKey>"): the recap then
+    // folds to its one-line strip once nothing is left for them.
+    private val SEEN_RECAPS_KEY = stringSetPreferencesKey("seen_recaps")
     // Whether the POST_NOTIFICATIONS runtime dialog was already attempted —
     // needed to tell "never asked" (OFF) from "permanently denied" (BLOCKED),
     // since shouldShowRationale is false in both cases before the first ask.
@@ -81,6 +84,13 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         context.dataStore.edit { prefs ->
             prefs[DISMISSED_RANK_REVEALS_KEY] = (prefs[DISMISSED_RANK_REVEALS_KEY] ?: emptySet()) + historyId
         }
+    }
+
+    val seenRecaps: Flow<Set<String>> =
+        context.dataStore.data.map { it[SEEN_RECAPS_KEY] ?: emptySet() }
+
+    suspend fun markRecapSeen(key: String) {
+        context.dataStore.edit { prefs -> prefs[SEEN_RECAPS_KEY] = ((prefs[SEEN_RECAPS_KEY] ?: emptySet()) + key).toList().takeLast(200).toSet() }
     }
 
     /** True once the notification permission dialog has been attempted at least once. */

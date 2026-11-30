@@ -106,6 +106,10 @@ data class EventDetail(
     // ADR 0025: pending-invited + declined roster entries (read-only, server-gated)
     val invited: List<RosterPlayer> = emptyList(),
     val declined: List<RosterPlayer> = emptyList(),
+    /** The current game's status ("cancelled" hides every join control); null when it has none. */
+    val gameStatus: String? = null,
+    /** A played (not cancelled) game exists to recap: the page holds the recap's place. */
+    val hasLastGame: Boolean = false,
 )
 
 @Serializable
@@ -425,6 +429,28 @@ data class PostGameStatus(
     val scoreTwo: Int? = null,
     val teamOneName: String = "",
     val teamTwoName: String = "",
+    /** An ended one-off with no history row yet: the live game its first score is saved on. */
+    val pendingGameId: String? = null,
+    /** Kickoff of the last game; null when there is none or it was cancelled. */
+    val lastGameDateTime: String? = null,
+    /** Which team the viewer played for in the last game (0 = score one); null when they did not play. */
+    val viewerTeam: Int? = null,
+    /** The account name plus the roster names linked to the viewer's account. */
+    val viewerNames: List<String> = emptyList(),
+    /** How many people played the last game; null when unknown. */
+    val lastGamePlayerCount: Int? = null,
+    /** The collector has payment details to show ("How to pay"). Null from a server that predates the field: unknown, not "none". */
+    val payerHasPaymentDetails: Boolean? = null,
+    /** How the collector can be paid, for someone in the game: only what they chose to share. */
+    val payerPaymentMethods: List<PaymentMethod> = emptyList(),
+)
+
+/** One way to pay the collector (phone, MB Way, Revolut tag or link, cash, other). Mirrors `PaymentMethod` on the web. */
+@Serializable
+data class PaymentMethod(
+    val type: String,
+    val value: String,
+    val label: String? = null,
 )
 
 @Serializable
@@ -698,6 +724,8 @@ data class PayerState(
     val isRosterPlayer: Boolean = false,
     val canClaim: Boolean = false,
     val payerDetailsUrl: String? = null,
+    /** The reminder has somewhere to send people. Whether, never where; null when the server does not say. */
+    val payerHasDetails: Boolean? = null,
     val vacant: Boolean = false,
 )
 

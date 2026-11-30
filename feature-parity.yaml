@@ -56,17 +56,20 @@ event-detail:
     reorder-players: { web: true, android: true, wearos: false }
     known-players-autocomplete: { web: true, android: true, wearos: false }
     contact-picker-invite: { web: true, android: true, wearos: false }
-    # Slice 2 of the event-page redesign. Android keeps its own event screen for now;
-    # follow-up: bring the flat header, the ⋮ bottom sheet and the cancelled banner to EventDetailScreen.
+    # Slice 2 of the event-page redesign. Android: the flat header (title, Share, Follow, ⋮, admin pencil, one venue row that
+    # opens maps) and the ⋮ Material 3 bottom sheet (This game / Look back / You / Manage). Not on Android: the cancelled
+    # banner, Cancel game, the Google calendar row (the system calendar covers it) and the watch scorer.
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
-    flat-header-actions: { web: true, android: false, wearos: false }
-    more-sheet: { web: true, android: false, wearos: false }
-    # Slice 3: the next-game block (date and countdown, RSVP row, slot lineup, bench line, waiting row) and the
-    # organizer's manage-lineup page (reorder, positions, remove). Android keeps its list; follow-up: EventDetailScreen
-    # gets the same blocks, with reorder and positions behind a manage screen.
+    flat-header-actions: { web: true, android: true, wearos: false }
+    more-sheet: { web: true, android: true, wearos: false }
+    # Slice 3: the next-game block (date tile, numeral time, one status line, meta row, RSVP row, one typographic roster,
+    # dashed add capsule, bench line, waiting row, organizer-only Undo) and the organizer's manage-lineup tools.
+    # Android: the manage tools are a sheet (reorder with arrows, positions, remove); no drag, no "reset order". The RSVP row
+    # has no "Can't make it" for someone who is not on the list yet (no decline call in the app), and the add panel is the
+    # existing one opened from the capsule. Wear is next.
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
-    next-game-block: { web: true, android: false, wearos: false }
-    manage-lineup: { web: true, android: false, wearos: false }
+    next-game-block: { web: true, android: true, wearos: false }
+    manage-lineup: { web: true, android: true, wearos: false }
 
 teams:
   web: true
@@ -79,12 +82,15 @@ teams:
     view-teams: { web: true, android: true, wearos: true }
     field-view: { web: true, android: true, wearos: false }
     player-positions: { web: true, android: true, wearos: false }
-    # Slice 4 of the event-page redesign. Android keeps its teams card; follow-up: the flat two-column teams section
-    # (viewer's team marked, one-tap move, early draw with a plain confirm, "What's at stake" behind one button) and the
-    # "Play again?" block for a one-off game that has ended (make it weekly / plan another / ask the organizer).
+    # Slice 4 of the event-page redesign. Android: the flat two-column teams section (Team 1 / Team 2, whole names, the
+    # viewer's team marked, a one-tap move arrow, "Draw again" with a plain confirm and a how-to-draw choice for a game that
+    # keeps ratings, "Drawn early", a pitch view laid out by lines so markers never overlap) and the "Play again?" block for
+    # a one-off game that has ended (make it weekly / plan another / ask the organizer).
+    # Not on Android yet: "What's at stake" (stakes sheet and crew chips), renaming a team, and a mouse drag handle in the
+    # list (a thumb never gets one on the web either).
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
-    flat-teams-block: { web: true, android: false, wearos: false }
-    play-again-one-off: { web: true, android: false, wearos: false }
+    flat-teams-block: { web: true, android: true, wearos: false }
+    play-again-one-off: { web: true, android: true, wearos: false }
 
 score-tracking:
   web: true
@@ -98,7 +104,8 @@ score-tracking:
     # Slice 1 of the event-page redesign: the last game's recap card on top of the event page (scoreboard, what is
     # left for the viewer, in-place score entry). The manifest has no note field, so the follow-up is named here:
     # https://github.com/Cabeda/Convocados/issues/1910
-    last-game-recap: { web: true, android: false, wearos: false }
+    # Android: the recap card replaces HeroWrapUp (full, one-line strip, game-day reminder); Wear has no event page.
+    last-game-recap: { web: true, android: true, wearos: false }
 
 quick-game:
   web: false
@@ -114,8 +121,9 @@ game-history:
   wearos: false
   capabilities:
     paginated-history: { web: true, android: true, wearos: false }
-    mvp-voting: { web: true, android: true, wearos: false }
-    mvp-display: { web: true, android: true, wearos: false }
+    # Wear has had its own history and MVP screens (ui/screen/history, ui/screen/mvp) for a while; the manifest was behind.
+    mvp-voting: { web: true, android: true, wearos: true }
+    mvp-display: { web: true, android: true, wearos: true }
 
 rankings:
   web: true
@@ -141,9 +149,11 @@ payments:
     cost-override: { web: true, android: false, wearos: false }
     payer-check-in: { web: true, android: true, wearos: false }
     payer-control: { web: true, android: true, wearos: false }
-    # Next-game "Who's collecting?" line and a pay reminder that names the payer, plus the pay row's own methods (Revolut,
-    # call, copy MB Way). The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
-    next-game-collector: { web: true, android: false, wearos: false }
+    # Next-game "Who's collecting?" line (I'll collect / Choose who / Take over / I can't this week) and the pay row's own
+    # methods (Revolut with the amount, call, copy MB Way), or a plain "hasn't said how to pay yet". The pay reminder that
+    # names the payer is sent by the server. The manifest has no note field, so the follow-up is named here:
+    # https://github.com/Cabeda/Convocados/issues/1910
+    next-game-collector: { web: true, android: true, wearos: false }
 
 event-settings:
   web: true

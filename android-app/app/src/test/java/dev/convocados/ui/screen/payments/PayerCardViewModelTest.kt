@@ -133,4 +133,51 @@ class PayerCardViewModelTest {
             vm.error.value,
         )
     }
+
+    @Test
+    fun `a claim and a stand-down are each announced once, and clearing forgets it`() = runTest {
+        coEvery { api.fetchPayer("e1") } returnsMany listOf(state(), state(payerName = "Ana", isPayer = true), state(vacant = true))
+        coEvery { api.claimPayer("e1") } returns OkResponse()
+        coEvery { api.standDownPayer("e1") } returns OkResponse()
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+        assertNull(vm.announcement.value)
+
+        vm.claim("e1")
+        advanceUntilIdle()
+        assertEquals(PayerAnnouncement.Claimed, vm.announcement.value)
+        vm.clearAnnouncement()
+        assertNull(vm.announcement.value)
+
+        vm.standDown("e1")
+        advanceUntilIdle()
+        assertEquals(PayerAnnouncement.StoodDown, vm.announcement.value)
+    }
+
+    @Test
+    fun `a refused change announces nothing`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state()
+        coEvery { api.claimPayer("e1") } throws ApiException(403, "no")
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+        vm.claim("e1")
+        advanceUntilIdle()
+        assertNull(vm.announcement.value)
+        assertEquals("no", vm.error.value)
+    }
+
+    @Test
+    fun `a second tap while one is in flight does nothing`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state()
+        coEvery { api.claimPayer("e1") } returns OkResponse()
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+        vm.claim("e1")
+        vm.claim("e1")
+        advanceUntilIdle()
+        coVerify(exactly = 1) { api.claimPayer("e1") }
+    }
 }

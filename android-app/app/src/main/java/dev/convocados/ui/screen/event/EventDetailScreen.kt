@@ -78,11 +78,63 @@ import dev.convocados.ui.components.MatchEventItem
 import dev.convocados.ui.components.MatchEventPlayer
 import dev.convocados.ui.components.MatchEventsSection
 import dev.convocados.ui.screen.history.TennisSetEditor
-import dev.convocados.ui.screen.payments.PayerCard
 import dev.convocados.ui.screen.games.formatEventDateInTz
 import dev.convocados.ui.screen.games.formatRelativeDate
 import dev.convocados.ui.screen.games.sportEmoji
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
+import dev.convocados.ui.screen.event.story.EventHeaderBar
+import dev.convocados.ui.screen.event.story.EventHeaderUi
+import dev.convocados.ui.screen.event.story.EventMenuSheet
+import dev.convocados.ui.screen.event.story.AddCapsule
+import dev.convocados.ui.screen.event.story.BenchList
+import dev.convocados.ui.screen.event.story.EventRecap
+import dev.convocados.ui.screen.event.story.LineupHeader
+import androidx.compose.ui.platform.LocalConfiguration
+import dev.convocados.ui.screen.event.story.DrawRow
+import dev.convocados.ui.screen.event.story.PlayAgain
+import dev.convocados.ui.screen.event.story.playAgainShown
+import dev.convocados.ui.screen.event.story.playAgainView
+import dev.convocados.ui.screen.event.story.weekdayOf
+import dev.convocados.ui.screen.event.story.ManageLineupSheet
+import dev.convocados.ui.screen.event.story.TeamsSection
+import dev.convocados.ui.screen.event.story.WhoCollects
+import dev.convocados.ui.screen.event.story.paymentDetailsUrl
+import dev.convocados.ui.screen.event.story.TeamsUi
+import dev.convocados.ui.screen.event.story.benchWithoutDrawn
+import dev.convocados.ui.screen.event.story.showRatings
+import dev.convocados.ui.screen.event.story.teamsBlockVisible
+import dev.convocados.ui.screen.event.story.undrawnPlayers
+import dev.convocados.ui.screen.event.story.viewerTeamIndex
+import dev.convocados.util.normalizeForMatch
+import dev.convocados.ui.screen.event.story.RemoveRule
+import dev.convocados.ui.screen.event.story.RosterRows
+import dev.convocados.ui.screen.event.story.UNDO_WINDOW_MS
+import dev.convocados.ui.screen.event.story.WaitingRow
+import dev.convocados.ui.screen.event.story.canUndoRemoval
+import dev.convocados.ui.screen.event.story.removeRule
+import dev.convocados.ui.screen.event.story.splitRoster
+import dev.convocados.ui.screen.event.story.waitingCounts
+import dev.convocados.designsystem.StoryTextRole
+import dev.convocados.ui.theme.style
+import kotlinx.coroutines.withTimeoutOrNull
+import dev.convocados.ui.screen.event.story.JoinUi
+import dev.convocados.ui.screen.event.story.NextGameHeader
+import dev.convocados.ui.screen.event.story.NextGameUi
+import dev.convocados.ui.screen.event.story.RsvpRow
+import dev.convocados.ui.screen.event.story.canViewPrice
+import dev.convocados.ui.screen.event.story.perPlayerShare
+import dev.convocados.ui.screen.event.story.rememberNextGameClock
+import dev.convocados.ui.screen.event.story.repeatLabelOf
+import dev.convocados.ui.screen.event.story.rsvpView
+import dev.convocados.ui.screen.event.story.MenuInput
+import dev.convocados.ui.screen.event.story.MenuItemId
+import dev.convocados.ui.screen.event.story.MenuOwner
+import dev.convocados.ui.screen.event.story.NextGamePhase
+import dev.convocados.ui.screen.event.story.mapsUri
+import dev.convocados.ui.screen.event.story.menuGroups
+import dev.convocados.ui.screen.event.story.without
+import dev.convocados.ui.screen.event.story.nextGamePhaseOf
+import dev.convocados.ui.screen.event.story.rosterOpen
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
 import dev.convocados.util.buildRankExplainerUrl
@@ -174,6 +226,8 @@ data class EventScreenState(
     val matchEventsLoading: Boolean = false,
     val matchEventsSaving: Boolean = false,
     val cost: EventCost? = null,
+    /** The price lookup has finished (it may have found nothing, or been refused): "Set price" waits for this. */
+    val costLoaded: Boolean = false,
     val coPlayers: List<CoPlayer> = emptyList(),
 )
 
@@ -317,6 +371,31 @@ class EventDetailViewModel @Inject constructor(
         viewModelScope.launch { settingsStore.dismissRankReveal(historyId) }
     }
 
+    /** "<eventId>:<gameKey>" of last games whose full recap the viewer already opened on this device. */
+    val seenRecaps: StateFlow<Set<String>?> = settingsStore.seenRecaps
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun markRecapSeen(key: String) {
+        viewModelScope.launch { settingsStore.markRecapSeen(key) }
+    }
+
+    /** "I've paid": tell the collector the viewer sent their share (settlement self-report), then re-read the status. */
+    fun selfReportPaid(eventId: String, gameId: String, eventPlayerId: String, failureMessage: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = runCatching { api.selfReportSent(eventId, gameId, eventPlayerId) }.isSuccess
+            if (ok) refreshPostGame(eventId) else _state.value = _state.value.copy(error = failureMessage)
+            onResult(ok)
+        }
+    }
+
+    private suspend fun refreshPostGame(eventId: String) {
+        val pg = runCatching { api.fetchPostGameStatus(eventId) }.getOrNull() ?: return
+        _state.value = _state.value.copy(
+            postGame = pg,
+            postGamePayments = if (_state.value.postGamePaymentsDirty) _state.value.postGamePayments else pg.paymentsSnapshot,
+        )
+    }
+
     private val _user = MutableStateFlow<UserProfile?>(null)
     val user: StateFlow<UserProfile?> = _user
 
@@ -375,6 +454,7 @@ class EventDetailViewModel @Inject constructor(
                 coPlaySuggestions = coPlay,
                 teamRatings = teamRatings,
                 cost = cost,
+                costLoaded = true,
                 coPlayers = coPlayers,
             )
         }
@@ -844,19 +924,22 @@ class EventDetailViewModel @Inject constructor(
     /**
      * Post-game "same again next week?": turn this one-off Event into a weekly
      * recurring one, then refresh the post-game status so the prompt settles.
-     * Mirrors the web RecurrencePrompt.
+     * Mirrors the web "Play again?" block. The event is read again on success, so the page shows the next game at once.
+     *
+     * [reportError] false leaves the failure to the caller (the Play again block says it in its own place, once).
      */
-    fun makeWeekly(eventId: String, onResult: (success: Boolean, message: String?) -> Unit) {
+    fun makeWeekly(eventId: String, reportError: Boolean = true, onResult: (success: Boolean, message: String?) -> Unit) {
         viewModelScope.launch {
             runCatching { api.setRecurrence(eventId, isRecurring = true, freq = "weekly", interval = 1) }
                 .onSuccess { resp ->
                     val pg = _state.value.postGame
                     if (pg != null) _state.value = _state.value.copy(postGame = pg.copy(isRecurring = resp.isRecurring))
+                    if (resp.isRecurring) runCatching { repository.refreshEventDetail(eventId) }
                     onResult(resp.isRecurring, null)
                 }
                 .onFailure { e ->
                     val msg = parseApiErrorMessage(e) ?: "Failed to save recurrence"
-                    _state.value = _state.value.copy(error = msg)
+                    if (reportError) _state.value = _state.value.copy(error = msg)
                     onResult(false, msg)
                 }
         }
@@ -1148,6 +1231,7 @@ fun EventDetailScreen(
     onHistoryClick: (String) -> Unit = {},
     onAllHistory: () -> Unit = {},
     onBackToGames: () -> Unit = {},
+    onPlanAnother: () -> Unit = {},
     viewModel: EventDetailViewModel = hiltViewModel(key = "event-detail-$eventId"),
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -1202,6 +1286,24 @@ fun EventDetailScreen(
         )
         if (result == SnackbarResult.ActionPerformed) viewModel.undoTeamMove(eventId)
     }
+    // "Ana removed · Undo": only to the people the server will take the undo from (the organizer). A player who
+    // removed themselves, or a guest, gets no Undo: the undo route would answer 403 (see issue #1910, server follow-ups).
+    val undoData = state.undoData
+    val undoMessage = undoData?.let { stringResource(R.string.story_undo_remove_desc, it.name) } ?: ""
+    val storyUndoLabel = stringResource(R.string.story_undo_remove)
+    val canUndo = canUndoRemoval(
+        isOwner = user?.id != null && user?.id == event?.ownerId,
+        isAdmin = state.isAdmin,
+        canEditSettings = event != null && event?.ownerId == null,
+    )
+    LaunchedEffect(undoData) {
+        if (undoData == null || !canUndo) return@LaunchedEffect
+        // The server takes the undo for a minute; the snackbar stays that long.
+        val result = withTimeoutOrNull(UNDO_WINDOW_MS) {
+            snackbarHostState.showSnackbar(message = undoMessage, actionLabel = storyUndoLabel, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+        }
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoRemove(eventId)
+    }
     LaunchedEffect(addedPlayerNameForSnackbar) {
         if (addedPlayerNameForSnackbar == null) return@LaunchedEffect
         snackbarHostState.showSnackbar(message = addedPlayerMessage, duration = SnackbarDuration.Short)
@@ -1232,6 +1334,17 @@ fun EventDetailScreen(
             viewModel.showPaymentNudge()
             onAutoOpenPaymentConsumed()
         }
+    }
+    // ADR 0025: an invite that could not be delivered (or "Share link") is handed to the share sheet.
+    val pendingShare = state.pendingShareInvite
+    LaunchedEffect(pendingShare) {
+        val invite = pendingShare ?: return@LaunchedEffect
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, invite.inviteUrl)
+        }
+        runCatching { context.startActivity(Intent.createChooser(send, inviteShareVia)) }
+        viewModel.dismissShareInvite()
     }
     LaunchedEffect(autoOpenShare, event) {
         val ev = event ?: return@LaunchedEffect
@@ -1300,8 +1413,6 @@ fun EventDetailScreen(
                 val ds = if (isDemo) demoState else state
                 val effectiveUser = if (isDemo) UserProfile(id = "u_demo", name = "João", email = "joao@example.com") else user
                 val ev = ds.event ?: return@Scaffold
-                val phaseUi = rememberPhaseUi(ev)
-                val (accent, bg) = phaseColors(phaseUi.phase)
                 val active = activePlayersOf(ev)
                 val bench = benchPlayersOf(ev)
                 val isOwner = effectiveUser?.id == ev.ownerId && ev.ownerId != null
@@ -1311,6 +1422,43 @@ fun EventDetailScreen(
                 val isOnBench = myPlayer != null && ev.players.indexOf(myPlayer) >= ev.maxPlayers
                 val currentNames = ev.players.map { it.name.lowercase() }.toSet()
                 val fillFraction = if (ev.maxPlayers > 0) active.size.toFloat() / ev.maxPlayers else 0f
+                // The server refuses joins and adds once the game ended (403) or was cancelled (409): leave the controls out.
+                val startMs = remember(ev.dateTime) { parseInstant(ev.dateTime)?.toEpochMilli() ?: 0L }
+                val endMs = startMs + ev.durationMinutes * 60_000L
+                // One clock for the whole block: it sleeps to the next boundary (countdown opens, each minute, the end).
+                val nowMs = rememberNextGameClock(startMs, endMs)
+                val gamePhase = nextGamePhaseOf(ev, nowMs)
+                val rosterOpen = gamePhase.rosterOpen()
+                val cancelled = gamePhase == NextGamePhase.Cancelled
+                val isOwnerless = ev.ownerId == null
+                // Owner, an event admin, or anyone on an open ownerless event (the same people the web lets edit).
+                val canEdit = isOwner || ds.isAdmin || isOwnerless
+                var menuOpen by remember { mutableStateOf(false) }
+                var recapVisible by remember { mutableStateOf(false) }
+                var leaveOpen by remember { mutableStateOf(false) }
+                var adding by remember { mutableStateOf(false) }
+                var manageOpen by remember { mutableStateOf(false) }
+                var removeConfirm by remember { mutableStateOf<Player?>(null) }
+                var playAgainBusy by remember { mutableStateOf(false) }
+                var playAgainError by remember { mutableStateOf<String?>(null) }
+                val scope = rememberCoroutineScope()
+                val playAgain = playAgainShown(gamePhase)
+                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
+                    menuGroups(
+                        MenuInput(
+                            canEdit = canEdit,
+                            isOwnerless = isOwnerless,
+                            isAuthenticated = effectiveUser != null,
+                            ratingsOn = ev.eloEnabled,
+                            calendarOpen = gamePhase.rosterOpen(),
+                            showAttendance = gamePhase != NextGamePhase.Open || ev.isRecurring,
+                            canWatch = false,
+                            isCancelled = cancelled,
+                            canFollow = effectiveUser != null && !cancelled,
+                            paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                        ),
+                    ).without(ANDROID_HIDDEN_MENU_ITEMS)
+                }
 
                 PullToRefreshBox(isRefreshing = ds.refreshing, onRefresh = { viewModel.refresh(eventId) }, modifier = Modifier.fillMaxSize().padding(padding)) {
                     Column(
@@ -1322,103 +1470,34 @@ fun EventDetailScreen(
                             .padding(16.dp),
                     ) {
                         if (shouldShowOfflineStaleBanner(state.refreshFailed, event != null, isOnline)) OfflineStaleBanner()
-                        // ── HERO ───────────────────────────────────────────────
-                        Box(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brush.verticalGradient(listOf(bg, MaterialTheme.colorScheme.surface))).padding(16.dp)
-                        ) {
-                            Column {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
-                                    Spacer(Modifier.weight(1f))
-                                    // Everyone who can open the event can follow it —
-                                    // including players (unfollow = opt out, keep spot).
-                                    IconButton(onClick = { viewModel.toggleFollow(eventId) }) {
-                                        Icon(
-                                            if (ds.isFollowing) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                            contentDescription = if (ds.isFollowing) stringResource(R.string.following) else stringResource(R.string.follow),
-                                            tint = if (ds.isFollowing) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (ds.isFollowing) {
-                                        IconButton(onClick = { viewModel.showNotifications() }) { Icon(Icons.Default.Notifications, stringResource(R.string.notification_settings)) }
-                                    }
-                                    HeroMoreMenu(ev, ds, viewModel, eventId, onBack, onSettings, onRankings, onPayments, onLog, onAttendance, onNotificationPrefs, onAllHistory, onSeasons)
-                                }
-                                Text(sportEmoji(ev.sport), fontSize = 36.sp, modifier = Modifier.padding(top = 4.dp))
-                                Text(ev.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { heading() })
-                                ev.ownerName?.let { owner ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(top = 4.dp).let {
-                                            if (ev.ownerId != null) it.clickable { onUserClick(requireNotNull(ev.ownerId)) } else it
-                                        }
-                                    ) {
-                                        Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Hosted by $owner", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
-                                    if (phaseUi.phase == EventPhase.LIVE) PulsingDot(accent) else Icon(Icons.Default.Schedule, null, tint = accent, modifier = Modifier.size(28.dp))
-                                    Spacer(Modifier.width(10.dp))
-                                    Column {
-                                        Text(phaseUi.timeLine, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = accent)
-                                        phaseUi.secondary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    }
-                                }
-                                if (ev.location.isNotBlank()) {
-                                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), modifier = Modifier.padding(top = 12.dp).clickable {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=${android.net.Uri.encode(ev.location)}"))) }
-                                    }) {
-                                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Place, null, tint = accent, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(ev.location, style = MaterialTheme.typography.bodyMedium)
-                                        }
-                                    }
-                                }
-                                ds.cost?.let { cost ->
-                                    if (cost.totalAmount > 0) {
-                                        val perPlayer = if (ev.maxPlayers > 0) cost.totalAmount / ev.maxPlayers else 0.0
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Icon(Icons.Default.Payments, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                "${formatMoney(cost.totalAmount, cost.currency)} total · ${formatMoney(perPlayer, cost.currency)} / player",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                                PayerCard(eventId, modifier = Modifier.padding(top = 10.dp))
-                                Column(Modifier.padding(top = 14.dp)) {
-                                    LinearProgressIndicator(progress = { fillFraction }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), color = when {
-                                        fillFraction >= 1f -> MaterialTheme.colorScheme.error
-                                        fillFraction >= 0.75f -> Color(0xFFB26A00)
-                                        else -> MaterialTheme.colorScheme.primary
-                                    }, trackColor = MaterialTheme.colorScheme.surfaceVariant)
-                                    Text("${spotsLabelOf(ev)} \u00b7 ${active.size}/${ev.maxPlayers} playing", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                                }
-                            }
-                        }
+                        // ── Header: the title, its actions and the place. When/how long/how much is the Next game block's.
+                        EventHeaderBar(
+                            ui = EventHeaderUi(
+                                title = ev.title,
+                                location = ev.location,
+                                canEdit = canEdit,
+                                showShare = !cancelled,
+                                showFollow = effectiveUser != null && !cancelled,
+                                following = ds.isFollowing,
+                            ),
+                            onBack = onBack,
+                            onEdit = onSettings,
+                            onShare = { launchEventShare(context, ev, viewModel.getShareUrl(eventId), shareChooserTitle) },
+                            onFollow = { viewModel.toggleFollow(eventId) },
+                            onMore = { menuOpen = true },
+                            onOpenPlace = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(mapsUri(ev.location)))) } },
+                            onAddPlace = onSettings,
+                        )
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ds.undoData?.let { undo ->
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().clickable { viewModel.undoRemove(eventId) }) {
-                                    Text(stringResource(R.string.removed_tap_undo, undo.name), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp).fillMaxWidth())
-                                }
-                            }
-                            // Wrap-up: merged result card (score + Season Rank)
-                            // over the checklist. The Rank outlives the checklist;
-                            // dismissing it is per GameHistory.
-                            HeroWrapUp(eventId, ds, viewModel, effectiveUser, editingScoreId, scoreOne, scoreTwo,
-                                onEditScore = { id, s1, s2 -> editingScoreId = id; scoreOne = s1; scoreTwo = s2 },
-                                onScoreChange = { a, b -> scoreOne = a; scoreTwo = b },
-                                onSaveScore = { editingScoreId = null },
-                                onVoteMvp = { onHistoryClick(it) },
-                                onViewSeason = onSeasonDetail)
+                            // The last game: ONE recap card (full, then a one-line strip, then gone) with only what is
+                            // left for the viewer. The next game below owns the "when".
+                            EventRecap(
+                                eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
+                                viewModel = viewModel,
+                                onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
+                                onShownChange = { recapVisible = it },
+                            )
                             // Match events (ADR 0039): logged only once the game is settled.
                             val settledHistoryId = ds.postGame?.latestHistoryId
                             if (settledHistoryId != null && ds.postGame.gameEnded == true && !usesStructuredTennisScore(ds.event.sport, null)) {
@@ -1459,84 +1538,172 @@ fun EventDetailScreen(
                                     }
                                 }
                             }
-                            // Join / Leave (YOUR RESPONSE deprecated in favor of this)
-                            if (effectiveUser?.name != null) {
-                                val callerBalance = ds.balance?.callerBalance
-                                val hasDebt = callerBalance != null && callerBalance.amount > 0
-                                val enforcement = ds.balance?.enforcement ?: "off"
-                                if (myPlayer == null) {
-                                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            if (hasDebt && enforcement != "off") Text(stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, ds.cost?.currency ?: "EUR"), callerBalance.gamesOwed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                            val userName = effectiveUser.name
-                                            Button(onClick = { if (hasDebt && enforcement != "off") viewModel.showPaymentNudge() else viewModel.addPlayer(eventId, userName, true) }, enabled = !ds.paymentGateBlocked, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = if (hasDebt && enforcement != "off") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary)) {
-                                                Text(if (hasDebt && enforcement != "off") stringResource(R.string.pay_and_join, formatMoney(callerBalance.amount, ds.cost?.currency ?: "EUR")) else stringResource(R.string.join_as, userName), fontWeight = FontWeight.Bold)
+                            // The next game: its date and time said once, then the viewer's answer.
+                            if (gamePhase != NextGamePhase.None) {
+                                val mayViewPrice = canViewPrice(canEdit, isParticipant = myPlayer != null || ds.isPlayer, isOwnerless = isOwnerless, isPublic = ev.isPublic)
+                                val cost = ds.cost?.takeIf { mayViewPrice && it.totalAmount > 0 }
+                                val share = cost?.let { perPlayerShare(it.totalAmount, ev.maxPlayers) }?.takeIf { it > 0 }
+                                val priceEach = if (cost != null && share != null) stringResource(R.string.story_price_each, formatMoney(share, cost.currency)) else null
+                                val priceTotal = if (cost != null && canEdit) stringResource(R.string.story_price_total, formatMoney(cost.totalAmount, cost.currency)) else null
+                                // The date and time, then the one line that says who collects the money: they belong together.
+                                Column {
+                                    NextGameHeader(
+                                        ui = NextGameUi(
+                                            phase = gamePhase, startMs = startMs, endMs = endMs,
+                                            displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
+                                            timezone = ev.timezone, showLabel = recapVisible,
+                                            repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
+                                            priceEach = priceEach, priceTotal = priceTotal,
+                                            askForPrice = canEdit && ds.costLoaded && share == null,
+                                        ),
+                                        nowMs = nowMs,
+                                        onSetPrice = onPayments,
+                                    )
+                                    WhoCollects(
+                                        eventId = eventId,
+                                        enabled = effectiveUser != null && cost != null && gamePhase.rosterOpen(),
+                                        canManage = canEdit,
+                                        recapVisible = recapVisible,
+                                        onChoose = onPayments,
+                                        onAddDetails = { path -> context.openInCustomTab(paymentDetailsUrl(viewModel.serverUrl(), path)) },
+                                    )
+                                }
+                            }
+                            // A one-off that has ended has no next game: "Play again?" stands in its place.
+                            if (playAgain) {
+                                val configuration = LocalConfiguration.current
+                                val locale = remember(configuration) { configuration.locales[0] ?: java.util.Locale.getDefault() }
+                                val nowEvery = stringResource(R.string.story_pa_now_every, weekdayOf(startMs, ev.timezone, locale))
+                                val failedText = stringResource(R.string.story_pa_failed)
+                                PlayAgain(
+                                    view = playAgainView(canEdit, ev.ownerName),
+                                    busy = playAgainBusy,
+                                    error = playAgainError,
+                                    onMakeWeekly = {
+                                        if (!playAgainBusy) {
+                                            playAgainBusy = true
+                                            playAgainError = null
+                                            viewModel.makeWeekly(eventId, reportError = false) { ok, _ ->
+                                                playAgainBusy = false
+                                                if (ok) scope.launch { snackbarHostState.showSnackbar(nowEvery, duration = SnackbarDuration.Short) } else playAgainError = failedText
                                             }
                                         }
+                                    },
+                                    onPlanAnother = onPlanAnother,
+                                    onDismissError = { playAgainError = null },
+                                )
+                            }
+                            if (effectiveUser?.name != null && rosterOpen) {
+                                val callerBalance = ds.balance?.callerBalance
+                                val debtGate = callerBalance != null && callerBalance.amount > 0 && (ds.balance?.enforcement ?: "off") != "off"
+                                val currency = ds.cost?.currency ?: "EUR"
+                                val userName = effectiveUser.name
+                                // A row the organizer added under the viewer's own name counts as theirs here (it is what they can leave).
+                                val rsvpPlayers = ev.players.map { if (myPlayer != null && it.id == myPlayer.id && it.userId == null) it.copy(userId = effectiveUser.id) else it }
+                                val teamName = myPlayer?.let { me -> ev.teamResults?.firstOrNull { tr -> tr.members.any { it.name == me.name } }?.name }
+                                RsvpRow(
+                                    view = rsvpView(effectiveUser.id, rsvpPlayers, ev.maxPlayers, teamName),
+                                    join = JoinUi(
+                                        label = if (debtGate && callerBalance != null) stringResource(R.string.pay_and_join, formatMoney(callerBalance.amount, currency)) else stringResource(R.string.story_ng_im_in),
+                                        note = if (debtGate && callerBalance != null) stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, currency), callerBalance.gamesOwed) else null,
+                                        enabled = !ds.paymentGateBlocked, highlightDebt = debtGate,
+                                    ),
+                                    busy = false,
+                                    onJoin = { if (debtGate) viewModel.showPaymentNudge() else viewModel.addPlayer(eventId, userName, true) },
+                                    onLeave = { leaveOpen = true },
+                                )
+                            }
+                            // One roster: a single typographic list of names. Once teams are drawn they replace it (the same
+                            // people, grouped, never listed twice).
+                            val split = splitRoster(ev.players, ev.maxPlayers)
+                            // Teams exist only for the game that is ahead or running: a finished game's teams are not the next game's.
+                            val teamsDrawn = ev.teamResults?.size == 2 && teamsBlockVisible(gamePhase)
+                            val removeRuleOf: (Player) -> RemoveRule = { p ->
+                                removeRule(effectiveUser?.id, organizer = isOwner || ds.isAdmin, playerUserId = p.userId, nameMatch = myPlayer?.id == p.id && p.userId == null)
+                            }
+                            val onRemoveRow: (Player) -> Unit = { p ->
+                                when (removeRuleOf(p)) {
+                                    RemoveRule.Self -> leaveOpen = true
+                                    RemoveRule.Direct -> viewModel.removePlayer(eventId, p.id)
+                                    RemoveRule.ConfirmAccount, RemoveRule.ConfirmGuest -> removeConfirm = p
+                                    RemoveRule.None -> Unit
+                                }
+                            }
+                            if (ev.maxPlayers > 0 && !teamsDrawn && gamePhase != NextGamePhase.SignupsSoon && !playAgain) {
+                                Column {
+                                    LineupHeader(split.active.size, ev.maxPlayers)
+                                    if (split.active.isEmpty()) {
+                                        Text(stringResource(R.string.story_ng_lineup_empty), style = StoryTextRole.Caption.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    } else {
+                                        RosterRows(split.active, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                                    }
+                                }
+                            }
+                            // Teams: once drawn they ARE the roster, grouped (two columns, or the pitch). The organizer's draw
+                            // control sits under the roster blocks, beside Manage lineup.
+                            val teams = ev.teamResults.orEmpty()
+                            if (teamsDrawn) {
+                                val canMoveTeams = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
+                                TeamsSection(
+                                    ui = TeamsUi(
+                                        teams = teams,
+                                        sport = ev.sport,
+                                        viewerTeam = viewerTeamIndex(teams, ev.players, effectiveUser),
+                                        viewerName = myPlayer?.name,
+                                        canMove = canMoveTeams,
+                                        ratings = state.teamRatings?.takeIf { showRatings(ev.balanced, ev.hideEloInTeams) },
+                                        positions = ev.players.mapNotNull { p -> p.position?.let { p.name to it } }.toMap(),
+                                        playerIds = ev.players.associate { it.name to it.id },
+                                        userIds = ev.players.mapNotNull { p -> p.userId?.let { p.name to it } }.toMap(),
+                                        drawnEarly = split.active.size < ev.maxPlayers,
+                                        arrived = state.teamMoveAnimation?.playerName,
+                                    ),
+                                    mode = state.teamViewMode,
+                                    onMode = { viewModel.setTeamViewMode(it) },
+                                    onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
+                                    onProfile = onUserClick,
+                                )
+                            }
+                            // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
+                            if (rosterOpen && ev.maxPlayers > 0) {
+                                if (adding) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
+                                        TextButton(onClick = { adding = false }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
                                     }
                                 } else {
-                                    Card {
-                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(if (isOnBench) stringResource(R.string.on_bench) else stringResource(R.string.joined_as, myPlayer.name), color = if (isOnBench) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                            OutlinedButton(onClick = { viewModel.removePlayer(eventId, myPlayer.id) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.leave)) }
-                                        }
-                                    }
+                                    AddCapsule(spotsLeft = split.spotsLeft, onOpen = { adding = true })
+                                }
+                                if (!teamsDrawn && split.spotsLeft > 0) {
+                                    Text(
+                                        stringResource(R.string.story_tb_auto_draw),
+                                        style = StoryTextRole.Caption.style(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("auto-draw-note"),
+                                    )
                                 }
                             }
-                            // Teams
-                            val teams = ev.teamResults
-                            if (teams != null && teams.size == 2) {
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(stringResource(R.string.teams), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-                                            TeamViewToggle(selected = state.teamViewMode, onSelect = { viewModel.setTeamViewMode(it) })
-                                        }
-                                        if (state.teamViewMode == TeamViewMode.Field) {
-                                            TeamFieldView(
-                                                teams = teams,
-                                                sport = ev.sport,
-                                                ratings = state.teamRatings,
-                                                playerIds = ev.players.associate { it.name to it.id },
-                                                canEdit = true,
-                                                onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
-                                            )
-                                        } else {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                HeroTeamColumn(teams[0], ev, false, viewModel, eventId, state.teamMoveAnimation, state.teamShuffleAnimation, state.teamRatings, Modifier.weight(1f), MaterialTheme.colorScheme.primary)
-                                                VsBadge()
-                                                HeroTeamColumn(teams[1], ev, true, viewModel, eventId, state.teamMoveAnimation, state.teamShuffleAnimation, state.teamRatings, Modifier.weight(1f), MaterialTheme.colorScheme.secondary)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (active.size >= 2) {
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(stringResource(R.string.create_teams_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(stringResource(R.string.create_teams_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = { viewModel.randomize(eventId, true) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Balance, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_balanced)) }
-                                            OutlinedButton(onClick = { viewModel.randomize(eventId, false) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_random)) }
-                                        }
-                                    }
+                            // Someone who joined after the draw is on the roster and in no team: listed on their own, not lost.
+                            val undrawn = if (teamsDrawn) undrawnPlayers(split.active, teams, ::normalizeForMatch) else emptyList()
+                            if (undrawn.isNotEmpty()) {
+                                Column(Modifier.testTag("undrawn")) {
+                                    Text(
+                                        stringResource(R.string.story_tb_not_drawn),
+                                        style = StoryTextRole.Section.style(),
+                                        modifier = Modifier.heightIn(min = 44.dp).semantics { heading() },
+                                    )
+                                    RosterRows(undrawn, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, numbered = false, tag = "undrawn-list")
                                 }
                             }
-                            // Roster
-                            Card(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Players", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-                                        if (active.size >= 2) AssistChip(onClick = { viewModel.randomize(eventId, ev.balanced) }, label = { Text(stringResource(R.string.randomize)) }, leadingIcon = { Icon(Icons.Default.Shuffle, null, Modifier.size(16.dp)) })
-                                    }
-                                    // Add player first — the primary action, then the roster below it.
-                                    AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
-                                    HorizontalDivider()
-                                    PlayerGroup(active, user, isOwner, false, viewModel, eventId, onUserClick)
-                                    if (bench.isNotEmpty()) { HorizontalDivider(); Text(stringResource(R.string.bench_count, bench.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold); PlayerGroup(bench, user, isOwner, true, viewModel, eventId, onUserClick) }
+                            // Whoever the drawn teams already name is playing wherever the roster says they are: not "on the bench".
+                            val waiting = if (teamsDrawn) benchWithoutDrawn(split.bench, teams, ::normalizeForMatch) else split.bench
+                            if (waiting.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon && !playAgain) {
+                                BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                            }
+                            if (!playAgain) WaitingRow(waitingCounts(ev.invited.size, ev.declined.size)) {
+                                Column {
                                     if (ev.invited.isNotEmpty()) {
-                                        HorizontalDivider()
-                                        Text(stringResource(R.string.invited_count, ev.invited.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.story_ng_invited_heading), style = StoryTextRole.Section.style())
                                         ev.invited.forEach { inv ->
                                             val inviteActionId = inv.inviteId ?: inv.id
                                             InvitedRow(
@@ -1549,10 +1716,32 @@ fun EventDetailScreen(
                                         }
                                     }
                                     if (ev.declined.isNotEmpty()) {
-                                        TextButton(onClick = { declinedOpen = !declinedOpen }) { Text(if (declinedOpen) "Hide declined" else stringResource(R.string.declined_count, ev.declined.size), style = MaterialTheme.typography.labelMedium) }
-                                        if (declinedOpen) ev.declined.forEach { Text("\u00b7 ${it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline) }
+                                        Text(stringResource(R.string.story_ng_declined_heading), style = StoryTextRole.Section.style(), modifier = Modifier.padding(top = if (ev.invited.isNotEmpty()) 8.dp else 0.dp))
+                                        ev.declined.forEach { Text(it.name, style = StoryTextRole.Caption.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.heightIn(min = 44.dp)) }
                                     }
                                 }
+                            }
+                            // The organizer's draw control, with Manage lineup beside it. Drawing again lives here, with the teams.
+                            val manageLineup: @Composable () -> Unit = {
+                                if (canEdit && split.active.isNotEmpty()) {
+                                    TextButton(onClick = { manageOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(R.string.story_menu_manage_lineup), style = StoryTextRole.Label.style())
+                                    }
+                                }
+                            }
+                            if (canEdit && teamsBlockVisible(gamePhase)) {
+                                DrawRow(
+                                    hasTeams = teamsDrawn,
+                                    count = split.active.size,
+                                    max = ev.maxPlayers,
+                                    canBalance = ev.eloEnabled || ev.balanced,
+                                    balancedDefault = ev.balanced,
+                                    busy = state.teamShuffleAnimation,
+                                    onDraw = { balanced -> viewModel.randomize(eventId, balanced) },
+                                    adminActions = manageLineup,
+                                )
+                            } else if (!playAgain) {
+                                manageLineup()
                             }
                             // History
                             if (ds.history.isNotEmpty()) {
@@ -1578,6 +1767,66 @@ fun EventDetailScreen(
                             Spacer(Modifier.height(40.dp))
                         }
                     }
+                }
+                if (leaveOpen && myPlayer != null) {
+                    AlertDialog(
+                        onDismissRequest = { leaveOpen = false },
+                        title = { Text(stringResource(R.string.story_leave_dialog_self_title)) },
+                        text = { Text(stringResource(R.string.story_leave_dialog_self_body_no_warn)) },
+                        confirmButton = { TextButton(onClick = { leaveOpen = false; viewModel.removePlayer(eventId, myPlayer.id) }) { Text(stringResource(R.string.story_leave_dialog_confirm_self)) } },
+                        dismissButton = { TextButton(onClick = { leaveOpen = false }) { Text(stringResource(R.string.story_leave_dialog_cancel)) } },
+                    )
+                }
+                removeConfirm?.let { target ->
+                    val guest = removeRule(effectiveUser?.id, organizer = isOwner || ds.isAdmin, playerUserId = target.userId) == RemoveRule.ConfirmGuest
+                    AlertDialog(
+                        onDismissRequest = { removeConfirm = null },
+                        title = { Text(stringResource(R.string.story_leave_dialog_organizer_title, target.name)) },
+                        text = {
+                            Text(
+                                stringResource(R.string.story_leave_dialog_organizer_body_no_warn, target.name) +
+                                    if (guest) " " + stringResource(R.string.story_ng_remove_guest_body) else "",
+                            )
+                        },
+                        confirmButton = { TextButton(onClick = { removeConfirm = null; viewModel.removePlayer(eventId, target.id) }) { Text(stringResource(R.string.story_leave_dialog_confirm_organizer)) } },
+                        dismissButton = { TextButton(onClick = { removeConfirm = null }) { Text(stringResource(R.string.story_leave_dialog_cancel)) } },
+                    )
+                }
+                if (manageOpen) {
+                    ManageLineupSheet(
+                        players = ev.players, maxPlayers = ev.maxPlayers, viewerId = effectiveUser?.id,
+                        onMoveUp = { viewModel.movePlayerUp(eventId, it.id) },
+                        onMoveDown = { viewModel.movePlayerDown(eventId, it.id) },
+                        onSetPosition = { p, position -> viewModel.setPlayerPosition(eventId, p.name, position) },
+                        onRemove = { viewModel.removePlayer(eventId, it.id) },
+                        onDismiss = { manageOpen = false },
+                    )
+                }
+                if (menuOpen) {
+                    EventMenuSheet(
+                        groups = menu,
+                        owner = ev.ownerId?.let { id -> ev.ownerName?.let { MenuOwner(id, it) } },
+                        following = ds.isFollowing,
+                        onSelect = { item ->
+                            menuOpen = false
+                            when (item) {
+                                MenuItemId.Ics -> launchAddToCalendar(context, ev)
+                                MenuItemId.History -> onAllHistory()
+                                MenuItemId.Seasons -> onSeasons()
+                                MenuItemId.Attendance -> onAttendance()
+                                MenuItemId.Log -> onLog()
+                                MenuItemId.Ratings -> onRankings()
+                                MenuItemId.Payments -> onPayments()
+                                MenuItemId.Notifications -> viewModel.showNotifications()
+                                MenuItemId.Follow -> viewModel.toggleFollow(eventId)
+                                MenuItemId.Edit, MenuItemId.Settings -> onSettings()
+                                MenuItemId.Lineup -> manageOpen = true
+                                MenuItemId.Cancel, MenuItemId.Watch, MenuItemId.Gcal -> Unit
+                            }
+                        },
+                        onOpenOwner = { menuOpen = false; onUserClick(it) },
+                        onDismiss = { menuOpen = false },
+                    )
                 }
                 // Add-player confirm — Invite or Add for registered users (web parity),
                 // plain Add for anonymous/new names. Uses the display event `ev` so the
@@ -1731,132 +1980,6 @@ internal fun TeamTotalElo(
     )
 }
 
-@Composable
-private fun HeroTeamColumn(
-    team: TeamResult,
-    event: EventDetail,
-    toTeamOne: Boolean,
-    viewModel: EventDetailViewModel,
-    eventId: String,
-    teamMoveAnimation: TeamMoveAnimation?,
-    teamShuffleAnimation: Boolean,
-    teamRatings: Map<String, Int>?,
-    modifier: Modifier = Modifier,
-    headerColor: Color,
-) {
-    val motion = expressiveMotion()
-    val shuffleOffset by animateFloatAsState(
-        targetValue = if (teamShuffleAnimation) (if (toTeamOne) -5f else 5f) else 0f,
-        animationSpec = if (motion == ExpressiveMotion.Reduced) tween(0) else spring(dampingRatio = 0.45f, stiffness = 900f),
-        label = "team-shuffle-offset",
-    )
-    val totalElo = if (
-        event.eloEnabled && !event.hideEloInTeams && event.showCompetitiveData &&
-        teamRatings != null && team.members.isNotEmpty()
-    ) {
-        team.members.sumOf { teamRatings[it.name] ?: 1000 }
-    } else {
-        null
-    }
-    Column(
-        modifier
-            .offset(x = shuffleOffset.dp)
-            .graphicsLayer(rotationZ = shuffleOffset * 0.35f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(headerColor.copy(alpha = 0.08f))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Team header: accent bar + name + member count.
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(width = 32.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(headerColor))
-            Spacer(Modifier.height(6.dp))
-            Text(team.name, color = headerColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text("${team.members.size}", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
-            totalElo?.let { TeamTotalElo(totalElo = it, color = headerColor) }
-        }
-        // Player chips — tap to move to the other team. The arrow shows the
-        // direction of the move, making the action obvious without hint text.
-        team.members.forEach { m ->
-            key(m.name) {
-                val pid = event.players.find { it.name == m.name }?.id
-                val tappable = pid != null
-                val isArriving = teamMoveAnimation?.playerName == m.name && teamMoveAnimation.destinationTeamOne == toTeamOne
-                val playerRow: @Composable () -> Unit = {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(headerColor.copy(alpha = if (tappable) 0.14f else 0.04f))
-                            .then(if (tappable) Modifier.clickable { viewModel.movePlayerToTeam(eventId, pid, m.name, toTeamOne) } else Modifier)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Text(m.name, style = MaterialTheme.typography.bodyMedium, fontWeight = if (tappable) FontWeight.SemiBold else FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (tappable) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                if (toTeamOne) Icons.AutoMirrored.Filled.ArrowBack else Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "Move ${m.name} to the other team",
-                                tint = headerColor,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-                if (isArriving) {
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = if (motion == ExpressiveMotion.Reduced) {
-                            EnterTransition.None
-                        } else {
-                            fadeIn(tween(120)) +
-                                scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f)) +
-                                slideInVertically(
-                                    initialOffsetY = { -it / 2 },
-                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
-                                )
-                        },
-                        label = "team-player-arrival",
-                    ) { playerRow() }
-                } else {
-                    playerRow()
-                }
-            }
-        }
-    }
-}
-
-@Composable private fun VsBadge() {
-    Box(
-        Modifier.padding(horizontal = 8.dp).size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-        Alignment.Center,
-    ) {
-        Text("VS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
-    }
-}
-
-@Composable
-private fun PlayerGroup(players: List<Player>, user: UserProfile?, isOwner: Boolean, isBench: Boolean, viewModel: EventDetailViewModel, eventId: String, onUserClick: (String) -> Unit) {
-    players.forEachIndexed { i, p ->
-        PlayerRow(
-            player = p,
-            isMe = p.userId != null && p.userId == user?.id,
-            isBench = isBench,
-            canRemove = isOwner || p.userId == user?.id || p.userId == null,
-            onRemove = { viewModel.removePlayer(eventId, p.id) },
-            onUserClick = p.userId?.let { { onUserClick(it) } } ?: {},
-            canEditPosition = isOwner,
-            onPositionChange = { position -> viewModel.setPlayerPosition(eventId, p.name, position) },
-            canReorder = isOwner,
-            onMoveUp = { viewModel.movePlayerUp(eventId, p.id) },
-            onMoveDown = { viewModel.movePlayerDown(eventId, p.id) },
-        )
-        if (i < players.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
 internal fun eventShareText(ev: EventDetail, url: String): String {
     val spots = ev.maxPlayers - ev.players.size
     return "${sportEmoji(ev.sport)} ${ev.title}\n${formatEventDateInTz(ev.dateTime, ev.timezone)}" +
@@ -1872,41 +1995,20 @@ private fun launchEventShare(context: Context, ev: EventDetail, url: String, cho
     context.startActivity(Intent.createChooser(send, chooserTitle))
 }
 
-@Composable
-private fun HeroMoreMenu(ev: EventDetail, state: EventScreenState, viewModel: EventDetailViewModel, eventId: String, onBack: () -> Unit, onSettings: () -> Unit, onRankings: () -> Unit, onPayments: () -> Unit, onLog: () -> Unit, onAttendance: () -> Unit, onNotificationPrefs: () -> Unit, onAllHistory: () -> Unit, onSeasons: () -> Unit = {}) {
-    val shareLabel = stringResource(R.string.share)
-    var open by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "More actions") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, onClick = {
-                open = false
-                launchEventShare(context, ev, viewModel.getShareUrl(eventId), shareLabel)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.add_to_calendar)) }, onClick = {
-                open = false
-                val start = java.time.Instant.parse(ev.dateTime)
-                val end = start.plus(java.time.Duration.ofMinutes(ev.durationMinutes.toLong()))
-                val intent = Intent(Intent.ACTION_INSERT).apply {
-                    data = CalendarContract.Events.CONTENT_URI
-                    putExtra(CalendarContract.Events.TITLE, ev.title)
-                    putExtra(CalendarContract.Events.EVENT_LOCATION, ev.location)
-                    putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.toEpochMilli())
-                    putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.toEpochMilli())
-                }
-                context.startActivity(intent)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.rankings)) }, onClick = { open = false; onRankings() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.seasons)) }, onClick = { open = false; onSeasons() })
-            DropdownMenuItem(text = { Text("Payments page") }, onClick = { open = false; onPayments() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.history)) }, onClick = { open = false; onAllHistory() })
-            DropdownMenuItem(text = { Text("Attendance") }, onClick = { open = false; onAttendance() })
-            DropdownMenuItem(text = { Text("Activity log") }, onClick = { open = false; onLog() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.alerts)) }, onClick = { open = false; onNotificationPrefs() })
-            if (state.isAdmin || ev.ownerId == null) DropdownMenuItem(text = { Text(stringResource(R.string.settings)) }, onClick = { open = false; onSettings() })
-        }
+/** What this client has nowhere to send the viewer to: the web's watch scorer, Cancel game and the second calendar. */
+internal val ANDROID_HIDDEN_MENU_ITEMS = setOf(MenuItemId.Gcal, MenuItemId.Watch, MenuItemId.Cancel)
+
+private fun launchAddToCalendar(context: Context, ev: EventDetail) {
+    val start = parseInstant(ev.dateTime) ?: return
+    val end = start.plus(Duration.ofMinutes(ev.durationMinutes.toLong()))
+    val intent = Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.Events.TITLE, ev.title)
+        putExtra(CalendarContract.Events.EVENT_LOCATION, ev.location)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.toEpochMilli())
+        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.toEpochMilli())
     }
+    runCatching { context.startActivity(intent) }
 }
 
 internal fun usesStructuredTennisScore(eventSport: String?, history: GameHistory?): Boolean {
@@ -1916,392 +2018,6 @@ internal fun usesStructuredTennisScore(eventSport: String?, history: GameHistory
     // from a structured editor that has been explicitly started. A blank
     // history has no scalar baseline, so it should open the set editor.
     return history?.scoreSets != null || history?.scoreOne == null || history.scoreTwo == null
-}
-
-/**
- * Post-game wrap-up: a merged result card (score + Season Rank) over the
- * collapse-able checklist. The Rank outlives the checklist — once every task is
- * done the card collapses to "Final result" + Show tasks and keeps showing the
- * Rank until the viewer dismisses it (persisted per GameHistory id). Mirrors
- * the web `PostGameBanner`.
- */
-@Composable
-private fun HeroWrapUp(
-    eventId: String,
-    state: EventScreenState,
-    viewModel: EventDetailViewModel,
-    user: UserProfile?,
-    editingScoreId: String?,
-    scoreOne: String,
-    scoreTwo: String,
-    onEditScore: (String, String, String) -> Unit,
-    onScoreChange: (String, String) -> Unit,
-    onSaveScore: () -> Unit,
-    onVoteMvp: (String) -> Unit,
-    onViewSeason: (String) -> Unit,
-) {
-    val pg = state.postGame ?: return
-    if (!pg.isParticipant) return
-
-    val dismissKey = pg.latestHistoryId ?: pg.rankStanding?.seasonId ?: pg.seasonRank?.seasonId ?: ""
-    val dismissed by viewModel.dismissedRankReveals.collectAsStateWithLifecycle()
-    val rankVisible = dismissKey.isNotEmpty() && dismissKey !in dismissed &&
-        (pg.seasonRank?.counted == true || pg.rankStanding != null)
-
-    // Wrap-up completion choreography: hold the finished checklist briefly so
-    // the todo-list visibly finishes instead of vanishing mid-click, then
-    // collapse it. A new pending task (score edited back out, payment reverted)
-    // revives it. The Rank section stays either way. An already-complete
-    // wrap-up starts collapsed — the celebration is for mid-session completions.
-    var gone by remember(pg.latestHistoryId) { mutableStateOf(pg.allComplete) }
-    LaunchedEffect(pg.allComplete, pg.latestHistoryId) {
-        if (!pg.allComplete) {
-            gone = false
-        } else if (!gone) {
-            delay(1600)
-            gone = true
-        }
-    }
-    val checklistOpen = !(pg.allComplete && gone)
-
-    val mvpTaskDone = pg.myMvpComplete
-    val nothingToDo = !pg.gameEnded && !pg.hasPendingPastPayments &&
-        (mvpTaskDone || !pg.mvpEnabled || !pg.isPlayer)
-    if (nothingToDo) return
-    if (pg.allComplete && gone && !rankVisible) return
-
-    val pastHistory = state.history.firstOrNull { it.id == pg.latestHistoryId }
-    val hasStructuredScore = usesStructuredTennisScore(state.event?.sport, pastHistory)
-    var scoreSets by remember(pg.latestHistoryId, pastHistory?.scoreSets) { mutableStateOf(pastHistory?.scoreSets ?: emptyList()) }
-    val context = LocalContext.current
-    val serverUrl = remember { viewModel.serverUrl() }
-
-    val scoreDone = pg.hasScore
-    // Payments are only a task when a cost exists. With no cost there is
-    // nothing to settle, so ticking it green (and counting it toward progress)
-    // would claim work that was never configured.
-    val paymentTaskDone = pg.hasCost && pg.allPaid
-    val taskTotal = 1 + if (pg.hasCost) 1 else 0
-    val completedCount = (if (scoreDone) 1 else 0) + (if (paymentTaskDone) 1 else 0)
-    val mvpDone = !pg.mvpEnabled || pg.mvpComplete
-    val seasonId = pg.seasonRank?.seasonId ?: pg.rankStanding?.seasonId ?: ""
-    val rank = pg.seasonRank?.takeIf { it.counted }
-    val teamOne = pg.teamOneName.ifEmpty { state.event?.teamOneName.orEmpty() }
-    val teamTwo = pg.teamTwoName.ifEmpty { state.event?.teamTwoName.orEmpty() }
-    val heroScoreOne = pg.scoreOne ?: pastHistory?.scoreOne
-    val heroScoreTwo = pg.scoreTwo ?: pastHistory?.scoreTwo
-
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            LinearProgressIndicator(
-                progress = { completedCount.toFloat() / taskTotal },
-                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surface,
-            )
-
-            if (checklistOpen) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Celebration, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                    Text(stringResource(R.string.post_game_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                }
-            } else if (rankVisible) {
-                // Collapsed state — the Rank outlives the checklist, so the card
-                // needs an anchor and a way back to the tasks hiding underneath.
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Celebration, null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        stringResource(R.string.post_game_result_eyebrow).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedButton(onClick = { gone = false }) {
-                        Text(stringResource(R.string.post_game_show_tasks), fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // Result card — score and Rank share one card. The score leads; the
-            // Rank sits under it as context. Pre-score the hero collapses to a
-            // single line rather than three dashes pretending to be a result.
-            if (scoreDone || rankVisible) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (scoreDone) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (scoreDone) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        if (scoreDone) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(teamOne, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("${heroScoreOne ?: ""}", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                                }
-                                Text("–", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Light, color = MaterialTheme.colorScheme.outline)
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(teamTwo, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("${heroScoreTwo ?: ""}", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                                }
-                            }
-                        } else {
-                            Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text("$teamOne · $teamTwo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(stringResource(R.string.post_game_no_score_yet), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                            }
-                        }
-                        if (rankVisible) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                            )
-                            SeasonRankReveal(
-                                rank = rank,
-                                standing = pg.rankStanding,
-                                inline = true,
-                                onWhyClick = {
-                                    context.openInCustomTab(
-                                        buildRankExplainerUrl(
-                                            serverUrl = serverUrl,
-                                            eventId = eventId,
-                                            seasonId = rank?.seasonId ?: seasonId,
-                                            rank = rank?.after,
-                                            delta = rank?.delta,
-                                            outcome = outcomeFromScore(heroScoreOne, heroScoreTwo),
-                                        )
-                                    )
-                                },
-                                onViewSeason = { if (seasonId.isNotEmpty()) onViewSeason(seasonId) },
-                                onDismiss = { viewModel.dismissRankReveal(dismissKey) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (checklistOpen) {
-                if (!scoreDone) {
-                    Text(stringResource(R.string.post_game_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                }
-                // Score task
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(if (scoreDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, Modifier.size(20.dp), tint = if (scoreDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (scoreDone) stringResource(R.string.post_game_score_done) else stringResource(R.string.record_final_score), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                }
-                if (!scoreDone && pg.latestHistoryId != null) {
-                    if (editingScoreId == pg.latestHistoryId) {
-                        if (hasStructuredScore) {
-                            TennisSetEditor(scoreSets) { scoreSets = it }
-                            Button(
-                                onClick = {
-                                    if (scoreSets.isNotEmpty()) {
-                                        viewModel.saveScore(eventId, pg.latestHistoryId, scoreSets = scoreSets)
-                                        onSaveScore()
-                                    }
-                                },
-                                enabled = scoreSets.isNotEmpty(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(stringResource(R.string.save), fontWeight = FontWeight.Bold) }
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(value = scoreOne, onValueChange = { onScoreChange(it.filter { c -> c.isDigit() }, scoreTwo) }, modifier = Modifier.width(64.dp), singleLine = true, placeholder = { Text("0") })
-                                Text("–", style = MaterialTheme.typography.titleLarge)
-                                OutlinedTextField(value = scoreTwo, onValueChange = { onScoreChange(scoreOne, it.filter { c -> c.isDigit() }) }, modifier = Modifier.width(64.dp), singleLine = true, placeholder = { Text("0") })
-                                Button(onClick = { val s1 = scoreOne.toIntOrNull() ?: return@Button; val s2 = scoreTwo.toIntOrNull() ?: return@Button; viewModel.saveScore(eventId, pg.latestHistoryId, s1, s2); onSaveScore() }) { Text(stringResource(R.string.save), fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                    } else Button(
-                        onClick = {
-                            onEditScore(
-                                pg.latestHistoryId,
-                                pastHistory?.scoreOne?.toString().orEmpty(),
-                                pastHistory?.scoreTwo?.toString().orEmpty(),
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.record_score)) }
-                }
-
-                // Payment task — hidden once the viewer's own share is settled:
-                // a debtor who has paid has nothing to act on, while the receiver
-                // of the money and the settlement admins keep it open.
-                if (!pg.viewerPaymentSettled) {
-                    // Prefer the durable per-game settlement rows over the frozen
-                    // GameHistory snapshot (mirrors web PostGameBanner). Fall back
-                    // to the snapshot only for legacy games that have no rows.
-                    val durableRows = pg.gamePayments
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(if (paymentTaskDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, Modifier.size(20.dp), tint = when {
-                            paymentTaskDone -> MaterialTheme.colorScheme.primary
-                            !pg.hasCost -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        })
-                        val label = when {
-                            !pg.hasCost -> stringResource(R.string.post_game_no_cost)
-                            paymentTaskDone -> stringResource(R.string.post_game_payments_done)
-                            durableRows != null && durableRows.isNotEmpty() -> stringResource(R.string.post_game_payments_summary, durableRows.count { it.status == "paid" }, durableRows.size)
-                            state.postGamePayments != null -> stringResource(R.string.post_game_payments_summary, state.postGamePayments.count { it.status == "paid" }, state.postGamePayments.size)
-                            else -> stringResource(R.string.post_game_payments_label)
-                        }
-                        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    }
-                    if (pg.hasCost && !paymentTaskDone && durableRows != null && durableRows.isNotEmpty()) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            durableRows.forEach { r ->
-                                FilterChip(
-                                    selected = r.status == "paid",
-                                    onClick = {
-                                        val gameId = pg.gameConfig?.gameId
-                                        if (gameId != null && !r.isPayer) {
-                                            viewModel.togglePostGameShare(eventId, gameId, r.eventPlayerId, r.status)
-                                        }
-                                    },
-                                    label = { Text("${r.name} %.2f".format(r.amount)) },
-                                    leadingIcon = if (r.status == "paid") {{ Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp)) }} else null,
-                                )
-                            }
-                        }
-                    } else if (pg.hasCost && !paymentTaskDone && !state.postGamePayments.isNullOrEmpty()) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.postGamePayments.forEach { p ->
-                                FilterChip(
-                                    selected = p.status == "paid",
-                                    onClick = { viewModel.togglePostGamePayment(p.playerName) },
-                                    label = { Text("${p.playerName} %.2f".format(p.amount)) },
-                                    leadingIcon = if (p.status == "paid") {{ Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp)) }} else null,
-                                )
-                            }
-                        }
-                        if (state.postGamePaymentsDirty) Button(onClick = { viewModel.savePostGamePayments(eventId) }, enabled = !state.postGameSaving, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.save), fontWeight = FontWeight.Bold) }
-                    }
-                }
-
-                // MVP voting task — players-only and score-gated (matches web):
-                // owners/admins who did not play can't vote, and there is no MVP
-                // before a score exists.
-                if (pg.isPlayer && pg.mvpEnabled && pg.latestHistoryId != null && scoreDone) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(if (mvpDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, Modifier.size(20.dp), tint = if (mvpDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (pg.mvpComplete) stringResource(R.string.post_game_mvp_done) else stringResource(R.string.post_game_mvp_pending), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    }
-                    val mvpData = state.mvp
-                    LaunchedEffect(pg.latestHistoryId) {
-                        if (mvpData == null && !state.mvpLoading) viewModel.loadMvp(eventId, pg.latestHistoryId)
-                    }
-                    if (state.mvpLoading) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
-                    } else if (mvpData != null && mvpData.mvp != null && !mvpData.isVotingOpen) {
-                        // Result badge
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.tertiaryContainer).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.EmojiEvents, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
-                            Text("MVP:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                            mvpData.mvp.forEach { cand -> AssistChip(onClick = {}, label = { Text("${cand.playerName} (${cand.voteCount})") }, leadingIcon = { Icon(Icons.Default.EmojiEvents, null, Modifier.size(14.dp)) }) }
-                        }
-                    } else if (mvpData?.isVotingOpen == true) {
-                        val myName = user?.name?.lowercase()
-                        val myVote = mvpData.votes.find { it.voterName.lowercase() == myName }?.votedForName
-                        // Candidate list from current players (fallback) — web uses history participants, we use roster
-                        val candidates = state.event?.players?.filter { it.name.lowercase() != myName }?.take(8) ?: emptyList()
-                        if (candidates.isNotEmpty()) {
-                            Text("Tap to vote (you can change your vote)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                candidates.forEach { p ->
-                                    val pid = p.id
-                                    val isMyPick = p.name == myVote
-                                    FilterChip(selected = isMyPick, onClick = { viewModel.voteMvp(eventId, pg.latestHistoryId, pid) }, label = { Text(p.name) }, leadingIcon = if (isMyPick) {{ Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp)) }} else null)
-                                }
-                            }
-                            // Show current tally if votes exist
-                            if (mvpData.votes.isNotEmpty()) {
-                                val tally = mvpData.votes.groupBy { it.votedForName }.mapValues { it.value.size }
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    tally.forEach { (name, count) -> AssistChip(onClick = {}, label = { Text("$name: $count") }) }
-                                }
-                            }
-                        }
-                    } else if (!pg.mvpComplete) {
-                        Button(onClick = { onVoteMvp(pg.latestHistoryId) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.post_game_vote_mvp_button)) }
-                    }
-                }
-
-                Text(stringResource(R.string.post_game_progress, completedCount, taskTotal), style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
-
-                // Growth loop: once the wrap-up is done, offer the Owner a one-tap
-                // "same again next week" (recurrence was create-time-only before).
-                val isOwner = user?.id != null && state.event?.ownerId == user.id
-                if (isOwner && pg.allComplete) {
-                    RecurrencePrompt(eventId, pg.isRecurring, viewModel)
-                }
-            }
-        }
-    }
-}
-
-/**
- * Post-game weekly-recurrence offer — Android parity with the web
- * `RecurrencePrompt`. Shows the settled state when the Event already repeats.
- */
-@Composable
-private fun RecurrencePrompt(eventId: String, isRecurring: Boolean, viewModel: EventDetailViewModel) {
-    var done by remember(isRecurring) { mutableStateOf(isRecurring) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (done) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Repeat, null, tint = MaterialTheme.colorScheme.primary)
-                    Text(stringResource(R.string.recurrence_already_on), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Text(stringResource(R.string.recurrence_prompt_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.recurrence_prompt_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (error != null) {
-                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-                Button(
-                    onClick = {
-                        busy = true
-                        error = null
-                        viewModel.makeWeekly(eventId) { success, message ->
-                            busy = false
-                            if (success) done = true else error = message
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Repeat, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.recurrence_make_weekly), fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2591,9 +2307,6 @@ private fun demoEventForPreview(at: java.time.Instant, isRecurring: Boolean, nex
 
 @Composable fun SectionTitle(text: String) { Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp, modifier = Modifier.padding(top=16.dp, bottom=8.dp).semantics { heading() }) }
 @Composable fun EventHeader(title: String, dateLabel: String, location: String, modifier: Modifier=Modifier) { Column(modifier){ Text(title, style=MaterialTheme.typography.titleLarge, modifier=Modifier.semantics{heading()}); Text(dateLabel, style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.onSurfaceVariant); if(location.isNotBlank()) Text(location, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.outline) } }
-@Composable fun CreateTeamsCard(onBalanced:()->Unit,onRandom:()->Unit,modifier:Modifier=Modifier){ Card(modifier=modifier.fillMaxWidth().padding(bottom=12.dp)){ Column(Modifier.padding(16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)){ Text(stringResource(R.string.create_teams_title), style=MaterialTheme.typography.titleMedium); Text(stringResource(R.string.create_teams_desc), style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant); Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){ Button(onClick=onBalanced, modifier=Modifier.weight(1f)){ Icon(Icons.Default.Balance,null,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_balanced)) }; OutlinedButton(onClick=onRandom, modifier=Modifier.weight(1f)){ Icon(Icons.Default.Shuffle,null,Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.teams_random)) } } } } }
-@Composable fun TeamsCard(teams: List<TeamResult>, players: List<Player>, onMovePlayer:(String,String,Boolean)->Unit, modifier:Modifier=Modifier){ Card(modifier=modifier.fillMaxWidth().padding(bottom=12.dp)){ Row(Modifier.padding(14.dp)){ TeamColumn(teams[0], players, false, onMovePlayer, Modifier.weight(1f)); Text(stringResource(R.string.vs), color=MaterialTheme.colorScheme.outline, fontWeight=FontWeight.Bold, modifier=Modifier.padding(horizontal=8.dp, vertical=16.dp)); TeamColumn(teams[1], players, true, onMovePlayer, Modifier.weight(1f)) } } }
-@Composable private fun TeamColumn(team: TeamResult, players: List<Player>, toTeamOne:Boolean, onMovePlayer:(String,String,Boolean)->Unit, modifier:Modifier=Modifier){ Column(modifier, horizontalAlignment=Alignment.CenterHorizontally){ Text(team.name, color=MaterialTheme.colorScheme.primary, style=MaterialTheme.typography.labelMedium); team.members.forEach{ m -> val pid=players.find{it.name==m.name}?.id; Text(m.name, color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodySmall, modifier=if(pid!=null) Modifier.clickable{onMovePlayer(pid,m.name,toTeamOne)} else Modifier) } } }
 @Composable fun RosterStatusList(names: List<String>){ Card(modifier=Modifier.fillMaxWidth()){ Column{ names.forEachIndexed{i,n-> Text(n, style=MaterialTheme.typography.bodyMedium, color=MaterialTheme.colorScheme.onSurfaceVariant, modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=8.dp)); if(i<n.lastIndex) HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant) } } } }
 @Composable fun PlayerListCard(players: List<Player>, currentUserId: String?, isOwner: Boolean, onRemove:(String)->Unit, onUserClick:(String)->Unit={}, modifier:Modifier=Modifier, isBench:Boolean=false){ Card(modifier=modifier.fillMaxWidth()){ Column{ players.forEachIndexed{i,p-> PlayerRow(player=p, isMe=p.userId==currentUserId, isBench=isBench, onRemove={onRemove(p.id)}, onUserClick=p.userId?.let{{onUserClick(it)}}?:{}, canRemove=isOwner||p.userId==currentUserId||p.userId==null); if(i<players.lastIndex) HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant) } } } }
 /**
@@ -2794,18 +2507,3 @@ private fun OfflineStaleBanner() {
 @Composable fun HistoryCard(h: GameHistory, editingScoreId: String?, scoreOne: String, scoreTwo: String, onClick:()->Unit={}, onEditScore:()->Unit, onScoreOneChange:(String)->Unit, onScoreTwoChange:(String)->Unit, onSaveScore:()->Unit){ Card(modifier=Modifier.fillMaxWidth().padding(bottom=6.dp).clickable(onClick=onClick)){ Column(Modifier.padding(12.dp)){ Text(formatRelativeDate(h.dateTime), color=MaterialTheme.colorScheme.outline, style=MaterialTheme.typography.bodySmall); if(h.scoreOne!=null&&h.scoreTwo!=null) Text("${h.teamOneName} ${h.scoreOne} - ${h.scoreTwo} ${h.teamTwoName}", style=MaterialTheme.typography.titleSmall, modifier=Modifier.clickable(onClick=onEditScore)) else { if(editingScoreId==h.id){ Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp), modifier=Modifier.padding(top=4.dp)){ OutlinedTextField(value=scoreOne, onValueChange=onScoreOneChange, modifier=Modifier.width(50.dp), singleLine=true); Text("-", color=MaterialTheme.colorScheme.outline, fontWeight=FontWeight.Bold); OutlinedTextField(value=scoreTwo, onValueChange=onScoreTwoChange, modifier=Modifier.width(50.dp), singleLine=true); Button(onClick=onSaveScore){ Text(stringResource(R.string.save)) } } } else TextButton(onClick=onEditScore){ Text(stringResource(R.string.add_score), color=MaterialTheme.colorScheme.primary, fontWeight=FontWeight.SemiBold)} } ; h.eloUpdates?.takeIf{it.isNotEmpty()}?.let{ ups-> Row(Modifier.padding(top=6.dp), horizontalArrangement=Arrangement.spacedBy(6.dp)){ ups.forEach{eu-> Text("${eu.name} ${if(eu.delta>0) "+" else ""}${eu.delta}", color=if(eu.delta>0) MaterialTheme.colorScheme.primary else if(eu.delta<0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline, style=MaterialTheme.typography.labelSmall, fontWeight=FontWeight.SemiBold)}} } } } }
 
 
-@Composable
-private fun TeamViewToggle(selected: TeamViewMode, onSelect: (TeamViewMode) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(
-            selected = selected == TeamViewMode.List,
-            onClick = { onSelect(TeamViewMode.List) },
-            label = { Text(stringResource(R.string.team_view_list)) },
-        )
-        FilterChip(
-            selected = selected == TeamViewMode.Field,
-            onClick = { onSelect(TeamViewMode.Field) },
-            label = { Text(stringResource(R.string.team_view_field)) },
-        )
-    }
-}
