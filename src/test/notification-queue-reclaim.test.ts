@@ -105,4 +105,60 @@ describe("notification claim lease (#1735)", () => {
     expect(delivered.processedAt).not.toBeNull();
     expect(delivered.failedAt).toBeNull();
   });
+
+  it("does not let a stale worker undo the reclaimer's delivery", async () => {
+    await seedClaimedJob();
+
+    let rejectFirstSend!: (err: Error) => void;
+    const firstSend = new Promise<void>((_resolve, reject) => {
+      rejectFirstSend = reject;
+    });
+    let call = 0;
+    sendPushToEvent.mockImplementation(() => {
+      call += 1;
+      return call === 1 ? firstSend : Promise.resolve();
+    });
+
+    // Worker A claims, renews and starts a send that hangs past the lease.
+    const workerA = drainNotificationQueue();
+    await vi.waitFor(() => expect(sendPushToEvent).toHaveBeenCalledTimes(1));
+
+    // Worker B is a second process: a fresh module avoids the in-process
+    // singleton and reclaims A's stale claim, then delivers the job.
+    vi.setSystemTime(new Date(Date.now() + LEASE_ADVANCE_MS));
+    vi.resetModules();
+    const { drainNotificationQueue: drainWorkerB } = await import("~/lib/notificationQueue.server");
+    await expect(drainWorkerB()).resolves.toBe(1);
+    expect(sendPushToEvent).toHaveBeenCalledTimes(2);
+
+    const delivered = await prisma.notificationJob.findUniqueOrThrow({ where: { id: JOB_ID } });
+    expect(delivered.processedAt).not.toBeNull();
+
+    // A finally fails. Its failure path must no-op: B already delivered.
+    rejectFirstSend(new Error("stale send failed after the reclaim"));
+    await expect(workerA).resolves.toBe(1);
+
+    const after = await prisma.notificationJob.findUniqueOrThrow({ where: { id: JOB_ID } });
+    expect(after.processedAt).not.toBeNull();
+    expect(after.failedAt).toBeNull();
+    expect(after.retryCount).toBe(0);
+  });
+
+  it("reports reclaimed-then-delivered jobs on admin stats", async () => {
+    await seedClaimedJob();
+    const now = new Date();
+    await prisma.notificationJob.update({
+      where: { id: JOB_ID },
+      data: {
+        claimedAt: new Date(now.getTime() - 1000),
+        claimedBy: "dead-worker",
+        reclaimedAt: now,
+        processedAt: now,
+      },
+    });
+
+    const { getAdminStats } = await import("~/lib/admin.server");
+    const stats = await getAdminStats();
+    expect(stats.reclaimedNotifications).toBe(1);
+  });
 });

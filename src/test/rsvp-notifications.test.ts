@@ -131,6 +131,44 @@ describe("enqueueRsvpAnswerNotification", () => {
     expect(payload.key).toBe("notifyRsvpAnswerNo");
   });
 
+  it("does not edit a claimed in-flight job, so the latest answer is delivered", async () => {
+    const u = await seedUser({ name: "Ines" });
+    const e = await seedEvent(null);
+    const actorKey = `user:${u.id}`;
+    const inFlight = await prisma.notificationJob.create({
+      data: {
+        eventId: e.id,
+        type: "rsvp_request",
+        payload: JSON.stringify({
+          title: e.title,
+          key: "notifyRsvpAnswerYes",
+          params: { title: e.title, name: u.name },
+          url: `/events/${e.id}`,
+          spotsLeft: 0,
+          actorKey,
+        }),
+        claimedAt: new Date(),
+        claimedBy: "worker-a",
+      },
+    });
+
+    await enqueueRsvpAnswerNotification({
+      eventId: e.id,
+      eventTitle: e.title,
+      status: "no",
+      actorUserId: u.id,
+      actorName: u.name,
+      actorIsLogged: true,
+    });
+
+    const jobs = await prisma.notificationJob.findMany({ where: { eventId: e.id, type: "rsvp_request" } });
+    expect(jobs).toHaveLength(2);
+    const claimed = jobs.find((job) => job.id === inFlight.id)!;
+    expect((JSON.parse(claimed.payload) as { key: string }).key).toBe("notifyRsvpAnswerYes");
+    const latest = jobs.find((job) => job.id !== inFlight.id)!;
+    expect((JSON.parse(latest.payload) as { key: string }).key).toBe("notifyRsvpAnswerNo");
+  });
+
   it("does NOT dedup across different actors", async () => {
     const a = await seedUser({ name: "A" });
     const b = await seedUser({ name: "B" });

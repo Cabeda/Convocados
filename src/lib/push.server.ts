@@ -11,6 +11,11 @@ const log = createLogger("push");
 
 /** Max concurrent web-push sends per event to avoid overwhelming the connection pool */
 const PUSH_CONCURRENCY = 20;
+/**
+ * Bound every outbound push request so a hung send cannot outlive the
+ * notification queue's claim lease and be delivered twice (#1735).
+ */
+const PUSH_FETCH_TIMEOUT_MS = 30_000;
 
 /** FCM HTTP v1 API endpoint */
 const FCM_API_URL = "https://fcm.googleapis.com/v1/projects/{projectId}/messages:send";
@@ -155,6 +160,7 @@ async function getFcmAccessToken(): Promise<string | null> {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -200,6 +206,7 @@ async function sendFcmMessage(token: string, title: string, body: string, data?:
           },
         },
       }),
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
