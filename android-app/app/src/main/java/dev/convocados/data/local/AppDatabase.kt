@@ -24,7 +24,7 @@ import dev.convocados.data.local.entity.UserProfileEntity
         GameHistoryEntity::class,
         RecentlyViewedEventEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -93,6 +93,21 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `event_details` ADD COLUMN `eloEnabled` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `event_details` ADD COLUMN `hideEloInTeams` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `event_details` ADD COLUMN `showCompetitiveData` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /** v10: cache the schedule, visibility and game-status fields the event page tells its story from. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `timezone` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `durationMinutes` INTEGER NOT NULL DEFAULT 60")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `isPublic` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `isRecurring` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `recurrenceRule` TEXT")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `nextResetAt` TEXT")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `ownerName` TEXT")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `gameStatus` TEXT")
+                db.execSQL("ALTER TABLE `event_details` ADD COLUMN `hasLastGame` INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

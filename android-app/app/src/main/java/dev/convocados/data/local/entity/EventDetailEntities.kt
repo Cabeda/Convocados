@@ -35,6 +35,16 @@ data class EventDetailEntity(
     val invitedJson: String? = null,
     /** JSON-encoded List<RosterPlayer> of declined roster (ADR 0025), or null. */
     val declinedJson: String? = null,
+    // v10: what the page needs to tell the next-game story (it used to fall back to defaults).
+    val timezone: String = "",
+    val durationMinutes: Int = 60,
+    val isPublic: Boolean = false,
+    val isRecurring: Boolean = false,
+    val recurrenceRule: String? = null,
+    val nextResetAt: String? = null,
+    val ownerName: String? = null,
+    val gameStatus: String? = null,
+    val hasLastGame: Boolean = false,
 )
 
 @Entity(
@@ -100,6 +110,15 @@ fun EventDetail.toEntity() = EventDetailEntity(
     // `invited`/`declined` are non-null lists — only takeIf can produce a null.
     invitedJson = invited.takeIf { it.isNotEmpty() }?.let { EntityJson.encodeToString(it) },
     declinedJson = declined.takeIf { it.isNotEmpty() }?.let { EntityJson.encodeToString(it) },
+    timezone = timezone,
+    durationMinutes = durationMinutes,
+    isPublic = isPublic,
+    isRecurring = isRecurring,
+    recurrenceRule = recurrenceRule,
+    nextResetAt = nextResetAt,
+    ownerName = ownerName,
+    gameStatus = gameStatus,
+    hasLastGame = hasLastGame,
 )
 
 fun Player.toEntity(eventId: String) = PlayerEntity(

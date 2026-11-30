@@ -196,6 +196,9 @@ class EventRepository @Inject constructor(
         isAdmin = isAdmin, eloEnabled = eloEnabled, hideEloInTeams = hideEloInTeams,
         showCompetitiveData = showCompetitiveData, locked = locked,
         teamOneName = teamOneName, teamTwoName = teamTwoName,
+        timezone = timezone, durationMinutes = durationMinutes, isPublic = isPublic,
+        isRecurring = isRecurring, recurrenceRule = recurrenceRule, nextResetAt = nextResetAt,
+        ownerName = ownerName, gameStatus = gameStatus, hasLastGame = hasLastGame,
         players = players.map { it.toDomain() },
         teamResults = teamResultsJson?.let {
             runCatching { EntityJson.decodeFromString<List<TeamResult>>(it) }.getOrNull()

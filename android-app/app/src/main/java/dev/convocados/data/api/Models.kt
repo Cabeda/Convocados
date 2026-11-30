@@ -106,6 +106,10 @@ data class EventDetail(
     // ADR 0025: pending-invited + declined roster entries (read-only, server-gated)
     val invited: List<RosterPlayer> = emptyList(),
     val declined: List<RosterPlayer> = emptyList(),
+    /** The current game's status ("cancelled" hides every join control); null when it has none. */
+    val gameStatus: String? = null,
+    /** A played (not cancelled) game exists to recap: the page holds the recap's place. */
+    val hasLastGame: Boolean = false,
 )
 
 @Serializable
