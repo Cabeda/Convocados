@@ -492,7 +492,17 @@ async function updateEvent(args: Record<string, unknown>, ctx: AuthContext) {
   const dateTimeChanged = data.dateTime !== undefined && data.dateTime.getTime() !== event.dateTime.getTime();
   const locationChanged = data.location !== undefined && data.location !== event.location;
   if (dateTimeChanged || locationChanged) {
-    await announceEventDetailsChange(event, ctx.userId);
+    // The push must carry the fields this call wrote, not the pre-update row: a
+    // combined reschedule + rename/capacity edit would otherwise announce the old
+    // title and a stale (possibly "full") spot count.
+    await announceEventDetailsChange(
+      {
+        ...event,
+        title: data.title ?? event.title,
+        maxPlayers: data.maxPlayers ?? event.maxPlayers,
+      },
+      ctx.userId,
+    );
   }
 
   bestEffort(logEvent(eventId, "event_updated", null, ctx.userId, {

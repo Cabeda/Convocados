@@ -130,4 +130,47 @@ describe("event detail change announcements", () => {
     expect(jobs).toHaveLength(1);
     expect(mockFireWebhooks).toHaveBeenCalledWith(event.id, "game_rescheduled", {});
   });
+
+  it("announces the fields written by a combined MCP reschedule and capacity edit", async () => {
+    const owner = await prisma.user.create({
+      data: {
+        id: "combined-owner",
+        name: "Owner",
+        email: "combined-owner@test.com",
+        emailVerified: true,
+      },
+    });
+    const event = await seedEvent(owner.id, { maxPlayers: 10 });
+    const game = await prisma.game.create({ data: { eventId: event.id, dateTime: event.dateTime } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    for (let i = 0; i < 10; i++) {
+      const player = await prisma.eventPlayer.create({ data: { eventId: event.id, name: `Player ${i}` } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: player.id, order: i } });
+    }
+    mockAuth.mockResolvedValue({
+      userId: owner.id,
+      scopes: ["write:events"],
+      authMethod: "oauth",
+      clientId: "c1",
+    });
+
+    const moved = new Date(Date.now() + 2 * 86400_000).toISOString();
+    const res = await POST(
+      callTool("convocados_update_event", {
+        eventId: event.id,
+        dateTime: moved,
+        title: "Renamed Event",
+        maxPlayers: 12,
+      }),
+    );
+    expect(res.status).toBe(200);
+
+    const jobs = await prisma.notificationJob.findMany({
+      where: { eventId: event.id, type: "event_details" },
+    });
+    expect(jobs).toHaveLength(1);
+    const payload = JSON.parse(jobs[0].payload);
+    expect(payload.title).toBe("Renamed Event");
+    expect(payload.spotsLeft).toBe(2);
+  });
 });
