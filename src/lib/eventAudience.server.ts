@@ -68,8 +68,20 @@ export interface ResolveEventAudienceOptions {
    * For a notification whose audience is not "who follows this event" — a crew
    * captain's crew and admins (#1558). The caller computes the list at the
    * moment of the fact; the queue must not re-derive a different one.
+   *
+   * By default the named users are delivered to as-is. Set {@link respectMutes}
+   * when the named user's own mute/role verdict must still be resolved.
    */
   onlyUserIds?: Iterable<string>;
+  /**
+   * With {@link onlyUserIds}, resolve each named user's mute override, the
+   * Event's defaults and the ADR 0017 role tier instead of treating them as
+   * `"open"`.
+   *
+   * A transactional receipt is addressed to one person but is still the kind of
+   * notification they can mute; a crew broadcast is not.
+   */
+  respectMutes?: boolean;
   /**
    * Drop everyone on the current Game's Roster, active or bench (#1750).
    *
@@ -105,8 +117,9 @@ export async function resolveEventAudience(
     ? (JSON.parse(event.notificationDefaults) as EventNotificationDefaults)
     : null;
 
-  const recipientIds = new Set(follows.map((f) => f.userId));
-  if ((opts.includeOwner ?? true) && event?.ownerId) recipientIds.add(event.ownerId);
+  const named = opts.onlyUserIds ? new Set(opts.onlyUserIds) : null;
+  const recipientIds = named ?? new Set(follows.map((f) => f.userId));
+  if (!named && (opts.includeOwner ?? true) && event?.ownerId) recipientIds.add(event.ownerId);
   if (opts.excludeOwner && event?.ownerId) recipientIds.delete(event.ownerId);
   for (const id of opts.excludeUserIds ?? []) recipientIds.delete(id);
 
@@ -163,7 +176,7 @@ export async function resolveJobAudience(
   opts: ResolveEventAudienceOptions = {},
 ): Promise<JobAudience> {
   const named = opts.onlyUserIds ? [...opts.onlyUserIds] : null;
-  if (named) {
+  if (named && !opts.respectMutes) {
     return { eventId, userIds: named, decisions: new Map(named.map((userId) => [userId, "open" as MuteTierDecision])) };
   }
 

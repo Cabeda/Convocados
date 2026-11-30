@@ -165,6 +165,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
         url: `/events/${eventId}?action=pay`,
         spotsLeft: 0,
         recipientUserIds: [player.userId],
+        respectMutes: true,
       });
       if (!process.env.VITEST) {
         await drainNotificationQueue().catch(() => {});

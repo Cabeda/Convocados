@@ -69,6 +69,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
         url: `/events/${eventId}?action=pay`,
         spotsLeft: 0,
         recipientUserIds: [p.userId],
+        respectMutes: true,
       });
     }
     if (!process.env.VITEST) {

@@ -158,6 +158,32 @@ describe("#1791 payment_confirmed is addressed to the payer", () => {
     expect(await feedUserIds(event.id)).toEqual([payer]);
   });
 
+  it("does not deliver to a payer who muted player activity for the event", async () => {
+    const payer = await seedUser("payer");
+    const other = await seedUser("other");
+    const event = await seedEvent({
+      players: [
+        { name: "Alice", userId: payer },
+        { name: "Bob", userId: other },
+      ],
+    });
+    await prisma.eventFollow.update({
+      where: { eventId_userId: { eventId: event.id, userId: payer } },
+      data: { mutePlayerActivity: true },
+    });
+    await prisma.pushSubscription.create({
+      data: { userId: payer, endpoint: `https://${payer}.endpoint`, p256dh: "p", auth: "a" },
+    });
+
+    const res = await updatePayment(putCtx(event.id, { playerName: "Alice", status: "paid" }));
+    expect(res.status).toBe(200);
+
+    await drainNotificationQueue();
+
+    expect(mockSendNotification).not.toHaveBeenCalled();
+    expect(await feedUserIds(event.id)).toEqual([]);
+  });
+
   it("enqueues one payer-only confirmation per confirmed player from PUT /payments/bulk", async () => {
     const aliceUser = await seedUser("alice");
     const bobUser = await seedUser("bob");
