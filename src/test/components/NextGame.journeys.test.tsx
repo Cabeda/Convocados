@@ -31,7 +31,7 @@ beforeEach(() => {
   mockSession.data = { user: { id: "u-1", name: "Jose Silva" } };
   window.history.pushState({}, "", "/events/evt-1");
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Next game — what the block says", () => {
   it("names the next game, gives its date and time, and counts who is in", async () => {
@@ -133,7 +133,10 @@ describe("Next game — what the block says", () => {
 
 describe("Next game — the time", () => {
   it("counts down inside the last day, in hours and minutes, under 'Game day · Today'", async () => {
-    renderPage({ dateTime: new Date(Date.now() + 3 * HOUR + 12 * 60_000 - 5_000).toISOString() });
+    // Pin the wall clock before noon UTC: "today" must not depend on when the suite runs.
+    const now = new Date("2026-12-03T10:00:00Z").getTime();
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    renderPage({ dateTime: new Date(now + 3 * HOUR + 12 * 60_000 - 5_000).toISOString() });
     expect(await screen.findByRole("heading", { level: 2, name: "Game day" })).toBeInTheDocument();
     expect(screen.getByTestId("next-game-date")).toHaveTextContent(/^Today · \d{2}:\d{2}$/);
     expect(screen.getByTestId("next-game-sub")).toHaveTextContent("Starts in 3 h 12 min");
