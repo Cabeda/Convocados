@@ -645,4 +645,26 @@
     <string name="story_leave_dialog_self_body_no_warn">Tu seras retiré de la liste des joueurs.</string>
     <string name="story_leave_dialog_confirm_self">Quitter le match</string>
     <string name="story_leave_dialog_cancel">Annuler</string>
+    <string name="story_lineup_heading">Inscrits</string>
+    <string name="story_ng_lineup_aria">%1$s sur %2$s sont inscrits</string>
+    <string name="story_ng_you_tag">vous</string>
+    <string name="story_ng_bench_heading">Banc (%1$s)</string>
+    <string name="story_ng_lineup_empty">Personne n\'est encore inscrit.</string>
+    <string name="story_ng_spots_left">%1$s places libres</string>
+    <string name="story_ng_spot_left_one">1 place libre</string>
+    <string name="story_ng_spots_full_bench">Complet, va sur le banc</string>
+    <string name="story_ng_add_friend">Ajouter un ami</string>
+    <string name="story_ng_waiting_invited">%1$s invités</string>
+    <string name="story_ng_waiting_declined">%1$s ne peuvent pas</string>
+    <string name="story_ng_invited_heading">Invités</string>
+    <string name="story_ng_declined_heading">Ne peuvent pas</string>
+    <string name="story_undo_remove">Annuler</string>
+    <string name="story_undo_remove_desc">%1$s supprimé</string>
+    <string name="story_leave_dialog_organizer_title">Retirer %1$s ?</string>
+    <string name="story_leave_dialog_organizer_body_no_warn">%1$s sera retiré de la liste des joueurs.</string>
+    <string name="story_ng_remove_guest_body">Cette personne perdra sa place.</string>
+    <string name="story_leave_dialog_confirm_organizer">Retirer de la liste</string>
+    <string name="story_ng_manage_title">Gérer la liste</string>
+    <string name="story_ng_manage_playing">Joueurs (%1$s sur %2$s)</string>
+    <string name="story_ng_manage_empty">Personne ne s\'est encore inscrit.</string>
 </resources>

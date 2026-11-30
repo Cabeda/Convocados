@@ -664,4 +664,26 @@
     <string name="story_leave_dialog_self_body_no_warn">You\'ll be removed from the player list.</string>
     <string name="story_leave_dialog_confirm_self">Leave game</string>
     <string name="story_leave_dialog_cancel">Cancel</string>
+    <string name="story_lineup_heading">Line-up</string>
+    <string name="story_ng_lineup_aria">%1$s of %2$s are in</string>
+    <string name="story_ng_you_tag">you</string>
+    <string name="story_ng_bench_heading">Bench (%1$s)</string>
+    <string name="story_ng_lineup_empty">Nobody is in yet.</string>
+    <string name="story_ng_spots_left">%1$s spots left</string>
+    <string name="story_ng_spot_left_one">1 spot left</string>
+    <string name="story_ng_spots_full_bench">Full, goes on the bench</string>
+    <string name="story_ng_add_friend">Add a friend</string>
+    <string name="story_ng_waiting_invited">%1$s invited</string>
+    <string name="story_ng_waiting_declined">%1$s can\'t make it</string>
+    <string name="story_ng_invited_heading">Invited</string>
+    <string name="story_ng_declined_heading">Can\'t make it</string>
+    <string name="story_undo_remove">Undo</string>
+    <string name="story_undo_remove_desc">%1$s removed</string>
+    <string name="story_leave_dialog_organizer_title">Remove %1$s?</string>
+    <string name="story_leave_dialog_organizer_body_no_warn">%1$s will be removed from the player list.</string>
+    <string name="story_ng_remove_guest_body">They will lose their place.</string>
+    <string name="story_leave_dialog_confirm_organizer">Remove from list</string>
+    <string name="story_ng_manage_title">Manage lineup</string>
+    <string name="story_ng_manage_playing">Playing (%1$s of %2$s)</string>
+    <string name="story_ng_manage_empty">Nobody has joined yet.</string>
 </resources>
