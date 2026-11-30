@@ -133,6 +133,7 @@ describe("Next game — what the block says", () => {
 
 describe("Next game — the time", () => {
   it("counts down inside the last day, in hours and minutes, under 'Game day · Today'", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(new Date("2026-12-03T10:00:00Z").getTime());
     renderPage({ dateTime: new Date(Date.now() + 3 * HOUR + 12 * 60_000 - 5_000).toISOString() });
     expect(await screen.findByRole("heading", { level: 2, name: "Game day" })).toBeInTheDocument();
     expect(screen.getByTestId("next-game-date")).toHaveTextContent(/^Today · \d{2}:\d{2}$/);

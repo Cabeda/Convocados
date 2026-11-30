@@ -86,7 +86,6 @@ describe("join route vs notification drain (#1736)", () => {
         } as never)),
         3_000,
       );
-
       expect(response!.status).toBe(200);
       expect(drainState.drain).toHaveBeenCalled();
     } finally {
