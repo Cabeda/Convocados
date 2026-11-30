@@ -12,11 +12,30 @@ const log = createLogger("push");
 /** Max concurrent web-push sends per event to avoid overwhelming the connection pool */
 const PUSH_CONCURRENCY = 20;
 /**
- * Bound every outbound push request (#1735). A stalled request would otherwise
- * hold the drain indefinitely. A large fan-out can still outlive the queue's
- * claim lease, so delivery is at-least-once, not exactly-once.
+ * Bound every outbound push request below the Android client's 15s give-up
+ * (#1736). A stalled provider must surface as a counted timeout, not hold the
+ * caller for undici's 300s. A large fan-out can still outlive the queue's claim
+ * lease, so delivery is at-least-once, not exactly-once.
  */
-const PUSH_FETCH_TIMEOUT_MS = 30_000;
+const PUSH_FETCH_TIMEOUT_MS = 5_000;
+
+let _pushTimeouts = 0;
+
+/** Timed-out sends since this process started; a degraded channel is a number. */
+export function getPushTimeoutCount(): number {
+  return _pushTimeouts;
+}
+
+function isTimeoutError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null;
+  return e?.name === "TimeoutError" || e?.name === "AbortError" ||
+    /timeout|timed out|aborted/i.test(e?.message ?? "");
+}
+
+function countPushTimeout(channel: string, err: unknown): void {
+  _pushTimeouts++;
+  log.warn({ channel, timeouts: _pushTimeouts, err }, "Push send timed out");
+}
 
 /** FCM HTTP v1 API endpoint */
 const FCM_API_URL = "https://fcm.googleapis.com/v1/projects/{projectId}/messages:send";
@@ -173,6 +192,7 @@ async function getFcmAccessToken(): Promise<string | null> {
     _fcmAccessToken = { token: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 };
     return _fcmAccessToken.token;
   } catch (err) {
+    if (isTimeoutError(err)) countPushTimeout("fcm_oauth", err);
     log.error({ err }, "Failed to get FCM access token");
     return null;
   }
@@ -230,6 +250,7 @@ async function sendFcmMessage(token: string, title: string, body: string, data?:
 
     return true;
   } catch (err) {
+    if (isTimeoutError(err)) countPushTimeout("fcm", err);
     log.error({ err }, "FCM send error");
     return false;
   }
@@ -403,6 +424,7 @@ export async function sendPushToEvent(
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50) }, "Push notification sent");
             } catch (err: unknown) {
+              if (isTimeoutError(err)) countPushTimeout("webpush", err);
               const pushErr = err as { statusCode?: number; message?: string };
               log.error(
                 { endpoint: sub.endpoint.slice(0, 60), statusCode: pushErr?.statusCode, err: pushErr?.message },
@@ -474,6 +496,7 @@ export async function sendPushToUser(
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50), userId }, "User push sent");
             } catch (err: unknown) {
+              if (isTimeoutError(err)) countPushTimeout("webpush", err);
               const pushErr = err as { statusCode?: number; message?: string };
               log.error(
                 { endpoint: sub.endpoint.slice(0, 60), statusCode: pushErr?.statusCode, err: pushErr?.message, userId },
@@ -536,6 +559,7 @@ export async function sendTestPushToUserWebSubs({
           );
           return { id: sub.id, ok: true as const };
         } catch (err: unknown) {
+          if (isTimeoutError(err)) countPushTimeout("webpush", err);
           const pushErr = err as { statusCode?: number; message?: string };
           if (pushErr?.statusCode === 410 || pushErr?.statusCode === 404 || pushErr?.statusCode === 401 || pushErr?.statusCode === 403) {
             await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});

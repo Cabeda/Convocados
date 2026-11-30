@@ -295,13 +295,6 @@ export async function archiveAndLeave(input: ArchiveAndLeaveInput): Promise<Arch
     await prisma.event.update({ where: { id: eventId }, data: { fewSpotsLeftNotified: false } }).catch(() => {});
   }
 
-  // Drain notification queue before responding
-  if (!process.env.VITEST) {
-    await drainNotificationQueue().catch((err) => {
-      log.error({ eventId, err }, "Failed to drain notification queue");
-    });
-  }
-
   // Fire webhooks
   const webhookActor = await resolveActorName(rosterName, actor);
   fireWebhooks(eventId, "player_left", { playerName: rosterName, spotsLeft, actor: webhookActor }).catch(() => {});
@@ -313,6 +306,15 @@ export async function archiveAndLeave(input: ArchiveAndLeaveInput): Promise<Arch
   const actorName = actor.kind === "self" ? rosterName : null;
   const actorId = actor.userId;
   logEvent(eventId, "player_removed", actorName, actorId, { playerName: rosterName, source: actor.kind }).catch(() => {});
+
+  // Fire-and-forget at the end of the mutation: the leave is committed, so a
+  // stalled push must not hold the response. The queue's claim lease (#1735)
+  // reclaims a batch cut short by a deploy.
+  if (!process.env.VITEST) {
+    void drainNotificationQueue().catch((err) => {
+      log.error({ eventId, err }, "Failed to drain notification queue");
+    });
+  }
 
   return {
     ok: true,
