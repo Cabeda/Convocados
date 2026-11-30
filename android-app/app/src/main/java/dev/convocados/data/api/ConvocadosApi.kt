@@ -180,6 +180,9 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun updateSplitCosts(eventId: String, enabled: Boolean): OkResponse =
         client.put("/api/events/$eventId/split-costs", SplitCostsRequest(enabled))
 
+    suspend fun updateReminderTiming(eventId: String, field: String, value: Boolean): OkResponse =
+        client.put("/api/events/$eventId/reminder-timings", mapOf(field to value))
+
     suspend fun updateBalanced(eventId: String, balanced: Boolean): OkResponse =
         client.put("/api/events/$eventId/balanced", BalancedRequest(balanced))
 
