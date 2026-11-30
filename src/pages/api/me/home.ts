@@ -6,6 +6,8 @@ import { authenticateRequest } from "../../../lib/authenticate.server";
 import { getRosterCapacity } from "../../../lib/roster.server";
 import { findDiscoverableUpcomingEvents } from "../../../lib/discoverableEvents.server";
 import { computeHomeActions } from "../../../lib/homeActions.server";
+import { gamePhase } from "../../../lib/gameStatus";
+import { persistGamePhase } from "../../../lib/gameStatus.server";
 
 /** Signed-in Home: the soonest few games the user plays/organizes, plus a
  *  glimpse of Discoverable Events they could join. See ADR 0041. */
@@ -15,12 +17,16 @@ const DISCOVER_LIMIT = 3;
 const INBOX_LIMIT = 5;
 /** A direct add is "worth noticing" for this long before it stops appearing. */
 const ROSTER_ADD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+/** The longest Event.durationMinutes the duration route accepts (600). An
+ *  occurrence older than this has already played, so Up next can skip it. */
+const MAX_DURATION_MS = 600 * 60 * 1000;
 
 const upNextSelect = {
   id: true,
   title: true,
   location: true,
   dateTime: true,
+  durationMinutes: true,
   timezone: true,
   sport: true,
   maxPlayers: true,
@@ -28,8 +34,6 @@ const upNextSelect = {
   recurrenceRule: true,
   currentGameId: true,
 } as const;
-
-type UpNextRow = Prisma.EventGetPayload<{ select: typeof upNextSelect }>;
 
 interface UpNextEvent {
   id: string;
@@ -65,7 +69,7 @@ export const GET: APIRoute = async ({ request }) => {
     ],
   };
 
-  const [involved, followed, liveEvents, upcomingEvents] = await Promise.all([
+  const [involved, followed, upNextRows] = await Promise.all([
     prisma.event.findMany({
       where: involvedWhere,
       select: { id: true, latitude: true, longitude: true, sport: true },
@@ -73,32 +77,59 @@ export const GET: APIRoute = async ({ request }) => {
     // Followed-only Events are not Up next, but Discover must skip them too:
     // the user is already engaged, so they are not "games to join" (ADR 0041).
     prisma.eventFollow.findMany({ where: { userId }, select: { eventId: true } }),
-    // In-progress games have a kickoff in the past, so they need their own query
-    // (the upcoming query filters dateTime >= now).
+    // One occurrence clock for every involved Event. A game that kicked off
+    // within the longest allowed duration may still be live even though its
+    // kickoff is in the past, so it is not excluded by `dateTime >= now`.
     prisma.event.findMany({
-      where: { ...involvedWhere, games: { some: { status: "in_progress" } } },
+      where: {
+        ...involvedWhere,
+        dateTime: { gte: new Date(now.getTime() - MAX_DURATION_MS) },
+      },
       select: upNextSelect,
       orderBy: { dateTime: "asc" },
-      take: UP_NEXT_LIMIT,
-    }),
-    prisma.event.findMany({
-      where: { ...involvedWhere, dateTime: { gte: now } },
-      select: upNextSelect,
-      orderBy: { dateTime: "asc" },
-      take: UP_NEXT_LIMIT + 1,
     }),
   ]);
 
-  const liveIds = new Set(liveEvents.map((e) => e.id));
-  const merged: Array<{ row: UpNextRow; status: string }> = [
-    ...liveEvents.map((row) => ({ row, status: "in_progress" })),
-    ...upcomingEvents
-      .filter((e) => !liveIds.has(e.id))
-      .map((row) => ({ row, status: "upcoming" })),
-  ].slice(0, UP_NEXT_LIMIT);
+  const currentGameIds = [
+    ...new Set(upNextRows.map((row) => row.currentGameId).filter((id): id is string => !!id)),
+  ];
+  const currentGames = currentGameIds.length > 0
+    ? await prisma.game.findMany({
+        where: { id: { in: currentGameIds } },
+        select: { id: true, status: true },
+      })
+    : [];
+  const statusByGameId = new Map(currentGames.map((game) => [game.id, game.status]));
+
+  const phased = upNextRows.map((row) => {
+    const storedStatus = row.currentGameId ? statusByGameId.get(row.currentGameId) ?? null : null;
+    return {
+      row,
+      storedStatus,
+      phase: gamePhase({ dateTime: row.dateTime, status: storedStatus }, row.durationMinutes, now),
+    };
+  });
+
+  // Lazy persist: advance a stored status only when the occurrence has moved
+  // past it. A reschedule resets backwards in the edit that moved the clock.
+  await Promise.all(
+    phased.map(({ row, storedStatus, phase }) =>
+      row.currentGameId && storedStatus
+        ? persistGamePhase(row.currentGameId, storedStatus, phase)
+        : undefined,
+    ),
+  );
+
+  const merged = phased
+    .filter(({ phase }) => phase === "in_progress" || phase === "upcoming")
+    .sort((a, b) => {
+      const rank = (phase: string) => (phase === "in_progress" ? 0 : 1);
+      return rank(a.phase) - rank(b.phase) || a.row.dateTime.getTime() - b.row.dateTime.getTime();
+    })
+    .slice(0, UP_NEXT_LIMIT);
 
   const upNext: UpNextEvent[] = await Promise.all(
-    merged.map(async ({ row, status }) => ({
+    merged.map(async ({ row, phase }) => ({
       id: row.id,
       title: row.title,
       location: row.location,
@@ -109,7 +140,7 @@ export const GET: APIRoute = async ({ request }) => {
       playerCount: (await getRosterCapacity(row.id, row.maxPlayers, row.currentGameId)).totalCount,
       isRecurring: row.isRecurring,
       recurrenceRule: row.recurrenceRule,
-      status,
+      status: phase,
     })),
   );
 

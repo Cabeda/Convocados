@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
@@ -7,7 +9,7 @@ import {
   getSportPreset,
   getDefaultDurationMinutes,
 } from "~/lib/sports";
-import { isGameEnded } from "~/lib/gameStatus";
+import { gamePhase, isGameEnded } from "~/lib/gameStatus";
 import { POST as createEvent } from "~/pages/api/events/index";
 import { GET as getEvent } from "~/pages/api/events/[id]/index";
 import { PUT as updateDuration } from "~/pages/api/events/[id]/duration";
@@ -110,10 +112,46 @@ describe("getDefaultDurationMinutes", () => {
   });
 });
 
+// ── gamePhase helper ───────────────────────────────────────────────────────
+
+describe("gamePhase", () => {
+  const start = new Date("2027-01-01T19:00:00Z");
+  const at = (offsetMs: number) => new Date(start.getTime() + offsetMs);
+
+  it("is upcoming before kickoff", () => {
+    expect(gamePhase({ dateTime: start }, 60, at(-1))).toBe("upcoming");
+  });
+
+  it("is in_progress from kickoff until kickoff + duration", () => {
+    expect(gamePhase({ dateTime: start }, 60, at(1))).toBe("in_progress");
+    expect(gamePhase({ dateTime: start }, 60, at(60 * 60_000 - 1))).toBe("in_progress");
+  });
+
+  it("is played at kickoff + duration", () => {
+    expect(gamePhase({ dateTime: start }, 60, at(60 * 60_000))).toBe("played");
+  });
+
+  it("keeps a stored played once the occurrence has started", () => {
+    expect(gamePhase({ dateTime: start, status: "played" }, 60, at(1))).toBe("played");
+  });
+
+  it("returns a rescheduled future occurrence to upcoming despite a stale played", () => {
+    expect(gamePhase({ dateTime: start, status: "played" }, 60, at(-60 * 60_000))).toBe("upcoming");
+  });
+
+  it("cancellation wins over the clock", () => {
+    expect(gamePhase({ dateTime: start, status: "cancelled" }, 60, at(-1))).toBe("cancelled");
+    expect(gamePhase({ dateTime: start, status: "cancelled" }, 60, at(120 * 60_000))).toBe("cancelled");
+  });
+
+  it("accepts an ISO string kickoff", () => {
+    expect(gamePhase({ dateTime: start.toISOString() }, 60, at(1))).toBe("in_progress");
+  });
+});
+
 // ── isGameEnded helper ──────────────────────────────────────────────────────
 
-describe("isGameEnded", () => {
-  it("returns false when game is in the future", () => {
+describe("isGameEnded", () => {  it("returns false when game is in the future", () => {
     const dateTime = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2h from now
     expect(isGameEnded(dateTime, 60)).toBe(false);
   });
@@ -308,5 +346,68 @@ describe("PUT /api/events/:id/duration", () => {
   it("returns 404 for non-existent event", async () => {
     const res = await updateDuration(putCtx({ id: "nonexistent" }, { durationMinutes: 60 }));
     expect(res.status).toBe(404);
+  });
+});
+
+// ── Web/Wear phase parity ───────────────────────────────────────────────────
+
+/**
+ * Read Wear's real sport-duration table, not a copy of it: if the watch changes
+ * when a game ends, this fixture must fail rather than agree with a stale literal.
+ */
+function readWearDurations(): { bySport: Map<string, number>; fallback: number } {
+  const file = path.resolve(
+    process.cwd(),
+    "android-app/wear/src/main/java/dev/convocados/wear/util/DateTimeUtil.kt",
+  );
+  const source = readFileSync(file, "utf8");
+  const block = source.match(
+    /fun sportDurationMinutes\([^)]*\)[^{]*\{([\s\S]*?)\n\}/,
+  )?.[1];
+  if (!block) throw new Error("sportDurationMinutes table not found in DateTimeUtil.kt");
+
+  const bySport = new Map<string, number>();
+  let fallback: number | undefined;
+  for (const rawLine of block.split("\n")) {
+    const line = rawLine.trim();
+    const branch = line.match(/^((?:"[^"]+"(?:,\s*)?)+)\s*->\s*(\d+)$/);
+    if (branch) {
+      const minutes = Number(branch[2]);
+      for (const match of branch[1].matchAll(/"([^"]+)"/g)) bySport.set(match[1], minutes);
+      continue;
+    }
+    const elseBranch = line.match(/^else\s*->\s*(\d+)$/);
+    if (elseBranch) fallback = Number(elseBranch[1]);
+  }
+  if (fallback === undefined) throw new Error("sportDurationMinutes fallback not found");
+  return { bySport, fallback };
+}
+
+describe("web and Wear agree on a game's phase", () => {
+  it("uses the same default duration for every sport Wear names", () => {
+    const { bySport } = readWearDurations();
+    expect(bySport.size).toBeGreaterThan(0);
+    for (const [sport, minutes] of bySport) {
+      expect(getSportPreset(sport).defaultDurationMinutes).toBe(minutes);
+    }
+  });
+
+  it("keeps Wear's fallback in step with the web 'other' default", () => {
+    const { fallback } = readWearDurations();
+    expect(getDefaultDurationMinutes("other")).toBe(fallback);
+  });
+
+  it("classifies upcoming, live and ended like Wear for the same kickoff and duration", () => {
+    const { bySport } = readWearDurations();
+    const start = new Date("2027-01-01T19:00:00Z");
+    const at = (offsetMs: number) => new Date(start.getTime() + offsetMs);
+
+    for (const [, duration] of bySport) {
+      const game = { dateTime: start, status: "upcoming" };
+      expect(gamePhase(game, duration, at(-60_000))).toBe("upcoming");
+      expect(gamePhase(game, duration, at(60_000))).toBe("in_progress");
+      expect(gamePhase(game, duration, at(duration * 60_000 - 1_000))).toBe("in_progress");
+      expect(gamePhase(game, duration, at(duration * 60_000))).toBe("played");
+    }
   });
 });

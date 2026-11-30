@@ -5,6 +5,8 @@ import { autoPriorityEnroll } from "./priority.server";
 import { cancelEventJobs, scheduleEventReminders } from "./scheduler.server";
 import { seedGamePayer, syncGamePayments } from "./settlement.server";
 import { applyAutoConfirm } from "./autoConfirm.server";
+import { gamePhase } from "./gameStatus";
+import { syncCurrentGamePhase } from "./gameStatus.server";
 import { createLogger } from "./logger.server";
 
 const log = createLogger("advanceOccurrence");
@@ -31,7 +33,13 @@ export type EventForAdvance = Prisma.EventGetPayload<{
  * Recurring Events own a deadline; every occurrence-time edit must call this.
  */
 export async function syncOccurrenceTime(
-  event: { id: string; isRecurring: boolean; dateTime: Date; durationMinutes: number },
+  event: {
+    id: string;
+    isRecurring: boolean;
+    dateTime: Date;
+    durationMinutes: number;
+    currentGameId?: string | null;
+  },
   changes: { dateTime?: Date; durationMinutes?: number },
 ): Promise<void> {
   const dateTime = changes.dateTime ?? event.dateTime;
@@ -46,6 +54,22 @@ export async function syncOccurrenceTime(
     dateTime.getTime() !== event.dateTime.getTime() ||
     durationMinutes !== event.durationMinutes;
   if (timeChanged) {
+    // The occurrence the organizer just moved is the clock the phase reads.
+    // A stored played from the old kickoff must not hide the rescheduled game,
+    // so an explicit move is allowed to reset the current Game backwards.
+    if (event.currentGameId) {
+      const game = await prisma.game.findUnique({
+        where: { id: event.currentGameId },
+        select: { id: true, status: true },
+      });
+      if (game) {
+        const phase = gamePhase({ dateTime, status: game.status }, durationMinutes);
+        await prisma.game.update({
+          where: { id: game.id },
+          data: { dateTime, status: phase },
+        });
+      }
+    }
     try {
       await cancelEventJobs(event.id);
       await scheduleEventReminders(event.id, dateTime, durationMinutes);
@@ -69,9 +93,12 @@ export async function syncOccurrenceTime(
 export async function advanceDueRecurringEvent(
   event: EventForAdvance,
 ): Promise<AdvanceResult> {
-  if (event.archivedAt || !event.isRecurring || !event.nextResetAt) {
-    return "not-due";
-  }
+  if (event.archivedAt) return "not-due";
+  // Keep the current Game's stored phase in step with the occurrence, on the
+  // same lazy path that already advances recurring events. Archived Events are
+  // frozen above, so a GET or sweep can never flip their Game status.
+  await syncCurrentGamePhase(event);
+  if (!event.isRecurring || !event.nextResetAt) return "not-due";
   const now = new Date();
   if (event.nextResetAt > now) return "not-due";
   // A stale deadline can sit in the past while the occurrence it belongs to is

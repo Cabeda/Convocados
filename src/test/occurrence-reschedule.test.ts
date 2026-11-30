@@ -138,6 +138,20 @@ describe("occurrence-time writes move the stored deadline", () => {
     });
     expect(postGame?.runAt.getTime()).toBe(start.getTime() + 90 * 60_000);
   });
+
+  it("resets a played Game when its occurrence moves to the future", async () => {
+    const oldKickoff = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const { event, game } = await seedWeekly({ dateTime: oldKickoff, durationMinutes: 60 });
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+
+    const moved = new Date(Date.now() + 86400_000);
+    const res = await updateDateTime(putCtx(event.id, { dateTime: moved.toISOString() }));
+    expect(res.status).toBe(200);
+
+    const updated = await prisma.game.findUniqueOrThrow({ where: { id: game.id } });
+    expect(updated.dateTime.toISOString()).toBe(moved.toISOString());
+    expect(updated.status).toBe("upcoming");
+  });
 });
 
 describe("the advance sweep refuses an occurrence that has not happened", () => {
