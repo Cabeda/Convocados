@@ -158,7 +158,7 @@ describe("#1791 payment_confirmed is addressed to the payer", () => {
     expect(await feedUserIds(event.id)).toEqual([payer]);
   });
 
-  it("does not deliver to a payer who muted player activity on the event", async () => {
+  it("delivers to a payer who muted player activity on the event", async () => {
     const payer = await seedUser("payer");
     const event = await seedEvent({ players: [{ name: "Alice", userId: payer }] });
     await prisma.eventFollow.updateMany({
@@ -171,7 +171,22 @@ describe("#1791 payment_confirmed is addressed to the payer", () => {
 
     await drainNotificationQueue();
 
-    expect(await feedUserIds(event.id)).toEqual([]);
+    expect(await feedUserIds(event.id)).toEqual([payer]);
+  });
+
+  it("delivers to a payer who unfollowed but kept their roster spot", async () => {
+    const payer = await seedUser("payer");
+    const event = await seedEvent({ players: [{ name: "Alice", userId: payer }] });
+    await prisma.eventFollow.deleteMany({
+      where: { eventId: event.id, userId: payer },
+    });
+
+    const res = await updatePayment(putCtx(event.id, { playerName: "Alice", status: "paid" }));
+    expect(res.status).toBe(200);
+
+    await drainNotificationQueue();
+
+    expect(await feedUserIds(event.id)).toEqual([payer]);
   });
 
   it("enqueues one payer-only confirmation per confirmed player from PUT /payments/bulk", async () => {
