@@ -155,7 +155,9 @@ fun EventRecap(
             if (payTask != null || reported != null) RecapReminder(payTask, money, onPaid = { task ->
                 onPaid(task)
                 reported = res.getString(R.string.story_pay_reported, money(task.amount), task.payerName)
-            }, reported = reported)
+            }, reported = reported,
+                how = payTask?.let { payHowOf(pg.payerPaymentMethods, it.hasPaymentDetails, it.amount, pg.costCurrency) },
+                onOpenPayments = onOpenPayments)
         }
         return
     }
@@ -183,6 +185,7 @@ fun EventRecap(
             stripOutcome = stripOutcome(pg.viewerTeam, outcome),
             role = role, tasks = tasks, canCollapse = pending == 0, hasCost = pg.hasCost, mvpWinners = mvpWinners,
             mvpCandidates = ev.players.filter { it.name.trim().lowercase() !in selfNames }.map { MvpCandidateUi(it.id, it.name) },
+            payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency,
         ),
         expanded = expanded,
         onToggle = { if (expanded) { open = false; justCompleted = false } else open = true },

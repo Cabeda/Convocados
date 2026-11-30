@@ -194,6 +194,9 @@ data class LastGameRecapState(
     val hasCost: Boolean,
     val mvpWinners: List<String>,
     val mvpCandidates: List<MvpCandidateUi>,
+    /** How the collector can be paid (only what they shared), and the cost's currency code for the Revolut link. */
+    val payerMethods: List<dev.convocados.data.api.PaymentMethod> = emptyList(),
+    val currency: String? = null,
 )
 
 private enum class Panel { Score, Mvp }
@@ -305,9 +308,11 @@ fun LastGameRecap(
                                     action = stringResource(R.string.story_pay_action),
                                     onAction = { onPaid(task); done = done + ("pay" to reported) },
                                 ) {
-                                    if (task.hasPaymentDetails) TextButton(onClick = onOpenPayments, modifier = Modifier.padding(start = 17.dp)) {
-                                        Text(stringResource(R.string.story_how_to_pay), style = StoryTextRole.Label.style())
-                                    }
+                                    PayHowBlock(
+                                        how = payHowOf(state.payerMethods, task.hasPaymentDetails, task.amount, state.currency),
+                                        payerName = task.payerName, onOpenPayments = onOpenPayments,
+                                        modifier = Modifier.padding(start = 17.dp, end = 16.dp),
+                                    )
                                 }
                             }
                             is RecapTask.NoPayer -> RecapTaskRow(
@@ -353,7 +358,16 @@ private fun taskKey(task: RecapTask): String = when (task) {
 
 /** The game-day row: a flat strip with the amber bar. An unpaid share (or a missing score) lingers as this one row. */
 @Composable
-fun RecapReminder(pay: RecapTask.Pay?, formatMoney: (Double) -> String, onPaid: (RecapTask.Pay) -> Unit, reported: String?, modifier: Modifier = Modifier) {
+fun RecapReminder(
+    pay: RecapTask.Pay?,
+    formatMoney: (Double) -> String,
+    onPaid: (RecapTask.Pay) -> Unit,
+    reported: String?,
+    modifier: Modifier = Modifier,
+    /** How to pay the collector, when the row has a payment to make. */
+    how: PayHow? = null,
+    onOpenPayments: () -> Unit = {},
+) {
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = modifier.fillMaxWidth().testTag("recap-reminder")) {
         when {
             reported != null -> RecapTaskRow(reported, done = true)
@@ -361,7 +375,9 @@ fun RecapReminder(pay: RecapTask.Pay?, formatMoney: (Double) -> String, onPaid: 
                 stringResource(R.string.story_reminder_title, formatMoney(pay.amount)),
                 sub = stringResource(R.string.story_reminder_sub, pay.payerName), needsYou = true,
                 action = stringResource(R.string.story_pay_action), onAction = { onPaid(pay) },
-            )
+            ) {
+                if (how != null) PayHowBlock(how, pay.payerName, onOpenPayments, Modifier.padding(start = 17.dp, end = 16.dp))
+            }
         }
     }
 }
