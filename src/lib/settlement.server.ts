@@ -855,6 +855,7 @@ export async function settleShare(
 ): Promise<void> {
   const payment = await prisma.gamePayment.findUnique({
     where: { gameId_eventPlayerId: { gameId, eventPlayerId } },
+    include: { eventPlayer: { select: { name: true } } },
   });
   if (!payment) throw new Error("Payment not found for this game and player.");
   if (payment.archivedAt) throw new Error("Payment is archived.");
@@ -868,7 +869,9 @@ export async function settleShare(
     });
     await recordReceived({
       eventId,
-      playerName: payment.playerName,
+      // The frozen playerName can predate a claim; settle the current roster
+      // identity so the credit lands on the account that now owns the debt.
+      playerName: payment.eventPlayer.name,
       markedById: markedBy,
       amount: payment.amount,
       gameId,
@@ -950,6 +953,7 @@ export async function bulkUnsettleGame(
 export async function bulkSettleGame(eventId: string, gameId: string, markedBy: string): Promise<number> {
   const payments = await prisma.gamePayment.findMany({
     where: { gameId, archivedAt: null, status: { not: "paid" } },
+    include: { eventPlayer: { select: { name: true } } },
   });
 
   await prisma.$transaction(async (tx) => {
@@ -960,7 +964,7 @@ export async function bulkSettleGame(eventId: string, gameId: string, markedBy: 
       });
       await recordReceived({
         eventId,
-        playerName: p.playerName,
+        playerName: p.eventPlayer.name,
         markedById: markedBy,
         amount: p.amount,
         gameId,

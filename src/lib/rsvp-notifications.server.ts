@@ -65,6 +65,9 @@ export async function enqueueRsvpAnswerNotification(params: {
       type: "rsvp_request",
       processedAt: null,
       failedAt: null,
+      // A claimed row is already being sent with a snapshotted payload; editing
+      // it here would silently drop the latest answer, so keep a new job instead.
+      claimedAt: null,
       payload: { contains: `"actorKey":"${actorKey}"` },
     },
     select: { id: true },

@@ -3,8 +3,7 @@ import { prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
-import { findViewerName, isNameInList } from "../../../../../../lib/snapshotParticipants";
-import { viewerRosterNames } from "../../../../../../lib/viewerIdentity.server";
+import { settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
 
 export const POST: APIRoute = async ({ params, request }) => {
@@ -67,25 +66,24 @@ export const POST: APIRoute = async ({ params, request }) => {
     teamsSnapshot: history.teamsSnapshot,
   });
   const rosterNames = roster.names;
-  let voterName: string | undefined;
-  let voterPlayerId: string | undefined;
 
-  // The viewer is every name their account is known by on this event (the same identity the
-  // post-game status reads), never a name from the request.
-  const viewerNames = await viewerRosterNames(params.id ?? "", session.user);
-  const matchName = findViewerName(viewerNames, rosterNames);
-  if (matchName) {
-    voterName = matchName;
-    // Try to find the Player record for this user (may exist if they signed up)
-    const voterPlayer = await prisma.player.findFirst({
-      where: { eventId: params.id, userId },
-    });
-    voterPlayerId = voterPlayer?.id ?? `name:${matchName}`;
-  }
-
-  if (!voterPlayerId || !voterName) {
+  // Only players who actually played in this game can vote. Identity is the
+  // linked EventPlayer (userId) — a renamed User.name must not buy a seat.
+  const voterEventPlayer = await settledGamePlayer({
+    sessionUser: session.user,
+    event,
+    latestHistory: history,
+  });
+  if (!voterEventPlayer) {
     return Response.json({ error: "You must be a participant in this game to vote." }, { status: 403 });
   }
+
+  const voterName = voterEventPlayer.name;
+  // Try to find the Player record for this user (may exist if they signed up)
+  const voterPlayer = await prisma.player.findFirst({
+    where: { eventId: params.id, userId },
+  });
+  const voterPlayerId = voterPlayer?.id ?? `name:${voterName}`;
 
   // Parse body
   const body = await request.json();
@@ -112,9 +110,9 @@ export const POST: APIRoute = async ({ params, request }) => {
     targetPlayerId = targetPlayer?.id ?? votedForPlayerId;
     targetPlayerName = targetPlayer?.name ?? targetEventPlayer!.name;
 
-    // Prevent self-vote: check by userId, by playerId, or by any name the voter is known by
+    // Prevent self-vote: check by userId or by playerId
     const targetUserId = targetPlayer?.userId ?? targetEventPlayer?.userId;
-    if (targetUserId === userId || targetPlayerId === voterPlayerId || isNameInList(viewerNames, targetPlayerName)) {
+    if (targetUserId === userId || targetPlayerId === voterPlayerId) {
       return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });
     }
   } else {
@@ -132,8 +130,8 @@ export const POST: APIRoute = async ({ params, request }) => {
     targetPlayerId = `name:${match}`;
     targetPlayerName = match;
 
-    // Prevent self-vote by name — under any name the voter is known by, not only the one they voted as
-    if (isNameInList(viewerNames, match)) {
+    // Prevent self-vote by name
+    if (voterName && match.toLowerCase() === voterName.toLowerCase()) {
       return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });
     }
   }

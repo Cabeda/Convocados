@@ -345,6 +345,7 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
               isParticipant={!!session?.user?.id && event.players.some((p) => p.userId === session.user.id)}
               hasTeams={event.teamResults.length > 0}
               gameStatus={event.gameStatus}
+              inviteToken={inviteToken}
               onSaveTitle={handleSaveTitle}
               onSaveLocation={handleSaveLocation}
               onSaveDateTime={handleSaveDateTime}

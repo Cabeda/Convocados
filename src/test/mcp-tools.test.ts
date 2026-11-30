@@ -98,6 +98,43 @@ describe("MCP tools — scope and handlers", () => {
     expect(data.players.map((p: any) => p.name).sort()).toEqual(["Alice", "Bob"]);
   });
 
+  it("convocados_list_players hides rating from a follower but shows it to the owner", async () => {
+    const owner = await prisma.user.create({ data: { id: "mcp2-rating-owner", name: "Owner", email: "mcp2ratingowner@test.com", emailVerified: true } });
+    const follower = await prisma.user.create({ data: { id: "mcp2-rating-follower", name: "Follower", email: "mcp2ratingfollower@test.com", emailVerified: true } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Hidden ELO Event",
+        location: "Lisbon",
+        dateTime: new Date(),
+        maxPlayers: 10,
+        ownerId: owner.id,
+        hideEloInTeams: true,
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", rating: 1500 } });
+    await prisma.eventFollow.create({ data: { eventId: event.id, userId: follower.id } });
+
+    const call = (userId: string) => {
+      mockAuth.mockResolvedValue({ userId, scopes: ["read:events"], authMethod: "oauth", clientId: "c1" });
+      return POST(ctx(makeRequest(
+        { jsonrpc: "2.0", id: 40, method: "tools/call", params: { name: "convocados_list_players", arguments: { eventId: event.id } } },
+        { "MCP-Protocol-Version": PROTOCOL_VERSION, "Mcp-Method": "tools/call", "Mcp-Name": "convocados_list_players" }
+      )));
+    };
+
+    const followerRes = await call(follower.id);
+    expect(followerRes.status).toBe(200);
+    const followerData: any = JSON.parse((await followerRes.json()).result.content[0].text);
+    expect(followerData.players).toHaveLength(1);
+    expect(followerData.players[0].name).toBe("Alice");
+    expect(followerData.players[0]).not.toHaveProperty("rating");
+
+    const ownerRes = await call(owner.id);
+    expect(ownerRes.status).toBe(200);
+    const ownerData: any = JSON.parse((await ownerRes.json()).result.content[0].text);
+    expect(ownerData.players[0].rating).toBe(1500);
+  });
+
   it("convocados_get_history returns history entries", async () => {
     const user = await prisma.user.create({ data: { id: "mcp2-u4", name: "U4", email: "mcp2u4@test.com", emailVerified: true } });
     const event = await prisma.event.create({ data: { title: "History Event", location: "Lisbon", dateTime: new Date(), maxPlayers: 10, ownerId: user.id } });

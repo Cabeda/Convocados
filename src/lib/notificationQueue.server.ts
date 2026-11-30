@@ -12,6 +12,16 @@ const MAX_RETRIES = 3;
 const JOB_CONCURRENCY = 10;
 /** Dead-letter jobs older than this are pruned on each drain run */
 const DEAD_LETTER_TTL_DAYS = 30;
+/**
+ * A claim older than this belongs to a dead worker and is reclaimable. Wider
+ * than a usual send so a healthy worker is rarely raced, but a fan-out larger
+ * than the lease can still be claimed by a second worker: delivery is
+ * at-least-once, and the token-guarded writes below only keep a stale worker
+ * from overwriting the reclaimer's database state (#1735).
+ */
+export const CLAIM_LEASE_MS = 5 * 60 * 1000;
+/** /api/admin/stats counts reclaimed-then-delivered jobs in this window. */
+export const RECLAIM_WINDOW_HOURS = 24;
 
 export type NotificationJobType =
   | "player_joined"
@@ -52,6 +62,10 @@ export interface NotificationJobPayload {
    * "who follows the event", so the drain must not re-derive its audience.
    */
   recipientUserIds?: string[];
+  /** Recruitment pings: deliver only to users off the current Game's Roster (#1750). */
+  nonPlayingOnly?: boolean;
+  /** Remove the owner even when they follow; a companion push covers them (#1750). */
+  excludeOwner?: boolean;
 }
 
 /**
@@ -90,7 +104,7 @@ const PLAYER_ACTIVITY_TYPES = new Set<string>([
  * Group player-activity jobs for the same event within the grouping window.
  * Returns grouped jobs (collapsed) + non-activity jobs (passthrough).
  */
-function groupPlayerActivityJobs(jobs: Array<{ id: string; eventId: string; type: string; payload: string; senderClientId: string | null; createdAt: Date; retryCount: number }>) {
+function groupPlayerActivityJobs(jobs: Array<{ id: string; eventId: string; type: string; payload: string; senderClientId: string | null; createdAt: Date; retryCount: number; claimedBy: string | null }>) {
   const activityByEvent = new Map<string, typeof jobs>();
   const other: typeof jobs = [];
 
@@ -215,27 +229,94 @@ function isBusyError(err: unknown): boolean {
  * triggered the drain and dead-lettered it.
  */
 async function claimBatchOrNull() {
+  const now = new Date();
+  const leaseCutoff = new Date(now.getTime() - CLAIM_LEASE_MS);
+  const token = `${process.pid}:${now.getTime()}:${Math.random().toString(36).slice(2, 10)}`;
   try {
     return await prisma.$transaction(async (tx) => {
+      const claimable = {
+        processedAt: null,
+        failedAt: null,
+        OR: [{ claimedAt: null }, { claimedAt: { lt: leaseCutoff } }],
+      };
       const pending = await tx.notificationJob.findMany({
-        where: { processedAt: null, failedAt: null },
+        where: claimable,
         orderBy: { createdAt: "asc" },
         take: BATCH_SIZE,
-        select: { id: true },
+        select: { id: true, claimedAt: true },
       });
       if (pending.length === 0) return [];
       const ids = pending.map((j) => j.id);
+      const reclaimedIds = pending.filter((j) => j.claimedAt !== null).map((j) => j.id);
       await tx.notificationJob.updateMany({
-        where: { id: { in: ids } },
-        data: { processedAt: new Date() },
+        where: { id: { in: ids }, ...claimable },
+        data: { claimedAt: now, claimedBy: token },
       });
-      return tx.notificationJob.findMany({ where: { id: { in: ids } } });
+      if (reclaimedIds.length > 0) {
+        await tx.notificationJob.updateMany({
+          where: { id: { in: reclaimedIds }, claimedBy: token },
+          data: { reclaimedAt: now },
+        });
+      }
+      return tx.notificationJob.findMany({ where: { id: { in: ids }, claimedBy: token } });
     });
   } catch (err) {
     if (!isBusyError(err)) throw err;
     log.info({ err }, "Notification claim hit SQLITE_BUSY; leaving the batch to the next drain");
     return null;
   }
+}
+
+type ClaimedJob = { id: string; claimedBy: string | null };
+
+/**
+ * Refresh the lease on the rows this worker still holds, right before its send.
+ * A batch can take longer than one lease at concurrency 10, so the claim is
+ * renewed per job rather than once for the whole batch. Returns false when
+ * another worker has taken the row: this worker must not send it again.
+ */
+async function renewClaim(jobs: ClaimedJob[]): Promise<boolean> {
+  if (jobs.length === 0) return true;
+  const token = jobs[0].claimedBy;
+  if (!token || jobs.some((job) => job.claimedBy !== token)) return false;
+  const renewed = await prisma.notificationJob.updateMany({
+    where: {
+      id: { in: jobs.map((job) => job.id) },
+      processedAt: null,
+      failedAt: null,
+      claimedBy: token,
+    },
+    data: { claimedAt: new Date() },
+  });
+  return renewed.count === jobs.length;
+}
+
+/**
+ * Mark a job delivered once its send finished. Guarded on the claim token: a
+ * worker whose lease expired must not overwrite the verdict of the worker that
+ * reclaimed the row. It cannot un-send a delivery that already went out, so a
+ * completed send that raced the reclaim is accepted as a duplicate.
+ */
+async function markDelivered(job: ClaimedJob) {
+  await prisma.notificationJob
+    .updateMany({
+      where: { id: job.id, claimedBy: job.claimedBy },
+      data: { processedAt: new Date(), claimedAt: null, claimedBy: null },
+    })
+    .catch((err: unknown) => log.error({ jobId: job.id, err }, "Failed to mark notification delivered"));
+}
+
+/**
+ * Release a claim after a failed send, guarded on the same token. A stale
+ * worker whose row was reclaimed must leave the reclaimer's state alone.
+ */
+async function releaseClaim(job: ClaimedJob, data: { failedAt?: Date; retryCount?: number }) {
+  await prisma.notificationJob
+    .updateMany({
+      where: { id: job.id, claimedBy: job.claimedBy },
+      data: { processedAt: null, claimedAt: null, claimedBy: null, ...data },
+    })
+    .catch((err: unknown) => log.error({ jobId: job.id, err }, "Failed to release notification claim"));
 }
 
 async function _doDrain(): Promise<number> {
@@ -271,6 +352,10 @@ async function _doDrain(): Promise<number> {
       grouped.map((group) =>
         limit(async () => {
           try {
+            if (!(await renewClaim(group.jobs))) {
+              log.info({ eventId: group.eventId }, "Notification group claim lost; skipping duplicate delivery");
+              return;
+            }
             const audience = await resolveJobAudience(group.eventId, group.type, {
               excludeUserIds: group.senderClientId ? [group.senderClientId] : [],
             });
@@ -287,6 +372,9 @@ async function _doDrain(): Promise<number> {
               audience,
             );
             await createInAppNotifications(audience, group.type, group.payload);
+            for (const job of group.jobs) {
+              await markDelivered(job);
+            }
           } catch (err: unknown) {
             log.error({ eventId: group.eventId, err }, "Failed to process grouped notification");
             // Spend the same retry budget as the individual branch: a failed
@@ -295,13 +383,9 @@ async function _doDrain(): Promise<number> {
             for (const job of group.jobs) {
               const nextRetry = job.retryCount + 1;
               if (nextRetry >= MAX_RETRIES) {
-                await prisma.notificationJob
-                  .update({ where: { id: job.id }, data: { failedAt: new Date(), processedAt: null } })
-                  .catch(() => {});
+                await releaseClaim(job, { failedAt: new Date() });
               } else {
-                await prisma.notificationJob
-                  .update({ where: { id: job.id }, data: { processedAt: null, retryCount: nextRetry } })
-                  .catch(() => {});
+                await releaseClaim(job, { retryCount: nextRetry });
               }
             }
           }
@@ -314,6 +398,10 @@ async function _doDrain(): Promise<number> {
       individual.map((job) =>
         limit(async () => {
           try {
+            if (!(await renewClaim([job]))) {
+              log.info({ jobId: job.id }, "Notification claim lost; skipping duplicate delivery");
+              return;
+            }
             const payload = JSON.parse(job.payload) as NotificationJobPayload;
             const type = job.type as NotificationJobType;
             // One resolution per job: push, mobile push and the in-app feed all
@@ -321,6 +409,8 @@ async function _doDrain(): Promise<number> {
             const audience = await resolveJobAudience(job.eventId, type, {
               excludeUserIds: job.senderClientId ? [job.senderClientId] : [],
               ...(payload.recipientUserIds ? { onlyUserIds: payload.recipientUserIds } : {}),
+              ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
+              ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
             await sendPushToEvent(
               job.eventId,
@@ -335,18 +425,15 @@ async function _doDrain(): Promise<number> {
               audience,
             );
             await createInAppNotifications(audience, type, payload);
+            await markDelivered(job);
           } catch (err: unknown) {
             log.error({ jobId: job.id, eventId: job.eventId, type: job.type, err }, "Failed to process notification job");
             const nextRetry = job.retryCount + 1;
             if (nextRetry >= MAX_RETRIES) {
-              await prisma.notificationJob
-                .update({ where: { id: job.id }, data: { failedAt: new Date(), processedAt: null } })
-                .catch(() => {});
+              await releaseClaim(job, { failedAt: new Date() });
               log.error({ jobId: job.id }, "Notification job moved to dead-letter after max retries");
             } else {
-              await prisma.notificationJob
-                .update({ where: { id: job.id }, data: { processedAt: null, retryCount: nextRetry } })
-                .catch(() => {});
+              await releaseClaim(job, { retryCount: nextRetry });
             }
           }
         }),
@@ -358,6 +445,19 @@ async function _doDrain(): Promise<number> {
   }
 
   return totalProcessed;
+}
+
+/**
+ * Reclaimed-then-delivered jobs inside the window — surfaced via
+ * /api/admin/stats. A stale claim is normally a restart; a number that keeps
+ * climbing means a worker is crashing mid-drain, and the notifications are
+ * being delayed rather than lost, which is the whole point of the lease.
+ */
+export async function countReclaimedDeliveredNotifications(now: Date = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - RECLAIM_WINDOW_HOURS * 3_600_000);
+  return prisma.notificationJob.count({
+    where: { reclaimedAt: { gte: since }, processedAt: { not: null } },
+  });
 }
 
 /**
