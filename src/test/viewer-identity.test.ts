@@ -90,7 +90,9 @@ interface Case {
 }
 
 const CASES: Case[] = [
-  { label: "the account name is on the lineup", account: "Bob", allowed: true },
+  // A name alone is not an identity: any account can adopt a roster name, so
+  // only a linked roster row grants participation (#1723).
+  { label: "the account name is on the lineup but nothing is linked", account: "Bob", allowed: false },
   { label: "a roster Player row is linked to the account", account: ACCOUNT, link: (e, u) => linkPlayer(e, u), allowed: true },
   { label: "an EventPlayer row is linked to the account", account: ACCOUNT, link: (e, u) => linkEventPlayer(e, u), allowed: true },
   { label: "the lineup name is typed differently from the linked row", account: ACCOUNT, link: (e, u) => linkPlayer(e, u, "  ana b "), allowed: true },
@@ -174,19 +176,21 @@ const ENDED_CASES: EndedCase[] = [
     allowed: true,
   },
   {
+    // A name alone is not an identity: any account can adopt a roster name (#1723).
     label: "a roster player known only by the account name (nothing linked)",
     account: "Dina",
     seat: async (e, g) => onRoster(g, (await prisma.eventPlayer.create({ data: { eventId: e, name: "Dina" } })).id),
-    allowed: true,
+    allowed: false,
   },
   {
+    // The link must be on the seat that is acting, not on a same-named row.
     label: "a roster seat whose name matches a linked Player row",
     account: ACCOUNT,
     seat: async (e, g, u) => {
       await linkPlayer(e, u);
       return onRoster(g, (await prisma.eventPlayer.create({ data: { eventId: e, name: LEDGER } })).id);
     },
-    allowed: true,
+    allowed: false,
   },
   {
     label: "a linked row that is not on the live roster",
@@ -308,10 +312,12 @@ describe("a ledger name that differs from the account name", () => {
     await seedUser("bob-2", "Bob"); // two accounts with one name are still one roster seat
     signIn("viewer", ACCOUNT);
 
+    // Ana B is linked and counts; Bob's account merely shares a roster name, so
+    // he is not an eligible voter until a roster row is linked to him (#1723).
     const mvp = await (await getMvp(ctx({ id: eventId, historyId }))).json();
-    expect(mvp.eligibleVoters).toBe(2); // Ana B (linked) + Bob (by name)
+    expect(mvp.eligibleVoters).toBe(1);
     const list = await (await getHistoryList(ctx({ id: eventId }))).json();
-    expect(list.data.find((h: { id: string }) => h.id === historyId).mvp.eligibleVoters).toBe(2);
+    expect(list.data.find((h: { id: string }) => h.id === historyId).mvp.eligibleVoters).toBe(1);
   });
 
   it("holds the wrap-up open until every eligible voter, linked ones included, has voted", async () => {
@@ -319,10 +325,11 @@ describe("a ledger name that differs from the account name", () => {
     await seedUser("viewer", ACCOUNT);
     await linkPlayer(eventId, "viewer");
     await seedUser("bob", "Bob");
+    await linkEventPlayer(eventId, "bob", "Bob");
     signIn("viewer", ACCOUNT);
     await castVote(ctx({ id: eventId, historyId }, "POST", { votedForName: "Charlie" }));
 
-    // Bob has not voted yet: 1 vote of 2 eligible voters. Without the linked name this read 1 of 1.
+    // Bob is linked and has not voted yet: 1 vote of 2 eligible voters.
     expect((await (await getStatus(ctx({ id: eventId }))).json()).mvpComplete).toBe(false);
   });
 

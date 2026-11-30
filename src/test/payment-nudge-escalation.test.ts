@@ -4,6 +4,11 @@ import { prisma } from "~/lib/db.server";
 const mockSendPush = vi.fn().mockResolvedValue(undefined);
 vi.mock("~/lib/push.server", () => ({ sendPushToUser: (...args: unknown[]) => mockSendPush(...args) }));
 
+const mockFireWebhooks = vi.fn().mockResolvedValue(undefined);
+vi.mock("~/lib/webhook.server", () => ({
+  fireWebhooks: (...args: unknown[]) => mockFireWebhooks(...args),
+}));
+
 vi.mock("~/lib/logger.server", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
@@ -71,6 +76,7 @@ async function seedOwedPayment(
 
 beforeEach(async () => {
   mockSendPush.mockClear();
+  mockFireWebhooks.mockClear();
   mockWantsReminder.mockReturnValue(true);
   await prisma.paymentNudgeStage.deleteMany();
   await prisma.gamePayment.deleteMany();
@@ -142,6 +148,75 @@ describe("processPaymentEscalation", () => {
     expect(mockSendPush.mock.calls[0][2]).toContain("2/3 players have paid");
   });
 
+  it("stage 3 does not accuse a self-reported payer", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const sentDebtor = await seedUser({ name: "SentDebtor" });
+    const pendingDebtor = await seedUser({ name: "PendingDebtor" });
+    const event = await seedPastEvent(owner.id, 130);
+    await seedOwedPayment(event.id, "Paid", 5, "paid", null);
+    await seedOwedPayment(event.id, "SentDebtor", 5, "sent", sentDebtor.id);
+    await seedOwedPayment(event.id, "PendingDebtor", 5, "pending", pendingDebtor.id);
+    await prisma.paymentNudgeStage.createMany({
+      data: [
+        { eventId: event.id, userId: sentDebtor.id, stage: 2 },
+        { eventId: event.id, userId: pendingDebtor.id, stage: 2 },
+      ],
+    });
+
+    const result = await processPaymentEscalation();
+
+    // Only `paid` settles a row (paymentSummary's definition); `sent` is the
+    // payer's courtesy signal, so the group-facing rate stays 1/3. The sent
+    // payer must not be pushed as delinquent even though the tracker advances.
+    expect(result.stage3Sent).toEqual(
+      expect.arrayContaining([`${sentDebtor.id}:${event.id}`, `${pendingDebtor.id}:${event.id}`]),
+    );
+    expect(mockSendPush).not.toHaveBeenCalledWith(
+      sentDebtor.id,
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(mockSendPush).toHaveBeenCalledWith(
+      pendingDebtor.id,
+      "Past Game",
+      expect.stringContaining("1/3 players have paid. You're one of 2 who haven't."),
+      expect.stringContaining("action=pay"),
+    );
+  });
+
+  it("does not send a stage 1 or 2 nudge to a self-reported payment", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const sentDebtor = await seedUser({ name: "SentDebtor" });
+    const event = await seedPastEvent(owner.id, 1);
+    await seedOwedPayment(event.id, "SentDebtor", 5, "sent", sentDebtor.id);
+
+    await processPaymentEscalation();
+
+    expect(mockSendPush).not.toHaveBeenCalled();
+    const tracker = await prisma.paymentNudgeStage.findFirst({ where: { eventId: event.id } });
+    expect(tracker?.stage).toBe(1);
+    // The webhook carries no status, so a subscriber could only relay the
+    // accusation: no payment_nudge fact either.
+    expect(mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge")).toHaveLength(0);
+  });
+
+  it("still fires the organizer webhook for a self-reported-only event", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const sentDebtor = await seedUser({ name: "SentDebtor" });
+    const event = await seedPastEvent(owner.id, 170);
+    await seedOwedPayment(event.id, "SentDebtor", 5, "sent", sentDebtor.id);
+    await prisma.paymentNudgeStage.create({
+      data: { eventId: event.id, userId: sentDebtor.id, stage: 3 },
+    });
+
+    await processPaymentEscalation();
+
+    const alert = mockFireWebhooks.mock.calls.find((call) => call[1] === "payment_organizer_alert");
+    expect(alert).toBeDefined();
+    expect(alert![2]).toMatchObject({ unpaidCount: 0, selfReportedCount: 1 });
+  });
+
   it("sends organizer alert after 7 days and stops nudging debtor", async () => {
     const owner = await seedUser({ name: "Owner" });
     const debtor = await seedUser({ name: "Debtor" });
@@ -161,6 +236,27 @@ describe("processPaymentEscalation", () => {
       expect.stringContaining("still haven't paid"),
       expect.stringContaining("action=confirm-payment"),
     );
+  });
+
+  it("does not name a self-reported payer as unpaid in the organizer alert", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const sentDebtor = await seedUser({ name: "SentDebtor" });
+    const event = await seedPastEvent(owner.id, 170); // ended 170h ago (>7 days)
+    await seedOwedPayment(event.id, "SentDebtor", 5, "sent", sentDebtor.id);
+    await prisma.paymentNudgeStage.create({
+      data: { eventId: event.id, userId: sentDebtor.id, stage: 3 },
+    });
+
+    const result = await processPaymentEscalation();
+
+    expect(result.organizerAlerts).toHaveLength(1);
+    // The outstanding step is the organizer's own confirmation, so the alert
+    // must ask for that instead of describing the payer as delinquent.
+    const organizerPush = mockSendPush.mock.calls.find((call) => call[0] === owner.id);
+    expect(organizerPush).toBeDefined();
+    const body = organizerPush![2] as string;
+    expect(body).not.toContain("haven't paid");
+    expect(body).toContain("confirm receipt");
   });
 
   it("escalates opted-out players without pushing them (push pref gates delivery only)", async () => {
