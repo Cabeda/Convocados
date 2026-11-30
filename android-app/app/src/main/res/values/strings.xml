@@ -718,4 +718,27 @@
     <string name="story_pa_failed">Couldn\'t make it weekly. Try again.</string>
     <string name="story_pa_now_every">Now every %1$s</string>
     <string name="story_pa_plan_another">Plan another game</string>
+    <string name="story_collect_label">Who\'s collecting?</string>
+    <string name="story_collect_me">You\'re collecting</string>
+    <string name="story_collect_next_game">Next game: %1$s</string>
+    <string name="story_collect_choose">Choose who</string>
+    <string name="story_collect_change">Change</string>
+    <string name="story_collect_needs_details">Add how people should pay you — otherwise the reminder has no link</string>
+    <string name="story_collect_no_details">%1$s hasn\'t said how to pay yet</string>
+    <string name="story_collect_done_claim">You\'re collecting for the next game</string>
+    <string name="story_collect_done_stand_down">You stood down. Nobody is collecting</string>
+    <string name="story_collect_take_over_confirm">Take over</string>
+    <string name="story_collect_add_details">Add payment details</string>
+    <string name="story_collect_error">That didn\'t work. Try again.</string>
+    <string name="story_pay_via_open">Pay with %1$s</string>
+    <string name="story_pay_via_call">Call %1$s</string>
+    <string name="story_pay_via_copy">Copy</string>
+    <string name="story_pay_via_copied">Copied!</string>
+    <string name="story_pay_via_copy_aria">Copy %1$s %2$s</string>
+    <string name="story_pay_method_phone">Phone</string>
+    <string name="story_pay_method_mbway">MB Way</string>
+    <string name="story_pay_method_revolut_tag">Revolut</string>
+    <string name="story_pay_method_revolut_link">Revolut Link</string>
+    <string name="story_pay_method_cash">Cash</string>
+    <string name="story_pay_method_other">Other</string>
 </resources>

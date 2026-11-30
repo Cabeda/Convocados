@@ -699,4 +699,27 @@
     <string name="story_pa_failed">Konnte nicht wöchentlich gemacht werden. Versuche es erneut.</string>
     <string name="story_pa_now_every">Jetzt jeden %1$s</string>
     <string name="story_pa_plan_another">Weiteres Spiel planen</string>
+    <string name="story_collect_label">Wer sammelt ein?</string>
+    <string name="story_collect_me">Du sammelst ein</string>
+    <string name="story_collect_next_game">Nächstes Spiel: %1$s</string>
+    <string name="story_collect_choose">Person wählen</string>
+    <string name="story_collect_change">Ändern</string>
+    <string name="story_collect_needs_details">Sag, wie man dich bezahlen soll — sonst hat die Erinnerung keinen Link</string>
+    <string name="story_collect_no_details">%1$s hat noch nicht gesagt, wie man zahlt</string>
+    <string name="story_collect_done_claim">Du sammelst für das nächste Spiel ein</string>
+    <string name="story_collect_done_stand_down">Du hast abgesagt. Niemand sammelt ein</string>
+    <string name="story_collect_take_over_confirm">Übernehmen</string>
+    <string name="story_collect_add_details">Zahlungsdetails hinzufügen</string>
+    <string name="story_collect_error">Hat nicht funktioniert. Versuch es erneut.</string>
+    <string name="story_pay_via_open">Mit %1$s zahlen</string>
+    <string name="story_pay_via_call">%1$s anrufen</string>
+    <string name="story_pay_via_copy">Kopieren</string>
+    <string name="story_pay_via_copied">Kopiert!</string>
+    <string name="story_pay_via_copy_aria">%1$s %2$s kopieren</string>
+    <string name="story_pay_method_phone">Telefon</string>
+    <string name="story_pay_method_mbway">MB Way</string>
+    <string name="story_pay_method_revolut_tag">Revolut</string>
+    <string name="story_pay_method_revolut_link">Revolut-Link</string>
+    <string name="story_pay_method_cash">Bargeld</string>
+    <string name="story_pay_method_other">Sonstiges</string>
 </resources>

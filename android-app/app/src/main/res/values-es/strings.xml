@@ -699,4 +699,27 @@
     <string name="story_pa_failed">No se pudo hacerlo semanal. Inténtalo de nuevo.</string>
     <string name="story_pa_now_every">Ahora cada %1$s</string>
     <string name="story_pa_plan_another">Planificar otro partido</string>
+    <string name="story_collect_label">¿Quién cobra?</string>
+    <string name="story_collect_me">Estás cobrando</string>
+    <string name="story_collect_next_game">Próximo partido: %1$s</string>
+    <string name="story_collect_choose">Elegir quién</string>
+    <string name="story_collect_change">Cambiar</string>
+    <string name="story_collect_needs_details">Añade cómo deben pagarte — si no, el aviso no lleva enlace</string>
+    <string name="story_collect_no_details">%1$s todavía no ha dicho cómo pagar</string>
+    <string name="story_collect_done_claim">Estás cobrando el próximo partido</string>
+    <string name="story_collect_done_stand_down">Te has retirado. Nadie está cobrando</string>
+    <string name="story_collect_take_over_confirm">Asumir</string>
+    <string name="story_collect_add_details">Añadir datos de pago</string>
+    <string name="story_collect_error">No funcionó. Inténtalo de nuevo.</string>
+    <string name="story_pay_via_open">Pagar con %1$s</string>
+    <string name="story_pay_via_call">Llamar al %1$s</string>
+    <string name="story_pay_via_copy">Copiar</string>
+    <string name="story_pay_via_copied">¡Copiado!</string>
+    <string name="story_pay_via_copy_aria">Copiar %1$s %2$s</string>
+    <string name="story_pay_method_phone">Teléfono</string>
+    <string name="story_pay_method_mbway">MB Way</string>
+    <string name="story_pay_method_revolut_tag">Revolut</string>
+    <string name="story_pay_method_revolut_link">Enlace Revolut</string>
+    <string name="story_pay_method_cash">Efectivo</string>
+    <string name="story_pay_method_other">Otro</string>
 </resources>
