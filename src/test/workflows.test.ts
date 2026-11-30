@@ -1,7 +1,7 @@
 /**
  * Every workflow file must be valid, or the factory is silently inert.
  *
- * This exists because the Repairer shipped with an invalid trigger
+ * This exists because a factory role once shipped with an invalid trigger
  * (`check_suite: completed` instead of `check_suite: {types: [completed]}`) and
  * nothing noticed for weeks. A workflow with a malformed `on:` block parses as
  * YAML but is rejected by GitHub at load time, so the role simply never runs —
@@ -12,7 +12,7 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -425,11 +425,12 @@ describe("a Fixer cycle stays inside its budget", () => {
 
   it("lets the janitor start the drain, because the cron does not", () => {
     const raw = readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
-    expect(raw).toContain("Wake the machine");
-    // The hand-off must not ask for Actions write: the installation lacks it
-    // and the mint fails 422 before any dispatch happens.
+    expect(raw).toContain("scripts/factory/wake.sh");
+    // The App's installation lacks Actions write and a mint that asks for it
+    // fails 422 before any dispatch happens; the dispatch rides the run's own
+    // GITHUB_TOKEN in a job of its own.
     expect(raw).not.toContain("permission-actions: write");
-    expect(raw).toContain("repos/$GITHUB_REPOSITORY/dispatches");
+    expect(raw).not.toContain("repos/$GITHUB_REPOSITORY/dispatches");
   });
 });
 
@@ -477,20 +478,45 @@ describe("three lanes work the backlog without racing", () => {
   const janitor = () => readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
 
   it("keys the concurrency group by lane", () => {
-    // One group for every lane would serialise the whole backlog again.
-    expect(fix()).toContain("group: factory-fix-queue-${{ inputs.lane || 0 }}");
+    // One group for every lane would serialise the whole backlog again. The
+    // whole expression, because the lane must reach the key for a `schedule`
+    // run (no inputs) and for a dispatch, and a label that is not
+    // `factory:explored` must not take lane 0's pending slot.
+    const doc = parse(fix()) as { concurrency?: { group?: string; "cancel-in-progress"?: boolean } };
+    expect(doc.concurrency?.group?.replace(/\s+/g, " ").trim()).toBe(
+      "factory-fix-queue-${{ format('lane-{0}', inputs.lane || 0) }}",
+    );
+    expect(doc.concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+
+  it("starts only on a schedule or a dispatch, the two events the action runs for any actor", () => {
+    // `issues` makes the action assert the actor's repo permission, which is
+    // `none` for the App that labels Sweeper-filed Issues; the heartbeat covers
+    // the label event and dispatches instead.
+    const doc = parse(fix()) as { on?: Record<string, unknown> };
+    expect(Object.keys(doc.on ?? {}).sort()).toEqual(["schedule", "workflow_dispatch"]);
+  });
+
+  it("does not start on a repository_dispatch, which the action cannot run", () => {
+    // "Unsupported event type: repository_dispatch" — after the queue job had
+    // already claimed an Issue, which then went Blocked with no deliverable.
+    const doc = parse(fix()) as { on?: Record<string, unknown> };
+    expect(Object.keys(doc.on ?? {})).not.toContain("repository_dispatch");
+    expect(fix()).not.toContain("client_payload");
   });
 
   it("tells the picker which slice of the queue to take", () => {
     expect(fix()).toContain('FACTORY_LANES: "3"');
-    // A repository dispatch carries the lane in client_payload, not inputs.
-    expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || github.event.client_payload.lane || 0 }}");
+    expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
-  it("feeds every lane from the one cron that fires", () => {
-    expect(janitor()).toContain("for lane in 0 1 2");
-    expect(janitor()).toContain("tick factory-review");
-    expect(janitor()).toContain("tick factory-merge");
+  it("feeds every lane from the heartbeat, as workflow_dispatch", () => {
+    const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
+    expect(wake).toContain("seq 0 $((lanes - 1))");
+    expect(wake).toContain('dispatch factory-fix.yml "$lanes" -f lane="$lane"');
+    expect(wake).toContain("dispatch factory-reviewer.yml 1");
+    expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
+    expect(janitor()).toContain("scripts/factory/wake.sh");
   });
 });
 
@@ -499,18 +525,18 @@ describe("a refused Change gets its round from the tick", () => {
     // The reviewer signs a refuse and nothing happens until the loop runs; its
     // own cron is unreliable, so the tick must be able to start it.
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
-    expect(raw).toContain("workflow_dispatch) pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
+    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
   });
 });
 
 describe("the review is readable where a human reads it", () => {
-  // A formal review lands in a separate tab the conversation never shows, and
-  // GitHub refuses one on an App-authored PR anyway. The adversarial review is
-  // the product: it goes in the thread.
-  it("posts the review as a PR comment", () => {
+  // The comment carries the whole review, in the thread a human reads. The
+  // formal review is what branch protection counts and what `REQUEST_CHANGES`
+  // blocks on, so both are posted: body in the comment, verdict in the review.
+  it("posts the body as a comment and the verdict as a review", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain('gh pr comment "$PR"');
-    expect(raw).not.toContain("gh pr review");
+    expect(raw).toContain('gh pr review "$PR"');
   });
 });
 
@@ -595,15 +621,349 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs?: Record<string, { steps?: Array<{ name?: string; "timeout-minutes"?: number }> }>;
     };
 
-  it("caps the step and cancels a superseded run", () => {
+  it("caps the step and serialises rather than cancelling", () => {
     const doc = reviewer();
-    expect(doc.concurrency).toEqual({ group: "factory-review", "cancel-in-progress": true });
+    // Serialised, not cancelled: the janitor dispatches review twice per tick,
+    // and cancel-in-progress let a tick kill the review it had just picked.
+    // The key is per Change, because a shared one also dropped every run of a
+    // batch but the first — eight dispatches, one review, seven cancellations.
+    expect(doc.concurrency).toEqual({
+      group: "factory-review-${{ inputs.pr || github.event.pull_request.number || 'pick' }}",
+      "cancel-in-progress": false,
+    });
     const step = doc.jobs?.reviewer?.steps?.find((s) => s.name === "Review the Change");
-    expect(step?.["timeout-minutes"]).toBeLessThanOrEqual(12);
+    // 12 was fitted to docs-only diffs and killed real code reviews mid-read;
+    // 20 still halves the old 25.
+    const cap = step?.["timeout-minutes"] ?? 0;
+    expect(cap).toBeGreaterThanOrEqual(15);
+    expect(cap).toBeLessThanOrEqual(20);
   });
 
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
+    expect(raw).toContain("Start from `gh pr diff <number>`");
+  });
+});
+
+describe("the janitor dispatches one review per tick", () => {
+  // Two were dispatched on the theory that reviews were the bottleneck. A
+  // concurrency group holds one running and one pending run, so the second
+  // replaced the first: six Changes ended up with "no review has named its
+  // head" while the janitor logged two dispatches per tick.
+  it("sends exactly one review", () => {
+    const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
+    const ticks = wake.match(/^\s*dispatch factory-reviewer\.yml\b/gm) ?? [];
+    expect(ticks).toHaveLength(1);
+  });
+});
+
+describe("the Attempt ledger can post its comment", () => {
+  // `gh pr comment` goes through the pull-requests API. With only `issues: write`
+  // the call failed with an empty stderr, and every round was refused as
+  // unrecorded — six Changes sat unreviewed behind it on 2026-11-27.
+  it("grants the ledger pull-requests: write", () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      jobs?: Record<string, { permissions?: Record<string, string> }>;
+    };
+    expect(doc.jobs?.ledger?.permissions?.["pull-requests"]).toBe("write");
+  });
+});
+
+describe("the push job can post its reply", () => {
+  // The round's reply is a PR comment. `gh pr comment` goes through the
+  // pull-requests API, so the App token needs that scope even though the push
+  // itself only needs contents:write. Without it the push lands and the job
+  // dies on "Resource not accessible by integration (addComment)".
+  it("grants the push job pull-requests: write", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
+    const push = raw.slice(raw.indexOf("\n  push:"));
+    expect(push).toContain("permission-pull-requests: write");
+  });
+});
+
+describe("the Reviewer can approve or send a Change back", () => {
+  // A comment is not a review: `required_approving_review_count` ignores it and
+  // a reviewer's objection cannot block. GitHub refuses a review by the author,
+  // which is why the Change is opened with FACTORY_PAT — the push and the
+  // commits stay the App's, so the CLA is unaffected.
+  const reviewer = () => readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+
+  it("submits an approve and a request-changes, not only a comment", () => {
+    expect(reviewer()).toContain('--approve');
+    expect(reviewer()).toContain('--request-changes');
+    expect(reviewer()).toContain('gh pr review "$PR"');
+  });
+
+  it("opens the Change with a person's token so the App is not the author", () => {
+    const fix = readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
+    expect(fix).toContain("FACTORY_PAT: ${{ secrets.FACTORY_PAT }}");
+    const deliver = readFileSync(join(process.cwd(), "scripts/factory/deliver.ts"), "utf8");
+    expect(deliver).toContain("ghAsPerson([");
+  });
+});
+
+
+/** The three events that carry a reason for a round, exactly as `kick` and the lock write them. */
+const ROUND_EVENT_CLAUSES = [
+  "(github.event_name == 'pull_request_review' && contains(github.event.review.body, '<!-- factory:findings -->'))",
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request != null && contains(github.event.comment.body, '<!-- factory:findings -->'))",
+  "(github.event_name == 'check_suite' && github.event.check_suite.conclusion == 'failure' && startsWith(github.event.check_suite.head_branch, 'factory/') && github.event.check_suite.pull_requests[0] != null)",
+];
+
+/**
+ * One round at a time per Change; a picker shares the 'pick' key; anything that
+ * is neither a round nor a kick gets a group of its own. The whole expression,
+ * not a member of it: dropping `issue_comment` or `check_suite` from the
+ * relevance test would file a real round as noise, and a `toContain` would
+ * stay green.
+ */
+const FIX_LOOP_GROUP =
+  "factory-fix-loop-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || " +
+  ROUND_EVENT_CLAUSES.join(" || ") +
+  ") && (inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number || 'pick') || format('noise-{0}', github.run_id) }}";
+
+describe("rounds on different Changes do not queue behind each other", () => {
+  // One shared lock put nine refused Changes four hours apart; they are nine
+  // branches, so only two rounds on the *same* Change actually contend.
+  it("keys the lock on the Change, and keeps a shared key for the picker", () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      concurrency?: { group?: string };
+    };
+    // The whole expression, not a member of it: dropping `issue_comment` or
+    // `check_suite` would leave both on the shared key — the four-hour queue
+    // this Change removes — while a `toContain` kept the suite green.
+    expect(doc.concurrency?.group?.replace(/\s+/g, " ").trim()).toBe(FIX_LOOP_GROUP);
+  });
+});
+
+
+describe("a batch of reviews is not one review and seven cancellations", () => {
+  // `group: factory-review` kept one pending run and cancelled the rest: eight
+  // dispatches produced one review. Reads of different Changes contend for
+  // nothing.
+  it("keys the Reviewer's lock on the Change too", () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
+      concurrency?: { group?: string };
+    };
+    // The whole expression: a `pull_request` run that lost its own key would
+    // collapse back into one group, which is the eight-into-one this fixes.
+    expect(doc.concurrency?.group).toBe(
+      "factory-review-${{ inputs.pr || github.event.pull_request.number || 'pick' }}",
+    );
+  });
+});
+
+
+describe("a round is allowed to finish", () => {
+  // The `opencode` action opens a pull request at the end of its step. On a
+  // read-only pull-requests token that is a 403 which kills the step after the
+  // round has done its work — seven of nine rounds on 2026-11-28, 13 minutes
+  // each, nothing pushed. The push still happens in its own job.
+  it("mints the round's token with pull-requests write so the action can finish", () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      jobs?: Record<string, { steps?: Array<{ name?: string; with?: Record<string, unknown> }> }>;
+    };
+    const mint = (doc.jobs?.round?.steps ?? []).find((s) => s.name === "Mint a token for the round");
+    expect(mint?.with?.["permission-pull-requests"]).toBe("write");
+  });
+});
+
+describe("a round's work lands on the Change's branch, and the action's own PR is retired", () => {
+  // The agent action never commits on the branch it starts on: it checks out
+  // `opencode/<dispatch|schedule>-…`, the agent commits there, and the action
+  // pushes that branch and opens its own PR. The packaging step bundled the
+  // untouched `factory/<n>-work` ("Refusing to create empty bundle"), the push
+  // job posted "Round complete" without pushing, and the Attempt was spent.
+  // The action has no input that turns the branch/PR off (model, agent, share,
+  // prompt, use_github_token, mentions, variant, oidc_base_url), so the
+  // workflow repairs the ref instead.
+  const loop = () => readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
+  const fix = () => readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
+
+  it("moves the branch to HEAD before bundling it, in both fixer workflows", () => {
+    for (const raw of [loop(), fix()]) {
+      const sync = raw.indexOf("scripts/factory/sync-round-branch.sh");
+      const bundle = raw.indexOf("git bundle create");
+      expect(sync, "the packaging step must sync the branch").toBeGreaterThan(0);
+      expect(sync, "it must run before the bundle").toBeLessThan(bundle);
+    }
+  });
+
+  it("counts the commits on the branch, not on HEAD, before it bundles", () => {
+    // `origin/$branch..HEAD` said "commits exist" while the branch had none,
+    // which is how an empty bundle was ever attempted.
+    expect(loop()).toContain('git rev-list --count "origin/$branch..refs/heads/$branch"');
+    expect(loop()).not.toContain('git rev-list --count "origin/$branch..HEAD"');
+  });
+
+  it("retires the stray PR only after the push, in the job that already writes", () => {
+    const raw = loop();
+    const push = raw.slice(raw.indexOf("\n  push:"));
+    const pushed = push.indexOf('git push origin "$BRANCH"');
+    const retire = push.indexOf("scripts/factory/retire-stray-round-prs.sh");
+    expect(pushed).toBeGreaterThan(0);
+    expect(retire, "the cleanup must come after the push").toBeGreaterThan(pushed);
+    // A failed cleanup must not turn a delivered round into a red job.
+    expect(push).toMatch(/retire-stray-round-prs\.sh "\$BRANCH" \\\s*\n\s*\|\| echo "::warning/);
+  });
+
+  it("never force-moves or force-pushes", () => {
+    for (const file of [
+      "factory-fix-loop.yml",
+      "factory-fix.yml",
+    ]) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} must not force-push`).not.toMatch(/git push[^\n]*(--force|-f\b|\+refs)/);
+      expect(raw, `${file} must not branch -f`).not.toMatch(/git branch -f/);
+    }
+    for (const script of ["sync-round-branch.sh", "retire-stray-round-prs.sh"]) {
+      const raw = readFileSync(join(repoRoot, "scripts/factory", script), "utf8");
+      expect(raw, `${script} must stay inside factory/*`).toContain("factory/?*");
+      expect(raw).not.toMatch(/git (branch -f|push|reset)/);
+    }
+  });
+
+  it("grants the push job no scope it did not already have", () => {
+    const raw = loop();
+    const push = raw.slice(raw.indexOf("\n  push:"));
+    // Closing the PR needs pull-requests, deleting its branch needs contents.
+    expect(push).toContain("permission-contents: write");
+    expect(push).toContain("permission-pull-requests: write");
+    expect(push).toContain("permission-issues: write");
+    expect(push).not.toContain("permission-actions");
+  });
+});
+
+describe("only the events the agent action supports reach a round", () => {
+  // The released action (v1.19.6) accepts issue_comment,
+  // pull_request_review_comment, issues, pull_request, schedule and
+  // workflow_dispatch. `pull_request_review` and `check_suite` are not on the
+  // list ("Unsupported event type"), and for the user events it asserts the
+  // actor's repo permission, which a machine push makes the App's: `none`.
+  // `ledger` recorded the Attempt *before* the agent ran, so every one of those
+  // runs spent a round of the three on a step that died in a second.
+  type LoopDoc = {
+    on?: Record<string, unknown>;
+    concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+    jobs?: Record<string, { if?: string; permissions?: Record<string, string>; steps?: Array<{ env?: Record<string, string>; run?: string; uses?: string }> }>;
+  } & Record<string, unknown>;
+  const loop = () =>
+    parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as LoopDoc;
+  const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+  it("records an Attempt only for a schedule or a dispatch", () => {
+    const condition = squash(loop().jobs?.ledger?.if);
+    expect(condition).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
+    for (const dead of ["pull_request_review", "issue_comment", "check_suite", "repository_dispatch"]) {
+      expect(condition, `ledger must not run on ${dead}`).not.toContain(dead);
+    }
+  });
+
+  it("turns the other three events into a dispatch of this file, nothing more", () => {
+    const kick = loop().jobs?.kick;
+    expect(kick?.permissions).toEqual({ actions: "write" });
+    const condition = squash(kick?.if);
+    for (const event of ["pull_request_review", "issue_comment", "check_suite"]) {
+      expect(condition).toContain(`github.event_name == '${event}'`);
+    }
+    // It must not be able to fire on the event it starts, or on the cron.
+    expect(condition).not.toContain("workflow_dispatch");
+    expect(condition).not.toContain("schedule");
+    const steps = kick?.steps ?? [];
+    expect(steps.some((s) => s.uses), "no action, no checkout: nothing to run but gh").toBe(false);
+    const run = steps.map((s) => s.run ?? "").join("\n");
+    expect(run).toContain("gh workflow run factory-fix-loop.yml");
+    expect(run).toContain("-f kick=true");
+    expect(run).not.toMatch(/gh (pr|issue) (merge|review|close|edit)/);
+  });
+
+  it("asks the picker about the one Change a kick named", () => {
+    const run = (loop().jobs?.ledger?.steps ?? []).map((s) => s.run ?? "").join("\n");
+    expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR"');
+    expect(run).toContain('[ "$KICKED" = "true" ]');
+  });
+
+  it("does not start on a repository_dispatch, which the action cannot run", () => {
+    expect(Object.keys(loop().on ?? {})).not.toContain("repository_dispatch");
+  });
+
+  it("keys the lock on the Change for a round or a kick and on the run for noise", () => {
+    expect(squash(loop().concurrency?.group)).toBe(FIX_LOOP_GROUP);
+    expect(loop().concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+
+  it("gives noise a group of its own, under the predicate `kick` runs under", () => {
+    const group = squash(loop().concurrency?.group);
+    const kick = squash(loop().jobs?.kick?.if);
+    // An event that starts a kick but is filed as noise in the group could be
+    // cancelled while it waits, which is the bug this lock fixes read backwards.
+    for (const clause of ROUND_EVENT_CLAUSES) {
+      expect(kick, `kick must run under: ${clause}`).toContain(clause);
+      expect(group, `the lock must treat as a round: ${clause}`).toContain(clause);
+    }
+    expect(group).toContain("format('noise-{0}', github.run_id)");
+  });
+});
+
+describe("only the offer takes an Issue's lock", () => {
+  // `dex` and `dex:priority-*` labels arrive in a burst beside `ready-for-agent`.
+  // Their runs skip the work, but under a per-Issue key each took the single
+  // pending slot and cancelled the run carrying the offer (run 46119422461).
+  const doc = () =>
+    parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as {
+      concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+      jobs?: Record<string, { if?: string }>;
+    };
+  const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+  it("keys the lock on the Issue for the offer and on the run for any other label", () => {
+    expect(squash(doc().concurrency?.group)).toBe(
+      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent')) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
+    );
+    expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+
+  it("holds the lock under the predicate the work jobs run under", () => {
+    const predicate = "(github.event_name == 'workflow_dispatch') || contains(github.event.label.name, 'ready-for-agent')";
+    for (const job of ["factory", "deliver"]) {
+      // The jobs wrap the dispatch clause in its own parentheses; compare the
+      // meaning, not the bracketing.
+      expect(squash(doc().jobs?.[job]?.if).replace(/[()]/g, "")).toContain(
+        predicate.replace(/[()]/g, ""),
+      );
+    }
+  });
+});
+
+describe("repair is a round of the fix loop, not a workflow of its own", () => {
+  // `factory-repairer.yml` never ran. Its filter compared the *pull request*
+  // number with the *issue* number carried in `factory/<issue>-work`, so the
+  // condition was false for every check suite (1,288 skipped runs), and its
+  // prompt read `github.event.pull_request.number || inputs.pr`, both empty on
+  // a check_suite. The fix loop already answers a red suite: `next-fix.ts`
+  // counts a failing required check as a reason for a round, and the loop's
+  // `check_suite` path kicks it. Two workflows for one job is how the first one
+  // went unnoticed.
+  it("has no repairer workflow or agent", () => {
+    expect(workflowFiles).not.toContain("factory-repairer.yml");
+    expect(existsSync(join(repoRoot, ".opencode/agents/repairer.md"))).toBe(false);
+  });
+
+  it("names no role that does not exist", () => {
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} must not hand work to the Repairer`).not.toMatch(/agent:\s*repairer|agents\/repairer/);
+    }
+  });
+
+  it("answers a red suite through the loop's check_suite kick", () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      on?: Record<string, unknown>;
+      jobs?: Record<string, { if?: string }>;
+    };
+    expect(Object.keys(doc.on ?? {})).toContain("check_suite");
+    expect(doc.jobs?.kick?.if).toContain("github.event.check_suite.conclusion == 'failure'");
+    expect(doc.jobs?.kick?.if).toContain("startsWith(github.event.check_suite.head_branch, 'factory/')");
   });
 });

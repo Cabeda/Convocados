@@ -9,6 +9,19 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+  # The heartbeat. GitHub fires this repository's crons about three times a day
+  # (a `*/15` janitor ran 21 times in a week), and the janitor is what dispatches
+  # every other role. These events mean "something changed": a CI run finished,
+  # an Issue was queued, a Change was closed. Each one runs `wake` only — the
+  # housekeeping agent below keeps to the schedule, because the agent action
+  # cannot run on any of these events.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  issues:
+    types: [labeled]
+  pull_request:
+    types: [closed]
 
 # Everything flows through the App token minted in the job below. The
 # default GITHUB_TOKEN needs no scope and must not carry one: it sits in
@@ -17,19 +30,81 @@ on:
 permissions: {}
 
 jobs:
+  # Start the roles that have work. Deterministic, no agent, no secret: its whole
+  # authority is the two scopes below on this run's own GITHUB_TOKEN, and that
+  # token never reaches a model. It checks out the default branch to read one
+  # script — never the ref of the event, so a pull request's own code does not
+  # run with `actions: write`.
+  #
+  #   actions: write — `gh workflow run` for factory-fix, -reviewer, -fix-loop
+  #                    and -merge, and `gh run list` to see what already waits.
+  #   issues: read  — `gh issue list --label factory:explored`.
+  #
+  # Safe to fire twenty times an hour (see scripts/factory/wake.sh): it dispatches
+  # and nothing else, skips a workflow that already has a run waiting, and the
+  # dispatched workflow exits when it finds no work. It cannot trigger itself:
+  # the four targets are not in this file's `on:`, and none of their runs is a
+  # `workflow_run` of CI, an `issues: labeled` or a closed pull request that this
+  # job would answer except by looking for work again.
+  wake:
+    # Same activation as every role, plus the two event guards that matter:
+    #  * a `pull_request` from a fork or from Dependabot gets a read-only token,
+    #    so the dispatch would 403 — skipped, not failed, like the Reviewer;
+    #  * only the label that queues work wakes the Fixer; `dex` and the rest are
+    #    noise and each would have started a run.
+    if: >-
+      vars.FACTORY_PAUSED != 'true' &&
+      vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != '' &&
+      (github.event_name != 'issues' || github.event.label.name == 'factory:explored') &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      issues: read
+    timeout-minutes: 5
+    # A burst of events coalesces into one run waiting behind the one running,
+    # and never cancels a wake that is mid-dispatch.
+    concurrency:
+      group: factory-janitor-wake
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/factory
+      - name: Dispatch the roles that have work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
+          FACTORY_REF: ${{ github.event.repository.default_branch }}
+        run: bash scripts/factory/wake.sh
+
   janitor:
     # The factory is inert until its identity exists: no App id and no model
     # means step 2 is not finished, and an unconfigured run is a red run that
     # teaches nobody anything. The wizard sets both, and that is the activation.
+    #
+    # Housekeeping needs the agent, and the agent action runs on neither of the
+    # heartbeat events, so it keeps to the clock and to a hand dispatch.
     if: >-
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
-      vars.FACTORY_MODEL != ''
+      vars.FACTORY_MODEL != '' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     # Backstop only. The wall clock that matters is on the agent step below: a
     # *job* timeout kills the job and no continue-on-error can absorb that,
     # which is how a stuck agent ends up reddening a human's Change.
     timeout-minutes: 25
+    # One housekeeping pass at a time. Only the clock and a hand dispatch reach
+    # this job, but a run it skips must not hold the slot either.
+    concurrency:
+      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'factory-janitor' || format('noise-{0}', github.run_id) }}
+      cancel-in-progress: false
     steps:
       - name: Check the pause switch
         run: |
@@ -70,42 +145,22 @@ jobs:
         with:
           client-id: ${{ vars.FACTORY_APP_ID }}
           private-key: ${{ secrets.FACTORY_APP_KEY }}
-          # Least privilege, stated per run: contents to push factory/*,
-          # pull-requests to open Changes and comment, issues to file the
+          # Least privilege, stated per run: contents to delete factory/*
+          # branches, pull-requests to comment, issues to comment on the
           # evidence. No workflows permission, so the factory cannot edit the
-          # workflows that run it.
+          # workflows that run it. No `actions: write` either: the installation
+          # does not grant it and asking for it fails the whole mint with 422 —
+          # the dispatches live in `wake`, on the run's own token.
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-          # No `actions: write`: the installation does not grant it, and asking
-          # for a permission the App lacks fails the whole mint with 422. The
-          # hand-off is a repository dispatch over `contents: write` instead.
-      - name: Wake the machine
-        # `gh workflow run` needs `actions: write`, which this installation does
-        # not grant. A repository dispatch needs only `contents: write`: each
-        # event_type below is an `on: repository_dispatch` in the target file.
+
+      - name: Nudge Blocked Issues that have waited seven days
+        # Arithmetic, not judgement, so it is a script with a test and not a line
+        # of the agent's prompt: the agent posted "no human in 7 days" after one.
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          set -euo pipefail
-          if [ "${{ vars.FACTORY_PAUSED }}" = "true" ]; then exit 0; fi
-          tick() {
-            gh api "repos/$GITHUB_REPOSITORY/dispatches" -X POST \
-              -f event_type="$1" ${2:+-F client_payload[lane]="$2"}
-          }
-          queued=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
-            --label factory:explored --limit 1 --json number --jq length)
-          if [ "$queued" != "0" ]; then
-            for lane in 0 1 2; do tick factory-tick "$lane"; done
-            echo "Fed three Fixer lanes."
-          else
-            echo "The queue is empty."
-          fi
-          # Two reviews and one merge per tick: with three lanes producing, one
-          # review per 15 minutes is the bottleneck, not the Fixer.
-          tick factory-review
-          tick factory-review
-          tick factory-merge
+        run: node scripts/factory/blocked-nudge.ts
 
       - name: Housekeeping
         # The real budget. A step that times out exits non-zero, and this absorbs
@@ -133,7 +188,7 @@ jobs:
           use_github_token: true
           prompt: |
             Run one janitor pass over the factory's runtime state, following
-            `.opencode/agents/janitor.md`: reclaim stale Claims, nudge Blocked Issues awaiting a
-            decision, delete `factory/*` branches whose Change is merged or closed, and comment on
-            `factory:review` Changes that have gone stale. Do nothing when there is nothing to do.
+            `.opencode/agents/janitor.md`: reclaim stale Claims, delete `factory/*` branches whose
+            Change is merged or closed, and comment on `factory:review` Changes that have gone stale.
+            Do not comment on Blocked Issues: a script already did, when it was due. Do nothing when there is nothing to do.
             Never touch a human branch, never merge, never open an Issue.

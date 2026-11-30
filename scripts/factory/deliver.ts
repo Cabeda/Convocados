@@ -58,6 +58,44 @@ export function deliveryPlan(
   return { push: true, openChange: status === "review" };
 }
 
+/**
+ * One sentence on how the agent step ended, for the Blocked comment.
+ *
+ * Both workflows run the agent with `continue-on-error`, so a step that died in
+ * a second looks the same as one that ran its whole budget: nine Issues were
+ * Blocked with "run ended without a deliverable Change" and nothing to say
+ * which. The workflow writes `steps.<agent>.outcome` — the real result, which
+ * `continue-on-error` does not rewrite — to `.factory-handoff/agent-outcome`.
+ * It is a pointer to the run log, not a diagnosis: the action's own error text
+ * is not available to a later job.
+ */
+export function describeAgentOutcome(raw: string | null | undefined, hasHandoff = false): string {
+  switch (raw?.trim()) {
+    case "success":
+      return hasHandoff
+        ? "The agent step finished and wrote its handoff."
+        : "The agent step finished but left no handoff.";
+    case "failure":
+      return "The agent step **failed** — the action's error is in the run log.";
+    case "cancelled":
+      return "The agent step was **cancelled** — it hit its time budget or the run was stopped.";
+    case "skipped":
+      return "The agent step was **skipped** — an earlier step did not finish.";
+    default:
+      return "";
+  }
+}
+
+/** The note for a Blocked run whose branch was pushed but not opened as a Change. */
+export function preservedNote(branch: string, raw: string | null | undefined): string {
+  return [
+    `**Blocked.** No Change was opened, but the work is preserved on \`${branch}\`.`,
+    describeAgentOutcome(raw, true),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function read(dir: string, file: string): string | null {
   const full = path.join(dir, file);
   return existsSync(full) ? readFileSync(full, "utf8") : null;
@@ -71,8 +109,22 @@ export function readHandoff(dir: string): Handoff {
   };
 }
 
-function run(command: string, args: string[]): string {
-  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+/**
+ * The environment for a call made as a person rather than the App.
+ *
+ * `undefined` means "inherit", which keeps the App token: a missing secret must
+ * never send an empty `GH_TOKEN`, because that stops every Change from opening.
+ */
+export function envForPerson(pat: string | undefined): NodeJS.ProcessEnv | undefined {
+  return pat ? { GH_TOKEN: pat } : undefined;
+}
+
+function run(command: string, args: string[], env?: NodeJS.ProcessEnv): string {
+  return execFileSync(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    env: env ? { ...process.env, ...env } : process.env,
+  });
 }
 
 function main(): number {
@@ -90,7 +142,24 @@ function main(): number {
   const summary = read(dir, "comment.md")?.trim() ?? "";
   const bundle = path.join(dir, "change.bundle");
   const bodyFile = path.join(dir, "pr-body.md");
+  const agentOutcome = read(dir, "agent-outcome");
+  const agentNote = describeAgentOutcome(agentOutcome);
   const gh = (args: string[]) => run("gh", args);
+
+  /**
+   * The Change is opened as a person, not as the App.
+   *
+   * GitHub refuses a review by the author, and the Reviewer *is* the App: a
+   * Change the App opened can only ever be commented on, never approved or sent
+   * back, so `required_approving_review_count` could never be satisfied and a
+   * `REQUEST_CHANGES` could never block. Opening the Change with a person's
+   * token makes the App a reviewer rather than the author.
+   *
+   * Only the `pr create` call uses it. The push, the labels and the comments
+   * stay on the App token, so the CLA allowlist is untouched — the commits are
+   * still the App's.
+   */
+  const ghAsPerson = (args: string[]) => run("gh", args, envForPerson(process.env.FACTORY_PAT));
 
   /** A terminal report the Issue can always receive, even when delivery fails. */
   const comment = (body: string) => {
@@ -113,7 +182,9 @@ function main(): number {
 
   const plan = deliveryPlan(handoff.status, handoff.branch, existsSync(bundle));
   if (!plan.push || !isDeliverableBranch(handoff.branch)) {
-    return blocked("**Blocked.** The run ended without a deliverable Change.");
+    return blocked(
+      ["**Blocked.** The run ended without a deliverable Change.", agentNote].filter(Boolean).join(" "),
+    );
   }
 
   try {
@@ -129,9 +200,7 @@ function main(): number {
   }
 
   if (!plan.openChange) {
-    return blocked(
-      `**Blocked.** No Change was opened, but the work is preserved on \`${handoff.branch}\`.`,
-    );
+    return blocked(preservedNote(handoff.branch, agentOutcome));
   }
   if (!existsSync(bodyFile)) {
     return blocked(
@@ -148,7 +217,7 @@ function main(): number {
 
     const prUrl = existing
       ? gh(["pr", "view", existing, "--repo", repo, "--json", "url", "--jq", ".url"]).trim()
-      : gh([
+      : ghAsPerson([
           "pr", "create", "--repo", repo, "--base", "main", "--head", handoff.branch,
           "--title", titleFor(handoff.title, issue), "--body-file", bodyFile,
         ]).trim();

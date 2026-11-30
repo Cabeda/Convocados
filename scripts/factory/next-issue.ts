@@ -32,7 +32,7 @@ export const CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
  * budget — nothing is lost, the Issue stays `factory:explored`, and the cap
  * lifts by itself as Changes land.
  */
-export const MAX_OPEN_CHANGES = Number(process.env.FACTORY_MAX_OPEN ?? 20);
+export const MAX_OPEN_CHANGES = Number(process.env.FACTORY_MAX_OPEN ?? 8);
 
 export interface IssueSummary {
   number: number;
@@ -87,6 +87,19 @@ export function openChangeCount(headRefs: string[]): number {
   return headRefs.filter((ref) => ref.startsWith("factory/")).length;
 }
 
+/**
+ * What the Fixer says when the cap, not the backlog, is why it did nothing.
+ *
+ * A full queue used to look exactly like an empty one: the run went green with
+ * `issue=` and a line on stderr nobody reads, while nine Changes waited on a
+ * person. Most of them wait on Cabeda by design (one human gate), so the signal
+ * is for the person: it names the number and the cap, and it adds no comment,
+ * Issue or label — a workflow annotation and the run's summary only.
+ */
+export function queueFullMessage(open: number, cap: number): string {
+  return `queue is full: ${open} open Changes awaiting Cabeda (cap ${cap}) — the Fixer starts no new work until some land`;
+}
+
 export function pickNext(
   issues: IssueSummary[],
   headRefs: string[],
@@ -124,9 +137,13 @@ function main(): number {
   const headRefs = changes.map((p) => p.headRefName);
   const next = pickNext(issues, headRefs, Date.now(), partition);
   if (!next && openChangeCount(headRefs) >= MAX_OPEN_CHANGES) {
-    console.error(
-      `queue is full: ${openChangeCount(headRefs)} open factory Changes (cap ${MAX_OPEN_CHANGES}) — landing them first`,
-    );
+    const message = queueFullMessage(openChangeCount(headRefs), MAX_OPEN_CHANGES);
+    // A notice annotation shows on the run page; the summary shows on its first
+    // screen. Neither posts anything to a Change or an Issue.
+    console.log(`::notice title=Queue is full::${message}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Fixer queue\n\n${message}\n`);
+    }
   }
   const file = process.env.GITHUB_OUTPUT;
   if (file) {

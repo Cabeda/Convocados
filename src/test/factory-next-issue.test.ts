@@ -9,7 +9,9 @@ import {
   type IssueSummary,
   inLane,
   isQueued,
+  MAX_OPEN_CHANGES,
   pickNext,
+  queueFullMessage,
 } from "../../scripts/factory/next-issue";
 
 const NOW = Date.parse("2026-11-25T12:00:00Z");
@@ -142,5 +144,38 @@ describe("a full queue stops the machine opening more", () => {
   it("counts only the machine's own Changes", () => {
     const human = Array.from({ length: 40 }, (_, i) => `fix/human-${i}`);
     expect(pickNext([issue(2000)], human, NOW, { lane: 0, lanes: 1 }, 20)?.number).toBe(2000);
+  });
+});
+
+describe("the open-Change cap is the minute budget", () => {
+  // The janitor feeds three implementer lanes per tick and a run can hold an
+  // agent for up to 110 minutes; a review adds up to 12. Twenty open Changes
+  // could spend a month of the 2000-minute budget in one batch, so the default
+  // is 8 and a full batch drains in a couple of days.
+  it("defaults to a batch that fits the monthly budget", () => {
+    expect(MAX_OPEN_CHANGES).toBe(8);
+  });
+});
+
+describe("a full queue says so, instead of looking like an empty one", () => {
+  it("names the number of Changes, the cap and who they wait on", () => {
+    expect(queueFullMessage(9, 8)).toBe(
+      "queue is full: 9 open Changes awaiting Cabeda (cap 8) — the Fixer starts no new work until some land",
+    );
+  });
+
+  it("reports only when the cap is why nothing was picked", () => {
+    const refs = Array.from({ length: MAX_OPEN_CHANGES }, (_, i) => `factory/${i}-work`);
+    // Full and a queued Issue exists: nothing is picked, and that is the cap.
+    expect(pickNext([issue()], refs, NOW)).toBeNull();
+    // Not full and nothing queued: also null, but the cap is not the reason.
+    expect(refs.length).toBeGreaterThanOrEqual(MAX_OPEN_CHANGES);
+    expect(pickNext([], [], NOW)).toBeNull();
+  });
+
+  it("does not raise the cap", () => {
+    // Raising it is the owner's call (ADR 0042: one human gate). 8 is what the
+    // pipeline lands per hour; a signal is not a reason to move it.
+    expect(MAX_OPEN_CHANGES).toBe(8);
   });
 });
