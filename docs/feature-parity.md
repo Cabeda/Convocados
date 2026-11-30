@@ -93,8 +93,8 @@
 | View Teams | ✅ | ✅ | ✅ |
 | Field View | ✅ | ✅ | ❌ |
 | Player Positions | ✅ | ✅ | ❌ |
-| Flat Teams Block | ✅ | ❌ | ❌ |
-| Play Again One Off | ✅ | ❌ | ❌ |
+| Flat Teams Block | ✅ | ✅ | ❌ |
+| Play Again One Off | ✅ | ✅ | ❌ |
 
 ### Score Tracking
 
@@ -138,6 +138,7 @@
 | Cost Override | ✅ | ❌ | ❌ |
 | Payer Check In | ✅ | ✅ | ❌ |
 | Payer Control | ✅ | ✅ | ❌ |
+| Next Game Collector | ✅ | ✅ | ❌ |
 
 ### Event Settings
 
