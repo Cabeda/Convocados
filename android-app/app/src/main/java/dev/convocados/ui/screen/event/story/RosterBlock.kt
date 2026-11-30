@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,7 +62,7 @@ fun LineupHeader(count: Int, max: Int, modifier: Modifier = Modifier) {
             style = StoryTextRole.Section.style(),
             modifier = Modifier.semantics { heading() },
         )
-        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.clearAndSetSemantics { contentDescription = spoken }.testTag("lineup-count")) {
+        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.clearAndSetSemantics { contentDescription = spoken; testTag = "lineup-count" }) {
             Text(count.toString(), style = StoryNumeralRole.Md.style())
             Text("/$max", style = StoryNumeralRole.Sm.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
