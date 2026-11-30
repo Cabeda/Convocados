@@ -2,7 +2,6 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../lib/db.server";
 import { getSession, checkOwnership, checkEventAdmin } from "../../../lib/auth.helpers.server";
 import { getScoringType, parseScoreSets } from "../../../lib/scoring";
-import { discoverableUpcomingWhere } from "../../../lib/discoverableEvents.server";
 import { checkAccess } from "../../../lib/eventAccess";
 import { hasValidInviteToken } from "../../../lib/invite.server";
 
@@ -156,7 +155,8 @@ export const GET: APIRoute = async ({ request }) => {
         players: { some: { userId } },
       }
     : {
-        ...discoverableUpcomingWhere(now),
+        isPublic: true,
+        archivedAt: null,
         dateTime: { gte: startOfDay, lte: endOfDay },
         accessPassword: null,
       };

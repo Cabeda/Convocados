@@ -149,6 +149,25 @@ describe("GET /api/watch/events anonymous access (#1777)", () => {
     expect(raw).not.toContain("scoreOne");
   });
 
+  it("keeps an in-progress one-off game visible anonymously", async () => {
+    const inProgress = await seedEvent({
+      title: "In Progress Game",
+      hour: 11,
+      memberName: "In Progress Member",
+      score: [1, 0],
+    });
+
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    const row = body.events.find((e: { id: string }) => e.id === inProgress.id);
+    expect(row).toBeDefined();
+    expect(row.isHappeningNow).toBe(true);
+    expect(row.latestGame).toBeNull();
+    expect(JSON.stringify(body)).not.toContain("In Progress Member");
+  });
+
   it("answers 403 locked for ?eventId= on a password-locked Event", async () => {
     const locked = await seedEvent({
       title: "Locked Game",
