@@ -24,8 +24,9 @@ vi.mock("~/lib/eventLog.server", () => ({
   logEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-const { enqueueNotification } = await import("~/lib/notificationQueue.server");
+const { enqueueNotification, drainNotificationQueue } = await import("~/lib/notificationQueue.server");
 const { fireWebhooks } = await import("~/lib/webhook.server");
+const { syncPaymentsForEvent } = await import("~/lib/payments.server");
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -560,6 +561,52 @@ describe("archiveAndLeave — webhook spotsLeft payload (#722)", () => {
       "player_left",
       expect.objectContaining({ playerName: "Guest", actor: "anonymous" }),
     );
+  });
+});
+
+describe("archiveAndLeave — notification drain (#1736)", () => {
+  it("returns before a stalled drain settles", async () => {
+    const user = await seedUser("Alice", "u-alice");
+    const event = await seedEvent(null);
+    const rows = await seedRoster(event.id, event.currentGameId!, [
+      { name: "Alice", userId: user.id },
+      { name: "P1" }, { name: "P2" }, { name: "P3" }, { name: "P4" },
+    ]);
+    const pending = new Promise<number>(() => {});
+    vi.mocked(drainNotificationQueue).mockImplementationOnce(() => pending);
+    const previousVitest = process.env.VITEST;
+    delete process.env.VITEST;
+    let timer: ReturnType<typeof setTimeout>;
+    try {
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("leave waited for the notification drain")), 3_000);
+      });
+      const result = await Promise.race([
+        archiveAndLeave({ eventId: event.id, actor: { kind: "self", userId: user.id }, playerId: rows[0].player.id }),
+        deadline,
+      ]).finally(() => clearTimeout(timer));
+      expect(result.ok).toBe(true);
+      expect(drainNotificationQueue).toHaveBeenCalled();
+    } finally {
+      if (previousVitest === undefined) delete process.env.VITEST;
+      else process.env.VITEST = previousVitest;
+    }
+  });
+
+  it("drains already-enqueued leaves when payment sync throws", async () => {
+    const user = await seedUser("Alice", "u-alice");
+    const event = await seedEvent(null);
+    const rows = await seedRoster(event.id, event.currentGameId!, [{ name: "Alice", userId: user.id }]);
+    const previousVitest = process.env.VITEST;
+    delete process.env.VITEST;
+    vi.mocked(syncPaymentsForEvent).mockRejectedValueOnce(new Error("payment sync failed"));
+    try {
+      await archiveAndLeave({ eventId: event.id, actor: { kind: "self", userId: user.id }, playerId: rows[0].player.id }).catch(() => {});
+      expect(drainNotificationQueue).toHaveBeenCalled();
+    } finally {
+      if (previousVitest === undefined) delete process.env.VITEST;
+      else process.env.VITEST = previousVitest;
+    }
   });
 });
 

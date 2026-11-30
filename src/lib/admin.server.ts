@@ -1,6 +1,7 @@
 import { prisma } from "./db.server";
 import { getRecentJobFailures } from "./scheduler.server";
 import { countReclaimedDeliveredNotifications } from "./notificationQueue.server";
+import { getPushTimeoutCount } from "./push.server";
 
 /**
  * Returns the configured admin emails from env as a Set.
@@ -102,6 +103,7 @@ export async function getAdminStats() {
     sportDistribution,
     jobFailures,
     reclaimedNotifications,
+    pushTimeouts: getPushTimeoutCount(),
   };
 }
 
