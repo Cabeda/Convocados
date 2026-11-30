@@ -21,7 +21,11 @@ const PUSH_FETCH_TIMEOUT_MS = 5_000;
 
 let _pushTimeouts = 0;
 
-/** Timed-out sends since this process started; a degraded channel is a number. */
+/**
+ * Timed-out sends since this process started. Per process: a multi-instance
+ * deploy reads only the instance that answered, and the number resets on
+ * deploy, so treat it as a live signal, not a durable total.
+ */
 export function getPushTimeoutCount(): number {
   return _pushTimeouts;
 }

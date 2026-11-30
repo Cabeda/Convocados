@@ -815,6 +815,16 @@ export async function applyRosterChange(input: ApplyRosterChangeInput): Promise<
     }
   }
 
+  // Every notification is enqueued above, so drain fire-and-forget before the
+  // payment sync and invite sends: a throw in that later work cannot suppress
+  // delivery of what is already queued. The join is committed, and the queue's
+  // claim lease (#1735) reclaims a batch cut short by a deploy.
+  if (!process.env.VITEST) {
+    void drainNotificationQueue().catch((err) => {
+      log.error({ eventId, err }, "Failed to drain notification queue");
+    });
+  }
+
   // Fire webhooks (the matching push notifications for player_joined/_bench,
   // game_full and few_spots_left are all enqueued above via
   // enqueueJoinNotifications — one shared source of truth).
@@ -864,15 +874,6 @@ export async function applyRosterChange(input: ApplyRosterChangeInput): Promise<
         log.error({ eventId, err }, "Failed to send invite email");
       }
     }
-  }
-
-  // Fire-and-forget at the end of the mutation: the join is committed, so a
-  // stalled push must not hold the response past the client's timeout. The
-  // queue's claim lease (#1735) reclaims a batch cut short by a deploy.
-  if (!process.env.VITEST) {
-    void drainNotificationQueue().catch((err) => {
-      log.error({ eventId, err }, "Failed to drain notification queue");
-    });
   }
 
   return {

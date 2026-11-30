@@ -26,7 +26,13 @@ vi.mock("~/lib/notificationQueue.server", () => ({
   deliverInviteNotification: vi.fn().mockResolvedValue({ email: false, webPush: false, appPush: false }),
 }));
 
+vi.mock("~/lib/payments.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/lib/payments.server")>();
+  return { ...actual, syncPaymentsForEvent: vi.fn(actual.syncPaymentsForEvent) };
+});
+
 import { POST as rosterPost } from "~/pages/api/events/[id]/players";
+import { syncPaymentsForEvent } from "~/lib/payments.server";
 
 function request(body: Record<string, unknown>) {
   const headers = new Headers();
@@ -82,6 +88,34 @@ describe("join route vs notification drain (#1736)", () => {
       );
 
       expect(response!.status).toBe(200);
+      expect(drainState.drain).toHaveBeenCalled();
+    } finally {
+      if (previousVitest === undefined) delete process.env.VITEST;
+      else process.env.VITEST = previousVitest;
+    }
+  });
+
+  it("drains already-enqueued joins when payment sync throws", async () => {
+    const event = await prisma.event.create({
+      data: {
+        id: "evt-drain-payment",
+        title: "Drain Test",
+        location: "Pitch",
+        dateTime: new Date(Date.now() + 86_400_000),
+        maxPlayers: 5,
+      },
+    });
+    const previousVitest = process.env.VITEST;
+    delete process.env.VITEST;
+    vi.mocked(syncPaymentsForEvent).mockImplementationOnce(() => {
+      throw new Error("payment sync failed");
+    });
+    try {
+      await Promise.resolve(rosterPost({
+        params: { id: event.id },
+        request: request({ name: "Fast Join" }),
+      } as never)).catch(() => {});
+
       expect(drainState.drain).toHaveBeenCalled();
     } finally {
       if (previousVitest === undefined) delete process.env.VITEST;
