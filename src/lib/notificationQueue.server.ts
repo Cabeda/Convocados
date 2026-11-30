@@ -13,9 +13,11 @@ const JOB_CONCURRENCY = 10;
 /** Dead-letter jobs older than this are pruned on each drain run */
 const DEAD_LETTER_TTL_DAYS = 30;
 /**
- * A claim older than this belongs to a dead worker and is reclaimable. Kept far
- * wider than any send so a live worker is never raced into a duplicate push;
- * the cost of a wide window is only that a crashed batch is redelivered later.
+ * A claim older than this belongs to a dead worker and is reclaimable. Wider
+ * than a usual send so a healthy worker is rarely raced, but a fan-out larger
+ * than the lease can still be claimed by a second worker: delivery is
+ * at-least-once, and the token-guarded writes below only keep a stale worker
+ * from overwriting the reclaimer's database state (#1735).
  */
 export const CLAIM_LEASE_MS = 5 * 60 * 1000;
 /** /api/admin/stats counts reclaimed-then-delivered jobs in this window. */
@@ -288,7 +290,8 @@ async function renewClaim(jobs: ClaimedJob[]): Promise<boolean> {
 /**
  * Mark a job delivered once its send finished. Guarded on the claim token: a
  * worker whose lease expired must not overwrite the verdict of the worker that
- * reclaimed the row.
+ * reclaimed the row. It cannot un-send a delivery that already went out, so a
+ * completed send that raced the reclaim is accepted as a duplicate.
  */
 async function markDelivered(job: ClaimedJob) {
   await prisma.notificationJob

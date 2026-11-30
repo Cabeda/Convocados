@@ -106,7 +106,7 @@ describe("notification claim lease (#1735)", () => {
     expect(delivered.failedAt).toBeNull();
   });
 
-  it("does not let a stale worker undo the reclaimer's delivery", async () => {
+  it("accepts a duplicate when a worker outlives its lease, but never lets it undo the reclaimer's delivery", async () => {
     await seedClaimedJob();
 
     let rejectFirstSend!: (err: Error) => void;
@@ -129,6 +129,8 @@ describe("notification claim lease (#1735)", () => {
     vi.resetModules();
     const { drainNotificationQueue: drainWorkerB } = await import("~/lib/notificationQueue.server");
     await expect(drainWorkerB()).resolves.toBe(1);
+    // Delivery is at-least-once: B cannot know A's in-flight send still lives,
+    // so it redelivers the reclaimed job. The token guard is what must hold.
     expect(sendPushToEvent).toHaveBeenCalledTimes(2);
 
     const delivered = await prisma.notificationJob.findUniqueOrThrow({ where: { id: JOB_ID } });

@@ -12,8 +12,9 @@ const log = createLogger("push");
 /** Max concurrent web-push sends per event to avoid overwhelming the connection pool */
 const PUSH_CONCURRENCY = 20;
 /**
- * Bound every outbound push request so a hung send cannot outlive the
- * notification queue's claim lease and be delivered twice (#1735).
+ * Bound every outbound push request (#1735). A stalled request would otherwise
+ * hold the drain indefinitely. A large fan-out can still outlive the queue's
+ * claim lease, so delivery is at-least-once, not exactly-once.
  */
 const PUSH_FETCH_TIMEOUT_MS = 30_000;
 
@@ -398,6 +399,7 @@ export async function sendPushToEvent(
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                 pushPayload,
+                { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50) }, "Push notification sent");
             } catch (err: unknown) {
@@ -468,6 +470,7 @@ export async function sendPushToUser(
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                 pushPayload,
+                { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50), userId }, "User push sent");
             } catch (err: unknown) {
@@ -529,6 +532,7 @@ export async function sendTestPushToUserWebSubs({
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             pushPayload,
+            { timeout: PUSH_FETCH_TIMEOUT_MS },
           );
           return { id: sub.id, ok: true as const };
         } catch (err: unknown) {
