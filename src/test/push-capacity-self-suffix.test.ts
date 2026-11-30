@@ -74,6 +74,14 @@ const SELF_SUFFICIENT: Scenario[] = [
     spotsLeft: 2,
   },
   {
+    // The urgent recruitment body renders {n} itself, though its job type
+    // (`recruitment`) also sends a plain body with no count.
+    jobType: "recruitment",
+    key: "notifyRecruitmentUrgent",
+    params: { title: EVENT_TITLE, n: "2" },
+    spotsLeft: 2,
+  },
+  {
     jobType: "game_full",
     key: "notifyGameFullAlert",
     params: { name: "Ana" },
@@ -197,12 +205,13 @@ describe("capacity suffix is not appended to bodies that already state it (#1730
     });
   }
 
-  it("keeps the suffix for recruitment, spot_available and reminder", () => {
+  it("keeps the suffix for the plain recruitment body, spot_available and reminder", () => {
     const t = createT("en");
     const spotsLeft = t("notifySpotsLeft", { n: 2 });
     const gameFull = t("notifyGameFull");
 
-    expect(capacitySuffix("recruitment", 2, t)).toBe(spotsLeft);
+    expect(capacitySuffix("recruitment", 2, t, "notifyRecruitment")).toBe(spotsLeft);
+    expect(capacitySuffix("recruitment", 2, t, "notifyRecruitmentUrgent")).toBeNull();
     expect(capacitySuffix("spot_available", 0, t)).toBe(gameFull);
     expect(capacitySuffix("reminder", 0, t)).toBe(gameFull);
     expect(capacitySuffix("player_joined", 0, t)).toBe(gameFull);

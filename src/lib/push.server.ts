@@ -79,11 +79,21 @@ export function isCapacityNotificationType(type?: NotificationJobType): boolean 
  * its body already states the capacity (or the caller should render the body
  * verbatim).
  */
+/**
+ * Bodies that already state the count, whatever job type carries them. A job
+ * type can have more than one body — `recruitment` sends both the plain ask and
+ * `notifyRecruitmentUrgent`, which renders `{n}` — so the decision has to key on
+ * the translation, not the type.
+ */
+const SELF_STATED_CAPACITY_KEYS = new Set<TranslationKey>(["notifyRecruitmentUrgent"]);
+
 export function capacitySuffix(
   jobType: NotificationJobType | undefined,
   spotsLeft: number,
   t: TFunction,
+  key?: TranslationKey,
 ): string | null {
+  if (key && SELF_STATED_CAPACITY_KEYS.has(key)) return null;
   if (!jobType) {
     return spotsLeft === 0 ? t("notifyGameFull") : t("notifySpotsLeft", { n: spotsLeft });
   }
@@ -324,7 +334,7 @@ async function sendAppPushToEventUsers(
     }
     const t = createT((token.locale as Locale) ?? "en");
     const body = t(key, params);
-    const suffix = capacitySuffix(jobType, spotsLeft, t);
+    const suffix = capacitySuffix(jobType, spotsLeft, t, key);
     const composedBody = suffix ? `${body} · ${suffix}` : body;
     fcmMessages.push({ token: token.token, title, body: composedBody, data: { url, ...(jobType ? { type: jobType } : {}), ...(reminderType ? { reminderType } : {}), ...params } });
   }
@@ -395,7 +405,7 @@ export async function sendPushToEvent(
 
             const t = createT((sub.locale as Locale) ?? "en");
             const body = t(key, params);
-            const suffix = capacitySuffix(jobType, spotsLeft, t);
+            const suffix = capacitySuffix(jobType, spotsLeft, t, key);
             const composedBody = suffix ? `${body} · ${suffix}` : body;
             const pushPayload = JSON.stringify({ title, body: composedBody, url });
 
