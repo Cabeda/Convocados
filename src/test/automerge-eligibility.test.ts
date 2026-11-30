@@ -10,6 +10,7 @@ import {
   BEHIND_BASE,
   decideAutomerge,
   decideFactoryMerge,
+  authorFacts,
   explain,
   type FactoryFacts,
   isTwoWayDoor,
@@ -66,6 +67,43 @@ describe("a human's Change is never auto-merged", () => {
     // self-approval loop branch protection exists to prevent.
     const verdict = decideAutomerge(pr({ author: "convocados-factory[bot]" }));
     expect(verdict.eligible).toBe(false);
+  });
+});
+
+describe("the author is read the way `gh` reports it", () => {
+  // `gh pr list --json author` prints Dependabot as `app/dependabot` with
+  // `is_bot: true`. The predicate used to know only the REST spelling
+  // (`dependabot[bot]`) and this file's fixture used the same one, so the suite
+  // was green while no real Dependabot PR could ever match.
+  const ghList = JSON.parse(
+    '[{"number":1904,"author":{"id":"MDM6Qm90NDk2OTkzMzM=","is_bot":true,"login":"app/dependabot","name":""}}]',
+  ) as Array<{ author: { login: string; is_bot: boolean } }>;
+
+  it("accepts the real `gh pr list --json author` shape", () => {
+    const verdict = decideAutomerge(pr(authorFacts(ghList[0].author)));
+    expect(verdict.reasons).toEqual([]);
+    expect(verdict.eligible).toBe(true);
+  });
+
+  it("still accepts the REST spelling", () => {
+    expect(decideAutomerge(pr({ author: "dependabot[bot]" })).eligible).toBe(true);
+  });
+
+  it("accepts a bare `dependabot` only when GitHub says it is a bot", () => {
+    expect(decideAutomerge(pr({ author: "dependabot", authorIsBot: true })).eligible).toBe(true);
+    expect(decideAutomerge(pr({ author: "dependabot", authorIsBot: false })).eligible).toBe(false);
+    expect(decideAutomerge(pr({ author: "dependabot" })).eligible).toBe(false);
+  });
+
+  it("does not take the factory App, or another app, for Dependabot", () => {
+    const factory = authorFacts({ login: "app/convocarados-factory", is_bot: true });
+    expect(decideAutomerge(pr(factory)).eligible).toBe(false);
+    expect(decideAutomerge(pr(authorFacts({ login: "app/renovate", is_bot: true }))).eligible).toBe(false);
+  });
+
+  it("reads a missing author as unknown, never as Dependabot", () => {
+    expect(authorFacts(null)).toEqual({ author: "unknown", authorIsBot: false });
+    expect(decideAutomerge(pr(authorFacts(null))).eligible).toBe(false);
   });
 });
 

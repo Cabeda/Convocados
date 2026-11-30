@@ -10,14 +10,14 @@
  *   DRY_RUN=true node scripts/factory/automerge-run.ts  # report only
  */
 import { execFileSync } from "node:child_process";
-import { decideAutomerge, explain, REQUIRED_CHECKS, type Check, type PullRequestFacts } from "./automerge-eligibility.ts";
+import { authorFacts, decideAutomerge, explain, REQUIRED_CHECKS, type Check, type GhAuthor, type PullRequestFacts } from "./automerge-eligibility.ts";
 
 const REPO = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
 const DRY_RUN = process.env.DRY_RUN === "true";
 
 interface RawPr {
   number: number;
-  author: { login: string } | null;
+  author: GhAuthor | null;
   baseRefName: string;
   headRefName: string;
   isDraft: boolean;
@@ -80,7 +80,7 @@ async function collectFacts(pr: RawPr): Promise<PullRequestFacts> {
 
   return {
     number: pr.number,
-    author: pr.author?.login ?? "unknown",
+    ...authorFacts(pr.author),
     baseRefName: pr.baseRefName,
     headRefName: pr.headRefName,
     isDraft: pr.isDraft,
@@ -113,7 +113,7 @@ async function arm(pr: PullRequestFacts): Promise<boolean> {
         "",
         "<details><summary>Conditions checked</summary>",
         "",
-        "- author is `dependabot[bot]`",
+        "- author is Dependabot (`app/dependabot` in `gh`, `dependabot[bot]` in the API)",
         "- base is `main`, not a draft, no conflicts, mergeability computed",
         "- not behind `main` (a green run on a stale base proves nothing about it)",
         `- ${REQUIRED_CHECKS.map((c) => `\`${c}\``).join(", ")} all \`success\` on this head`,

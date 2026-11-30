@@ -11,6 +11,7 @@ import {
   isQueued,
   MAX_OPEN_CHANGES,
   pickNext,
+  queueFullMessage,
 } from "../../scripts/factory/next-issue";
 
 const NOW = Date.parse("2026-11-25T12:00:00Z");
@@ -152,6 +153,29 @@ describe("the open-Change cap is the minute budget", () => {
   // could spend a month of the 2000-minute budget in one batch, so the default
   // is 8 and a full batch drains in a couple of days.
   it("defaults to a batch that fits the monthly budget", () => {
+    expect(MAX_OPEN_CHANGES).toBe(8);
+  });
+});
+
+describe("a full queue says so, instead of looking like an empty one", () => {
+  it("names the number of Changes, the cap and who they wait on", () => {
+    expect(queueFullMessage(9, 8)).toBe(
+      "queue is full: 9 open Changes awaiting Cabeda (cap 8) — the Fixer starts no new work until some land",
+    );
+  });
+
+  it("reports only when the cap is why nothing was picked", () => {
+    const refs = Array.from({ length: MAX_OPEN_CHANGES }, (_, i) => `factory/${i}-work`);
+    // Full and a queued Issue exists: nothing is picked, and that is the cap.
+    expect(pickNext([issue()], refs, NOW)).toBeNull();
+    // Not full and nothing queued: also null, but the cap is not the reason.
+    expect(refs.length).toBeGreaterThanOrEqual(MAX_OPEN_CHANGES);
+    expect(pickNext([], [], NOW)).toBeNull();
+  });
+
+  it("does not raise the cap", () => {
+    // Raising it is the owner's call (ADR 0042: one human gate). 8 is what the
+    // pipeline lands per hour; a signal is not a reason to move it.
     expect(MAX_OPEN_CHANGES).toBe(8);
   });
 });

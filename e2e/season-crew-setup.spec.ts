@@ -184,7 +184,7 @@ test.describe("Crew Season setup — full happy path", () => {
       page.getByText("Added 9 players to the season."),
     );
     // Participants are listed without a reload.
-    expect(await page.getByTestId(/member-row-/).count()).toBe(9);
+    await expect(page.getByTestId(/member-row-/)).toHaveCount(9);
 
     // ── 6. Recommend balanced Crews ───────────────────────────────────────
     await page.getByRole("combobox", { name: "Number of Crews" }).click();
@@ -195,7 +195,7 @@ test.describe("Crew Season setup — full happy path", () => {
       page.getByText("Crew ELO", { exact: false }).first(),
     );
     // GH-919: every draft Crew shows its average ELO.
-    expect(await page.getByText(/Crew ELO \d+/).count()).toBe(3);
+    await expect(page.getByText(/Crew ELO \d+/)).toHaveCount(3);
 
     // ── 7. Add an empty Crew draft (GH-916), then discard it ──────────────
     await page.getByRole("button", { name: "Add crew" }).click();
@@ -216,6 +216,8 @@ test.describe("Crew Season setup — full happy path", () => {
     // Recommend is preview-only: nothing is persisted until Save.
     expect(seasonBody.season.crews).toEqual([]);
     // The recommend response order is deterministic: first crew holds the top-rated players.
+    await expect(page.getByTestId("crew-card-0").getByTestId(/member-row-/)).toHaveCount(3);
+    await expect(page.getByTestId("crew-card-1").getByTestId(/member-row-/)).toHaveCount(3);
     const firstCrewMembers = await page.getByTestId("crew-card-0").getByTestId(/member-row-/).all();
     expect(firstCrewMembers).toHaveLength(3);
     const movingId = (await firstCrewMembers[0].getAttribute("data-testid"))!.replace("member-row-", "");
@@ -227,20 +229,20 @@ test.describe("Crew Season setup — full happy path", () => {
     await expect(page.getByTestId(`member-row-${movingId}`).getByRole("combobox")).toHaveText("Crew 2");
     await expect(page.getByTestId(`member-row-${swapId}`).getByRole("combobox")).toHaveText("Crew 1");
     // Sizes stay 3/3/3: the swap keeps every Crew valid for saving.
-    expect(await page.getByTestId("crew-card-0").getByTestId(/member-row-/).count()).toBe(3);
-    expect(await page.getByTestId("crew-card-1").getByTestId(/member-row-/).count()).toBe(3);
+    await expect(page.getByTestId("crew-card-0").getByTestId(/member-row-/)).toHaveCount(3);
+    await expect(page.getByTestId("crew-card-1").getByTestId(/member-row-/)).toHaveCount(3);
 
     // ── 8b. Enroll the tenth player straight into Crew 1 via search ───────
     await page.getByRole("combobox", { name: "Add player to Crew 1" }).click();
     await page.getByRole("combobox", { name: "Add player to Crew 1" }).fill("E2EPlayer9");
     await page.getByRole("option", { name: "E2EPlayer9" }).click();
     await expect(page.getByText("Added E2EPlayer9 to Crew 1.")).toBeVisible({ timeout: 10_000 });
-    expect(await page.getByTestId("crew-card-0").getByTestId(/member-row-/).count()).toBe(4);
+    await expect(page.getByTestId("crew-card-0").getByTestId(/member-row-/)).toHaveCount(4);
 
     // ── 8c. Remove a member from the season ──────────────────────────────
     await page.getByRole("button", { name: "Remove E2EPlayer9 from the season" }).click();
     await expect(page.getByText("Removed E2EPlayer9 from the season.")).toBeVisible({ timeout: 10_000 });
-    expect(await page.getByTestId("crew-card-0").getByTestId(/member-row-/).count()).toBe(3);
+    await expect(page.getByTestId("crew-card-0").getByTestId(/member-row-/)).toHaveCount(3);
 
     // ── 9. Save the setup ─────────────────────────────────────────────────
     await submitExpecting(

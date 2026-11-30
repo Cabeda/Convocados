@@ -85,7 +85,7 @@ reason. Any feature that adds ceremony for the organizer is a defect, not a feat
 7. **Commit; do not push.** Every write that leaves the runner belongs to the workflow's
    `deliver` job, which mints a fresh App token after you finish. An App token lives 60 minutes
    and this run may take 110; pushing here is how a finished, green change was lost (#937).
-8. **Gate 2 is not yours.** If the Change goes red, the Repairer agent owns the repair.
+8. **Gate 2 is not yours.** If the Change goes red, the fix loop owns the repair: a round of the Fixer (`factory-fix-loop.yml`) on the same branch.
 9. **Handoff**: write these files, then stop:
    - `.factory-handoff/status` — `review`, or `blocked` when the work cannot ship.
    - `.factory-handoff/branch` — the `factory/<issue>-<slug>` branch you committed on.
