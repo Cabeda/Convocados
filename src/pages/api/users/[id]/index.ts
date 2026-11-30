@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
-import { getRosterCapacity } from "../../../../lib/roster.server";
+import { getRosterCapacities } from "../../../../lib/roster.server";
 
 /** GET — user profile with game history, filtered by viewer permissions */
 export const GET: APIRoute = async ({ params, request }) => {
@@ -111,7 +111,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   const visibleOwned = ownedEvents.filter(canView);
   const visibleJoined = joinedEvents.filter(canView);
 
-  const serialize = async (e: typeof ownedEvents[number]) => ({
+  // One Roster query for both lists: a profile can carry 150 Events.
+  const capacities = await getRosterCapacities([...visibleOwned, ...visibleJoined]);
+
+  const serialize = (e: typeof ownedEvents[number]) => ({
     id: e.id,
     title: e.title,
     location: e.location,
@@ -119,7 +122,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     timezone: e.timezone,
     sport: e.sport,
     maxPlayers: e.maxPlayers,
-    playerCount: (await getRosterCapacity(e.id, e.maxPlayers, e.currentGameId)).totalCount,
+    playerCount: capacities.get(e.id)!.totalCount,
     isRecurring: e.isRecurring,
     recurrenceRule: e.recurrenceRule,
   });
@@ -137,8 +140,8 @@ export const GET: APIRoute = async ({ params, request }) => {
       : undefined,
     publicStats: user.publicStats,
     profileVisibility: user.profileVisibility ?? "public",
-    owned: await Promise.all(visibleOwned.map(serialize)),
-    joined: await Promise.all(visibleJoined.map(serialize)),
+    owned: visibleOwned.map(serialize),
+    joined: visibleJoined.map(serialize),
     stats: {
       totalGames: visibleOwned.length + visibleJoined.length,
       ownedGames: visibleOwned.length,

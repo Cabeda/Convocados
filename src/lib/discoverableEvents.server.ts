@@ -11,13 +11,13 @@
 import type { Event as PrismaEvent, Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
 import { filterCancelledCurrentGames } from "./currentGame.server";
-import { getRosterCapacity, type RosterCapacity } from "./roster.server";
+import { getRosterCapacities, type RosterCapacity } from "./roster.server";
 
 /**
  * A discovery-listed Event.
  *
- * Capacity must come from `getRosterCapacity` (the authoritative accessor, ADR 0016),
- * not `Event._count.players`: legacy Player rows accumulate across recurring
+ * Capacity must come from the roster seam (`getRosterCapacities`, ADR 0016), not
+ * `Event._count.players`: legacy Player rows accumulate across recurring
  * occurrences and invite ghosts are GameParticipants, so both the participant
  * and the no-current-game branch answer the way every other roster surface does.
  */
@@ -95,9 +95,12 @@ function toSummary(e: DiscoverableEventRow, capacity: RosterCapacity): Discovera
   };
 }
 
-/** Serialise an Event row for a discover surface through the roster seam. */
-export async function mapDiscoverableEvent(e: DiscoverableEventRow): Promise<DiscoverableEventSummary> {
-  return toSummary(e, await getRosterCapacity(e.id, e.maxPlayers, e.currentGameId));
+/** Serialise a page of Event rows for a discover surface, one Roster query. */
+export async function mapDiscoverableEvents(
+  events: readonly DiscoverableEventRow[],
+): Promise<DiscoverableEventSummary[]> {
+  const capacities = await getRosterCapacities(events);
+  return events.map((e) => toSummary(e, capacities.get(e.id)!));
 }
 
 /**
@@ -184,12 +187,11 @@ export async function findDiscoverableUpcomingEvents(opts: {
     take: Math.max(take, RANK_POOL),
   });
   const notCancelled = await filterCancelledCurrentGames(events);
-  const joinable = await Promise.all(
-    notCancelled.map(async (e) => {
-      const capacity = await getRosterCapacity(e.id, e.maxPlayers, e.currentGameId);
-      return capacity.spotsLeft > 0 ? toSummary(e, capacity) : null;
-    }),
-  );
+  const capacities = await getRosterCapacities(notCancelled);
+  const joinable = notCancelled.map((e) => {
+    const capacity = capacities.get(e.id)!;
+    return capacity.spotsLeft > 0 ? toSummary(e, capacity) : null;
+  });
   return rankDiscover(
     joinable.filter((e): e is DiscoverableEventSummary => e !== null),
     origin,
