@@ -129,3 +129,14 @@ relevant section or dialog. Service worker `notificationclick` already opens the
 - No-show marking requires a new field on GameParticipant or GameHistory snapshot.
 - Web event page gains `useEffect` for `action` query param routing.
 - Android `NotificationActionReceiver` extended with `ACTION_CONFIRM_PAYMENT`.
+
+## Amendment (2026-11-30): the first nudge is sent at game end and names the payer
+
+- Stage 1 no longer waits for the five-minute maintenance tick. The occurrence's `post_game` scheduled job (which runs at
+  kickoff + duration) also runs the escalation for that one event. Each stage is claimed with a compare-and-swap on
+  `PaymentNudgeStage` before it is sent, so the cron and the job cannot both send it.
+- Stages 1 and 2 say whom to pay when the Game has a payer ("You owe €5 to Josie — tap to pay"), in each device's own
+  language. With no payer, or a stood-down one, the text is the one above. The URL is still `?action=pay`.
+- Known limit, not changed here: escalation reads the Event's *current* Game, so once a recurring event advances to its next
+  occurrence, stages 2 and 3 for the previous Game's debts no longer fire. Stage 1 is unaffected, because it is sent before
+  the advance.
