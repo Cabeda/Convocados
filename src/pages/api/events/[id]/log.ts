@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
+import { hasValidEventInviteToken } from "../../../../lib/invite.server";
 
 const PAGE_SIZE = 50;
 
@@ -30,13 +31,23 @@ export const GET: APIRoute = async ({ params, request }) => {
       ? await checkEventAdmin(event.id, session.user.id)
       : false;
 
+    // The Event page's invite-link bypass must carry to its log, or a recipient
+    // can open the game but not the activity they were invited to see.
+    let hasValidInviteToken = false;
+    try {
+      const inviteToken = new URL(request.url).searchParams.get("inviteToken");
+      hasValidInviteToken = await hasValidEventInviteToken(event.id, inviteToken);
+    } catch {
+      // ignore malformed URL or DB errors — fall through to the password gate
+    }
+
     const access = checkAccess({
       eventOwnerId: event.ownerId,
       accessPassword: event.accessPassword,
       requestUserId: session?.user?.id ?? null,
       cookieHeader: request.headers.get("cookie"),
       eventId: event.id,
-      isInvited: isInvited || isEventAdmin,
+      isInvited: isInvited || isEventAdmin || hasValidInviteToken,
     });
 
     if (!access.granted) {

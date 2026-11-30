@@ -115,6 +115,46 @@ export async function expirePendingInvites(gameId: string, now: Date = new Date(
   return expiring.length;
 }
 
+/**
+ * Whether a PlayerInvite token still unlocks this Event's pages (#1285).
+ * The token must belong to the event, and once its game has kicked off only an
+ * accepted invite keeps working; a stale pending invite is healed lazily so a
+ * shared token never outlives its game.
+ */
+export async function hasValidEventInviteToken(
+  eventId: string,
+  inviteToken: string | null | undefined,
+  now: Date = new Date(),
+): Promise<boolean> {
+  if (!inviteToken) return false;
+
+  const invite = await prisma.playerInvite.findUnique({
+    where: { token: inviteToken },
+    select: {
+      gameId: true,
+      status: true,
+      eventPlayer: { select: { eventId: true } },
+      game: { select: { eventId: true, dateTime: true } },
+    },
+  });
+  if (!invite || (invite.eventPlayer.eventId !== eventId && invite.game?.eventId !== eventId)) {
+    return false;
+  }
+
+  // Null-safe: a game row that is gone is not an expiry — it just leaves the
+  // gate with nothing to say, exactly as on main.
+  const kickedOff = !!invite.game && invite.game.dateTime <= now;
+  const stale = kickedOff && invite.status !== "accepted";
+  if (stale) {
+    // Heal: reuse the shared lazy-expiry helper (the same one accept and
+    // decline call) rather than restating status transitions here. It is
+    // a no-op for invites that already left the pending state.
+    if (invite.status === "pending") await expirePendingInvites(invite.gameId);
+    return false;
+  }
+  return true;
+}
+
 /** Games swept per tick so one run can't hold a request open. */
 const PAST_GAME_SWEEP_LIMIT = 100;
 

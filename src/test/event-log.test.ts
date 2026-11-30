@@ -39,9 +39,39 @@ async function seedEvent(overrides: Record<string, unknown> = {}) {
   });
 }
 
+async function seedInvite(eventId: string, opts: { gameDate?: Date } = {}) {
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const inviter = await testPrisma.user.create({
+    data: { id: `inviter-${stamp}`, name: "Inviter", email: `inviter-${stamp}@example.com`, emailVerified: true },
+  });
+  const invitee = await testPrisma.user.create({
+    data: { id: `invitee-${stamp}`, name: "Invitee", email: `invitee-${stamp}@example.com`, emailVerified: true },
+  });
+  const game = await testPrisma.game.create({
+    data: { eventId, dateTime: opts.gameDate ?? new Date(Date.now() + 86400_000) },
+  });
+  const eventPlayer = await testPrisma.eventPlayer.create({
+    data: { eventId, name: `Invitee ${stamp}`, userId: invitee.id },
+  });
+  const invite = await testPrisma.playerInvite.create({
+    data: {
+      gameId: game.id,
+      eventPlayerId: eventPlayer.id,
+      invitedByUserId: inviter.id,
+      token: `token-${stamp}`,
+    },
+  });
+  return invite.token;
+}
+
 beforeEach(async () => {
   await testPrisma.eventLog.deleteMany();
+  await testPrisma.playerInvite.deleteMany();
+  await testPrisma.gameParticipant.deleteMany();
+  await testPrisma.eventPlayer.deleteMany();
+  await testPrisma.game.deleteMany();
   await testPrisma.event.deleteMany();
+  await testPrisma.user.deleteMany();
 });
 
 // ─── logEvent helper ────────────────────────────────────────────────────────
@@ -202,6 +232,27 @@ describe("GET /api/events/:id/log", () => {
     const cookie = buildAccessCookie(null, event.id, accessPassword);
 
     const res = await GET(getCtx(event.id, undefined, cookie));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.entries).toHaveLength(1);
+    expect(body.entries[0].details).toEqual({ newTotal: 50, newShare: 5 });
+  });
+
+  it("serves a password-locked event's log to a valid invite token", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await seedEvent({ accessPassword });
+    const token = await seedInvite(event.id);
+    await testPrisma.eventLog.create({
+      data: {
+        eventId: event.id,
+        action: "history_cost_updated",
+        actor: "owner@example.com",
+        details: '{"newTotal":50,"newShare":5}',
+      },
+    });
+
+    const res = await GET(getCtx(event.id, { inviteToken: token }));
     const body = await res.json();
 
     expect(res.status).toBe(200);

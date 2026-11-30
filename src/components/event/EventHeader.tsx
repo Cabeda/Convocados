@@ -29,6 +29,8 @@ interface Props {
   event: EventData;
   sport: string;
   gameDate: Date;
+  /** A shared PlayerInvite token, so the viewer keeps access across page links. */
+  inviteToken?: string | null;
   /** Owner or event admin. */
   canEditSettings: boolean;
   isAuthenticated: boolean;
@@ -54,7 +56,7 @@ interface Props {
  * Everything else lives in the ⋮ sheet.
  */
 export function EventHeader({
-  eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus,
+  eventId, event, sport, gameDate, inviteToken, canEditSettings, isAuthenticated, isOwnerless, isParticipant, hasTeams, gameStatus,
   onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onCancelGame, onSignedIn,
 }: Props) {
   const { t } = useLocale();
@@ -210,6 +212,7 @@ export function EventHeader({
 
       <EventMenuSheet
         open={menuOpen} onClose={() => setMenuOpen(false)} groups={groups} eventId={eventId} menuId={MENU_ID}
+        inviteToken={inviteToken}
         owner={event.ownerId && event.ownerName ? { id: event.ownerId, name: event.ownerName } : null}
         googleCalendarHref={googleCalendarHref} onCancelGame={onCancelGame} onOpenNotifications={() => setNotificationsOpen(true)}
       />

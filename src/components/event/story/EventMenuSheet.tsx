@@ -25,6 +25,8 @@ interface Props {
   onClose: () => void;
   groups: MenuGroup[];
   eventId: string;
+  /** A shared PlayerInvite token, kept on page links so the viewer stays admitted. */
+  inviteToken?: string | null;
   /** The id of the sheet, for the trigger's aria-controls. */
   menuId: string;
   owner: { id: string; name: string } | null;
@@ -85,7 +87,7 @@ const scrollShadow = (th: Theme) => {
  * Groups of 48px rows under a visible Close; it closes on Close, Esc, swipe or a tap outside,
  * and on a short screen the rows scroll under it.
  */
-export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, onCancelGame, onOpenNotifications }: Props) {
+export function EventMenuSheet({ open, onClose, groups, eventId, inviteToken, menuId, owner, googleCalendarHref, onCancelGame, onOpenNotifications }: Props) {
   const t = useT();
   const theme = useTheme();
   const calm = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -93,7 +95,10 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
 
   const link = (href: string, external = false) => ({ component: "a", href, onClick: onClose, ...(external ? { target: "_blank", rel: "noopener noreferrer" } : {}) });
   const target = (id: MenuItemId) => {
-    const page = (name: string) => link(`/events/${eventId}/${name}`);
+    const page = (name: string) => {
+      const query = inviteToken ? `?inviteToken=${encodeURIComponent(inviteToken)}` : "";
+      return link(`/events/${eventId}/${name}${query}`);
+    };
     switch (id) {
       case "ics": return link(`/api/events/${eventId}/calendar`);
       case "gcal": return link(googleCalendarHref, true);

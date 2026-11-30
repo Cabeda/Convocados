@@ -6,7 +6,7 @@ import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
-import { expirePendingInvites } from "../../../../lib/invite.server";
+import { hasValidEventInviteToken } from "../../../../lib/invite.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({
@@ -42,31 +42,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     let hasValidInviteToken = false;
     try {
       const inviteToken = new URL(request.url).searchParams.get("inviteToken");
-      if (inviteToken) {
-        const invite = await prisma.playerInvite.findUnique({
-          where: { token: inviteToken },
-          select: {
-            gameId: true,
-            status: true,
-            eventPlayer: { select: { eventId: true } },
-            game: { select: { eventId: true, dateTime: true } },
-          },
-        });
-        if (invite && (invite.eventPlayer.eventId === event.id || invite.game?.eventId === event.id)) {
-          // Null-safe: a game row that is gone is not an expiry — it just leaves
-          // the gate with nothing to say, exactly as on main.
-          const kickedOff = !!invite.game && invite.game.dateTime <= new Date();
-          const stale = kickedOff && invite.status !== "accepted";
-          if (stale) {
-            // Heal: reuse the shared lazy-expiry helper (the same one accept and
-            // decline call) rather than restating status transitions here. It is
-            // a no-op for invites that already left the pending state.
-            if (invite.status === "pending") await expirePendingInvites(invite.gameId);
-          } else {
-            hasValidInviteToken = true;
-          }
-        }
-      }
+      hasValidInviteToken = await hasValidEventInviteToken(event.id, inviteToken);
     } catch {
       // ignore malformed URL or DB errors — fall through to password gate
     }

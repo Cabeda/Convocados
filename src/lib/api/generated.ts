@@ -726,6 +726,7 @@ export interface ApiOperations {
     };
     query: {
       cursor?: string;
+      inviteToken?: string;
     };
   };
   "POST /api/events/{id}/history/{historyId}/mvp-vote": {

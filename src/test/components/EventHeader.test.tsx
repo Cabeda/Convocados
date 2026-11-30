@@ -26,6 +26,7 @@ const baseEvent = {
 
 type Overrides = Partial<{
   event: Partial<EventData>; canEditSettings: boolean; isAuthenticated: boolean; isOwnerless: boolean;
+  inviteToken: string | null;
   gameStatus: string | null; isParticipant: boolean; onSignedIn: () => void; onCancelGame: () => void; onClaimOwnership: () => Promise<void>;
   onSaveTitle: (t: string) => Promise<void>; onSaveLocation: (l: string) => Promise<void>;
   onSaveDateTime: (d: string, tz: string) => Promise<void>; onSaveSport: (s: string) => Promise<void>;
@@ -42,6 +43,7 @@ function renderHeader(o: Overrides = {}) {
   renderWithTheme(
     <EventHeader
       eventId="evt-1" event={event} sport={event.sport} gameDate={new Date(event.dateTime)}
+      inviteToken={o.inviteToken}
       canEditSettings={o.canEditSettings ?? false} isAuthenticated={o.isAuthenticated ?? true}
       isOwnerless={o.isOwnerless ?? false} hasTeams={false} gameStatus={o.gameStatus ?? null}
       isParticipant={o.isParticipant ?? true} onSignedIn={o.onSignedIn}
@@ -352,6 +354,16 @@ describe("EventHeader — the More sheet", () => {
     expect(within(sheet).getByRole("link", { name: "Payments" })).toHaveAttribute("href", "/events/evt-1/payments");
     expect(within(sheet).getByRole("link", { name: "Event settings" })).toHaveAttribute("href", "/events/evt-1/settings");
     expect(within(sheet).getByRole("link", { name: "Add to calendar Apple or Outlook" })).toHaveAttribute("href", "/api/events/evt-1/calendar");
+  });
+
+  it("keeps a shared invite token on the sheet's page links", async () => {
+    const user = userEvent.setup();
+    renderHeader({ inviteToken: "tok-123" });
+    const sheet = await openSheet(user);
+    expect(within(sheet).getByRole("link", { name: "Activity" })).toHaveAttribute(
+      "href",
+      "/events/evt-1/log?inviteToken=tok-123",
+    );
   });
 
   it("says who manages the game, linking to their profile, at the top", async () => {

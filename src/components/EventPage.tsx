@@ -339,6 +339,7 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
               event={event}
               sport={event.sport}
               gameDate={gameDate}
+              inviteToken={inviteToken}
               canEditSettings={canEditSettings}
               isAuthenticated={isAuthenticated}
               isOwnerless={isOwnerless}

@@ -1068,6 +1068,7 @@ export const openApiSpec = {
         parameters: [
           eventIdParam,
           { name: "cursor", in: "query", schema: { type: "string" }, description: "Pagination cursor" },
+          { name: "inviteToken", in: "query", required: false, schema: { type: "string" } },
         ],
         responses: { "200": { description: "Paginated activity log" } },
       },
