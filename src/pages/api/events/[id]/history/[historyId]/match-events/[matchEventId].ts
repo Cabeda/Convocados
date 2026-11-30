@@ -6,6 +6,7 @@ import { logEvent } from "../../../../../../../lib/eventLog.server";
 import { deriveScoreFromGoals, type MatchEventTeam } from "../../../../../../../lib/matchEvents";
 import { namesFromTeamsSnapshot } from "../../../../../../../lib/snapshotParticipants";
 import { viewerNameOnRoster } from "../../../../../../../lib/viewerIdentity.server";
+import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../../../../lib/eventAuthz.server";
 
 /**
  * DELETE — remove a Match Event and re-derive the game's score from what is
@@ -30,16 +31,18 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   });
   if (!history) return Response.json({ error: "Game not found." }, { status: 404 });
 
-  const isOwner = !!event.ownerId && event.ownerId === userId;
-  const admin = isOwner
-    ? null
-    : await prisma.eventAdmin.findUnique({
-        where: { eventId_userId: { eventId: params.id ?? "", userId } },
-      });
-  // A participant is known by any name their account has on this event (the post-game status reads the same).
-  const isParticipant = !!session?.user && !!(await viewerNameOnRoster(params.id ?? "", session.user, namesFromTeamsSnapshot(history.teamsSnapshot)));
-  if (!isOwner && !admin && !isParticipant) {
-    return Response.json({ error: "Forbidden." }, { status: 403 });
+  const authz = await authorizeEventMutation(request, event, session);
+  const passwordHeld = event.accessPassword
+    ? await hasEventPasswordAccess(request, event, session)
+    : false;
+  // A participant is any name their account is linked to on this event.
+  const isParticipant = !!session?.user &&
+    !!(await viewerNameOnRoster(params.id ?? "", session.user, namesFromTeamsSnapshot(history.teamsSnapshot)));
+  if (!authz.isOwner && !authz.isAdmin && !passwordHeld && !(isParticipant && !event.accessPassword)) {
+    return eventMutationDenied(
+      event.accessPassword ? { ...authz, reason: "password_required" } : authz,
+      "Forbidden.",
+    );
   }
 
   // Scope the delete to this game so an id from another game cannot be removed.

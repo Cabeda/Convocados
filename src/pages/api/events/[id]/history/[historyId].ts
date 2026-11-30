@@ -5,7 +5,12 @@ import { processGame, recalculateAllRatings } from "../../../../../lib/elo.serve
 import { computeSkillUpdates } from "../../../../../lib/skill";
 import { MVP_ELO_BONUS } from "../../../../../lib/mvp.constants";
 import { checkOwnership, getSession } from "../../../../../lib/auth.helpers.server";
-import { denyMissingEventWriteScope } from "../../../../../lib/eventAuthz.server";
+import {
+  authorizeEventMutation,
+  denyMissingEventWriteScope,
+  eventMutationDenied,
+  hasEventPasswordAccess,
+} from "../../../../../lib/eventAuthz.server";
 import { computeHistoryDeltas } from "./index";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { createLogger } from "../../../../../lib/logger.server";
@@ -222,11 +227,20 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, session, params.id);
-
+  // Resolve the entry read-only first: a denied caller must not materialise a
+  // snapshot, because that create is the write the password gate protects.
   let entry: GameHistory | null = await prisma.gameHistory.findUnique({
     where: { id: params.historyId, eventId: params.id },
   });
+
+  // Owner/admin/invite/password-cookie are settled by the seam. The #658
+  // participant allowance survives only while the Event is unlocked: on a
+  // password-locked Event a participant holds no capability the Event accepted.
+  const authz = await authorizeEventMutation(request, event, session);
+  const { isOwner, isAdmin } = authz;
+  const passwordHeld = event.accessPassword
+    ? await hasEventPasswordAccess(request, event, session)
+    : false;
 
   // ADR 0016: a "played" live Game may not yet have a GameHistory snapshot
   // (e.g. the game just ended but the recurrence reset hasn't run, or the
@@ -283,8 +297,13 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     viewerNames,
   })) || (!!lazyGame && !isOwner && !isAdmin && await isOnLiveRoster(lazyGame.id, viewerNames));
 
-  if (!isOwner && !isAdmin && (event.ownerId || event.isPublic) && !isParticipant) {
-    return Response.json({ error: "Only the event owner or a participant can edit this." }, { status: 403 });
+  // The seam plus the password decide first; the participant allowance only
+  // applies on an unlocked Event, where the Event accepted that capability.
+  if (!authz.allowed && !passwordHeld && !(isParticipant && !event.accessPassword)) {
+    return eventMutationDenied(
+      event.accessPassword ? { ...authz, reason: "password_required" } : authz,
+      "Only the event owner or a participant can edit this.",
+    );
   }
 
   let body: any;
@@ -339,18 +358,15 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     });
   }
 
-  // Settling the game (score, who paid) is shared between admins and the
-  // players who played in it — participants may record payments like they may
-  // set the score. Unrelated users are still blocked.
-  if (body.paymentsSnapshot !== undefined) {
-    if (!isOwner && !isAdmin && !isParticipant) {
-      return Response.json({ error: "Only the event owner, admin, or a participant can edit payments." }, { status: 403 });
-    }
+  // Settling the game (score, who paid) is shared between admins, the players
+  // who played in it, and a caller holding the password. On an unlocked Event
+  // the #658 participant allowance is preserved; unrelated users are blocked.
+  const canSettle = isOwner || isAdmin || passwordHeld || isParticipant;
+  if (body.paymentsSnapshot !== undefined && !canSettle) {
+    return Response.json({ error: "Only the event owner, admin, or a participant can edit payments." }, { status: 403 });
   }
-  if (body.teamsSnapshot !== undefined) {
-    if (!isOwner && !isAdmin && !isParticipant) {
-      return Response.json({ error: "Only the event owner, admin, or a participant can edit teams." }, { status: 403 });
-    }
+  if (body.teamsSnapshot !== undefined && !canSettle) {
+    return Response.json({ error: "Only the event owner, admin, or a participant can edit teams." }, { status: 403 });
   }
 
   // ADR 0019: Handle per-game cost edit on a past game
