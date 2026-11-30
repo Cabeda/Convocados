@@ -160,7 +160,13 @@ test.describe("Accessibility settings", () => {
 
   test("200% text at 320px: a long title is shown whole, nothing is clipped, nothing scrolls sideways", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
-    await page.addInitScript(() => { document.documentElement.style.fontSize = "200%"; });
+    // An init script runs before the document has an <html> element, and then `document.documentElement` is null
+    // and the line throws — the page opens at 100% and the test measures the wrong thing (it did, after other
+    // tests had warmed the browser). Apply the size the moment <html> exists.
+    await page.addInitScript(() => {
+      const apply = () => { if (document.documentElement) document.documentElement.style.fontSize = "200%"; return !!document.documentElement; };
+      if (!apply()) new MutationObserver((_, observer) => { if (apply()) observer.disconnect(); }).observe(document, { childList: true });
+    });
     const api = withIp(page.context().request, uniqueIp());
     const title = "Thursday night five-a-side at the old school pitch behind the market";
     const created = await api.post("/api/events", {
@@ -169,11 +175,23 @@ test.describe("Accessibility settings", () => {
     const { id } = await created.json();
     await page.goto(`/events/${id}`);
     await expect(page.locator("[data-ssr-event-summary]")).toHaveCount(0);
+    // The setting really is on: this test passed for a while with the text at 100%, because the script above threw.
+    expect(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))).toBeGreaterThanOrEqual(32);
     const h1 = page.getByRole("heading", { level: 1 });
     await expect(h1).toHaveText(title);
-    const clipped = await h1.evaluate((el) => el.scrollHeight > el.clientHeight + 1);
-    expect(clipped, "the title is cut off").toBe(false);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    // The server cannot know the reader's text size, so the title is first drawn clamped to three lines and the
+    // page lifts the clamp once it has hydrated and read the size (useLargeText). The text is in the DOM the whole
+    // time, so waiting for the text is not waiting for the clamp: poll until the title is whole. It must get there.
+    await expect.poll(
+      () => h1.evaluate((el) => el.scrollHeight > el.clientHeight + 1).catch(() => true),
+      { message: "the title is cut off", timeout: 15_000 },
+    ).toBe(false);
+    // Same for the width: the page is still settling (hydration, the title's clamp lifting) when the text is first
+    // readable, and one run on a loaded runner read 353px at that moment. It must settle at the viewport's width.
+    await expect.poll(
+      () => page.evaluate(() => document.documentElement.scrollWidth),
+      { message: "nothing scrolls sideways", timeout: 15_000 },
+    ).toBeLessThanOrEqual(320);
   });
 
   test("at normal size the same title stops at three lines", async ({ page }) => {
@@ -187,12 +205,17 @@ test.describe("Accessibility settings", () => {
     // The server's read-only summary has its own heading until the page takes over.
     await expect(page.locator("[data-ssr-event-summary]")).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Thursday night");
-    const measure = () => page.getByRole("heading", { level: 1 }).evaluate((el) => ({ h: el.getBoundingClientRect().height, fs: getComputedStyle(el).fontSize, sh: el.scrollHeight })).catch(() => ({ h: 0, fs: "", sh: 0 }));
-    await expect.poll(async () => (await measure()).h, { message: "the title has a size once the page is up" }).toBeGreaterThan(0);
-    const m = await measure();
-    const lines = Math.round(m.h / (parseFloat(m.fs) * 1.15));
-    expect(lines, JSON.stringify(m)).toBeLessThanOrEqual(3);
-    expect(m.sh, "the rest of the title is cut off, not shown").toBeGreaterThan(m.h);
+    // One reading, taken atomically, then judged: a heading that is re-rendered or briefly missing between two
+    // reads (a slow runner hydrating) must not turn into a zero-height title and a NaN line count.
+    // Lines are counted from the title's own computed line-height, not from a font size times a guessed ratio.
+    const measure = () => page.getByRole("heading", { level: 1 }).evaluate((el) => ({ h: el.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(el).lineHeight), sh: el.scrollHeight })).catch(() => ({ h: 0, lh: NaN, sh: 0 }));
+    await expect.poll(async () => {
+      const m = await measure();
+      if (!(m.h > 0) || !(m.lh > 0)) return { settled: false, m };
+      const lines = Math.round(m.h / m.lh);
+      return { settled: true, atMostThreeLines: lines <= 3, restIsCutOff: m.sh > m.h, m };
+    }, { message: "the title stops at three lines and the rest is cut off, not shown", timeout: 15_000 })
+      .toMatchObject({ settled: true, atMostThreeLines: true, restIsCutOff: true });
   });
 
   test("forced colors: filled slots keep a 2px outline in the text colour, and yours is the system highlight", async ({ page }) => {

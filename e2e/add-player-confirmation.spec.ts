@@ -1,13 +1,15 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.resolve(__dirname, "../e2e-test.db");
 
+// No shell: CI's /bin/sh is dash, which has no `<<<` here-string ("Syntax error: redirection unexpected"),
+// while macOS's /bin/sh is bash and accepts it — so a shell-built command passes locally and fails there.
 function sql(statement: string) {
-  execSync(`sqlite3 "${DB_PATH}" <<< ${JSON.stringify(statement)}`, { stdio: "pipe" });
+  execFileSync("sqlite3", [DB_PATH, statement], { stdio: "pipe" });
 }
 
 let ipCounter = 200;
