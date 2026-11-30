@@ -399,11 +399,11 @@ export function NextGame(p: NextGameProps) {
 
         <TeamsBlock
           event={event} perms={perms} viewer={viewer} refetch={p.refetch} notify={p.notify} count={active.length}
-          adminActions={(
+          adminActions={active.length > 0 ? (
             <Button href={`/events/${p.eventId}/lineup`} sx={{ minHeight: 48, px: 1.5, textTransform: "none", ...typo.label, color: "text.secondary", borderRadius: 999, ...tappable }}>
               {t("menuManageLineup")}
             </Button>
-          )}
+          ) : undefined}
           rowOptions={{
             canPress: (name) => { const pl = event.players.find((x) => x.name === name); return !!pl && canPress(pl); },
             selected: selection?.name ?? null,

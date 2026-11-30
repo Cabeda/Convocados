@@ -14,7 +14,8 @@ import { movePlayer } from "~/lib/teams";
 import { shortNames } from "~/lib/nextGame";
 import { defaultTeamName, teamTitle } from "~/lib/teamsView";
 import { TeamDragGhost, teamMotionKeyframes, useTeamDrag } from "../../team/useTeamDrag";
-import { EASE, NUMERAL_FONT, focusRing, srOnly, tappable } from "./styles";
+import { EASE, focusRing, srOnly, tappable } from "./styles";
+import { display, icon, muted, typo } from "./typeScale";
 
 const CALM = "@media (prefers-reduced-motion: reduce)";
 const POSITION_KEYS: Record<string, TranslationKey> = { GK: "positionGk", DEF: "positionDef", MID: "positionMid", FWD: "positionFwd" };
@@ -60,7 +61,7 @@ interface Props {
 
 /**
  * Two flat columns, "Team 1" and "Team 2", with the viewer's own team underlined in the primary colour.
- * A name is its short form ("Ana M.") with the full one for a screen reader and a long press; the one-tap
+ * A name is the whole name, as in the line-up it came from (it wraps rather than shortens); the one-tap
  * "Move to …" arrow is the way to change teams on a phone, dragging is the extra for a mouse.
  */
 export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dragEnabled, onResultChange, onRename, ratings, crews, positions, shuffleKey, reveal, rowOptions }: Props) {
@@ -148,7 +149,7 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
                         if (e.key === "Escape") { e.preventDefault(); refocusRef.current = index; setEditing(null); }
                       }}
                       slotProps={{ htmlInput: { maxLength: 50, "aria-label": t("renameTeam", { label }) } }}
-                      sx={{ minWidth: 0, "& .MuiInputBase-input": { fontSize: "1rem", py: 1 } }}
+                      sx={{ minWidth: 0, "& .MuiInputBase-input": { ...typo.caption, py: 1 } }}
                     />
                     <IconButton aria-label={t("tbSaveName")} onClick={() => save(index, team.team, label)} sx={{ width: 44, height: 44, flex: "none", ...tappable }}><CheckIcon fontSize="small" /></IconButton>
                     <IconButton aria-label={t("cancel")} onClick={() => { refocusRef.current = index; setEditing(null); }} sx={{ width: 44, height: 44, flex: "none", ...tappable }}><CloseIcon fontSize="small" /></IconButton>
@@ -157,7 +158,7 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
                   <>
                     <Typography
                       component="span" title={label}
-                      sx={{ flex: 1, minWidth: 0, fontFamily: NUMERAL_FONT, fontWeight: 700, fontSize: "1.375rem", lineHeight: 1.2, overflowWrap: "anywhere", color: mine ? "primary.main" : "text.primary" }}
+                      sx={{ flex: 1, minWidth: 0, ...display.sm, overflowWrap: "anywhere", color: mine ? "primary.main" : "text.primary" }}
                     >
                       {label}
                     </Typography>
@@ -168,7 +169,7 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
                         onClick={() => { setDraft(label); setEditing(index); }}
                         sx={{ width: 44, height: 44, flex: "none", mr: -1, color: "text.secondary", ...tappable }}
                       >
-                        <EditIcon sx={{ fontSize: "1.125rem" }} />
+                        <EditIcon sx={icon.md} />
                       </IconButton>
                     )}
                   </>
@@ -177,7 +178,6 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
               <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
                 {team.players.map((player) => {
                   const me = !!viewerName && viewerTeam === index && player.name === viewerName;
-                  const short = shorts.get(player.name) ?? player.name;
                   const rating = ratings?.[player.name];
                   // A crew called what the column is called only repeats the heading above it.
                   const crewName = crews?.[player.name];
@@ -200,7 +200,6 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
                         {...(pressable
                           ? { component: "button", type: "button", onClick: () => rowOptions?.onPress(player.name), "aria-expanded": selected, "aria-label": t("ngOptionsFor", { name: player.name + (me ? ` (${t("ngYouTag")})` : "") }), "data-trigger": `row:${player.name}` }
                           : {})}
-                        title={player.name}
                         sx={{
                           flex: 1, minWidth: 0, py: 0.25,
                           ...(pressable ? {
@@ -209,18 +208,18 @@ export function TeamColumns({ matches, viewerTeam, viewerName, canEdit, drag: dr
                           } : {}),
                         }}
                       >
-                        <Typography component="span" aria-hidden sx={{ display: "block", fontSize: "1.0625rem", lineHeight: 1.35, overflowWrap: "break-word", fontWeight: me ? 700 : 400, color: me ? "primary.main" : "text.primary" }}>
-                          {short}
+                        <Typography component="span" sx={{ display: "block", ...typo.body, overflowWrap: "break-word", fontWeight: me ? 700 : 400, color: me ? "primary.main" : "text.primary" }}>
+                          {player.name}
                         </Typography>
-                        {!pressable && <Box component="span" sx={srOnly}>{player.name}{me ? ` (${t("ngYouTag")})` : ""}</Box>}
+                        {!pressable && me && <Box component="span" sx={srOnly}> ({t("ngYouTag")})</Box>}
                         {(crew || (positions && position && POSITION_KEYS[position])) && (
-                          <Typography component="span" sx={{ display: "block", fontSize: "0.875rem", lineHeight: 1.35, color: "text.secondary" }}>
+                          <Typography component="span" sx={{ display: "block", ...typo.fine, ...muted }}>
                             {[crew, positions && position && POSITION_KEYS[position] ? t(POSITION_KEYS[position]) : null].filter(Boolean).join(" · ")}
                           </Typography>
                         )}
                       </Box>
                       {rating !== undefined && (
-                        <Typography component="span" role="img" aria-label={t("tbRating", { n: Math.round(rating) })} sx={{ fontSize: "0.875rem", color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>
+                        <Typography component="span" role="img" aria-label={t("tbRating", { n: Math.round(rating) })} sx={{ ...typo.fine, ...muted, fontVariantNumeric: "tabular-nums" }}>
                           {Math.round(rating)}
                         </Typography>
                       )}

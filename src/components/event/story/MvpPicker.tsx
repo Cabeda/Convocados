@@ -108,7 +108,7 @@ export function MvpPicker({ eventId, historyId, panelId, selfName, selfNames, in
               sx={{
                 m: 0, minHeight: 52, borderTop: 1, borderColor: "divider", "&:first-of-type": { borderTop: 0 },
                 "&:has(:focus-visible)": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
-                "& .MuiFormControlLabel-label": { fontSize: "1.0625rem", fontWeight: pick === p.id ? 700 : 400, overflowWrap: "anywhere" },
+                "& .MuiFormControlLabel-label": { ...typo.body, fontWeight: pick === p.id ? 700 : 400, overflowWrap: "anywhere" },
               }}
             />
           ))}

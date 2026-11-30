@@ -61,7 +61,7 @@ describe("Play again — a one-off game that has ended", () => {
     expect(screen.queryByRole("heading", { name: "Play again?" })).not.toBeInTheDocument();
     cleanup();
     renderPage(oneOff({ dateTime: new Date(Date.now() + 2 * HOUR).toISOString() }));
-    await screen.findByTestId("lineup-list");
+    await screen.findByTestId("lineup");
     expect(screen.queryByRole("heading", { name: "Play again?" })).not.toBeInTheDocument();
     cleanup();
     renderPage(oneOff({ gameStatus: "cancelled" }));

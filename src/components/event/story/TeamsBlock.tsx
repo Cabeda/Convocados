@@ -14,6 +14,7 @@ import { TeamColumns } from "./TeamColumns";
 import { EASE, controlBorder, motion, srOnly, tappable } from "./styles";
 import { useTeamsReveal } from "./useTeamsReveal";
 import { useTeamsState } from "./useTeamsState";
+import { muted, typo } from "./typeScale";
 
 const CALM = "@media (prefers-reduced-motion: reduce)";
 
@@ -115,7 +116,7 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
                 end={(
                   <Button
                     onClick={() => setView((v) => (v === "list" ? "field" : "list"))}
-                    sx={{ minHeight: 44, mr: -1, px: 1.5, borderRadius: 999, textTransform: "none", fontSize: "1rem", fontWeight: 600, color: "text.primary", flex: "none", ...tappable }}
+                    sx={{ minHeight: 44, mr: -1, px: 1.5, borderRadius: 999, textTransform: "none", ...typo.label, color: "text.primary", flex: "none", ...tappable }}
                   >
                     {view === "list" ? t("tbPitchView") : t("teamViewList")}
                   </Button>
@@ -143,7 +144,7 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
               {stakes.data && (
                 <Button
                   onClick={() => setStakesOpen(true)} aria-haspopup="dialog"
-                  sx={{ mt: 0.5, ml: -1.5, minHeight: 44, px: 1.5, borderRadius: 999, textTransform: "none", fontSize: "1rem", fontWeight: 600, color: "text.secondary", ...tappable }}
+                  sx={{ mt: 0.5, ml: -1.5, minHeight: 44, px: 1.5, borderRadius: 999, textTransform: "none", ...typo.label, color: "text.secondary", ...tappable }}
                 >
                   {t("stakesPreviewTitle")}
                 </Button>
@@ -161,7 +162,7 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
             startIcon={<ShuffleIcon />} variant={hasTeams ? "text" : "outlined"} disabled={!gate.ok || teams.isDrawing} aria-busy={teams.isDrawing || undefined}
             aria-describedby={gate.ok ? undefined : "draw-reason"} onClick={startDraw}
             sx={{
-              minHeight: 48, borderRadius: 999, textTransform: "none", fontWeight: 700, ...(hasTeams ? { color: "text.secondary", ml: -1 } : { color: "text.primary", borderColor: controlBorder }),
+              minHeight: 48, borderRadius: 999, textTransform: "none", ...typo.label, ...(hasTeams ? { color: "text.secondary", ml: -1 } : { color: "text.primary", borderColor: controlBorder }),
               ...motion("opacity", 120), ...tappable,
             }}
           >
@@ -169,7 +170,7 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
           </Button>
           {adminActions}
           </Box>
-          {!gate.ok && <Typography id="draw-reason" data-testid="draw-reason" sx={{ fontSize: "0.9375rem", lineHeight: 1.4, color: "text.secondary", textWrap: "pretty" }}>{t("tbNeedTwo")}</Typography>}
+          {!gate.ok && <Typography id="draw-reason" data-testid="draw-reason" sx={{ ...typo.fine, ...muted, textWrap: "pretty" }}>{t("tbNeedTwo")}</Typography>}
         </Box>
       )}
 

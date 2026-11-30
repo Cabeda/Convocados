@@ -42,8 +42,6 @@ beforeEach(() => {
   mockSession.data = { user: { id: "u-1", name: "Jose Silva" } };
   window.history.pushState({}, "", "/events/evt-1");
   localStorage.clear();
-  // These tests are about people, not about the list: it starts closed unless a test asks otherwise (defaults are tested in journeys).
-  localStorage.setItem("whos-in:evt-1", "closed");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (navigator as { contacts?: unknown }).contacts; });
 
@@ -237,12 +235,14 @@ describe("Add a friend — the panel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Add a friend" })).toHaveFocus());
   });
 
-  it("opens from an open slot", async () => {
+  it("opens from the one capsule that also says how many places are left", async () => {
     const user = userEvent.setup();
     renderPage({ players: rows(1) });
-    await screen.findByTestId("lineup-list");
-    await user.click(screen.getAllByTestId("open-slot")[0]);
+    const capsule = await screen.findByTestId("add-capsule");
+    expect(within(capsule).getByTestId("spots-left")).toHaveTextContent("9 spots left");
+    await user.click(capsule);
     expect(await screen.findByTestId("add-friend-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("add-capsule")).not.toBeInTheDocument();
   });
 });
 
@@ -597,10 +597,14 @@ describe("Remove — from the slot or the name", () => {
 
   it("a signed-in player gets options for guests, never for somebody else's account", async () => {
     renderPage({ players: withMe() });
+    const user = userEvent.setup();
     await screen.findByTestId("lineup-list");
     expect(screen.getByRole("button", { name: "Options for Ana Maria" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Options for Beto" })).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Beto" })).toBeInTheDocument();
+    // Beto has an account: a tap offers his profile, and no Remove.
+    await user.click(screen.getByRole("button", { name: "Options for Beto" }));
+    const options = await screen.findByRole("group", { name: "Options for Beto" });
+    expect(within(options).getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/users/u-b");
+    expect(within(options).queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
   });
 
   it("an organizer may remove anyone", async () => {
@@ -627,8 +631,7 @@ describe("Remove — from the slot or the name", () => {
     renderPage({ players: withMe() });
     await screen.findByTestId("lineup-list");
     expect(screen.queryByRole("button", { name: "Options for Ana Maria" })).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Ana Maria" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Options for Ana Maria" })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("lineup-list")).getByText("Ana Maria")).toBeInTheDocument();
   });
 
   it("a signed-out visitor may take back a name this browser added — at once, no Undo (the server would refuse it)", async () => {
@@ -743,17 +746,6 @@ describe("Remove — from the slot or the name", () => {
     expect(screen.getAllByTestId("roster-row")).toHaveLength(2);
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
   });
-
-  it("works from the name in 'Who's in' too", async () => {
-    mockSession.data = OWNER;
-    const user = userEvent.setup();
-    renderPage({ players: withMe() });
-    await user.click(await screen.findByRole("button", { name: "Who's in" }));
-    await user.click(within(screen.getByTestId("whos-in")).getByRole("button", { name: "Options for Ana Maria" }));
-    const options = await screen.findByRole("group", { name: "Options for Ana Maria" });
-    await user.click(within(options).getByRole("button", { name: "Remove Ana Maria" }));
-    await waitFor(() => expect(server.sent("DELETE", "/players")).toHaveLength(1));
-  });
 });
 
 describe("Add and remove — a polled list never undoes them", () => {
@@ -781,7 +773,7 @@ describe("An unlinked row with the viewer's own name (the organizer added them b
     const user = userEvent.setup();
     renderPage({ players: [mine, { id: "a", name: "Ana Maria", userId: null }] }, alreadyIn);
     await user.click(await screen.findByRole("button", { name: "I'm in" }));
-    expect(await screen.findByTestId("thats-you")).toHaveTextContent("That's you? Tap your slot to leave or claim it.");
+    expect(await screen.findByTestId("thats-you")).toHaveTextContent("That's you? Tap your name to leave or claim it.");
     const options = await screen.findByTestId("player-options");
     expect(within(options).getByRole("button", { name: "Leave" })).toHaveFocus();
     expect(screen.queryByText("Jose Silva is already in the list.")).not.toBeInTheDocument();
@@ -830,33 +822,29 @@ describe("An unlinked row with the viewer's own name (the organizer added them b
   });
 });
 
-describe("Options open right under the slot that was tapped", () => {
-  it("puts the options in the grid itself, directly after the tapped slot, spanning the whole row (the row layout is checked in a real browser: jsdom has no layout)", async () => {
+describe("Options open right under the name that was tapped", () => {
+  it("puts the options inside the tapped name's own row, directly after it (the column layout is checked in a real browser: jsdom has no layout)", async () => {
     const user = userEvent.setup();
     renderPage({ players: rows(7) });
-    await user.click(await screen.findByRole("button", { name: "Options for Player 1" }));
-    const grid = screen.getByTestId("lineup-list");
-    const row = await screen.findByTestId("slot-options-row");
-    expect(row.parentElement).toBe(grid);
-    expect(row.previousElementSibling).toBe(screen.getByRole("button", { name: "Options for Player 1" }));
-    expect(cssFor(row)).toMatch(/grid-column:\s*1\s*\/\s*-1/);
-    // Player 1 is in the first row; the options take the row under it and the rest move down one.
-    expect(cssFor(row)).toMatch(/grid-row:\s*2/);
-    expect(cssFor(screen.getByRole("button", { name: "Options for Player 5" }))).toMatch(/grid-row:\s*3/);
-    expect(cssFor(screen.getByRole("button", { name: "Options for Player 4" }))).toMatch(/grid-row:\s*1/);
-    // Not at the end of the grid, and only one set of options.
-    expect(grid.lastElementChild).not.toBe(row);
+    const trigger = await screen.findByRole("button", { name: "Options for Player 1" });
+    await user.click(trigger);
+    const options = await screen.findByTestId("player-options");
+    expect(options.parentElement).toBe(trigger.parentElement);
+    expect(options.previousElementSibling).toBe(trigger);
+    expect(options.parentElement?.parentElement).toBe(screen.getByTestId("lineup-list"));
+    // Only one set of options, and it is not at the end of the list.
     expect(screen.getAllByTestId("player-options")).toHaveLength(1);
+    expect(screen.getByTestId("lineup-list").lastElementChild).not.toBe(options.parentElement);
   });
 
-  it("keeps focus on Remove while open and gives it back to the slot on Escape", async () => {
+  it("keeps focus on Remove while open and gives it back to the name on Escape", async () => {
     const user = userEvent.setup();
     renderPage({ players: rows(3) });
     await user.click(await screen.findByRole("button", { name: "Options for Player 2" }));
-    expect(within(await screen.findByTestId("slot-options-row")).getByRole("button", { name: "Remove Player 2" })).toHaveFocus();
+    expect(within(await screen.findByTestId("player-options")).getByRole("button", { name: "Remove Player 2" })).toHaveFocus();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Options for Player 2" })).toHaveFocus());
-    expect(screen.queryByTestId("slot-options-row")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("player-options")).not.toBeInTheDocument();
   });
 });
 
@@ -907,13 +895,12 @@ describe("Other people joining and leaving are announced politely", () => {
 });
 
 describe("Manage lineup — a visible way in for the organizer", () => {
-  it("shows a small 'Manage lineup' link next to 'Who's in' for the owner, going to the lineup page", async () => {
+  it("shows a small 'Manage lineup' link beside 'Draw teams now' for the owner, going to the lineup page", async () => {
     mockSession.data = OWNER;
     renderPage({ players: rows(3) });
     const link = await screen.findByRole("link", { name: "Manage lineup" });
     expect(link).toHaveAttribute("href", "/events/evt-1/lineup");
-    const who = screen.getByRole("button", { name: "Who's in" });
-    expect(who.parentElement).toBe(link.parentElement);
+    expect(screen.getByRole("button", { name: "Draw teams now" }).parentElement).toBe(link.parentElement);
   });
 
   it("shows it to an event admin too", async () => {
@@ -936,7 +923,7 @@ describe("Manage lineup — a visible way in for the organizer", () => {
   it("is not shown when nobody is in yet: there is nothing to manage", async () => {
     mockSession.data = OWNER;
     renderPage({ players: [] });
-    await screen.findByTestId("lineup-list");
+    await screen.findByTestId("lineup-empty");
     expect(screen.queryByRole("link", { name: "Manage lineup" })).not.toBeInTheDocument();
   });
 });
