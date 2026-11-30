@@ -46,6 +46,12 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
   const result: EscalationResult = { stage1Sent: [], stage2Sent: [], stage3Sent: [], organizerAlerts: [] };
 
   const openEvents = await findEndedPaymentOccurrences(now);
+  const activeUsersByEvent = new Map<string, Set<string>>();
+  for (const o of openEvents) {
+    const users = activeUsersByEvent.get(o.eventId) ?? new Set<string>();
+    o.payments.forEach((p) => p.status !== "paid" && p.userId && users.add(p.userId));
+    activeUsersByEvent.set(o.eventId, users);
+  }
 
   for (const occurrence of openEvents) {
     const event = { ...occurrence, id: occurrence.eventId, title: occurrence.eventTitle, currentGameId: occurrence.gameId };
@@ -62,7 +68,7 @@ export async function processPaymentEscalation(): Promise<EscalationResult> {
     // Users with a still-unsettled payment on this event. Trackers for anyone
     // else (paid since the last tick) are stale and removed below so a future
     // debt starts cleanly at stage 0.
-    const activeUserIds = new Set<string>();
+    const activeUserIds = activeUsersByEvent.get(event.id) ?? new Set<string>();
     const eventDebtorNames: string[] = [];
     const eventOrganizerAlerts: string[] = [];
 

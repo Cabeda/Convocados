@@ -116,7 +116,7 @@ describe("getPlayersWithPendingPayments — timing", () => {
     expect(results[0].playerName).toBe("José");
   });
 
-  it("excludes the owner from pending payment reminders (auto-marked paid)", async () => {
+  it("excludes the owner whose occurrence share is already paid", async () => {
     const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "owner@test.com", emailVerified: true } });
     const pastDate = new Date(Date.now() - 7200_000);
     const event = await prisma.event.create({

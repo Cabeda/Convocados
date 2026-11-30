@@ -287,6 +287,7 @@ describe("payment chase after a recurring reset (#1767)", () => {
 
     expect((await processPaymentEscalation()).stage1Sent).toHaveLength(2);
     const second = await processPaymentEscalation();
+    expect(second.stage1Sent).toHaveLength(0);
     expect(second.stage2Sent).toHaveLength(0);
     expect(second.stage3Sent).toHaveLength(0);
     expect(second.organizerAlerts).toHaveLength(0);
