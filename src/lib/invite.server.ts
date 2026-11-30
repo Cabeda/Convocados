@@ -115,6 +115,49 @@ export async function expirePendingInvites(gameId: string, now: Date = new Date(
   return expiring.length;
 }
 
+/**
+ * Does this request carry a valid `?inviteToken=` for the Event? A valid
+ * PlayerInvite token is the organizer's share path: it unlocks a
+ * password-locked Event page without a session or the ev_access cookie.
+ *
+ * Uses the same expiry predicate as `expirePendingInvites` (kickoff passed AND
+ * status still pending). A token for a past game stops working unless the
+ * invite was accepted — an accepted invite means that person is a player of the
+ * occurrence (#1285).
+ */
+export async function hasValidInviteToken(request: Request, eventId: string): Promise<boolean> {
+  try {
+    const inviteToken = new URL(request.url).searchParams.get("inviteToken");
+    if (!inviteToken) return false;
+    const invite = await prisma.playerInvite.findUnique({
+      where: { token: inviteToken },
+      select: {
+        gameId: true,
+        status: true,
+        eventPlayer: { select: { eventId: true } },
+        game: { select: { eventId: true, dateTime: true } },
+      },
+    });
+    if (!invite || (invite.eventPlayer.eventId !== eventId && invite.game?.eventId !== eventId)) {
+      return false;
+    }
+    // A missing game row is not an expiry — it leaves the gate with nothing to
+    // say, exactly as before.
+    const kickedOff = !!invite.game && invite.game.dateTime <= new Date();
+    const stale = kickedOff && invite.status !== "accepted";
+    if (stale) {
+      // Heal: reuse the shared lazy-expiry helper rather than restating status
+      // transitions here. It is a no-op for invites that already left pending.
+      if (invite.status === "pending") await expirePendingInvites(invite.gameId);
+      return false;
+    }
+    return true;
+  } catch {
+    // Ignore malformed URL or DB errors — fall through to the password gate.
+    return false;
+  }
+}
+
 /** Games swept per tick so one run can't hold a request open. */
 const PAST_GAME_SWEEP_LIMIT = 100;
 

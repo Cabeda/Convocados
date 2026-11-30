@@ -4,8 +4,9 @@ import { advanceDueRecurringEvent } from "../../../../lib/advanceOccurrence.serv
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
+import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
-import { expirePendingInvites } from "../../../../lib/invite.server";
+import { hasValidInviteToken } from "../../../../lib/invite.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({
@@ -29,46 +30,10 @@ export const GET: APIRoute = async ({ params, request }) => {
       ? await checkEventAdmin(event.id, session.user.id)
       : false;
 
-    // Invite link bypass: a valid PlayerInvite token for this event unlocks the page.
-    // This lets an organizer share the event link with ?inviteToken=xxx to skip the
-    // password, and the EventPage will show an Accept/Decline banner.
-    //
-    // Gated on the same predicate the expiry sweep uses (expirePendingInvites:
-    // kickoff passed AND status still pending). A shared token must never outlive
-    // its game, but only an unanswered invite ages out with it — an accepted
-    // invite means that person is a player of the occurrence, so their token
-    // keeps working after kickoff (#1285).
-    let hasValidInviteToken = false;
-    try {
-      const inviteToken = new URL(request.url).searchParams.get("inviteToken");
-      if (inviteToken) {
-        const invite = await prisma.playerInvite.findUnique({
-          where: { token: inviteToken },
-          select: {
-            gameId: true,
-            status: true,
-            eventPlayer: { select: { eventId: true } },
-            game: { select: { eventId: true, dateTime: true } },
-          },
-        });
-        if (invite && (invite.eventPlayer.eventId === event.id || invite.game?.eventId === event.id)) {
-          // Null-safe: a game row that is gone is not an expiry — it just leaves
-          // the gate with nothing to say, exactly as on main.
-          const kickedOff = !!invite.game && invite.game.dateTime <= new Date();
-          const stale = kickedOff && invite.status !== "accepted";
-          if (stale) {
-            // Heal: reuse the shared lazy-expiry helper (the same one accept and
-            // decline call) rather than restating status transitions here. It is
-            // a no-op for invites that already left the pending state.
-            if (invite.status === "pending") await expirePendingInvites(invite.gameId);
-          } else {
-            hasValidInviteToken = true;
-          }
-        }
-      }
-    } catch {
-      // ignore malformed URL or DB errors — fall through to password gate
-    }
+    // Invite link bypass: a valid PlayerInvite token for this event unlocks the
+    // page, so an organizer can share the event link with ?inviteToken=xxx to
+    // skip the password and the EventPage shows an Accept/Decline banner.
+    const inviteTokenValid = await hasValidInviteToken(request, event.id);
 
     const access = checkAccess({
       eventOwnerId: event.ownerId,
@@ -76,7 +41,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       requestUserId: session?.user?.id ?? null,
       cookieHeader: request.headers.get("cookie"),
       eventId: event.id,
-      isInvited: isInvited || isEventAdmin || hasValidInviteToken,
+      isInvited: isInvited || isEventAdmin || inviteTokenValid,
     });
 
     if (!access.granted) {
@@ -335,9 +300,16 @@ export const GET: APIRoute = async ({ params, request }) => {
     ? await computePostGameStatus(params.id!, request)
     : null;
 
+  // Whether a last game exists to recap, for everyone (signed out too): the page reserves the recap's
+  // place only when there is one, so a brand-new weekly game does not jump when it turns out to have none.
+  const latestHistory = await prisma.gameHistory.findFirst({
+    where: { eventId: event.id }, orderBy: { dateTime: "desc" }, select: { status: true },
+  });
+
   return Response.json({
     wasReset,
     ...event,
+    hasLastGame: hasRecappableGame(latestHistory),
     postGameStatus,
     teamResults: filteredTeamResults,
     gameId: event.currentGameId ?? null,

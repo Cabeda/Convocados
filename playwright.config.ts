@@ -39,6 +39,11 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: BASE_URL,
+    // No service worker in e2e. On a first visit the page registers /sw.js, the worker claims the page, and
+    // ResponsiveLayout reloads it on `controllerchange` — a second navigation at an arbitrary moment after load.
+    // A fast machine finishes it before the test looks; a loaded CI runner lands it mid-assertion ("Execution
+    // context was destroyed", a heading that is briefly gone). No spec here tests the worker.
+    serviceWorkers: "block",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },

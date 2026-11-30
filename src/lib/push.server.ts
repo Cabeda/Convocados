@@ -11,6 +11,12 @@ const log = createLogger("push");
 
 /** Max concurrent web-push sends per event to avoid overwhelming the connection pool */
 const PUSH_CONCURRENCY = 20;
+/**
+ * Bound every outbound push request (#1735). A stalled request would otherwise
+ * hold the drain indefinitely. A large fan-out can still outlive the queue's
+ * claim lease, so delivery is at-least-once, not exactly-once.
+ */
+const PUSH_FETCH_TIMEOUT_MS = 30_000;
 
 /** FCM HTTP v1 API endpoint */
 const FCM_API_URL = "https://fcm.googleapis.com/v1/projects/{projectId}/messages:send";
@@ -22,43 +28,51 @@ const FCM_API_URL = "https://fcm.googleapis.com/v1/projects/{projectId}/messages
 const FCM_PLATFORMS = ["android"];
 
 /**
- * Job types whose `spotsLeft` payload is a real roster-capacity fact. Only
- * these get the "· Game is full / N spots left" suffix — every other type
- * passes `spotsLeft: 0` as "not applicable" and must not lie about the roster
- * (#1725). Undefined jobType (direct callers, legacy) keeps the suffix to
- * preserve prior behaviour.
+ * What each job type's `spotsLeft` payload means for the composed body.
+ *
+ * - `suffix`: `spotsLeft` is a real roster fact and the body does not state it,
+ *   so append "· Game is full / N spots left".
+ * - `self`: `spotsLeft` is a real roster fact the body already states (the
+ *   translation carries the same number), so appending it duplicates it (#1730).
+ * - `none`: `spotsLeft` is "not applicable" (passed as 0) and must not lie
+ *   about the roster (#1725).
+ *
+ * Undefined jobType (direct callers, legacy) keeps the suffix to preserve prior
+ * behaviour.
  */
-const CAPACITY_JOB_TYPES: Record<NotificationJobType, boolean> = {
-  player_joined: true,
-  player_left: true,
-  player_joined_bench: true,
-  player_left_bench: true,
-  player_left_promoted: true,
-  game_full: true,
-  spot_available: true,
-  few_spots_left: true,
-  recruitment: true,
-  reminder: true,
-  event_details: true,
-  game_invite: true,
-  post_game: true,
+type CapacitySuffixPolicy = "suffix" | "self" | "none";
+
+const CAPACITY_SUFFIX_POLICY: Record<NotificationJobType, CapacitySuffixPolicy> = {
+  player_joined: "suffix",
+  player_left: "self",
+  player_joined_bench: "suffix",
+  player_left_bench: "suffix",
+  player_left_promoted: "suffix",
+  game_full: "self",
+  spot_available: "suffix",
+  few_spots_left: "self",
+  recruitment: "suffix",
+  reminder: "suffix",
+  event_details: "suffix",
+  game_invite: "suffix",
+  post_game: "suffix",
   // Non-capacity: spotsLeft is "not applicable" (passed as 0)
-  rsvp_request: false,
-  game_cancelled: false,
-  bench_promoted_capacity: false,
-  payment_confirmed: false,
-  payment_self_reported: false,
-  payer_assigned: false,
-  payer_changed: false,
-  payer_vacant: false,
-  player_invited: false,
-  crew_captain_nominated: false,
-  crew_captain_accepted: false,
+  rsvp_request: "none",
+  game_cancelled: "none",
+  bench_promoted_capacity: "none",
+  payment_confirmed: "none",
+  payment_self_reported: "none",
+  payer_assigned: "none",
+  payer_changed: "none",
+  payer_vacant: "none",
+  player_invited: "none",
+  crew_captain_nominated: "none",
+  crew_captain_accepted: "none",
 };
 
 function isCapacityJobType(type?: NotificationJobType): boolean {
   if (!type) return true;
-  return CAPACITY_JOB_TYPES[type];
+  return CAPACITY_SUFFIX_POLICY[type] !== "none";
 }
 
 export function isCapacityNotificationType(type?: NotificationJobType): boolean {
@@ -67,15 +81,29 @@ export function isCapacityNotificationType(type?: NotificationJobType): boolean 
 
 /**
  * Shared suffix decision for both delivery channels. Returns the capacity
- * suffix string when applicable, or null when the job type is non-capacity
- * (or the caller should render the body verbatim).
+ * suffix string when applicable, or null when the job type is non-capacity or
+ * its body already states the capacity (or the caller should render the body
+ * verbatim).
  */
+/**
+ * Bodies that already state the count, whatever job type carries them. A job
+ * type can have more than one body — `recruitment` sends both the plain ask and
+ * `notifyRecruitmentUrgent`, which renders `{n}` — so the decision has to key on
+ * the translation, not the type.
+ */
+const SELF_STATED_CAPACITY_KEYS = new Set<TranslationKey>(["notifyRecruitmentUrgent"]);
+
 export function capacitySuffix(
   jobType: NotificationJobType | undefined,
   spotsLeft: number,
   t: TFunction,
+  key?: TranslationKey,
 ): string | null {
-  if (!isCapacityNotificationType(jobType)) return null;
+  if (key && SELF_STATED_CAPACITY_KEYS.has(key)) return null;
+  if (!jobType) {
+    return spotsLeft === 0 ? t("notifyGameFull") : t("notifySpotsLeft", { n: spotsLeft });
+  }
+  if (CAPACITY_SUFFIX_POLICY[jobType] !== "suffix") return null;
   return spotsLeft === 0 ? t("notifyGameFull") : t("notifySpotsLeft", { n: spotsLeft });
 }
 
@@ -155,6 +183,7 @@ async function getFcmAccessToken(): Promise<string | null> {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -200,6 +229,7 @@ async function sendFcmMessage(token: string, title: string, body: string, data?:
           },
         },
       }),
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -312,7 +342,7 @@ async function sendAppPushToEventUsers(
     }
     const t = createT((token.locale as Locale) ?? "en");
     const body = t(key, params);
-    const suffix = capacitySuffix(jobType, spotsLeft, t);
+    const suffix = capacitySuffix(jobType, spotsLeft, t, key);
     const composedBody = suffix ? `${body} · ${suffix}` : body;
     fcmMessages.push({ token: token.token, title, body: composedBody, data: { url, ...(jobType ? { type: jobType } : {}), ...(reminderType ? { reminderType } : {}), ...params } });
   }
@@ -383,7 +413,7 @@ export async function sendPushToEvent(
 
             const t = createT((sub.locale as Locale) ?? "en");
             const body = t(key, params);
-            const suffix = capacitySuffix(jobType, spotsLeft, t);
+            const suffix = capacitySuffix(jobType, spotsLeft, t, key);
             const composedBody = suffix ? `${body} · ${suffix}` : body;
             const pushPayload = JSON.stringify({ title, body: composedBody, url });
 
@@ -391,6 +421,7 @@ export async function sendPushToEvent(
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                 pushPayload,
+                { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50) }, "Push notification sent");
             } catch (err: unknown) {
@@ -461,6 +492,7 @@ export async function sendPushToUser(
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
                 pushPayload,
+                { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50), userId }, "User push sent");
             } catch (err: unknown) {
@@ -522,6 +554,7 @@ export async function sendTestPushToUserWebSubs({
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             pushPayload,
+            { timeout: PUSH_FETCH_TIMEOUT_MS },
           );
           return { id: sub.id, ok: true as const };
         } catch (err: unknown) {

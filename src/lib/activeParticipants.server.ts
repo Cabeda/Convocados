@@ -12,6 +12,13 @@ export function activeParticipantsWhere(gameId: string): Prisma.GameParticipantW
   return { gameId, archivedAt: null, status: { not: "pending" } };
 }
 
+/** Same rule across several Games — the batched form of `activeParticipantsWhere`. */
+export function activeParticipantsInGamesWhere(
+  gameIds: readonly string[],
+): Prisma.GameParticipantWhereInput {
+  return { gameId: { in: [...gameIds] }, archivedAt: null, status: { not: "pending" } };
+}
+
 /** Where for the ordered active slice (order < maxPlayers) — used by grantActiveSpot. */
 export function activeOrderedParticipantsWhere(
   gameId: string,

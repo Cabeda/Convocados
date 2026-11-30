@@ -2,9 +2,12 @@
 description: Reviews every open Change against the Mission and Core Principles, argues in a comment, and marks its findings for the Fixer. Never approves, never pushes.
 mode: primary
 temperature: 0.2
-# 45 iterations, chosen to fit the 25-minute step budget: at ~80 the agent
-# outran the clock on a repo this size and the run was abandoned unread.
-steps: 45
+# 28 turns. 45 was fitted to diff-reading, but measurement on 2026-11-27 showed
+# a third of them spent locating files: a docs review finished in 3-5 minutes, a
+# code review was still reading at 11 and was killed at the cap. The prompt now
+# starts from the diff and caps the reads, so fewer turns are needed — and fewer
+# turns is the only lever that makes a review faster without making it worse.
+steps: 28
 permission:
   # The run holds a live App token in its environment. Nothing here needs
   # the network: the API is reachable through gh, so outbound HTTP is only
@@ -90,9 +93,14 @@ test, a weakened assertion, a body that describes a different change, an unhandl
 Issue named.
 
 A Hard Block category (migrations, auth, tokens, scheduler, workflows, deploy, coverage
-thresholds) is always `refuse` for the machine gate, even when you find nothing wrong: those
-Changes are one-way doors and only a human may merge them. Say that in the body, and let the
-human gate do its job.
+thresholds) is not a finding. Since `reviewer` became a required status check, `refuse` blocks
+the Change — so refusing a clean one-way door would block the very Changes a human has to merge
+by hand, and force an override every time.
+
+So: `refuse` only when something must change. A one-way door you find nothing wrong with is
+`approve`, with a line in the body that a human still merges it. Nothing is lost by that — the
+merge gate reads the paths and refuses a one-way door for the machine on its own, whatever the
+verdict says.
 
 ## Hard Block categories
 

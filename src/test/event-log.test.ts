@@ -12,15 +12,19 @@ vi.mock("~/lib/db.server", async () => {
 
 import { GET } from "~/pages/api/events/[id]/log";
 import { logEvent } from "~/lib/eventLog.server";
+import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function getCtx(eventId: string, params?: Record<string, string>) {
+function getCtx(eventId: string, params?: Record<string, string>, cookie?: string) {
   const url = new URL(`http://localhost/api/events/${eventId}/log`);
   if (params) {
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   }
-  const request = new Request(url.toString(), { method: "GET" });
+  const request = new Request(url.toString(), {
+    method: "GET",
+    headers: cookie ? { cookie } : undefined,
+  });
   return { request, params: { id: eventId } } as any;
 }
 
@@ -35,9 +39,36 @@ async function seedEvent(overrides: Record<string, unknown> = {}) {
   });
 }
 
+async function seedInviteToken(eventId: string, token: string) {
+  const invitee = await testPrisma.user.create({
+    data: { id: `u-${token}`, name: "Invitee", email: `${token}@example.com` },
+  });
+  const game = await testPrisma.game.create({
+    data: {
+      eventId,
+      dateTime: new Date(Date.now() + 86400_000),
+      status: "upcoming",
+    },
+  });
+  const eventPlayer = await testPrisma.eventPlayer.create({
+    data: { eventId, name: "Invitee", userId: invitee.id },
+  });
+  await testPrisma.playerInvite.create({
+    data: {
+      gameId: game.id,
+      eventPlayerId: eventPlayer.id,
+      invitedByUserId: invitee.id,
+      token,
+    },
+  });
+  return token;
+}
+
 beforeEach(async () => {
+  await testPrisma.playerInvite.deleteMany();
   await testPrisma.eventLog.deleteMany();
   await testPrisma.event.deleteMany();
+  await testPrisma.user.deleteMany();
 });
 
 // ─── logEvent helper ────────────────────────────────────────────────────────
@@ -163,5 +194,79 @@ describe("GET /api/events/:id/log", () => {
 
     expect(body.entries).toHaveLength(1);
     expect(body.entries[0].action).toBe("player_added");
+  });
+
+  it("returns 403 to an anonymous caller on a password-locked event", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await seedEvent({ accessPassword });
+    await testPrisma.eventLog.create({
+      data: {
+        eventId: event.id,
+        action: "history_cost_updated",
+        actor: "owner@example.com",
+        details: '{"newTotal":50,"newShare":5}',
+      },
+    });
+
+    const res = await GET(getCtx(event.id));
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.entries).toBeUndefined();
+  });
+
+  it("serves a password-locked event's log to a caller holding its ev_access cookie", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await seedEvent({ accessPassword });
+    await testPrisma.eventLog.create({
+      data: {
+        eventId: event.id,
+        action: "history_cost_updated",
+        actor: "owner@example.com",
+        details: '{"newTotal":50,"newShare":5}',
+      },
+    });
+    const cookie = buildAccessCookie(null, event.id, accessPassword);
+
+    const res = await GET(getCtx(event.id, undefined, cookie));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.entries).toHaveLength(1);
+    expect(body.entries[0].details).toEqual({ newTotal: 50, newShare: 5 });
+  });
+
+  it("serves a password-locked event's log to a caller holding a valid inviteToken", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await seedEvent({ accessPassword });
+    await testPrisma.eventLog.create({
+      data: {
+        eventId: event.id,
+        action: "history_cost_updated",
+        actor: "owner@example.com",
+        details: '{"newTotal":50,"newShare":5}',
+      },
+    });
+    const token = await seedInviteToken(event.id, "valid-invite-token");
+
+    const res = await GET(getCtx(event.id, { inviteToken: token }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.entries).toHaveLength(1);
+    expect(body.entries[0].details).toEqual({ newTotal: 50, newShare: 5 });
+  });
+
+  it("keeps anonymous reads on an unlocked event", async () => {
+    const event = await seedEvent();
+    await testPrisma.eventLog.create({
+      data: { eventId: event.id, action: "player_added", details: "{}" },
+    });
+
+    const res = await GET(getCtx(event.id));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.entries).toHaveLength(1);
   });
 });

@@ -498,6 +498,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    query: {
+      poll?: "1";
+    };
   };
   "GET /api/events/{id}/priority": {
     params: {
@@ -723,6 +726,7 @@ export interface ApiOperations {
     };
     query: {
       cursor?: string;
+      inviteToken?: string;
     };
   };
   "POST /api/events/{id}/history/{historyId}/mvp-vote": {

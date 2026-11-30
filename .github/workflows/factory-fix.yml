@@ -8,19 +8,22 @@
 name: "factory: fix"
 
 on:
-  # A cron drains the backlog; the label trigger makes a newly filed Issue start
-  # a run immediately (which still works the oldest Issue first — freshness is
-  # not priority). The cron has been unreliable on a new workflow, so the
-  # janitor also dispatches this file when the queue is non-empty.
+  # A cron drains the backlog. GitHub's cron fires about three times a day on
+  # this repo, so the janitor's heartbeat dispatches this file, once per lane, on
+  # the events that mean work arrived (an Issue labelled `factory:explored`, a CI
+  # run finished, a Change closed).
+  #
+  # Only `schedule` and `workflow_dispatch`. The agent action supports
+  # issue_comment, pull_request_review_comment, issues, pull_request, schedule
+  # and workflow_dispatch, and nothing else — and for `issues` it asserts the
+  # *actor's* repo permission, which is `none` for the App that labels the
+  # Issues the Sweeper files. A run started by a repository dispatch claimed an
+  # Issue, then died in the agent step with "Unsupported event type" and was
+  # delivered as Blocked — "run ended without a deliverable Change", the
+  # comment on nine Issues. This file used to listen for `issues: labeled`
+  # directly; the heartbeat covers that event and dispatches instead.
   schedule:
     - cron: "*/30 * * * *"
-  issues:
-    types: [labeled]
-  # The janitor's hand-off. `gh workflow run` needs `actions: write`, which this
-  # App's installation does not grant; a repository dispatch needs only
-  # `contents: write`, which it has.
-  repository_dispatch:
-    types: [factory-tick]
   workflow_dispatch:
     inputs:
       issue:
@@ -37,8 +40,13 @@ on:
 # LANES), so three can work at once without racing the same Issue. A second run
 # in the same lane waits, and because it re-reads the queue when it starts, a
 # skipped tick loses nothing.
+#
+# The key must carry the lane for every event. A `repository_dispatch` has no
+# inputs, so `inputs.lane || 0` alone put every lane in group 0 and cancelled 9
+# of 21 runs; that trigger is gone (see `on:`), and `format` keeps the lane a
+# non-empty string for a `schedule` run, which has no inputs either.
 concurrency:
-  group: factory-fix-queue-${{ inputs.lane || 0 }}
+  group: factory-fix-queue-${{ format('lane-{0}', inputs.lane || 0) }}
   cancel-in-progress: false
 
 permissions: {}
@@ -52,8 +60,7 @@ jobs:
     if: >-
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
-      vars.FACTORY_MODEL != '' &&
-      (github.event_name != 'issues' || github.event.label.name == 'factory:explored')
+      vars.FACTORY_MODEL != ''
     permissions:
       issues: write
       pull-requests: read
@@ -73,7 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_ISSUE: ${{ inputs.issue }}
-          FACTORY_LANE: ${{ inputs.lane || github.event.client_payload.lane || 0 }}
+          FACTORY_LANE: ${{ inputs.lane || 0 }}
           FACTORY_LANES: "3"
         run: |
           if [ -n "${DISPATCH_ISSUE:-}" ]; then
@@ -156,6 +163,7 @@ jobs:
           fi
 
       - name: Run the Fixer
+        id: agent
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
         # 25 minutes. Two of the first four runs hung with no output for 77 and
@@ -218,6 +226,15 @@ jobs:
             the work does not fit 400 lines / 20 files, that is Blocked — say so in the handoff and
             stop.
 
+      # `continue-on-error` hides how the agent step ended, and a run that died
+      # in a second reads the same as one that ran its whole budget. `outcome` is
+      # the real result; `deliver` quotes it in the Blocked comment.
+      - name: Record how the agent step ended
+        if: always()
+        run: |
+          mkdir -p .factory-handoff
+          printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
+
       # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
       # commit on the agent's branch and rides the same bundle.
       - name: Package the work for delivery
@@ -247,6 +264,10 @@ jobs:
                 -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
                 commit -m "factory: work in progress for #${{ needs.queue.outputs.issue }}"
           fi
+          # The action starts its own `opencode/<kind>-…` branch from this one and
+          # the agent commits there, so `$branch` may not have moved. Bring it
+          # level when — and only when — that is a fast-forward.
+          bash scripts/factory/sync-round-branch.sh "$branch"
           if [ "$(git rev-list --count "origin/main..$branch")" = "0" ]; then
             echo "$branch has no commits beyond origin/main; nothing to deliver."
             exit 0
@@ -302,7 +323,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.FACTORY_APP_ID }}
+          client-id: ${{ vars.FACTORY_APP_ID }}
           private-key: ${{ secrets.FACTORY_APP_KEY }}
           # Least privilege, stated per run: contents to push factory/*,
           # pull-requests to open Changes and comment, issues to label and file
@@ -315,6 +336,9 @@ jobs:
       - name: Push the branch, open the Change, and report
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Opens the Change as a person so the App can review it. Everything
+          # else in this step stays on the App token above.
+          FACTORY_PAT: ${{ secrets.FACTORY_PAT }}
           ISSUE: ${{ needs.queue.outputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff

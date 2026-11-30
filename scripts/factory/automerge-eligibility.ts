@@ -45,6 +45,8 @@ export function latestCheck(checks: Check[], name: string): Check | undefined {
 export interface PullRequestFacts {
   number: number;
   author: string;
+  /** `is_bot` from `gh pr list --json author`; absent when the caller has no such fact. */
+  authorIsBot?: boolean;
   baseRefName: string;
   headRefName: string;
   isDraft: boolean;
@@ -94,10 +96,39 @@ const BLOCKED_LABEL = "factory:blocked";
 
 export const DEPENDABOT_AUTHOR = "dependabot[bot]";
 
+/** What `gh pr list --json author` reports for one author. */
+export interface GhAuthor {
+  login?: string;
+  is_bot?: boolean;
+}
+
+/**
+ * Dependabot's login has two spellings, and only one of them is what `gh`
+ * prints. The REST API says `dependabot[bot]`; `gh pr list --json author` says
+ * `app/dependabot` with `is_bot: true`. The predicate once knew only the REST
+ * form while its unit test used the same form, so the suite passed and no real
+ * Dependabot PR ever matched.
+ *
+ * A bare `dependabot` is accepted only when GitHub says the account is a bot:
+ * a person who registers that name must not read as the bot.
+ */
+export function isDependabotAuthor(login: string, isBot?: boolean): boolean {
+  if (login === DEPENDABOT_AUTHOR || login === "app/dependabot") return true;
+  return login === "dependabot" && isBot === true;
+}
+
+/** Fold the `gh` author object into the two facts the decision reads. */
+export function authorFacts(author: GhAuthor | null | undefined): {
+  author: string;
+  authorIsBot: boolean;
+} {
+  return { author: author?.login ?? "unknown", authorIsBot: author?.is_bot === true };
+}
+
 export function decideAutomerge(pr: PullRequestFacts): Verdict {
   const reasons: string[] = [];
 
-  if (pr.author !== DEPENDABOT_AUTHOR) {
+  if (!isDependabotAuthor(pr.author, pr.authorIsBot)) {
     reasons.push(
       `author is ${pr.author}, not ${DEPENDABOT_AUTHOR} — a human-authored Change always gets a human`,
     );

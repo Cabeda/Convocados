@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { splitRoster } from "~/lib/rosterCapacity";
-import { getRosterCapacity } from "~/lib/roster.server";
+import { getRosterCapacity, getRosterCapacities } from "~/lib/roster.server";
 import { seedRecurringEvent, addGameParticipant, clearRosterTables } from "./helpers/rosterFixtures";
 
 beforeEach(async () => {
@@ -134,5 +134,42 @@ describe("getRosterCapacity — the query form", () => {
     expect(capacity.benchCount).toBe(0);
     expect(capacity.spotsLeft).toBe(8);
     expect(capacity.hasBench).toBe(false);
+  });
+});
+
+describe("getRosterCapacities — the batched form", () => {
+  it("answers exactly what getRosterCapacity answers per Event, in one query per storage", async () => {
+    const gameScoped = await seedRecurringEvent(4);
+    for (let i = 1; i <= 4; i++) {
+      await addGameParticipant(gameScoped.currentGameId!, gameScoped.id, `Active ${i}`, i);
+    }
+    await addGameParticipant(gameScoped.currentGameId!, gameScoped.id, "Invited Guest", 0, null, "pending");
+    await addGameParticipant(gameScoped.currentGameId!, gameScoped.id, "Bench Member", 5);
+    const legacy = await prisma.event.create({
+      data: {
+        title: "One-off",
+        location: "Pitch",
+        dateTime: new Date(Date.now() + 86400_000),
+        maxPlayers: 8,
+      },
+    });
+    await prisma.player.create({ data: { eventId: legacy.id, name: "Active", order: 0 } });
+
+    const participantQuery = vi.spyOn(prisma.gameParticipant, "findMany");
+    const playerQuery = vi.spyOn(prisma.player, "findMany");
+    const batched = await getRosterCapacities([gameScoped, legacy]);
+    expect(participantQuery).toHaveBeenCalledTimes(1);
+    expect(playerQuery).toHaveBeenCalledTimes(1);
+    participantQuery.mockRestore();
+    playerQuery.mockRestore();
+
+    expect(batched.size).toBe(2);
+    for (const event of [gameScoped, legacy]) {
+      expect(batched.get(event.id)).toEqual(
+        await getRosterCapacity(event.id, event.maxPlayers, event.currentGameId),
+      );
+    }
+    expect(batched.get(gameScoped.id)!.totalCount).toBe(5);
+    expect(batched.get(legacy.id)!.spotsLeft).toBe(7);
   });
 });

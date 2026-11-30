@@ -22,6 +22,18 @@ export const CLAIM = "factory: claiming";
 /** A Claim is a lease: a run that died must not strand its Issue forever. */
 export const CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * How many of the machine's own Changes may be open at once.
+ *
+ * Three lanes every fifteen minutes opened Changes far faster than the Reviewer
+ * could read them: 42 open on 2026-11-27, queued behind a pipeline that lands a
+ * few an hour, so the newest work sat unread and the oldest rotted to sixteen
+ * commits behind. The cap is the queue admitting it is full. It is not a
+ * budget — nothing is lost, the Issue stays `factory:explored`, and the cap
+ * lifts by itself as Changes land.
+ */
+export const MAX_OPEN_CHANGES = Number(process.env.FACTORY_MAX_OPEN ?? 8);
+
 export interface IssueSummary {
   number: number;
   createdAt: string;
@@ -70,12 +82,32 @@ export function inLane(issue: IssueSummary, { lane, lanes }: Lane): boolean {
   return lanes <= 1 || issue.number % lanes === lane;
 }
 
+/** Every Change this machine owns, which is what the cap counts. */
+export function openChangeCount(headRefs: string[]): number {
+  return headRefs.filter((ref) => ref.startsWith("factory/")).length;
+}
+
+/**
+ * What the Fixer says when the cap, not the backlog, is why it did nothing.
+ *
+ * A full queue used to look exactly like an empty one: the run went green with
+ * `issue=` and a line on stderr nobody reads, while nine Changes waited on a
+ * person. Most of them wait on Cabeda by design (one human gate), so the signal
+ * is for the person: it names the number and the cap, and it adds no comment,
+ * Issue or label — a workflow annotation and the run's summary only.
+ */
+export function queueFullMessage(open: number, cap: number): string {
+  return `queue is full: ${open} open Changes awaiting Cabeda (cap ${cap}) — the Fixer starts no new work until some land`;
+}
+
 export function pickNext(
   issues: IssueSummary[],
   headRefs: string[],
   now: number,
   partition: Lane = { lane: 0, lanes: 1 },
+  maxOpen: number = MAX_OPEN_CHANGES,
 ): IssueSummary | null {
+  if (openChangeCount(headRefs) >= maxOpen) return null;
   const next = issues
     .filter((issue) => inLane(issue, partition))
     .filter((issue) => isQueued(issue, headRefs, now))
@@ -102,7 +134,17 @@ function main(): number {
   const lane = Number(process.env.FACTORY_LANE ?? "0");
   const lanes = Number(process.env.FACTORY_LANES ?? "1");
   const partition = { lane: Number.isInteger(lane) ? lane : 0, lanes: lanes > 0 ? lanes : 1 };
-  const next = pickNext(issues, changes.map((p) => p.headRefName), Date.now(), partition);
+  const headRefs = changes.map((p) => p.headRefName);
+  const next = pickNext(issues, headRefs, Date.now(), partition);
+  if (!next && openChangeCount(headRefs) >= MAX_OPEN_CHANGES) {
+    const message = queueFullMessage(openChangeCount(headRefs), MAX_OPEN_CHANGES);
+    // A notice annotation shows on the run page; the summary shows on its first
+    // screen. Neither posts anything to a Change or an Issue.
+    console.log(`::notice title=Queue is full::${message}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Fixer queue\n\n${message}\n`);
+    }
+  }
   const file = process.env.GITHUB_OUTPUT;
   if (file) {
     appendFileSync(file, `issue=${next?.number ?? ""}\n`);

@@ -850,6 +850,29 @@ describe("POST /api/events/[id]/undo-remove", () => {
     expect(players.map((p) => p.name)).toEqual(["Alice", "Bob", "Charlie"]);
   });
 
+  it("undoes a real soft-archiving removal by reviving the archived Player row", async () => {
+    mockAnonymous();
+    const id = await seedEvent();
+    await testPrisma.player.create({ data: { name: "Alice", eventId: id, order: 0 } });
+    const bob = await testPrisma.player.create({ data: { name: "Bob", eventId: id, order: 1 } });
+    await testPrisma.player.create({ data: { name: "Charlie", eventId: id, order: 2 } });
+
+    // The real removal path soft-archives the Player row — it does not delete it.
+    const del = await deletePlayer(deleteCtx({ id }, { playerId: bob.id }));
+    expect(del.status).toBe(200);
+    const { undo } = await del.json();
+    expect(await testPrisma.player.count({ where: { eventId: id, name: "Bob", archivedAt: null } })).toBe(0);
+
+    const res = await undoRemove(ctx({ id }, undo));
+    expect(res.status).toBe(200);
+
+    const players = await testPrisma.player.findMany({ where: { eventId: id }, orderBy: { order: "asc" } });
+    expect(players.map((p) => p.name)).toEqual(["Alice", "Bob", "Charlie"]);
+    const rev = await testPrisma.player.findFirst({ where: { eventId: id, name: "Bob" } });
+    expect(rev?.id).toBe(bob.id);
+    expect(rev?.archivedAt).toBeNull();
+  });
+
   it("resets RSVP to yes when restoring a player into the current game", async () => {
     mockAnonymous();
     const id = await seedEvent();
@@ -1057,7 +1080,26 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     const claimedUser = await seedUser({ name: "Different Name" });
     mockAuth(claimedUser.id, "Different Name");
     const id = await seedEvent({ ownerId: owner.id });
-    // Add a player claimed by this user
+    // The account holds a spot in a later game under a name that is not on the settled game.
+    await testPrisma.player.create({
+      data: { name: "Zed", order: 0, eventId: id, userId: claimedUser.id },
+    });
+    const teams = [
+      { team: "A", players: [{ name: "Alice", order: 0 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ];
+    const history = await seedHistory(id, { teamsSnapshot: JSON.stringify(teams) });
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { scoreOne: 3, scoreTwo: 1 }));
+    expect(res.status).toBe(403);
+  });
+
+  it("allows a player whose account is linked to the name on the settled game's teams", async () => {
+    // The ledger knows them as "Alice"; the account is "Different Name". The post-game status reads
+    // the same link, so the score task it offers must be one this endpoint accepts.
+    const owner = await seedUser();
+    const claimedUser = await seedUser({ name: "Different Name" });
+    mockAuth(claimedUser.id, "Different Name");
+    const id = await seedEvent({ ownerId: owner.id });
     await testPrisma.player.create({
       data: { name: "Alice", order: 0, eventId: id, userId: claimedUser.id },
     });
@@ -1067,7 +1109,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     ];
     const history = await seedHistory(id, { teamsSnapshot: JSON.stringify(teams) });
     const res = await patchHistory(patchCtx({ id, historyId: history.id }, { scoreOne: 3, scoreTwo: 1 }));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
   });
 
   it("allows participant to edit teams", async () => {

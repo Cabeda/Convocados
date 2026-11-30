@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
+import { getRosterCapacities } from "../../../../lib/roster.server";
 
 /** GET — user profile with game history, filtered by viewer permissions */
 export const GET: APIRoute = async ({ params, request }) => {
@@ -50,7 +51,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       ownerId: true,
       isRecurring: true,
       recurrenceRule: true,
-      _count: { select: { players: true } },
+      currentGameId: true,
       players: { select: { userId: true } },
     },
     orderBy: { dateTime: "desc" },
@@ -73,7 +74,7 @@ export const GET: APIRoute = async ({ params, request }) => {
           ownerId: true,
           isRecurring: true,
           recurrenceRule: true,
-          _count: { select: { players: true } },
+          currentGameId: true,
           players: { select: { userId: true } },
         },
       },
@@ -110,6 +111,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const visibleOwned = ownedEvents.filter(canView);
   const visibleJoined = joinedEvents.filter(canView);
 
+  // One Roster query for both lists: a profile can carry 150 Events.
+  const capacities = await getRosterCapacities([...visibleOwned, ...visibleJoined]);
+
   const serialize = (e: typeof ownedEvents[number]) => ({
     id: e.id,
     title: e.title,
@@ -118,7 +122,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     timezone: e.timezone,
     sport: e.sport,
     maxPlayers: e.maxPlayers,
-    playerCount: e._count.players,
+    playerCount: capacities.get(e.id)!.totalCount,
     isRecurring: e.isRecurring,
     recurrenceRule: e.recurrenceRule,
   });
