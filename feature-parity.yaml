@@ -141,6 +141,9 @@ payments:
     cost-override: { web: true, android: false, wearos: false }
     payer-check-in: { web: true, android: true, wearos: false }
     payer-control: { web: true, android: true, wearos: false }
+    # Next-game "Who's collecting?" line and a pay reminder that names the payer, plus the pay row's own methods (Revolut,
+    # call, copy MB Way). The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
+    next-game-collector: { web: true, android: false, wearos: false }
 
 event-settings:
   web: true

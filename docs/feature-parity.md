@@ -138,6 +138,7 @@
 | Cost Override | ✅ | ❌ | ❌ |
 | Payer Check In | ✅ | ✅ | ❌ |
 | Payer Control | ✅ | ✅ | ❌ |
+| Next Game Collector | ✅ | ❌ | ❌ |
 
 ### Event Settings
 
