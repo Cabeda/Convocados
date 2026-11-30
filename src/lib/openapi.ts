@@ -1274,7 +1274,7 @@ export const openApiSpec = {
                   playerId: { type: "string" },
                   inviteToken: {
                     type: "string",
-                    description: "PlayerInvite token; required to claim on a password-locked event",
+                    description: "PlayerInvite token for this player; lets a locked Event's invitee claim their own settled history",
                   },
                 },
                 required: ["playerId"],

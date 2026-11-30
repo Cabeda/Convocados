@@ -20,9 +20,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "playerId is required." }, { status: 400 });
   }
   const inviteToken =
-    typeof body?.inviteToken === "string"
-      ? body.inviteToken
-      : new URL(request.url).searchParams.get("inviteToken") ?? undefined;
+    typeof body?.inviteToken === "string" ? body.inviteToken : undefined;
 
   try {
     const result = await claimPlayer(eventId, {

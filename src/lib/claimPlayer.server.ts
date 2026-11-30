@@ -33,28 +33,31 @@ interface ClaimableEvent {
  * locked Event: the caller must own/admin it, hold the password, or present the
  * PlayerInvite token for this exact player. An unlocked Event keeps the
  * self-service claim (the share link is its capability).
+ *
+ * Returns whether the per-player invite token is what authorized the claim.
+ * That token proves this is the person behind the row, so — like an unlocked
+ * Event's link — it may inherit the row's own settled history.
  */
 async function authorizeClaim(
   event: ClaimableEvent,
   oldName: string,
   input: ClaimPlayerInput,
-): Promise<void> {
-  if (event.ownerId === input.userId) return;
-  if (!event.accessPassword) return;
+): Promise<{ viaInvite: boolean }> {
+  if (event.ownerId === input.userId) return { viaInvite: false };
+  if (!event.accessPassword) return { viaInvite: false };
 
-  const [isAdmin, isEventInvited] = await Promise.all([
-    prisma.eventAdmin.count({ where: { eventId: event.id, userId: input.userId } }),
-    prisma.eventInvite.count({ where: { eventId: event.id, userId: input.userId } }),
-  ]);
+  const isAdmin = await prisma.eventAdmin.count({
+    where: { eventId: event.id, userId: input.userId },
+  });
   const access = checkAccess({
     eventOwnerId: event.ownerId,
     accessPassword: event.accessPassword,
     requestUserId: input.userId,
     cookieHeader: input.request?.headers.get("cookie") ?? null,
     eventId: event.id,
-    isInvited: isAdmin > 0 || isEventInvited > 0,
+    isInvited: isAdmin > 0,
   });
-  if (access.granted) return;
+  if (access.granted) return { viaInvite: false };
 
   if (input.inviteToken) {
     const invite = await prisma.playerInvite.findUnique({
@@ -72,16 +75,16 @@ async function authorizeClaim(
       invite.eventPlayer.name === oldName &&
       invite.eventPlayer.userId === null;
     const live = !!invite && (invite.status === "accepted" || !invite.game || invite.game.dateTime > new Date());
-    if (matchesTarget && live) return;
+    if (matchesTarget && live) return { viaInvite: true };
   }
 
   throw new Error("Event access required.");
 }
 
 /**
- * Whether this anonymous identity already owns settled results. Renaming a
- * claimed player must never rewrite a played snapshot or move an ELO profile
- * that carries games, so such a row is refused rather than half-migrated.
+ * Whether this anonymous identity already owns settled results. A snapshot with
+ * no result is an unplayed occurrence or a lineup draw, not history: only a
+ * score or a processed ELO row counts.
  */
 async function hasSettledGames(eventId: string, name: string): Promise<boolean> {
   const rating = await prisma.playerRating.findUnique({
@@ -92,10 +95,16 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
 
   const histories = await prisma.gameHistory.findMany({
     where: { eventId, teamsSnapshot: { contains: name } },
-    select: { teamsSnapshot: true },
+    select: {
+      teamsSnapshot: true,
+      scoreOne: true,
+      scoreTwo: true,
+      eloProcessed: true,
+    },
   });
   for (const history of histories) {
     if (!history.teamsSnapshot) continue;
+    if (history.scoreOne === null && history.scoreTwo === null && !history.eloProcessed) continue;
     try {
       const teams = JSON.parse(history.teamsSnapshot) as {
         players?: { name?: string }[];
@@ -156,9 +165,14 @@ export async function claimPlayer(
 
   const oldName: string = target?.name ?? guestEp?.name ?? "";
 
-  await authorizeClaim(event, oldName, input);
+  const { viaInvite } = await authorizeClaim(event, oldName, input);
   if (target?.archivedAt) throw new Error("This player is archived.");
-  if (await hasSettledGames(eventId, oldName)) {
+  // Event-level access on a locked Event (owner, admin, password) is not proof
+  // of this specific identity, so it may not rewrite settled history. The
+  // per-player invite token and an unlocked Event's link both are that proof
+  // (ADR 0026: claimed rows inherit their history).
+  const selfService = !event.accessPassword || viaInvite;
+  if (!selfService && (await hasSettledGames(eventId, oldName))) {
     throw new Error("This player has already played in this event and cannot be claimed.");
   }
 
@@ -208,6 +222,36 @@ export async function claimPlayer(
           where: { id: anonRating.id },
           data: { name: userName, userId },
         });
+      }
+
+      // Carry the snapshot forward under the claimed name. Event-level access on
+      // a locked Event never reaches this loop with a settled row (the guard
+      // above refuses it); an unlocked Event or a matching invite token inherits
+      // the row's own history, as ADR 0026 promises.
+      const histories = await tx.gameHistory.findMany({
+        where: { eventId },
+        select: { id: true, teamsSnapshot: true },
+      });
+      for (const h of histories) {
+        if (!h.teamsSnapshot || !h.teamsSnapshot.includes(oldName)) continue;
+        try {
+          const teams: { team: string; players: { name: string; order: number }[] }[] = JSON.parse(h.teamsSnapshot);
+          let changed = false;
+          for (const team of teams) {
+            for (const p of team.players) {
+              if (p.name === oldName) {
+                p.name = userName;
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
+            await tx.gameHistory.update({
+              where: { id: h.id },
+              data: { teamsSnapshot: JSON.stringify(teams) },
+            });
+          }
+        } catch { /* malformed JSON — skip */ }
       }
 
     });
