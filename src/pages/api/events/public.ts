@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../lib/db.server";
 import { parsePaginationParams } from "../../../lib/pagination";
-import { discoverableUpcomingWhere, mapDiscoverableEvent } from "../../../lib/discoverableEvents.server";
+import { discoverableUpcomingWhere, mapDiscoverableEvents } from "../../../lib/discoverableEvents.server";
 import { filterCancelledCurrentGames } from "../../../lib/currentGame.server";
 
 export const GET: APIRoute = async ({ request }) => {
@@ -10,9 +10,6 @@ export const GET: APIRoute = async ({ request }) => {
 
   const events = await prisma.event.findMany({
     where: discoverableUpcomingWhere(),
-    include: {
-      _count: { select: { players: { where: { archivedAt: null } } } },
-    },
     orderBy: { dateTime: "asc" },
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -25,7 +22,7 @@ export const GET: APIRoute = async ({ request }) => {
   const hasMore = events.length > limit;
 
   return Response.json({
-    data: visible.map(mapDiscoverableEvent),
+    data: await mapDiscoverableEvents(visible),
     nextCursor: hasMore ? (page[page.length - 1]?.id ?? null) : null,
     hasMore,
   });

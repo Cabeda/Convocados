@@ -3,9 +3,8 @@ import { getUpcomingReminders, getPostGameReminders, markReminderSent, deliverRe
 import { enqueueNotification, drainNotificationQueue } from "~/lib/notificationQueue.server";
 import { cleanupStalePushTokens, sendPushToUser } from "~/lib/push.server";
 import { sendPaymentReminder } from "~/lib/email.server";
-import { formatMoney, toCents } from "~/lib/money";
 import { getNotificationPrefs, wantsPaymentReminderEmail } from "~/lib/notificationPrefs.server";
-import { getPlayersWithPendingPayments, shouldSendPaymentReminder, markPaymentReminderSent } from "~/lib/paymentReminders.server";
+import { getPlayersWithPendingPayments, shouldSendPaymentReminder, markPaymentReminderSent, foldPendingPaymentsForEmail, reminderAmountLabel } from "~/lib/paymentReminders.server";
 import { cleanupExpiredRateLimits } from "~/lib/apiRateLimit.server";
 import { expireUnconfirmed } from "~/lib/priority.server";
 import { expireOldCredits } from "~/lib/creditExpiry.server";
@@ -100,9 +99,13 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     const pendingPayments = await getPlayersWithPendingPayments();
 
+    // One email per Event+user. The reminder log dedups on that pair, so two
+    // per-currency rows would race for the same slot — two mails, or none for
+    // the currency that lost — so they are folded into one mail here.
     await Promise.allSettled(
-      pendingPayments.map((pp) =>
+      foldPendingPaymentsForEmail(pendingPayments).map((rows) =>
         limit(async () => {
+          const pp = rows[0];
           try {
             const shouldSend = await shouldSendPaymentReminder(pp.eventId, pp.userId);
             if (!shouldSend) return;
@@ -114,7 +117,7 @@ export const POST: APIRoute = async ({ request }) => {
             const eventUrl = `${APP_URL}/events/${pp.eventId}?action=pay`;
             await sendPaymentReminder(pp.email, {
               eventTitle: pp.eventTitle,
-              amount: formatMoney(toCents(pp.amount), pp.currency),
+              amount: reminderAmountLabel(rows),
               eventUrl,
             });
             await markPaymentReminderSent(pp.eventId, pp.userId);
@@ -275,29 +278,18 @@ export const POST: APIRoute = async ({ request }) => {
         continue;
       }
 
-      // Get active player userIds to exclude from recruitment
-      const playerUsers = await prisma.player.findMany({
-        where: { eventId: event.id, archivedAt: null, userId: { not: null } },
-        select: { userId: true },
-      });
-      const playerUserIds = new Set(playerUsers.map((p) => p.userId as string));
-
-      // Get followers who are NOT playing
-      const follows = await prisma.eventFollow.findMany({
-        where: { eventId: event.id, muteReminders: { not: true } },
-        select: { userId: true },
-      });
-      const nonPlayingFollowers = follows.filter((f) => !playerUserIds.has(f.userId));
-
-      // Route through notification queue for locale-aware delivery + tier resolution
+      // Route through notification queue for locale-aware delivery + tier resolution.
+      // Only off-roster followers: a player already in the game cannot join it (#1750).
       await enqueueNotification(event.id, "recruitment", {
         title: event.title,
         key: "notifyRecruitment",
         params: { title: event.title },
         url: `/events/${event.id}?action=join`,
         spotsLeft,
+        nonPlayingOnly: true,
+        excludeOwner: true,
       });
-      recruitmentPingsSent.push(`${event.id}:${nonPlayingFollowers.length}`);
+      recruitmentPingsSent.push(`${event.id}:48h`);
 
       // Fire recruitment webhook (non-blocking) — lean domain facts, client renders
       fireWebhooks(event.id, "recruitment", {
@@ -330,13 +322,16 @@ export const POST: APIRoute = async ({ request }) => {
         continue;
       }
 
-      // Urgent recruitment to non-playing followers
+      // Urgent recruitment to non-playing followers. The owner gets the share
+      // prompt below instead, so they receive at most one recruitment push (#1750).
       await enqueueNotification(event.id, "recruitment", {
         title: event.title,
         key: "notifyRecruitmentUrgent",
         params: { title: event.title, n: String(spotsLeft) },
         url: `/events/${event.id}?action=join`,
         spotsLeft,
+        nonPlayingOnly: true,
+        excludeOwner: true,
       });
       recruitmentPingsSent.push(`${event.id}:24h`);
 

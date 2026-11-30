@@ -121,6 +121,34 @@ describe("reminder timings gate (job pipeline)", () => {
       dateTime: eventDate.toISOString(),
     });
   });
+
+  it("an enabled 1h timing delivers the 1h reminder", async () => {
+    const user = await seedUser("u-rt-5");
+    const eventDate = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const event = await seedEvent(user.id, eventDate, { reminder1h: true }, "evt-rt-5");
+    await prisma.player.create({
+      data: { name: "Player1", eventId: event.id, userId: user.id },
+    });
+
+    await scheduleEventReminders(event.id, eventDate, 60);
+    const job = await prisma.scheduledJob.findFirst({
+      where: { eventId: event.id, type: "reminder_1h" },
+    });
+    expect(job).not.toBeNull();
+
+    await processJob(job!.id);
+
+    expect(enqueueNotification).toHaveBeenCalledWith(event.id, "reminder", expect.objectContaining({ reminderType: "1h" }));
+    expect(fireWebhooks).toHaveBeenCalledWith(event.id, "reminder", {
+      reminderType: "1h",
+      gameId: event.currentGameId,
+      dateTime: eventDate.toISOString(),
+    });
+    const log = await prisma.reminderLog.findFirst({
+      where: { eventId: event.id, type: "1h" },
+    });
+    expect(log).not.toBeNull();
+  });
 });
 
 describe("reminder timings gate (cron sweep)", () => {

@@ -123,6 +123,20 @@ class EventSettingsViewModelTest {
     }
 
     @Test
+    fun `toggleReminder sends only the changed field`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.toggleReminder("e1", "reminder1h", true)
+        advanceUntilIdle()
+
+        coVerify { api.updateReminderTiming("e1", "reminder1h", true) }
+    }
+
+    @Test
     fun `competition lock 409 surfaces the server message`() = runTest {
         coEvery { api.fetchEvent("e1") } returns event()
         coEvery { api.updateCompetition("e1", any()) } throws

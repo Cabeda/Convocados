@@ -63,7 +63,7 @@ describe("an ended one-off with no history row: the score creates it", () => {
 
   it.each([
     ["linked to the roster row, not on any team", { id: "u-ana", name: "Ana Account" }, 200],
-    ["named like the roster row, not linked, not on any team", { id: "u-cleo", name: "Cleo" }, 200],
+    ["named like the roster row but not linked, not on any team", { id: "u-cleo", name: "Cleo" }, 403],
     ["not on the roster", { id: "u-zed", name: "Zed" }, 403],
   ])("somebody on the live roster who was not drawn into a team may add the first score: %s", async (_label, user, expected) => {
     const { event, game } = await seedEnded();
@@ -86,7 +86,8 @@ describe("an ended one-off with no history row: the score creates it", () => {
 
   it("a roster player saves the first score, but a later edit by a player not in the drawn teams follows the normal rule", async () => {
     const { event, game } = await seedEnded();
-    const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Cleo" } });
+    await prisma.user.create({ data: { id: "u-cleo", name: "Cleo", email: "cleo@test.com", emailVerified: true } });
+    const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Cleo", userId: "u-cleo" } });
     await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, status: "active", order: 0 } });
     mockGetSession.mockResolvedValue({ user: { id: "u-cleo", name: "Cleo" } } as any);
     mockCheckOwnership.mockResolvedValue({ isOwner: false, isAdmin: false, session: null } as any);

@@ -2,15 +2,14 @@ import { prisma } from "./db.server";
 import { isGameEnded } from "./gameStatus";
 import { getSession, checkOwnership } from "./auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
-import { isSettledGameParticipant } from "./participants.server";
+import { isSettledGameParticipant, settledGameEligibleVoters, settledGamePlayer } from "./participants.server";
 import { getWrapUpGameSettlement } from "./settlement.server";
 import { occurrencePaymentRoll } from "./paymentRoll.server";
 import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type ViewerRankStanding } from "./seasonRank.server";
 import { summarizePayments } from "./paymentSummary";
 import { parseTeamsSnapshot } from "./gameSnapshot";
 import { findViewerName, isNameInList, namesFromTeamsSnapshot } from "./snapshotParticipants";
-import { isOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
-import { countEligibleVoters, viewerHasVoted } from "./mvp.server";
+import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 
 /**
@@ -212,15 +211,18 @@ export async function computePostGameStatus(
   // Unlike isParticipant, the Owner/Admin settlement override does NOT apply —
   // MVP voting is restricted to players, so an admin who didn't play must not
   // be offered the Vote MVP task nor have the banner held open by MVP state.
-  // The account name often differs from the roster name ("anab99" vs "Ana B"), so
-  // the roster rows linked to the account count too (falling back to the name).
+  const viewerPlayer = session?.user
+    ? await settledGamePlayer({ sessionUser: session.user, event, latestHistory })
+    : null;
+  // Display fields (viewerTeam, settled share) still read the names the account
+  // is known by; only who may ACT is decided by the linked EventPlayer above.
   const viewerNames = session?.user ? await viewerNamesFor(event.id, session.user.id, session.user.name, light) : [];
   const playedAs = findViewerName(viewerNames, namesFromTeamsSnapshot(latestHistory?.teamsSnapshot));
   // An ended one-off has no history row until its first score: who played is who was on the live game's roster.
   const onLiveRoster = !latestHistory && gameEnded && !event.isRecurring && !!session?.user && event.currentGameId
-    ? await isOnLiveRoster(event.currentGameId, viewerNames)
+    ? await isLinkedOnLiveRoster(event.currentGameId, session.user.id)
     : false;
-  const isPlayer = playedAs !== null || onLiveRoster;
+  const isPlayer = !!viewerPlayer || onLiveRoster;
 
   // ─── MVP voting completion ──────────────────────────────────────────
   let mvpComplete = true;
@@ -249,8 +251,9 @@ export async function computePostGameStatus(
     const isVotingOpen = gameHasEnded && !newerGame && withinWindow;
 
     if (isVotingOpen) {
-      // Count eligible voters: lineup names that belong to an account (by name or by a linked roster row)
-      const eligibleCount = await countEligibleVoters(event.id, namesFromTeamsSnapshot(latestHistory.teamsSnapshot));
+      // Eligible voters are the linked EventPlayers on the settled roster, so
+      // User.name neither adds an outsider nor hides a linked player.
+      const eligibleCount = await settledGameEligibleVoters({ event, latestHistory });
 
       if (eligibleCount > 0) {
         // Count votes already cast for this game
@@ -265,8 +268,27 @@ export async function computePostGameStatus(
       bannerMvpComplete = mvpComplete || hoursSinceGameEnd >= 24;
 
       // Personal task: has THIS user voted?
-      if (isPlayer && session?.user) {
-        const viewerVoted = await viewerHasVoted(latestHistory.id, event.id, session.user, viewerNames);
+      if (isPlayer && session?.user && viewerPlayer) {
+        let viewerVoted: boolean;
+        const userPlayers = await prisma.player.findMany({
+          where: { eventId: event.id, userId: session.user.id },
+          select: { id: true },
+        });
+        if (userPlayers.length > 0) {
+          const existing = await prisma.mvpVote.findFirst({
+            where: { gameHistoryId: latestHistory.id, voterPlayerId: { in: userPlayers.map((p) => p.id) } },
+            select: { id: true },
+          });
+          viewerVoted = !!existing;
+        } else {
+          // No Player record — mvp-vote stores the key under the linked
+          // EventPlayer's name, not the account's self-editable User.name.
+          const existing = await prisma.mvpVote.findFirst({
+            where: { gameHistoryId: latestHistory.id, voterPlayerId: `name:${viewerPlayer.name}` },
+            select: { id: true },
+          });
+          viewerVoted = !!existing;
+        }
         // After 24h the banner stops nagging even without a vote (same
         // ceiling as bannerMvpComplete); voting itself stays open on history.
         myMvpComplete = viewerVoted || hoursSinceGameEnd >= 24;
@@ -353,7 +375,6 @@ export async function computePostGameStatus(
         sessionUser: session.user,
         event,
         latestHistory,
-        viewerNames,
       });
     }
   }

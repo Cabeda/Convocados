@@ -1,5 +1,5 @@
 import { prisma } from "./db.server";
-import { findViewerName, isNameInList, normalizeName } from "./snapshotParticipants";
+import { findViewerName, normalizeName } from "./snapshotParticipants";
 
 /**
  * Who the viewer is on an event: the ONE answer the recap's status and every write behind the recap's
@@ -39,14 +39,19 @@ export async function viewerNameOnRoster(eventId: string, user: ViewerUser, rost
 }
 
 /**
- * Is one of these names on a live game's roster (pending invitations and archived rows do not count)?
- * An ended one-off has no history row until its first score, so who played is who was on this roster:
- * the recap's status and the first-score save both ask this, with the names from `viewerRosterNames`.
+ * The same question for a write: only a roster row linked to this account
+ * counts. A name match alone would let any account rename itself onto the
+ * first save of a settled game (#1723).
  */
-export async function isOnLiveRoster(gameId: string, names: readonly string[]): Promise<boolean> {
-  const rows = await prisma.gameParticipant.findMany({
-    where: { gameId, archivedAt: null, status: { not: "pending" } },
-    select: { eventPlayer: { select: { name: true } } },
+export async function isLinkedOnLiveRoster(gameId: string, userId: string): Promise<boolean> {
+  const row = await prisma.gameParticipant.findFirst({
+    where: {
+      gameId,
+      archivedAt: null,
+      status: { not: "pending" },
+      eventPlayer: { userId },
+    },
+    select: { id: true },
   });
-  return rows.some((r) => isNameInList(names, r.eventPlayer.name));
+  return !!row;
 }
