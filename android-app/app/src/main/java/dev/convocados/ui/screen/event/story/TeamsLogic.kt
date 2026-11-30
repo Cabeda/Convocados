@@ -1,0 +1,77 @@
+package dev.convocados.ui.screen.event.story
+
+import dev.convocados.data.api.Player
+import dev.convocados.data.api.TeamResult
+import dev.convocados.data.api.UserProfile
+import dev.convocados.util.findSelfRosterRow
+
+/**
+ * Pure view rules for the Teams block of the event page. A 1:1 port of the teams half of `src/lib/teamsView.ts`.
+ * No Compose, no I/O: tested in `TeamsLogicTest`, and the composables only render what these say.
+ */
+
+/** The names every new event starts with: a group that never renamed its teams sees "Team 1" and "Team 2". */
+private val STOCK_NAMES = listOf("Ninjas", "Gunas")
+
+/** What a team column is called: its own name when the group chose one, else a plain "Team 1" / "Team 2". */
+sealed interface TeamTitle {
+    /** The group never chose a name: the screen says "Team 1" / "Team 2" in the viewer's language. */
+    data object Stock : TeamTitle
+
+    data class Custom(val name: String) : TeamTitle
+}
+
+fun teamTitle(name: String, index: Int): TeamTitle =
+    if (name == STOCK_NAMES.getOrNull(index)) TeamTitle.Stock else TeamTitle.Custom(name)
+
+/** The stored name a team has when the group never chose one. */
+fun defaultTeamName(index: Int): String = STOCK_NAMES.getOrElse(index) { "" }
+
+/** Which team (0 or 1) the viewer plays in, matched through their account first and by name only as a fallback. */
+fun viewerTeamIndex(teams: List<TeamResult>, players: List<Player>, viewer: UserProfile?): Int? {
+    val row = findSelfRosterRow(players, viewer) ?: return null
+    val index = teams.indexOfFirst { team -> team.members.any { it.name == row.name } }
+    return if (index == -1) null else index
+}
+
+/** Drawing needs at least two names; below that the control says so instead of disappearing. */
+fun drawGateOpen(count: Int): Boolean = count >= 2
+
+/** What a tap on "Draw" does. */
+enum class DrawStep { Redraw, Early, Now }
+
+/**
+ * Ask before replacing teams that exist, ask before drawing from a list that is not full yet, and draw at once
+ * otherwise.
+ */
+fun drawStep(hasTeams: Boolean, count: Int, max: Int): DrawStep = when {
+    hasTeams -> DrawStep.Redraw
+    count < max -> DrawStep.Early
+    else -> DrawStep.Now
+}
+
+/** The rating next to a name shows only for a balanced game, and only when the organizer has not hidden it. */
+fun showRatings(balanced: Boolean, hideEloInTeams: Boolean): Boolean = balanced && !hideEloInTeams
+
+/**
+ * The teams block exists only while the game is open or being played. Between a weekly game's end and its reset the
+ * teams are still the finished game's, and the block is not drawn.
+ */
+fun teamsBlockVisible(phase: NextGamePhase): Boolean = phase == NextGamePhase.Open || phase == NextGamePhase.Live
+
+/**
+ * The people who are playing but sit in no team (they joined after the draw): listed on their own, not lost.
+ * [normalize] is the repo's name match, so "João" and "joao" are the same person.
+ */
+fun undrawnPlayers(active: List<Player>, teams: List<TeamResult>, normalize: (String) -> String): List<Player> {
+    if (teams.isEmpty()) return emptyList()
+    val inTeams = teams.flatMap { t -> t.members.map { normalize(it.name) } }.toSet()
+    return active.filter { normalize(it.name) !in inTeams }
+}
+
+/** Whoever the drawn teams already name is playing wherever the roster says they are: they are not "on the bench". */
+fun benchWithoutDrawn(bench: List<Player>, teams: List<TeamResult>, normalize: (String) -> String): List<Player> {
+    if (teams.isEmpty()) return bench
+    val inTeams = teams.flatMap { t -> t.members.map { normalize(it.name) } }.toSet()
+    return bench.filter { normalize(it.name) !in inTeams }
+}
