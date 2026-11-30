@@ -214,6 +214,20 @@ async function resolveOccurrenceGames(
   return out;
 }
 
+/**
+ * The participants actually drawn into the settled teams. Being on the roster
+ * is not the same as having played: a settled lineup is the authority, and the
+ * single and batched lookups must apply that rule identically.
+ */
+function drawnParticipants(
+  roster: SettledOccurrenceRoster,
+  teamsSnapshot: string | null | undefined,
+): SettledOccurrenceRoster["participants"] {
+  const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
+  if (names.size === 0) return roster.participants;
+  return roster.participants.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+}
+
 /** The frozen-name bridge to the account's linked EventPlayer, or null. */
 function linkedPlayerForRoster(
   teamsSnapshot: string | null | undefined,
@@ -331,7 +345,9 @@ export async function settledGameEligibleVotersByOccurrence(
     // lookup can never disagree about one occurrence.
     if (roster.gameId && roster.durable) {
       const voters = new Set(
-        roster.participants.map((p) => p.eventPlayer.userId).filter((id): id is string => !!id),
+        drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
+          .map((p) => p.eventPlayer.userId)
+          .filter((id): id is string => !!id),
       );
       out.set(o.key, voters.size);
     } else {
@@ -358,7 +374,8 @@ export async function settledGamePlayersByOccurrence(
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
     const onTeam = roster.gameId
-      ? roster.participants.find((p) => p.eventPlayer.userId === userId)?.eventPlayer
+      ? drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
+          .find((p) => p.eventPlayer.userId === userId)?.eventPlayer
       : undefined;
     if (onTeam) {
       out.set(o.key, { id: onTeam.id, name: onTeam.name });

@@ -1,7 +1,7 @@
 import { prisma } from "./db.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
 import { namesFromTeamsSnapshot } from "./snapshotParticipants";
-import { settledGameEligibleVotersByOccurrence } from "./participants.server";
+import { settledGameEligibleVotersByOccurrence, settledGamePlayersByOccurrence } from "./participants.server";
 
 export interface MvpSummary {
   mvp: { playerId: string; playerName: string; voteCount: number }[] | null;
@@ -98,27 +98,35 @@ export async function buildMvpSummaries(
     })),
   );
 
+  const sessionUserId = session?.user?.id ?? "";
   let sessionPlayerIds: string[] = [];
-  let sessionEventPlayers: { name: string }[] = [];
-  if (session?.user?.id) {
-    const [userPlayers, userEventPlayers, userPlayerRows] = await Promise.all([
-      prisma.player.findMany({
-        where: { eventId: event.id, userId: session.user.id },
-        select: { id: true },
-      }),
-      prisma.eventPlayer.findMany({
-        where: { eventId: event.id, userId: session.user.id },
-        select: { name: true },
-      }),
-      // A roster Player row linked to the account is the same link as an EventPlayer.
-      prisma.player.findMany({
-        where: { eventId: event.id, userId: session.user.id },
-        select: { name: true },
-      }),
-    ]);
+  if (sessionUserId) {
+    const userPlayers = await prisma.player.findMany({
+      where: { eventId: event.id, userId: sessionUserId },
+      select: { id: true },
+    });
     sessionPlayerIds = userPlayers.map((p) => p.id);
-    sessionEventPlayers = [...userEventPlayers, ...userPlayerRows];
   }
+
+  // Whether the viewer played each game, from the same seam the vote endpoint
+  // uses — not a second name match against the whole roster.
+  const viewerByEntry = sessionUserId
+    ? await settledGamePlayersByOccurrence(
+        entries.map((e) => ({
+          key: e.id,
+          event: {
+            id: event.id,
+            dateTime: event.dateTime instanceof Date ? event.dateTime : new Date(event.dateTime),
+            currentGameId: event.currentGameId ?? null,
+          },
+          latestHistory: {
+            teamsSnapshot: e.teamsSnapshot,
+            dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
+          },
+        })),
+        sessionUserId,
+      )
+    : null;
 
   const now = Date.now();
   for (const e of entries) {
@@ -162,23 +170,20 @@ export async function buildMvpSummaries(
       participants.push({ id, name: match?.name ?? n, voteCount: tallyByName.get(id) ?? 0 });
     }
     // Eligible voters come from the shared seam, not a second name match.
-    const nameSet = new Set(names.map((n) => n.toLowerCase()));
     const eligibleVoters = voterCountByEntry.get(e.id) ?? 0;
 
     let hasVoted: boolean | null = null;
-    const sessionEventPlayer = session?.user?.id
-      ? sessionEventPlayers.find((p) => nameSet.has(p.name.toLowerCase()))
-      : undefined;
-    if (session?.user?.id && sessionEventPlayer) {
+    const viewerPlayer = viewerByEntry?.get(e.id) ?? null;
+    if (viewerPlayer) {
       let voterIds = sessionPlayerIds;
       if (voterIds.length === 0) {
-        const player = playerByName.get(sessionEventPlayer.name.toLowerCase());
+        const player = playerByName.get(viewerPlayer.name.toLowerCase());
         if (player) voterIds = [player.id];
       }
       if (voterIds.length > 0) {
         hasVoted = votes.some((v) => voterIds.includes(v.voterPlayerId));
       } else {
-        hasVoted = votes.some((v) => v.voterPlayerId === `name:${sessionEventPlayer.name}`);
+        hasVoted = votes.some((v) => v.voterPlayerId === `name:${viewerPlayer.name}`);
       }
     }
 

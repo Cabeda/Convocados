@@ -169,6 +169,33 @@ describe("GET history list — batched MVP summaries", () => {
     expect(body.data[0].mvp.hasVoted).toBeNull();
   });
 
+  it("does not count or offer a roster player who was never drawn into the teams", async () => {
+    const event = await seedEvent();
+    const history = await seedHistory(event.id);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: history.dateTime, status: "played" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.user.create({
+      data: { id: "u-zed", name: "Zed", email: "zed@test.com", emailVerified: false },
+    });
+    // Zed is on the roster but not in the drawn teams.
+    const zed = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Zed", userId: "u-zed" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: zed.id, status: "active", order: 0 },
+    });
+
+    mockGetSession.mockResolvedValue({ user: { id: "u-zed", name: "Zed", email: "zed@test.com" } } as any);
+    const res = await GET(getCtx({ id: event.id }));
+    const body = await res.json();
+
+    expect(body.data[0].mvp.eligibleVoters).toBe(0);
+    // No ballot for a player the vote endpoint would refuse.
+    expect(body.data[0].mvp.hasVoted).toBeNull();
+  });
+
   it("uses the banner's eligible-voter count when a Game has no durable rows", async () => {
     const event = await seedEvent();
     const history = await seedHistory(event.id);
