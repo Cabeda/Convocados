@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { APIContext } from "astro";
 import { prisma } from "~/lib/db.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { applyStandingTeamAction, StandingTeamError } from "~/lib/standingTeams.server";
 import { GET as listTeams, POST as createTeam } from "~/pages/api/standing-teams/index";
 import { GET as getTeam, PATCH as actOnTeam } from "~/pages/api/standing-teams/[teamId]";
 
@@ -112,6 +113,43 @@ describe("Standing teams", () => {
     expect((await mutate("team-user-2", teamId, { action: "leave" })).response.status).toBe(200);
     expect((await mutate("team-user-4", teamId, { action: "claim" })).response.status).toBe(403);
     expect((await mutate("team-user-1", teamId, { action: "claim" })).response.status).toBe(200);
+  });
+
+  it("leaves exactly one captain when two members claim a vacant team at once", async () => {
+    await seedUsers(3);
+    const { body } = await create("team-user-1", "North", ["team-user-2", "team-user-3"]);
+    const teamId = body.team.id;
+    expect((await mutate("team-user-1", teamId, { action: "leave" })).response.status).toBe(200);
+
+    // Hold both initial reads until each has loaded the vacant team, so the
+    // claim that follows is the same read-then-write window two taps create.
+    const realFindUnique = prisma.standingTeam.findUnique.bind(prisma.standingTeam);
+    let arrivals = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(prisma.standingTeam, "findUnique").mockImplementation((async (
+      args: Parameters<typeof realFindUnique>[0],
+    ) => {
+      arrivals += 1;
+      if (arrivals <= 2) {
+        if (arrivals === 2) release();
+        await gate;
+      }
+      return realFindUnique(args);
+    }) as never);
+
+    const results = await Promise.allSettled([
+      applyStandingTeamAction(teamId, "team-user-2", { action: "claim" }),
+      applyStandingTeamAction(teamId, "team-user-3", { action: "claim" }),
+    ]);
+    spy.mockRestore();
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toBeInstanceOf(StandingTeamError);
+    expect((rejected[0].reason as StandingTeamError).status).toBe(409);
+    expect(await prisma.standingTeamMember.count({ where: { standingTeamId: teamId, captain: true } })).toBe(1);
   });
 
   it("rejects unknown teams, actions and malformed bodies", async () => {

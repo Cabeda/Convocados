@@ -119,7 +119,13 @@ export async function applyStandingTeamAction(teamId: string, actorUserId: strin
     case "claim": {
       const actor = requireMember(team, actorUserId);
       if (team.members.some((member) => member.captain)) throw new StandingTeamError(409, "This team already has a captain.");
-      await prisma.standingTeamMember.update({ where: { id: actor.id }, data: { captain: true } });
+      // The captain check and the write are one statement: two members who both
+      // saw a vacant team cannot both become captain (#2011).
+      const claimed = await prisma.standingTeamMember.updateMany({
+        where: { id: actor.id, standingTeamId: teamId, standingTeam: { members: { none: { captain: true } } } },
+        data: { captain: true },
+      });
+      if (claimed.count === 0) throw new StandingTeamError(409, "This team already has a captain.");
       break;
     }
     default:
