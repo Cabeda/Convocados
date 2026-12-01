@@ -103,3 +103,14 @@ fun shortNames(names: List<String>): List<String> {
     val seen = short.groupingBy { it.lowercase() }.eachCount()
     return short.mapIndexed { i, s -> if ((seen[s.lowercase()] ?: 0) > 1) names[i].trim() else s }
 }
+
+/**
+ * Whether a name's layout cut a word in two: [lineEnds] are the offsets where each line of [text] stops. A break after a
+ * space, a hyphen or a newline is clean; a break between two letters is not. (A single token wider than the whole
+ * column cannot help it.) The teams column uses this to give a long name the full width instead of squeezing it
+ * beside the move arrow.
+ */
+fun breaksMidWord(text: String, lineEnds: List<Int>): Boolean =
+    lineEnds.dropLast(1).any { end ->
+        end in 1 until text.length && !text[end - 1].isWhitespace() && text[end - 1] != '-' && !text[end].isWhitespace()
+    }

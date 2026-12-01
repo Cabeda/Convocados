@@ -10,6 +10,7 @@ import dev.convocados.ui.screen.event.story.TeamTitle
 import dev.convocados.ui.screen.event.story.benchWithoutDrawn
 import dev.convocados.ui.screen.event.story.defaultTeamName
 import dev.convocados.ui.screen.event.story.drawGateOpen
+import dev.convocados.ui.screen.event.story.breaksMidWord
 import dev.convocados.ui.screen.event.story.drawStep
 import dev.convocados.ui.screen.event.story.namesAfterRename
 import dev.convocados.ui.screen.event.story.renamedTo
@@ -146,5 +147,26 @@ class TeamsLogicTest {
     @Test fun `a rename sends both names, the other side unchanged`() {
         assertEquals("Lions" to "Gunas", namesAfterRename(0, "Lions", one = "Ninjas", two = "Gunas"))
         assertEquals("Ninjas" to "Tigers", namesAfterRename(1, "Tigers", one = "Ninjas", two = "Gunas"))
+    }
+
+    // ── a name that wraps in the middle of a word ──────────────────────
+
+    @Test fun `a line that ends at a space or after a hyphen is a clean break`() {
+        assertFalse(breaksMidWord("João Pedro Albuquerque", listOf(11, 22)))
+        assertFalse(breaksMidWord("Silva-Nogueira", listOf(6, 14)))
+    }
+
+    @Test fun `a word cut in two is a break in the middle of a word`() {
+        assertTrue(breaksMidWord("João Pedro Albuquerque", listOf(11, 21, 22)))
+        assertTrue(breaksMidWord("Constantinopolitano", listOf(11, 19)))
+    }
+
+    @Test fun `one line, or nothing, never breaks`() {
+        assertFalse(breaksMidWord("Ana", listOf(3)))
+        assertFalse(breaksMidWord("", emptyList()))
+    }
+
+    @Test fun `a hard newline is a clean break`() {
+        assertFalse(breaksMidWord("Ana\nBia", listOf(4, 7)))
     }
 }

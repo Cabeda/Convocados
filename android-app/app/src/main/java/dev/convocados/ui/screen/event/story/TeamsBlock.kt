@@ -394,19 +394,14 @@ private fun TeamPlayerRow(
     val positionText = positionLabel(position)
     val sub = listOfNotNull(crew, positionText, rating?.toString()).joinToString(" · ")
     val ratingSpoken = rating?.let { stringResource(R.string.story_tb_rating, it) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .background(glow, RoundedCornerShape(8.dp))
-            .testTag("team-player-${member.name}"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    // A name that would be cut in the middle of a word beside the move arrow gets the whole column instead, and the
+    // arrow drops under it. It only ever goes from beside to under, so the layout settles (no measure loop).
+    var stacked by remember(member.name) { mutableStateOf(false) }
+    val nameBlock: @Composable (Modifier) -> Unit = { m ->
         Column(
-            Modifier
-                .weight(1f)
+            m
                 .heightIn(min = 44.dp)
-                .let { m -> userId?.let { id -> m.clickable { onProfile(id) } } ?: m }
+                .let { x -> userId?.let { id -> x.clickable { onProfile(id) } } ?: x }
                 .padding(vertical = 4.dp)
                 .semantics(mergeDescendants = true) {
                     contentDescription = listOfNotNull(member.name + if (me) " ($youTag)" else "", crew, ratingSpoken, positionText).joinToString(", ")
@@ -417,11 +412,19 @@ private fun TeamPlayerRow(
                 member.name,
                 style = StoryTextRole.Body.style().copy(fontWeight = if (me) FontWeight.Bold else FontWeight.Normal),
                 color = if (me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                onTextLayout = { layout ->
+                    if (!stacked && layout.lineCount > 1) {
+                        val ends = (0 until layout.lineCount).map { layout.getLineEnd(it, visibleEnd = false) }
+                        if (breaksMidWord(layout.layoutInput.text.text, ends)) stacked = true
+                    }
+                },
             )
             if (sub.isNotEmpty()) {
                 Text(sub, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    val actions: @Composable () -> Unit = {
         if (claim != null) {
             TextButton(onClick = claim, enabled = !claimBusy, modifier = Modifier.heightIn(min = 44.dp).testTag("claim-mine")) {
                 Text(stringResource(R.string.story_ng_claim_mine), style = StoryTextRole.Label.style())
@@ -439,6 +442,22 @@ private fun TeamPlayerRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+    }
+    val outer = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 44.dp)
+        .background(glow, RoundedCornerShape(8.dp))
+        .testTag("team-player-${member.name}")
+    if (stacked) {
+        Column(outer) {
+            nameBlock(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { actions() }
+        }
+    } else {
+        Row(outer, verticalAlignment = Alignment.CenterVertically) {
+            nameBlock(Modifier.weight(1f))
+            actions()
         }
     }
 }
