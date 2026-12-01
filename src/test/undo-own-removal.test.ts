@@ -135,6 +135,16 @@ describe("undo of a removal", () => {
     expect((await undo(left.undo)).status).toBe(200);
   });
 
+  it("does not let a removed player wipe the organizer's mark by calling leave first", async () => {
+    const bob = await seedOnRoster("bob", "u-bob", 0);
+    actAs("u-owner", true);
+    await clickX(bob);
+
+    actAs("u-bob");
+    await leave(); // Bob is no longer on the roster; whatever leave answers, it must not turn the removal into his own
+    expect((await undo({ name: "bob", order: 0, userId: "u-bob" })).status).toBe(403);
+  });
+
   it("counts the minute on the server's clock, not the client's removedAt", async () => {
     const alice = await seedOnRoster("alice", "u-alice", 0);
     actAs("u-alice");

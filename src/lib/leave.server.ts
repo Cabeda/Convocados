@@ -180,8 +180,11 @@ export async function archiveAndLeave(input: ArchiveAndLeaveInput): Promise<Arch
         status: "no",
         respondedAt: new Date(),
         // The latest answer decides who it was: a player's own leave clears an earlier organizer's stamp, which
-        // undo-remove reads to tell "I left" from "the organizer removed me".
-        respondedByUserId: actor.kind === "organizer" ? (actor.userId ?? undefined) : null,
+        // undo-remove reads to tell "I left" from "the organizer removed me". Only a leave from the roster counts:
+        // someone already removed cannot call leave to turn the organizer's removal into their own.
+        respondedByUserId: actor.kind === "organizer"
+          ? (actor.userId ?? undefined)
+          : roster.some((m) => m.name === rosterName) ? null : undefined,
       },
     });
   }
