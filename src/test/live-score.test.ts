@@ -10,13 +10,7 @@ vi.mock("~/lib/auth.helpers.server", () => ({
   checkEventAdmin: vi.fn().mockResolvedValue(false),
 }));
 const { POST, GET } = await import("~/pages/api/events/[id]/live-score");
-const ctx = (body?: unknown) => ({
-  request: new Request("http://localhost/api/events/e1/live-score", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: body === undefined ? "{bad" : JSON.stringify(body),
-  }),
-  params: { id: "e1" },
-}) as never;
+const ctx = (body?: unknown) => ({ request: new Request("http://localhost/api/events/e1/live-score", { method: "POST", headers: { "content-type": "application/json" }, body: body === undefined ? "{bad" : JSON.stringify(body) }), params: { id: "e1" } }) as never;
 async function seed(opts: { sport?: string } = {}) {
   const user = await prisma.user.create({ data: { id: "owner-1", name: "Owner", email: "owner@test.com", emailVerified: true } });
   const event = await prisma.event.create({ data: { id: "e1", title: "Live Game", location: "Pitch", dateTime: new Date(), maxPlayers: 10, ownerId: user.id, sport: opts.sport ?? "football-5v5" } });
@@ -42,7 +36,9 @@ beforeEach(async () => {
     await prisma.game.updateMany({ data: { scoreOne: 4, scoreTwo: 2 } });
     expect(await (await POST(ctx({ side: "one", score: 3 }))).json()).toEqual({ scoreOne: 3, scoreTwo: 2 });
     const getCtx = { request: new Request("http://localhost/api/events/e1/live-score"), params: { id: "e1" } } as never;
-    expect(await (await GET(getCtx)).json()).toEqual({ scoreOne: 3, scoreTwo: 2 });
+    mockGetSession.mockResolvedValue(null);
+    const anon = await GET(getCtx);
+    expect([anon.status, await anon.json()]).toEqual([200, { scoreOne: 3, scoreTwo: 2 }]);
   });
   it("refuses unauthenticated and unknown callers, and rejects invalid input", async () => {
     await seed();
@@ -53,9 +49,7 @@ beforeEach(async () => {
     expect((await POST(ctx({ side: "one", delta: 1 }))).status).toBe(403);
     mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
     mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false });
-    for (const body of [undefined, { side: "sideways" }, { side: "one", score: -1 }, { side: "one", delta: 0 }]) {
-      expect((await POST(ctx(body))).status).toBe(400);
-    }
+    for (const body of [undefined, { side: "sideways" }, { side: "one", score: -1 }, { side: "one", delta: 0 }]) expect((await POST(ctx(body))).status).toBe(400);
     expect((await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } })).scoreOne).toBeNull();
   });
   it("refuses set sports, a game that is not in progress, and a missing current game", async () => {

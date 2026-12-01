@@ -26,7 +26,7 @@ export function LiveScore({ eventId, teamOneName, teamTwoName, scoreOne, scoreTw
     } catch { setError(true); return false; }
   };
   const save = () => {
-    const score = Number(value);
+    const score = value.trim() === "" ? NaN : Number(value);
     if (!Number.isInteger(score) || score < 0) return setError(true);
     void send(correcting!, { score }).then((ok) => { if (ok) setCorrecting(null); });
   };

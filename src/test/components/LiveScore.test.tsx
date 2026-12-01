@@ -40,3 +40,12 @@ const base = { eventId: "e1", teamOneName: "Foxes", teamTwoName: "Lions", scoreO
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({ scoreOne: 1, scoreTwo: 4 }));
     expect(JSON.parse(String((mock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({ side: "two", score: 4 });
   });
+  it("refuses an emptied correction instead of saving zero", async () => {
+    const mock = stubFetch({ scoreOne: 1, scoreTwo: 4 });
+    renderWithTheme(<LiveScore {...base} canScore />);
+    fireEvent.click(screen.getByRole("button", { name: "Score Lions" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Lions score" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save score" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(mock).not.toHaveBeenCalled();
+  });

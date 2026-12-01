@@ -20,9 +20,12 @@ async function liveGame(params: { id?: string }, request: Request) {
   if (!game || game.status === "cancelled" || game.status === "played") return fail(409, "This game is not in progress.");
   return { game };
 }
-export const GET: APIRoute = async ({ params, request }) => {
-  const r = await liveGame(params, request);
-  return r instanceof Response ? r : Response.json({ scoreOne: r.game.scoreOne, scoreTwo: r.game.scoreTwo });
+/** Public read, mirroring the score the event payload serves to anonymous viewers. */
+export const GET: APIRoute = async ({ params }) => {
+  const event = await prisma.event.findUnique({ where: { id: params.id }, select: { currentGameId: true } });
+  if (!event) return fail(404, "Not found.");
+  const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true } }) : null;
+  return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null });
 };
 /** POST `{ side, delta }` increments atomically; `{ side, score }` writes a typed correction. */
 export const POST: APIRoute = async ({ params, request }) => {

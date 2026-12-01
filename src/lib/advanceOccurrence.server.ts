@@ -135,12 +135,8 @@ export async function advanceDueRecurringEvent(
   // ADR 0055: one shared seed decides the payer/mode for a new Game — the
   // previous occurrence first, then the Event default.
   const oldGameId = event.currentGameId;
-  const oldGame = oldGameId
-    ? await prisma.game.findUnique({ where: { id: oldGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } })
-    : null;
-  const liveScore = oldGame && (oldGame.scoreOne !== null || oldGame.scoreTwo !== null || oldGame.scoreSets !== null)
-    ? { scoreOne: oldGame.scoreOne ?? 0, scoreTwo: oldGame.scoreTwo ?? 0, ...(oldGame.scoreSets ? { scoreSets: oldGame.scoreSets } : {}) }
-    : null;
+  const oldGame = oldGameId ? await prisma.game.findUnique({ where: { id: oldGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } }) : null;
+  const liveScore = oldGame && (oldGame.scoreOne !== null || oldGame.scoreTwo !== null || oldGame.scoreSets !== null) ? { scoreOne: oldGame.scoreOne ?? 0, scoreTwo: oldGame.scoreTwo ?? 0, ...(oldGame.scoreSets ? { scoreSets: oldGame.scoreSets } : {}) } : null;
   const seed = await seedGamePayer(event, oldGameId);
   const newGame = await prisma.game.create({
     data: {
