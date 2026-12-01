@@ -24,10 +24,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -94,16 +92,6 @@ internal val EDGE_PROGRESS_HINT_GAP = 9.5.dp
  */
 internal val SCORE_HINT_TOP_INSET =
     EDGE_PROGRESS_RING_INNER + EDGE_PROGRESS_NEXT_TICK + EDGE_PROGRESS_HINT_GAP
-
-/**
- * Corner radius of a square score tile.
- *
- * On a square display the tile is the display's rectangle, so this is 0. It is
- * named rather than inlined because the edge-progress ring traces the tile's
- * outline: if the tile ever gains a radius, the ring follows it here instead of
- * inventing a second, hard-coded corner (the old 28dp one matched no watch).
- */
-internal val SQUARE_SCORE_TILE_CORNER_RADIUS = 0.dp
 
 /**
  * A full-height team tile: tap to add a point, long-press to subtract one.
@@ -341,16 +329,15 @@ internal fun TeamScoreButton(
  * centred on it — a rounded rectangle whose corner radius happens to equal
  * half the short side only collapses into a circle when the canvas is square,
  * so a non-square canvas used to yield a stadium instead. On a square watch it
- * is the display's rectangle itself. Its corner radius comes from the score
- * tile's outline ([squareCornerRadiusPx]); the old hard-coded 28dp radius
- * described no watch that exists.
+ * is the display's rectangle itself — intentionally sharp, since the square
+ * score tiles are sharp too. The old hard-coded 28dp radius described no watch
+ * that exists.
  *
  * [bounds] is the canvas the ring is drawn into, which is the full display.
  */
 internal fun edgeProgressPath(
     bounds: Rect,
     isRound: Boolean,
-    squareCornerRadiusPx: Float = 0f,
 ): Path = Path().apply {
     if (isRound) {
         val radius = minOf(bounds.width, bounds.height) / 2f
@@ -360,15 +347,6 @@ internal fun edgeProgressPath(
                 bounds.center.y - radius,
                 bounds.center.x + radius,
                 bounds.center.y + radius,
-            ),
-        )
-    } else if (squareCornerRadiusPx > 0f) {
-        // The square ring follows the score tile's own corner radius instead
-        // of a number chosen for the ring alone.
-        addRoundRect(
-            RoundRect(
-                rect = bounds,
-                cornerRadius = CornerRadius(squareCornerRadiusPx, squareCornerRadiusPx),
             ),
         )
     } else {
@@ -404,10 +382,6 @@ internal fun GameEdgeProgress(
     val tokens = expressiveTokens()
     val endColor = tokens.colorFor(ExpressiveSemanticRole.Warning)
 
-    val squareCornerRadiusPx = with(LocalDensity.current) {
-        SQUARE_SCORE_TILE_CORNER_RADIUS.toPx()
-    }
-
     Canvas(modifier = modifier.fillMaxSize()) {
         val stroke = EDGE_PROGRESS_STROKE.toPx()
         val innerFrom = EDGE_PROGRESS_RING_INNER.toPx()
@@ -422,7 +396,6 @@ internal fun GameEdgeProgress(
         val path = edgeProgressPath(
             Rect(left, top, right, bottom),
             isRound,
-            squareCornerRadiusPx,
         )
 
         drawPath(path, trackColor, style = Stroke(width = stroke))

@@ -357,34 +357,6 @@ fun Modifier.roundBezelClip(): Modifier =
     }
 
 /**
- * Caps a score tile's height at its own width on square displays.
- *
- * The whole display is the score control, so on square the tile row used to
- * stretch each half to the full content height: two tall rectangles roughly
- * twice as tall as they are wide. A tile is meant to be a tile, so on square
- * it is at most square; the row centres the pair, and the remaining bands stay
- * clear for the progress ring and the hint pill. Round is unchanged — there the
- * circle's clip is what shapes the pair, and the tiles still fill it.
- */
-@Composable
-fun Modifier.squareScoreTileHeightCap(): Modifier =
-    if (LocalConfiguration.current.isScreenRound) {
-        this
-    } else {
-        this.layout { measurable, constraints ->
-            val cappedHeight = if (constraints.hasBoundedWidth) {
-                minOf(constraints.maxHeight, constraints.maxWidth)
-            } else {
-                constraints.maxHeight
-            }
-            val placeable = measurable.measure(
-                constraints.copy(minHeight = 0, maxHeight = cappedHeight),
-            )
-            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-        }
-    }
-
-/**
  * Applies only the vertical portion of [ScreenScaffold] content padding on
  * round displays. Horizontal scaffold padding would shrink the equator-band
  * score tiles below the circular usable width; edge progress overlays need

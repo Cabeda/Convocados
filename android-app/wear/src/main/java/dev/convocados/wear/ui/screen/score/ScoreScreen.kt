@@ -38,7 +38,6 @@ import dev.convocados.wear.ui.scoreEdgePadding
 import androidx.compose.ui.graphics.RectangleShape
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeWidth
-import dev.convocados.wear.ui.squareScoreTileHeightCap
 import dev.convocados.wear.ui.ongoing.OngoingLaunch
 import dev.convocados.wear.ui.ongoing.RememberOngoingActivity
 import dev.convocados.wear.ui.ongoing.ongoingScoreText
@@ -591,9 +590,8 @@ internal fun ScoreEditor(
         // The whole display is the control: left half scores team one, right
         // half team two. The progress ring, the hint pill and the clock draw
         // over it, so nothing is reserved for them. On a round display
-        // roundBezelClip cuts the pair into the circle; on square each tile is
-        // capped at its own width, so the pair reads as two square tiles rather
-        // than two tall rectangles.
+        // roundBezelClip cuts the pair into the circle; on square both halves
+        // fill the display, so every point in a half adds or removes a point.
         val isRound = LocalConfiguration.current.isScreenRound
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -608,7 +606,7 @@ internal fun ScoreEditor(
                 onIncrement = incOne,
                 onDecrement = decOne,
                 enabled = true,
-                modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                modifier = Modifier.weight(1f),
                 shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = true),
             )
             TeamScoreButton(
@@ -619,7 +617,7 @@ internal fun ScoreEditor(
                 onIncrement = incTwo,
                 onDecrement = decTwo,
                 enabled = true,
-                modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                modifier = Modifier.weight(1f),
                 shape = if (isRound) {
                     MaterialTheme.shapes.large
                 } else {

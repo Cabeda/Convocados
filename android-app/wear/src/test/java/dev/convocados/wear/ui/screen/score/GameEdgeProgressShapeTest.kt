@@ -83,37 +83,6 @@ class GameEdgeProgressShapeTest {
         }
     }
 
-    /**
-     * On a square display the ring takes its corner radius from the score
-     * tile's shape, so the outline around the game is the same outline the
-     * tiles use. A rounded tile must produce a rounded ring; the default
-     * (sharp) tile keeps the sharp square asserted above.
-     */
-    @Test
-    fun squareOutlineUsesTheTileCornerRadius() {
-        val bounds = Rect(0f, 0f, 300f, 300f)
-        val radius = 30f
-        val points = sampledPoints(edgeProgressPath(bounds, isRound = false, squareCornerRadiusPx = radius))
-
-        val nearestCorner = points.minBy { hypot(it.x, it.y) }
-        val cornerDistance = hypot(nearestCorner.x, nearestCorner.y)
-        assertTrue(
-            ("the ring still reaches the exact corner (%.1fpx away) despite a %.0fpx tile radius — " +
-                "it is not following the tile's shape").format(cornerDistance, radius),
-            cornerDistance > radius * 0.25f,
-        )
-
-        val arcPoint = Offset(bounds.left + radius, bounds.top)
-        val nearestArc = points.minBy { hypot(it.x - arcPoint.x, it.y - arcPoint.y) }
-        val arcDistance = hypot(nearestArc.x - arcPoint.x, nearestArc.y - arcPoint.y)
-        assertTrue(
-            ("the ring's corner does not pass through (%.0f, %.0f), the point where a %.0fpx " +
-                "rounded tile's straight edge begins — the radius is not being honoured")
-                .format(arcPoint.x, arcPoint.y, radius),
-            arcDistance <= 1f,
-        )
-    }
-
     /** The square outline must not run outside the bounds it was given. */
     @Test
     fun squareOutlineStaysInsideItsBounds() {

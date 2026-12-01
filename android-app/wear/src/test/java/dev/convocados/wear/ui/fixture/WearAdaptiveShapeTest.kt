@@ -1,12 +1,15 @@
 package dev.convocados.wear.ui.fixture
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.ROUND_BEZEL_INSET
@@ -18,6 +21,7 @@ import dev.convocados.wear.ui.screen.quick.QuickSetupScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameContent
 import dev.convocados.wear.ui.screen.score.ScoreFixtureContent
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -382,53 +386,48 @@ class WearAdaptiveShapeTest {
     }
 
     /**
-     * A square display caps each score tile's height at its own width, so the
-     * two halves read as square tiles instead of two tall rectangles the full
-     * height of the watch. The colour block is what the user sees; the cap is
-     * applied to the tile surface, not just its content.
+     * The whole half is the score control, top to bottom. A capped tile centred
+     * in the row left a dead band above and below it: the coloured block read
+     * as a small island and a tap near the top of a half did nothing. Both play
+     * against the same half, so a point added at the top of the tile proves the
+     * control still reaches the display edge.
      */
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
-    fun squareLiveScore_capsEachTileHeightAtItsWidth() {
+    fun squareLiveScore_topOfEachHalfStillIncrements() {
+        var teamOneIncrements = 0
+        var teamTwoIncrements = 0
         composeRule.setContent {
             ConvocadosWearTheme {
                 ScoreFixtureContent(
                     state = WearFixtures.liveScore,
                     now = WearFixtures.now,
-                    onIncrementOne = {},
-                    onIncrementTwo = {},
+                    onIncrementOne = { teamOneIncrements++ },
+                    onIncrementTwo = { teamTwoIncrements++ },
                     onDecrementOne = {},
                     onDecrementTwo = {},
                     onUndo = {},
                 )
             }
         }
-        assertTilesAreNoTallerThanWide(
-            composeRule.onRoot().captureToImage(),
-            context = "square live score",
-        )
-    }
-
-    @Test
-    @Config(qualifiers = "w390dp-h390dp-notround")
-    fun squareQuickScore_capsEachTileHeightAtItsWidth() {
-        composeRule.setContent {
-            ConvocadosWearTheme {
-                QuickScoreContent(
-                    state = WearFixtures.quickScore,
-                    nowOverride = WearFixtures.now,
-                    onIncrementOne = {},
-                    onDecrementOne = {},
-                    onIncrementTwo = {},
-                    onDecrementTwo = {},
-                    onNextSet = {},
-                    onToggleTiebreak = {},
-                )
-            }
+        composeRule.onRoot().performTouchInput {
+            click(Offset(width * 0.25f, height * 0.15f))
         }
-        assertTilesAreNoTallerThanWide(
-            composeRule.onRoot().captureToImage(),
-            context = "square quick score",
+        composeRule.onRoot().performTouchInput {
+            click(Offset(width * 0.75f, height * 0.15f))
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            "the top band of the left half did not add a point — the score control no longer " +
+                "fills the display",
+            1,
+            teamOneIncrements,
+        )
+        assertEquals(
+            "the top band of the right half did not add a point — the score control no longer " +
+                "fills the display",
+            1,
+            teamTwoIncrements,
         )
     }
 
@@ -874,47 +873,6 @@ class WearAdaptiveShapeTest {
                 .format(context, widthFraction * 100, heightFraction * 100),
             widthFraction >= 0.90f && heightFraction >= 0.90f,
         )
-    }
-
-    /**
-     * Each team-tile colour must occupy a block no taller than it is wide on a
-     * square display. Before the cap each half was the full height of the
-     * content (roughly twice its width), which is the tall-rectangle shape the
-     * fix removes.
-     */
-    private fun assertTilesAreNoTallerThanWide(
-        image: ImageBitmap,
-        context: String,
-    ) {
-        val pixels = image.toPixelMap()
-        val colours = listOf("team one" to TEAM_ONE_TILE, "team two" to TEAM_TWO_TILE)
-        colours.forEach { (name, colour) ->
-            var minX = pixels.width
-            var maxX = 0
-            var minY = pixels.height
-            var maxY = 0
-            var found = false
-            for (y in 0 until pixels.height step 2) {
-                for (x in 0 until pixels.width step 2) {
-                    if (pixelsEqual(pixels[x, y], colour)) {
-                        found = true
-                        if (x < minX) minX = x
-                        if (x > maxX) maxX = x
-                        if (y < minY) minY = y
-                        if (y > maxY) maxY = y
-                    }
-                }
-            }
-            assertTrue("$context: no $name tile found", found)
-            val width = (maxX - minX + 1).toFloat()
-            val height = (maxY - minY + 1).toFloat()
-            assertTrue(
-                ("%s: the %s tile is %.0fpx tall and %.0fpx wide — a square display must cap the " +
-                    "height at the tile's width, not stretch it to the full display height")
-                    .format(context, name, height, width),
-                height <= width + 12f,
-            )
-        }
     }
 
     private fun assertTeamTilesUseWidth(

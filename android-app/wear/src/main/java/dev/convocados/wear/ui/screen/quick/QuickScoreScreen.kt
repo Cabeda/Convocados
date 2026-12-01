@@ -36,7 +36,6 @@ import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.scoreContentPadding
 import dev.convocados.wear.ui.scoreEdgePadding
 import dev.convocados.wear.ui.roundListInset
-import dev.convocados.wear.ui.squareScoreTileHeightCap
 import dev.convocados.wear.ui.ongoing.OngoingLaunch
 import dev.convocados.wear.ui.ongoing.RememberOngoingActivity
 import dev.convocados.wear.ui.ongoing.ongoingScoreText
@@ -180,8 +179,8 @@ internal fun QuickScoreContent(
                 } else {
                     // The whole display is the control: left half scores team
                     // one, right half team two. The ring and the clock draw
-                    // over it, so nothing is reserved for them. On square each
-                    // tile is capped at its own width so the pair stays square.
+                    // over it, so nothing is reserved for them. On square both
+                    // halves fill the display, so every point in a half taps.
                     val isRound = LocalConfiguration.current.isScreenRound
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -196,7 +195,7 @@ internal fun QuickScoreContent(
                             onIncrement = onIncrementOne,
                             onDecrement = onDecrementOne,
                             enabled = true,
-                            modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                            modifier = Modifier.weight(1f),
                             shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = true),
                         )
                         TeamScoreButton(
@@ -207,7 +206,7 @@ internal fun QuickScoreContent(
                             onIncrement = onIncrementTwo,
                             onDecrement = onDecrementTwo,
                             enabled = true,
-                            modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                            modifier = Modifier.weight(1f),
                             shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = false),
                         )
                     }
