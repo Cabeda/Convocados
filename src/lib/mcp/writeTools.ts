@@ -744,6 +744,9 @@ async function setTeams(args: Record<string, unknown>, ctx: AuthContext) {
   if (!eventId) throw new McpError("eventId required", -32602, 400);
   const event = await requireEventAccess(ctx, eventId);
 
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) throw new McpError(LINEUP_LOCKED_MESSAGE, -32001, 409);
+
   const teamOnePlayerIds = args.teamOnePlayerIds;
   const teamTwoPlayerIds = args.teamTwoPlayerIds;
   if (!Array.isArray(teamOnePlayerIds) || !Array.isArray(teamTwoPlayerIds)) {

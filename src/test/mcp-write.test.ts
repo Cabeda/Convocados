@@ -612,6 +612,37 @@ describe("MCP write tools — randomize_teams", () => {
   });
 });
 
+describe("MCP write tools — set_teams", () => {
+  it("refuses to rewrite the lineup once the Game has ended", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, {
+      maxPlayers: 4, dateTime: new Date(Date.now() - 3 * 3_600_000), durationMinutes: 60,
+    });
+    for (const [i, name] of ["Alice", "Bob"].entries()) {
+      await addActivePlayer(event.id, event.currentGameId!, name, i);
+    }
+    const [alice, bob] = await prisma.eventPlayer.findMany({
+      where: { eventId: event.id },
+      orderBy: { name: "asc" },
+    });
+    const played = await prisma.teamResult.create({ data: { eventId: event.id, name: "Ninjas" } });
+    await prisma.teamMember.create({ data: { teamResultId: played.id, name: "Alice", order: 0 } });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["manage:teams"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_set_teams", {
+      eventId: event.id,
+      teamOnePlayerIds: [bob.id],
+      teamTwoPlayerIds: [alice.id],
+    })));
+
+    expect(res.status).toBe(409);
+    const teams = await prisma.teamResult.findMany({ where: { eventId: event.id }, include: { members: true } });
+    expect(teams).toHaveLength(1);
+    expect(teams[0].id).toBe(played.id);
+    expect(teams[0].members.map((m) => m.name)).toEqual(["Alice"]);
+  });
+});
+
 describe("MCP write tools — update_payment", () => {
   async function seedCost(eventId: string) {
     // Ledger writes still require the EventCost template (contract 756nurms
