@@ -60,6 +60,7 @@ model User {
   authoredCrewNominations  CrewProposal[]      @relation("CrewProposalNominationAuthor")
   crewProposalInvitesSent  CrewProposalInvite[] @relation("CrewProposalInviteSender")
   claimedCrewProposalInvites CrewProposalInvite[] @relation("CrewProposalInviteClaimer")
+  standingTeamMemberships StandingTeamMember[]
 }
 
 model Session {
@@ -519,12 +520,41 @@ model Crew {
   captainMembership   SeasonMembership?   @relation("CrewCaptain", fields: [captainMembershipId], references: [id], onDelete: SetNull)
   approvedProposal CrewProposal? @relation("CrewProposalApprovedCrew")
   targetProposals  CrewProposal[] @relation("CrewProposalTarget")
+  // The standing team this crew is a snapshot of (#1481). Nullable, no backfill.
+  standingTeamId String?
+  standingTeam   StandingTeam? @relation(fields: [standingTeamId], references: [id], onDelete: SetNull)
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
 
   @@unique([seasonId, name])
   @@unique([seasonId, sortOrder])
   @@index([seasonId])
+  @@index([standingTeamId])
+}
+
+// A team that lives between seasons: its identity is the row (#1481).
+model StandingTeam {
+  id        String               @id @default(cuid())
+  name      String
+  members   StandingTeamMember[]
+  crews     Crew[]
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+}
+
+// Members key on User, not on per-season memberships, so they survive a season.
+model StandingTeamMember {
+  id             String       @id @default(cuid())
+  standingTeamId String
+  standingTeam   StandingTeam @relation(fields: [standingTeamId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Captaincy is a role; a vacant team is claimable. Enforced in application code.
+  captain        Boolean      @default(false)
+  joinedAt       DateTime     @default(now())
+
+  @@unique([standingTeamId, userId])
+  @@index([userId])
 }
 
 model CrewProposal {
