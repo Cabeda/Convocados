@@ -596,7 +596,6 @@ internal fun ScoreEditor(
         Row(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
             TeamScoreButton(
                 teamName = state.teamOneName,
@@ -607,7 +606,7 @@ internal fun ScoreEditor(
                 onDecrement = decOne,
                 enabled = true,
                 modifier = Modifier.weight(1f),
-                shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = true),
+                shape = RectangleShape,
             )
             TeamScoreButton(
                 teamName = state.teamTwoName,
@@ -618,11 +617,9 @@ internal fun ScoreEditor(
                 onDecrement = decTwo,
                 enabled = true,
                 modifier = Modifier.weight(1f),
-                shape = if (isRound) {
-                    MaterialTheme.shapes.large
-                } else {
-                    teamScoreTileShape(false, isLeft = false)
-                },
+                // Same sharp tile on square as team one; round keeps the theme's
+                // rounded second half it has always had.
+                shape = if (isRound) MaterialTheme.shapes.large else RectangleShape,
             )
         }
 

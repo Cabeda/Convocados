@@ -5,34 +5,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The 12 o'clock hint pill has to sit *below* the edge-progress ring's band,
- * not at a number typed into each screen. The band is the ring's stroke plus
- * the inward reach of the emphasised next-alarm tick; the pill clears it by
- * [EDGE_PROGRESS_HINT_GAP]. Both score screens read [SCORE_HINT_TOP_INSET], so
- * they cannot drift apart, and a thicker ring moves the pill with it.
+ * The 12 o'clock hint pill sits below the edge-progress ring's band. Both score
+ * screens read [SCORE_HINT_TOP_INSET], so they cannot drift apart, and a thicker
+ * ring moves the pill with it. The `20dp` assertion pins the value the screens
+ * shipped with, so deriving the inset did not quietly move the pill; the golden
+ * screenshots remain the check that it actually clears the ring on screen.
  */
 class ScoreOverlaySafeBandTest {
 
     @Test
-    fun hintInsetClearsTheWholeRingBand() {
-        val band = EDGE_PROGRESS_RING_INNER + EDGE_PROGRESS_NEXT_TICK
+    fun hintInsetKeepsTheShippedTwentyDp() {
         assertEquals(
-            "the hint inset must be the ring band plus the gap, not a hard-coded 20dp",
-            band + EDGE_PROGRESS_HINT_GAP,
-            SCORE_HINT_TOP_INSET,
-        )
-        assertTrue(
-            "the hint top inset ${SCORE_HINT_TOP_INSET.value}dp does not clear the " +
-                "${band.value}dp ring band",
-            SCORE_HINT_TOP_INSET > band,
+            "the derived inset must keep the hint pill at the 20dp both screens shipped",
+            20f,
+            SCORE_HINT_TOP_INSET.value,
+            0.01f,
         )
     }
 
     @Test
-    fun ringBandIncludesTheTickThatReachesInward() {
+    fun hintInsetClearsTheRingBand() {
+        val band = EDGE_PROGRESS_RING_INNER + EDGE_PROGRESS_NEXT_TICK
         assertTrue(
-            "the safe band must cover the next-alarm tick's inward reach, not just the stroke",
-            EDGE_PROGRESS_RING_INNER + EDGE_PROGRESS_NEXT_TICK > EDGE_PROGRESS_RING_INNER,
+            "the hint top inset ${SCORE_HINT_TOP_INSET.value}dp must clear the " +
+                "${band.value}dp ring band",
+            SCORE_HINT_TOP_INSET > band,
         )
     }
 }

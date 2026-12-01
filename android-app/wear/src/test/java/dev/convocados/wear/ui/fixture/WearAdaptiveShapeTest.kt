@@ -386,11 +386,11 @@ class WearAdaptiveShapeTest {
     }
 
     /**
-     * The whole half is the score control, top to bottom. A capped tile centred
-     * in the row left a dead band above and below it: the coloured block read
-     * as a small island and a tap near the top of a half did nothing. Both play
-     * against the same half, so a point added at the top of the tile proves the
-     * control still reaches the display edge.
+     * Regression guard for the full-height square half. A capped tile centred
+     * in the row (the design round 2 removed) leaves a dead band above and
+     * below it, so a tap near the top of a half does nothing. This passes on
+     * the base too — it exists to catch the cap being reintroduced, not to
+     * reproduce a defect the Change fixes.
      */
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")

@@ -42,11 +42,10 @@ import dev.convocados.wear.ui.ongoing.ongoingScoreText
 import dev.convocados.wear.ui.ongoing.shouldShowQuickGameOngoing
 import dev.convocados.wear.ui.screen.score.GameClock
 import dev.convocados.wear.ui.screen.score.GameEdgeProgress
-import dev.convocados.wear.ui.screen.score.SCORE_HINT_TOP_INSET
 import dev.convocados.wear.ui.screen.score.LARGE_FONT_SCALE
 import dev.convocados.wear.ui.screen.score.MIN_DISPLAY_DP_FOR_SET_HISTORY
+import dev.convocados.wear.ui.screen.score.SCORE_HINT_TOP_INSET
 import dev.convocados.wear.ui.screen.score.TeamScoreButton
-import dev.convocados.wear.ui.screen.score.teamScoreTileShape
 import dev.convocados.wear.ui.screen.score.tennisNameStyle
 import dev.convocados.wear.ui.screen.score.TennisActionLabel
 import kotlinx.coroutines.delay
@@ -181,11 +180,9 @@ internal fun QuickScoreContent(
                     // one, right half team two. The ring and the clock draw
                     // over it, so nothing is reserved for them. On square both
                     // halves fill the display, so every point in a half taps.
-                    val isRound = LocalConfiguration.current.isScreenRound
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TeamScoreButton(
                             teamName = stringResource(R.string.team_default_1),
@@ -196,7 +193,7 @@ internal fun QuickScoreContent(
                             onDecrement = onDecrementOne,
                             enabled = true,
                             modifier = Modifier.weight(1f),
-                            shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = true),
+                            shape = RectangleShape,
                         )
                         TeamScoreButton(
                             teamName = stringResource(R.string.team_default_2),
@@ -207,7 +204,7 @@ internal fun QuickScoreContent(
                             onDecrement = onDecrementTwo,
                             enabled = true,
                             modifier = Modifier.weight(1f),
-                            shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = false),
+                            shape = RectangleShape,
                         )
                     }
                 }
