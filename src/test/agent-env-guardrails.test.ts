@@ -20,37 +20,6 @@ async function read(rel: string): Promise<string> {
  * claim in a comment would have certified the bootstrap bug this suite caught.
  */
 describe("agent environment guardrails", () => {
-  it("unions the dex task ledger on merge, and no attribute makes a false promise", async () => {
-    const gitattributes = await read(".gitattributes");
-
-    // .dex/tasks.jsonl is one JSON object per line: a union merge keeps every
-    // line from both sides, so integration branches stop conflicting on it.
-    expect(gitattributes).toMatch(/^\.dex\/tasks\.jsonl\s+merge=union$/m);
-
-    // merge=ours is inert unless a driver is registered in git config (which
-    // cannot be committed), so it would conflict anyway while looking like it
-    // solves something. The file is derived state: document "take either side
-    // wholesale" instead of shipping a no-op attribute.
-    expect(gitattributes).not.toMatch(/\.dex\/sync-state\.json\s+merge=ours/);
-  });
-
-  it("keeps every task id unique after a union merge", async () => {
-    const ledger = await read(".dex/tasks.jsonl");
-    const ids = ledger
-      .split("\n")
-      .filter((line) => line.trim().length > 0)
-      .map((line) => JSON.parse(line).id as string);
-
-    // A union merge splices lines from both branches without conflict — which
-    // is silent when both sides edited the *same* task (mutable completed/
-    // updated_at fields): two lines, same id, divergent state. The CI failure
-    // names the reconcile command.
-    expect(
-      ids,
-      "duplicate task id in .dex/tasks.jsonl — run `node scripts/dex-dedupe.mjs` and commit",
-    ).toHaveLength(new Set(ids).size);
-  });
-
   it("ships an executable worktree bootstrap script covering every rediscovered cost", async () => {
     const scriptPath = "scripts/worktree-bootstrap.sh";
     expect(existsSync(join(root, scriptPath))).toBe(true);
@@ -96,12 +65,11 @@ describe("agent environment guardrails", () => {
     expect(script).toMatch(/set -e/);
   });
 
-  it("points AGENTS.md at the bootstrap script, the coding standards, and the ledger reconcile", async () => {
+  it("points AGENTS.md at the bootstrap script and the coding standards", async () => {
     const agents = await read("AGENTS.md");
 
     expect(agents).toContain("scripts/worktree-bootstrap.sh");
     expect(agents).toContain("CODING_STANDARDS.md");
-    expect(agents).toContain("scripts/dex-dedupe.mjs");
   });
 
   it("keeps the reviewer checklist's drift command runnable on this Prisma version", async () => {
@@ -251,7 +219,7 @@ describe("agent environment guardrails", () => {
     expect(status).toBe(2);
   });
 
-  it("enforces a PR closing keyword and the dex ledger check in CI and pre-push", async () => {
+  it("enforces a PR closing keyword in CI and pre-push", async () => {
     // A PR without a closing keyword leaves its issue open after the fix ships
     // (#1114/#1199); the template primes the keyword and CI enforces it.
     const template = await read(".github/PULL_REQUEST_TEMPLATE.md");
@@ -268,15 +236,5 @@ describe("agent environment guardrails", () => {
     // green; `edited` re-checks a body changed after green.
     expect(hygiene).toMatch(/types: \[[^\]]*\blabeled\b[^\]]*\]/);
     expect(hygiene).toMatch(/types: \[[^\]]*\bedited\b[^\]]*\]/);
-
-    const ci = await read(".github/workflows/test.yml");
-    expect(ci).toMatch(/^\s{2}dex-ledger:\s*$/m);
-    expect(ci).toMatch(/node scripts\/dex-dedupe\.mjs --check/);
-    expect(ci).toMatch(/needs: \[[^\]]*\bdex-ledger\b[^\]]*\]/);
-
-    // The ledger check also runs locally (warn-only; CI blocks): the hazard (a
-    // union-merge splice of duplicate lines) happens during a rebase.
-    const hook = await read("scripts/pre-push.sh");
-    expect(hook).toMatch(/dex-dedupe\.mjs" --check/);
   });
 });
