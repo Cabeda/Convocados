@@ -8,7 +8,8 @@ import { muted, typo } from "./typeScale";
 
 const LABEL: Record<PaymentMethodType, TranslationKey> = {
   phone: "paymentMethodPhone", mbway: "paymentMethodMbway", revolut_tag: "paymentMethodRevolutTag",
-  revolut_link: "paymentMethodRevolutLink", cash: "paymentMethodCash", other: "paymentMethodOther",
+  revolut_link: "paymentMethodRevolutLink", iban: "paymentMethodIban", cash: "paymentMethodCash",
+  other: "paymentMethodOther",
 };
 
 const action = { display: "inline-flex", alignItems: "center", minHeight: 44, minWidth: 44, ...typo.label, borderRadius: 1, ...focusRing } as const;
@@ -58,7 +59,7 @@ export function PayVia({ methods, amount, currency, inset = true }: Props) {
             {m.type === "phone" && href && (
               <Link href={href} underline="always" sx={action}>{t("payViaCall", { value: shown })}{note}</Link>
             )}
-            {m.type === "mbway" && (
+            {(m.type === "mbway" || m.type === "iban") && (
               <>
                 <Typography sx={{ ...typo.caption, color: "text.primary" }}>{method} {shown}{note}</Typography>
                 <Button

@@ -1909,7 +1909,7 @@ export const openApiSpec = {
                       properties: {
                         type: {
                           type: "string",
-                          enum: ["phone", "mbway", "revolut_tag", "revolut_link", "cash", "other"],
+                          enum: ["phone", "mbway", "revolut_tag", "revolut_link", "iban", "cash", "other"],
                         },
                         value: { type: "string" },
                         label: { type: "string" },

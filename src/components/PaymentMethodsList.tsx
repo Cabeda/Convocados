@@ -22,6 +22,7 @@ const LABEL_KEYS: Record<PaymentMethodType, TranslationKey> = {
   mbway: "paymentMethodMbway",
   revolut_tag: "paymentMethodRevolutTag",
   revolut_link: "paymentMethodRevolutLink",
+  iban: "paymentMethodIban",
   cash: "paymentMethodCash",
   other: "paymentMethodOther",
 };
@@ -138,6 +139,8 @@ function MethodIcon({ type }: { type: PaymentMethodType }) {
     case "revolut_tag":
     case "revolut_link":
       return <Box sx={{ ...sx, bgcolor: "#0075EB", color: "#fff" }}>R</Box>;
+    case "iban":
+      return <Box sx={{ ...sx, bgcolor: "#1565c0", color: "#fff" }}>IB</Box>;
     case "cash":
       return <Box sx={{ ...sx, bgcolor: "#4caf50", color: "#fff" }}>$</Box>;
     case "other":

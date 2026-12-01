@@ -1198,7 +1198,7 @@ export interface ApiOperations {
   "PUT /api/me/payment-details": {
     body: {
       phone?: string;
-      paymentDetails?: { type: "phone" | "mbway" | "revolut_tag" | "revolut_link" | "cash" | "other"; value: string; label?: string }[];
+      paymentDetails?: { type: "phone" | "mbway" | "revolut_tag" | "revolut_link" | "iban" | "cash" | "other"; value: string; label?: string }[];
       sharePaymentDetails?: boolean;
     };
   };
