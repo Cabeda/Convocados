@@ -1018,6 +1018,9 @@ describe("MCP write tools — additional validation and auth gaps", () => {
     const body: any = await res.json();
     const data = JSON.parse(body.result.content[0].text);
     expect(data.id).toBeTruthy();
+    const event = await prisma.event.findUnique({ where: { id: data.id } });
+    // 18:00 wall-clock in Europe/Lisbon (WEST, UTC+1 in June) is 17:00Z.
+    expect(event?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
   });
 });
 describe("MCP write tools — update_event", () => {
@@ -1062,6 +1065,31 @@ describe("MCP write tools — update_event", () => {
       eventId: event.id, dateTime: new Date(Date.now() - 3600_000).toISOString(),
     })));
     expect(res.status).toBe(400);
+  });
+
+  it("parses a wall-clock dateTime in the supplied timezone", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00", timezone: "Europe/Lisbon",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // Same instant create_event stores for the identical wall-clock input.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("keeps the instant of an absolute ISO dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00:00Z", timezone: "Europe/Lisbon",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T18:00:00.000Z");
   });
 
   it("re-anchors a monthly event only when the day changes", async () => {
