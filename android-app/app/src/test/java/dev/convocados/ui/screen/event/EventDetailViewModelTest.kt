@@ -1037,4 +1037,81 @@ class EventDetailViewModelTest {
         }
         coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
     }
+
+    private fun stakesViewModel(): EventDetailViewModel {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        return EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+    }
+
+    private val preview = StakesPreview(seasonId = "s1", seasonName = "Autumn", roundAvailable = true)
+
+    @Test
+    fun `stakes are asked for once after a burst of moves, with the lineups as they ended`() = runTest {
+        coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = true, preview = preview)
+        val viewModel = stakesViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceTimeBy(100)
+            viewModel.loadStakes(eventId, listOf("Ana", "Bia"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertEquals(preview, expectMostRecentItem().stakes)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 1) { api.fetchStakesPreview(eventId, any(), any()) }
+        coVerify { api.fetchStakesPreview(eventId, listOf("Ana", "Bia"), listOf("Bruno")) }
+    }
+
+    @Test
+    fun `an inactive answer or a refusal clears the stakes, offline keeps the last answer`() = runTest {
+        val viewModel = stakesViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = true, preview = preview)
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertEquals(preview, expectMostRecentItem().stakes)
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } throws java.io.IOException("offline")
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertEquals(preview, viewModel.state.value.stakes)
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } throws ApiException(403, "Only Season participants can view the Stakes Preview.")
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.stakes)
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = true, preview = preview)
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = false)
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.stakes)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `no teams means no request and no stakes`() = runTest {
+        val viewModel = stakesViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.loadStakes(eventId, emptyList(), emptyList())
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.stakes)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 0) { api.fetchStakesPreview(any(), any(), any()) }
+    }
 }

@@ -729,4 +729,15 @@
     <string name="story_tb_save_name">Salva il nome</string>
     <string name="story_tb_renamed">Squadra rinominata in %1$s</string>
     <string name="story_tb_rename_failed">Non è stato possibile rinominare la squadra. Riprova.</string>
+    <string name="story_stakes_title">In palio</string>
+    <string name="story_stakes_outcome_one">%1$s vince</string>
+    <string name="story_stakes_outcome_draw">Pareggio</string>
+    <string name="story_stakes_outcome_two">%1$s vince</string>
+    <string name="story_stakes_pts">%1$s pt</string>
+    <string name="story_stakes_rank_delta">%1$s RP</string>
+    <string name="story_stakes_no_round">Tutte le %1$s giornate sono giocate — la classifica non può cambiare.</string>
+    <string name="story_stakes_crews_title">Crew</string>
+    <string name="story_stakes_crew_place">#%1$s in classifica</string>
+    <string name="story_stakes_provisional">Provvisorio</string>
+    <string name="story_ng_close_aria">Chiudi</string>
 </resources>

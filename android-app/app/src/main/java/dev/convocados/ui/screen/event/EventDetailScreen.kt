@@ -93,6 +93,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
 import dev.convocados.ui.screen.event.story.claimableRow
 import dev.convocados.ui.screen.event.story.namesAfterRename
+import dev.convocados.ui.screen.event.story.STAKES_DEBOUNCE_MS
+import dev.convocados.ui.screen.event.story.StakesSheet
+import dev.convocados.ui.screen.event.story.crewChips
+import dev.convocados.ui.screen.event.story.crewMapFromLineup
+import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewRoundScore
+import dev.convocados.ui.screen.event.story.scenarioAt
+import dev.convocados.ui.screen.event.story.stakeMap
+import dev.convocados.ui.screen.event.story.teamLabel
+import dev.convocados.ui.screen.event.story.stakesLineups
 import dev.convocados.ui.screen.event.story.PlayAgain
 import dev.convocados.ui.screen.event.story.playAgainShown
 import dev.convocados.ui.screen.event.story.playAgainView
@@ -149,6 +159,8 @@ import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -192,6 +204,9 @@ data class EventScreenState(
     val teamMoveAnimation: TeamMoveAnimation? = null,
     val teamShuffleAnimation: Boolean = false,
     val teamRatings: Map<String, Int>? = null,
+    /** "What's at stake" for the drawn lineups; null when there is no Season for this viewer or nothing left to project. */
+    val stakes: StakesPreview? = null,
+    val stakesScenario: Int = 0,
     val teamViewMode: TeamViewMode = TeamViewMode.List,
     val isFollowing: Boolean = false,
     val isPlayer: Boolean = false,
@@ -877,6 +892,35 @@ class EventDetailViewModel @Inject constructor(
                 .onSuccess { repository.refreshEventDetail(eventId); onDone(true) }
                 .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
         }
+    }
+
+    private var stakesJob: Job? = null
+
+    /**
+     * Ask the server what the next game is worth for the lineups as they are now. Debounced like the web's `useStakes`
+     * so a burst of moves is one request; a refusal (no Season, not a participant, signed out) clears it, and being
+     * offline keeps the last answer on screen. Empty lineups clear it at once.
+     */
+    fun loadStakes(eventId: String, teamOne: List<String>, teamTwo: List<String>) {
+        stakesJob?.cancel()
+        val lineups = stakesLineups(teamOne, teamTwo)
+        if (lineups == null) {
+            if (_state.value.stakes != null) _state.value = _state.value.copy(stakes = null, stakesScenario = 0)
+            return
+        }
+        stakesJob = viewModelScope.launch {
+            delay(STAKES_DEBOUNCE_MS)
+            runCatching { api.fetchStakesPreview(eventId, lineups.first, lineups.second) }
+                .onSuccess { r -> _state.value = _state.value.copy(stakes = if (r.active) r.preview else null) }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    if (e is ApiException) _state.value = _state.value.copy(stakes = null)
+                }
+        }
+    }
+
+    fun setStakesScenario(index: Int) {
+        _state.value = _state.value.copy(stakesScenario = index)
     }
 
     /** The organizer renames one team: both names go to the server, the other side as it is. [onDone] says whether it took. */
@@ -1672,6 +1716,20 @@ fun EventDetailScreen(
                             // Teams: once drawn they ARE the roster, grouped (two columns, or the pitch). The organizer's draw
                             // control sits under the roster blocks, beside Manage lineup.
                             val teams = ev.teamResults.orEmpty()
+                            // What's at stake: asked for whenever the drawn lineups change, only while the viewer is signed in.
+                            val teamOneNames = teams.getOrNull(0)?.members?.map { it.name }.orEmpty()
+                            val teamTwoNames = teams.getOrNull(1)?.members?.map { it.name }.orEmpty()
+                            val stakesAsked = teamsDrawn && effectiveUser != null
+                            LaunchedEffect(stakesAsked, teamOneNames, teamTwoNames) {
+                                if (stakesAsked) viewModel.loadStakes(eventId, teamOneNames, teamTwoNames) else viewModel.loadStakes(eventId, emptyList(), emptyList())
+                            }
+                            val stakesData = state.stakes.takeIf { teamsDrawn }
+                            val stakesScenario = stakesData?.scenarioAt(state.stakesScenario)
+                            val stakesCrews = remember(stakesData) { stakesData?.let { crewMapFromLineup(it.lineup) }.orEmpty() }
+                            val livePoints = stakesScenario?.let { liveContribution(teamOneNames, teamTwoNames, it.outcome) }.orEmpty()
+                            val liveCrewScore = liveCrewRoundScore(teamOneNames + teamTwoNames, stakesCrews, livePoints)
+                            val crewNames = stakesCrews.mapNotNull { (name, crew) -> crew?.let { name to it.crewName } }.toMap()
+                            var stakesOpen by rememberSaveable { mutableStateOf(false) }
                             if (teamsDrawn) {
                                 val canMoveTeams = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
                                 TeamsSection(
@@ -1690,17 +1748,33 @@ fun EventDetailScreen(
                                         claimName = claimable?.name,
                                         claimBusy = claiming,
                                         canRename = canEdit,
+                                        crews = crewNames,
+                                        crewChips = stakesScenario?.let { crewChips(it, liveCrewScore) },
+                                        hasStakes = stakesData != null,
                                     ),
                                     mode = state.teamViewMode,
                                     onMode = { viewModel.setTeamViewMode(it) },
                                     onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
                                     onProfile = onUserClick,
                                     onClaim = onClaim,
+                                    onOpenStakes = { stakesOpen = true },
                                     onRename = { index, name ->
                                         viewModel.renameTeam(eventId, index, name, one = ev.teamOneName, two = ev.teamTwoName) { ok ->
                                             scope.launch { snackbarHostState.showSnackbar(if (ok) context.getString(R.string.story_tb_renamed, name) else renameFailedText, duration = SnackbarDuration.Short) }
                                         }
                                     },
+                                )
+                            }
+                            if (stakesOpen && stakesData != null && teams.size == 2) {
+                                StakesSheet(
+                                    data = stakesData,
+                                    scenarioIndex = state.stakesScenario,
+                                    onScenario = { viewModel.setStakesScenario(it) },
+                                    teamNames = teamLabel(teams[0].name, 0) to teamLabel(teams[1].name, 1),
+                                    crewOf = { crewNames[it] },
+                                    stakes = stakesScenario?.let { stakeMap(it, livePoints) }.orEmpty(),
+                                    liveCrewScore = liveCrewScore,
+                                    onDismiss = { stakesOpen = false },
                                 )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.

@@ -10,6 +10,9 @@ import dev.convocados.data.api.StakesScenario
  * it); what is derived here is only what depends on which side a person is on, so a move shows at once.
  */
 
+/** A burst of moves is one request: the web's `useStakes` waits this long. */
+const val STAKES_DEBOUNCE_MS = 250L
+
 /** The three results, always in this order (the sheet's toggle follows it). */
 val OUTCOMES: List<String> = listOf("teamOne", "draw", "teamTwo")
 
@@ -50,10 +53,12 @@ fun liveCrewRoundScore(roster: List<String>, crewByPlayer: Map<String, CrewRef?>
 /** A Crew's projected bottom line for one team's header chip. */
 data class CrewChip(val crewId: String, val name: String, val roundScore: Double, val positionAfter: Int, val passed: Int) {
     /** The chip's text: "Crew 3 pts ▲1 · #2". Whole points; the arrow only when the place changes. */
-    fun label(pts: String): String {
-        val move = if (passed > 0) " ▲$passed" else if (passed < 0) " ▼${-passed}" else ""
-        return "$name $pts$move · #$positionAfter"
-    }
+    fun label(pts: String): String = "$name $pts${move()} · #$positionAfter"
+
+    /** The sheet's line: "Crew 3 pts #1 of the table ▲2" (the place in words, the arrow last). */
+    fun tableLabel(pts: String, place: String): String = "$name $pts $place${move()}"
+
+    private fun move(): String = if (passed > 0) " ▲$passed" else if (passed < 0) " ▼${-passed}" else ""
 }
 
 /** The Crews of each team ([teamOne, teamTwo]) with their round score for the selected result, live. */

@@ -98,6 +98,11 @@ class StakesLogicTest {
         assertEquals("Greens 0 pts · #3", CrewChip("c3", "Greens", 0.0, 3, 0).label("0 pts"))
     }
 
+    @Test fun `the sheet's line puts the place in words and the arrow last`() {
+        assertEquals("Reds 3 pts #1 of the table ▲2", CrewChip("c1", "Reds", 3.0, 1, 2).tableLabel("3 pts", "#1 of the table"))
+        assertEquals("Greens 0 pts #3 of the table", CrewChip("c3", "Greens", 0.0, 3, 0).tableLabel("0 pts", "#3 of the table"))
+    }
+
     @Test fun `a person's stake uses the live points where the lineup moved`() {
         val stakes = stakeMap(scenario, mapOf("Ana" to 0))
         assertEquals(0, stakes["Ana"]!!.contribution)

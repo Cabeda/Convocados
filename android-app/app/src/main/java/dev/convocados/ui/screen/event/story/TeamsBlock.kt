@@ -54,6 +54,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -72,6 +73,7 @@ import dev.convocados.data.api.TeamResult
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.screen.event.TeamFieldView
+import dev.convocados.util.normalizeForMatch
 import dev.convocados.ui.screen.event.TeamMoveAnimation
 import dev.convocados.ui.screen.event.TeamViewMode
 import dev.convocados.designsystem.ExpressiveMotion
@@ -106,7 +108,16 @@ data class TeamsUi(
     val claimBusy: Boolean = false,
     /** The organizer renames a team: a pencil beside each heading. */
     val canRename: Boolean = false,
+    /** The Crew each person plays for, by name: only when the season has stakes for this lineup. */
+    val crews: Map<String, String> = emptyMap(),
+    /** Each team's Crews with their round score for the selected result ([teamOne, teamTwo]); null when there are none. */
+    val crewChips: List<List<CrewChip>>? = null,
+    /** There is a "What's at stake" to open. */
+    val hasStakes: Boolean = false,
 )
+
+/** The chips sit in the pitch view from a tablet width up: on a phone they would crowd the pitch (the web hides them below 600 dp too). */
+private const val CHIPS_MIN_WIDTH_DP = 600
 
 /** How long the teams take to unfold when they appear while the page is open. */
 private const val REVEAL_MS = 280
@@ -125,6 +136,7 @@ fun teamLabel(name: String, index: Int): String = when (val title = teamTitle(na
  * The block unfolds once when the teams appear while the page is open, never when it is opened onto teams that were
  * drawn yesterday (a screen reader hears "Teams are ready" once, as a polite live region).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TeamsSection(
     ui: TeamsUi,
@@ -135,6 +147,7 @@ fun TeamsSection(
     modifier: Modifier = Modifier,
     onClaim: () -> Unit = {},
     onRename: (index: Int, name: String) -> Unit = { _, _ -> },
+    onOpenStakes: () -> Unit = {},
 ) {
     val hasTeams = ui.teams.size == 2
     // What the page showed when it was first drawn: teams already there are plain, teams that arrive unfold.
@@ -186,6 +199,14 @@ fun TeamsSection(
             }
             if (ui.teams.size == 2) {
                 if (mode == TeamViewMode.Field) {
+                    val wide = LocalConfiguration.current.screenWidthDp >= CHIPS_MIN_WIDTH_DP
+                    ui.crewChips?.takeIf { wide && it.any(List<CrewChip>::isNotEmpty) }?.let { chips ->
+                        FlowRow(
+                            Modifier.fillMaxWidth().padding(top = 8.dp).testTag("crew-chips"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) { chips.flatten().forEach { CrewChipView(it, withPlace = false) } }
+                    }
                     TeamFieldView(
                         teams = ui.teams,
                         sport = ui.sport,
@@ -201,6 +222,11 @@ fun TeamsSection(
                     )
                 } else {
                     TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp), onClaim, onRename)
+                }
+            }
+            if (ui.hasStakes) {
+                TextButton(onClick = onOpenStakes, modifier = Modifier.heightIn(min = 44.dp).testTag("stakes-open")) {
+                    Text(stringResource(R.string.story_stakes_title), style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -317,6 +343,7 @@ fun TeamColumns(
                             onMove = onMove,
                             userId = ui.userIds[member.name],
                             onProfile = onProfile,
+                            crew = ui.crews[member.name]?.takeIf { normalizeForMatch(it) != normalizeForMatch(label) },
                             claim = onClaim.takeIf { ui.claimName != null && member.name == ui.claimName },
                             claimBusy = ui.claimBusy,
                             toOtherIcon = if (index == 0) Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack,
@@ -347,6 +374,7 @@ private fun TeamPlayerRow(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     userId: String?,
     onProfile: (String) -> Unit,
+    crew: String?,
     claim: (() -> Unit)?,
     claimBusy: Boolean,
     toOtherIcon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -364,7 +392,7 @@ private fun TeamPlayerRow(
         label = "team-arrival",
     )
     val positionText = positionLabel(position)
-    val sub = listOfNotNull(positionText, rating?.toString()).joinToString(" · ")
+    val sub = listOfNotNull(crew, positionText, rating?.toString()).joinToString(" · ")
     val ratingSpoken = rating?.let { stringResource(R.string.story_tb_rating, it) }
     Row(
         Modifier
@@ -381,7 +409,7 @@ private fun TeamPlayerRow(
                 .let { m -> userId?.let { id -> m.clickable { onProfile(id) } } ?: m }
                 .padding(vertical = 4.dp)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = listOfNotNull(member.name + if (me) " ($youTag)" else "", ratingSpoken, positionText).joinToString(", ")
+                    contentDescription = listOfNotNull(member.name + if (me) " ($youTag)" else "", crew, ratingSpoken, positionText).joinToString(", ")
                 },
             verticalArrangement = Arrangement.Center,
         ) {

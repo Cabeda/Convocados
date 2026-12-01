@@ -729,4 +729,15 @@
     <string name="story_tb_save_name">Namen speichern</string>
     <string name="story_tb_renamed">Team umbenannt in %1$s</string>
     <string name="story_tb_rename_failed">Das Team konnte nicht umbenannt werden. Versuche es erneut.</string>
+    <string name="story_stakes_title">Was auf dem Spiel steht</string>
+    <string name="story_stakes_outcome_one">%1$s gewinnt</string>
+    <string name="story_stakes_outcome_draw">Unentschieden</string>
+    <string name="story_stakes_outcome_two">%1$s gewinnt</string>
+    <string name="story_stakes_pts">%1$s Pkt</string>
+    <string name="story_stakes_rank_delta">%1$s RP</string>
+    <string name="story_stakes_no_round">Alle %1$s Runden sind gespielt — die Tabelle kann sich nicht ändern.</string>
+    <string name="story_stakes_crews_title">Crews</string>
+    <string name="story_stakes_crew_place">#%1$s in der Tabelle</string>
+    <string name="story_stakes_provisional">Vorläufig</string>
+    <string name="story_ng_close_aria">Schließen</string>
 </resources>
