@@ -37,8 +37,8 @@ interface Props {
   inviteToken?: string | null;
   onCancelGame: () => void;
   onOpenNotifications: () => void;
-  /** Follow, as the sheet shows it: null when signed out (the row then reads "Sign in to follow"). */
-  following: boolean | null;
+  /** Follow, as the sheet shows it for this viewer. */
+  following: boolean;
   onFollow: () => void;
   onEdit: () => void;
 }
@@ -102,8 +102,8 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
   const calm = useMediaQuery("(prefers-reduced-motion: reduce)");
   const side = useMediaQuery(theme.breakpoints.up("md"));
 
-  // Follow reads as what a tap will do: "Follow game", "Following", or "Sign in to follow" when signed out.
-  const labelOf = (id: MenuItemId) => (id === "follow" ? t(following === null ? "signInToFollow" : following ? "followingGame" : "followGame") : t(LABEL[id]));
+  // Follow reads as what a tap will do: "Follow game" or "Following".
+  const labelOf = (id: MenuItemId) => (id === "follow" ? t(following ? "followingGame" : "followGame") : t(LABEL[id]));
   const link = (href: string, external = false) => ({ component: "a", href, onClick: onClose, ...(external ? { target: "_blank", rel: "noopener noreferrer" } : {}) });
   const target = (id: MenuItemId) => {
     const page = (name: string) => link(`/events/${eventId}/${name}${inviteToken ? `?inviteToken=${encodeURIComponent(inviteToken)}` : ""}`);

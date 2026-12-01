@@ -157,20 +157,17 @@ class ApiClient @Inject constructor(
     ): T =
         authenticatedRequest(HttpMethod.Post, path, body, extraHeaders = mapOf(headerName to headerValue)).body()
 
-    /** Unauthenticated POST for token exchange */
-    suspend fun exchangeCode(code: String): OAuthTokenResponse {
+    /** Unauthenticated POST for token exchange. PKCE verifier binds the code to this device. */
+    suspend fun exchangeCode(code: String, codeVerifier: String): OAuthTokenResponse {
         val response = client.post("$baseUrl/api/auth/mobile-callback") {
             contentType(ContentType.Application.Json)
-            setBody(mapOf("code" to code))
+            setBody(mapOf("code" to code, "code_verifier" to codeVerifier))
         }
         if (!response.status.isSuccess()) {
             throw ApiException(response.status.value, "Token exchange failed")
         }
         return response.body()
     }
-
-    fun getLoginUrl(redirectUri: String): String =
-        "$baseUrl/api/auth/mobile-callback?redirect_uri=${redirectUri.encodeURLParameter()}"
 
     suspend fun fetchCalendarIcs(eventId: String): String {
         val response = authenticatedRequest(HttpMethod.Get, "/api/events/$eventId/calendar")

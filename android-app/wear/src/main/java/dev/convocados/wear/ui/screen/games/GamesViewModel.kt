@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.repository.WearGameRepository
 import dev.convocados.wear.data.repository.WearScoreRepository
+import dev.convocados.wear.data.repository.WearTeamRepository
 import dev.convocados.wear.data.sync.ScoreSyncWorker
 import dev.convocados.wear.util.canScoreGame
 import dev.convocados.wear.util.isStalePastGame
@@ -29,6 +30,9 @@ data class GamesUiState(
     val isLoading: Boolean = true,
     val isOffline: Boolean = false,
     val pendingSyncCount: Int = 0,
+    /** Queued writes that hit the retry cap and need a user decision. */
+    val stuckCount: Int = 0,
+    val confirmingDiscard: Boolean = false,
     val error: String? = null,
     val canScoreGameIds: Set<String> = emptySet(),
     val showPastGames: Boolean = false,
@@ -39,6 +43,7 @@ data class GamesUiState(
 class GamesViewModel @Inject constructor(
     private val repository: WearGameRepository,
     private val scoreRepository: WearScoreRepository,
+    private val teamRepository: WearTeamRepository,
     private val workManager: WorkManager,
 ) : ViewModel() {
 
@@ -89,6 +94,14 @@ class GamesViewModel @Inject constructor(
                 }
         }
 
+        viewModelScope.launch {
+            combine(
+                scoreRepository.observeStuckCount(),
+                repository.observeStuckActionCount(),
+            ) { scores, actions -> scores + actions }
+                .collect { stuck -> _uiState.update { it.copy(stuckCount = stuck) } }
+        }
+
         refresh()
     }
 
@@ -115,6 +128,25 @@ class GamesViewModel @Inject constructor(
 
     fun loadMorePast() {
         _uiState.update { it.copy(visiblePastCount = it.visiblePastCount + 5) }
+    }
+
+    /** Ask before an irreversible wipe of the stuck score, add and start queues. */
+    fun requestDiscardStuck() {
+        _uiState.update { it.copy(confirmingDiscard = true) }
+    }
+
+    fun cancelDiscardStuck() {
+        _uiState.update { it.copy(confirmingDiscard = false) }
+    }
+
+    /** Force-clear the stuck score, add and start queues after confirmation. */
+    fun discardStuck() {
+        viewModelScope.launch {
+            scoreRepository.discardStuckScores()
+            teamRepository.discardStuckAdds()
+            repository.discardStuckStarts()
+            _uiState.update { it.copy(confirmingDiscard = false) }
+        }
     }
 
     private fun findBestGame(games: List<WearGameEntity>, now: Instant): WearGameEntity? {

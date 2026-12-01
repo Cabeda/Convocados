@@ -2347,6 +2347,35 @@ export const openApiSpec = {
         responses: { "405": { description: "Use POST with Mcp-Method header" } },
       },
     },
+    // ── Standing teams ──────────────────────────────────────────────────
+    "/api/standing-teams": {
+      get: {
+        summary: "List the standing teams the caller belongs to",
+        tags: ["Standing Teams"],
+        responses: { "200": { description: "Standing teams" }, ...errorResponses },
+      },
+      post: {
+        summary: "Create a standing team with the caller as captain",
+        tags: ["Standing Teams"],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 50 }, memberUserIds: { type: "array", items: { type: "string" } } } } } } },
+        responses: { "201": { description: "Standing team created" }, ...errorResponses },
+      },
+    },
+    "/api/standing-teams/{teamId}": {
+      get: {
+        summary: "Read a standing team the caller belongs to",
+        tags: ["Standing Teams"],
+        parameters: [{ name: "teamId", in: "path" as const, required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Standing team" }, ...errorResponses },
+      },
+      patch: {
+        summary: "Rename a standing team, manage members, or hand off/claim captaincy",
+        tags: ["Standing Teams"],
+        parameters: [{ name: "teamId", in: "path" as const, required: true, schema: { type: "string" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["rename", "add", "remove", "leave", "handoff", "claim"] }, name: { type: "string", minLength: 1, maxLength: 50 }, userId: { type: "string" } } } } } },
+        responses: { "200": { description: "Standing team updated" }, ...errorResponses },
+      },
+    },
     // ── Admin ───────────────────────────────────────────────────────────
     "/api/admin/check": {
       get: {
@@ -2435,6 +2464,7 @@ export const openApiSpec = {
     { name: "Events", description: "Create and manage game events" },
     { name: "Players", description: "Add, remove, and manage players" },
     { name: "Teams", description: "Team assignments and randomization" },
+    { name: "Standing Teams", description: "Cross-season team identity, membership and captaincy" },
     { name: "History", description: "Game history and scores" },
     { name: "Ratings", description: "ELO player ratings" },
     { name: "Calendar", description: "iCal feeds and calendar integration" },

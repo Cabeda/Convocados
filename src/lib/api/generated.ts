@@ -1347,6 +1347,28 @@ export interface ApiOperations {
       params?: Record<string, unknown>;
     };
   };
+  "GET /api/standing-teams": Record<string, never>;
+  "POST /api/standing-teams": {
+    body: {
+      name: string;
+      memberUserIds?: string[];
+    };
+  };
+  "GET /api/standing-teams/{teamId}": {
+    params: {
+      teamId: string;
+    };
+  };
+  "PATCH /api/standing-teams/{teamId}": {
+    params: {
+      teamId: string;
+    };
+    body: {
+      action: "rename" | "add" | "remove" | "leave" | "handoff" | "claim";
+      name?: string;
+      userId?: string;
+    };
+  };
   "GET /api/admin/check": {
     response: {
       isAdmin: boolean;

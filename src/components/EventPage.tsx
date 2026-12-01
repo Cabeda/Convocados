@@ -381,7 +381,6 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 onSaveDateTime={handleSaveDateTime}
                 onSaveSport={handleSaveSport}
                 onClaimOwnership={handleClaimOwnership}
-                onSignedIn={() => { refetchSession?.(); fetchEvent(); }}
                 onCancelGame={() => setCancelConfirmOpen(true)}
               />
               <OfflineNotice since={offlineSince} />

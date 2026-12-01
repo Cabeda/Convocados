@@ -332,6 +332,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun submitRsvp(eventId: String, status: String): OkResponse =
         client.post("/api/events/$eventId/rsvp", RsvpSubmitRequest(status))
 
+    /** The signed-in viewer's own answer for this game (`yes`, `no`, `maybe`), or null when they have not answered. */
+    suspend fun fetchMyRsvp(eventId: String): RsvpStatusResponse =
+        client.get("/api/events/$eventId/rsvp")
+
     /** Leave the event: archives the Player row, sets RSVP "no" and unfollows */
     suspend fun leaveEvent(eventId: String): OkResponse =
         client.post("/api/events/$eventId/leave")
@@ -375,9 +379,21 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun removeProfilePhoto(): ProfilePhotoResponse =
         client.delete("/api/me/photo")
 
+    // ── Stakes preview ────────────────────────────────────────────────────
+    suspend fun fetchStakesPreview(eventId: String, teamOne: List<String>, teamTwo: List<String>): StakesPreviewResponse =
+        client.post("/api/events/$eventId/stakes-preview", StakesPreviewRequest(teamOne, teamTwo))
+
+    // ── Team names ────────────────────────────────────────────────────────
+    suspend fun updateTeamNames(eventId: String, teamOneName: String, teamTwoName: String): OkResponse =
+        client.put("/api/events/$eventId/team-names", TeamNamesRequest(teamOneName, teamTwoName))
+
     // ── Reorder players ───────────────────────────────────────────────────
     suspend fun reorderPlayers(eventId: String, playerIds: List<String>): OkResponse =
         client.put("/api/events/$eventId/reorder-players", ReorderPlayersRequest(playerIds))
+
+    /** Back to sign-up order. The server may also clear teams that held bench players. */
+    suspend fun resetPlayerOrder(eventId: String): OkResponse =
+        client.post("/api/events/$eventId/reset-player-order")
 
     // ── Ratings recalculate ───────────────────────────────────────────────
     suspend fun recalculateRatings(eventId: String): OkResponse =
@@ -417,7 +433,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     // ── Share URL ─────────────────────────────────────────────────────────
     fun getShareUrl(eventId: String): String =
-        "${client.getLoginUrl("").substringBefore("/api")}/events/$eventId"
+        "${client.serverUrl}/events/$eventId"
 
     // ── MVP Voting ────────────────────────────────────────────────────────
     suspend fun castMvpVote(eventId: String, historyId: String, votedForPlayerId: String): MvpVoteResponse =
@@ -562,6 +578,7 @@ data class CreateEventRequest(
 @Serializable data class UpdateProfileRequest(val name: String)
 @Serializable data class UpdateProfilePhotoRequest(val image: String)
 @Serializable data class ProfilePhotoResponse(val ok: Boolean = false, val image: String? = null)
+@Serializable data class TeamNamesRequest(val teamOneName: String, val teamTwoName: String)
 @Serializable data class ReorderPlayersRequest(val playerIds: List<String>)
 @Serializable data class CostOverrideRequest(val playerName: String, val amount: Double)
 @Serializable data class LocationWithCoordsRequest(val location: String, val latitude: Double, val longitude: Double)
@@ -585,3 +602,4 @@ data class FollowOverridesRequest(
 @Serializable data class InvitationOptOutResponse(val ok: Boolean = false, val optedOut: Boolean = false)
 
 @Serializable data class RsvpSubmitRequest(val status: String)
+@Serializable data class RsvpStatusResponse(val status: String? = null)

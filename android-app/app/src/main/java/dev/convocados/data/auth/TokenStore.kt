@@ -71,6 +71,21 @@ class TokenStore @Inject constructor(@ApplicationContext context: Context) : OAu
         _isAuthenticated.value = false
     }
 
+    /**
+     * PKCE verifier for a magic-link sign-in in progress. It must survive the
+     * browser round trip (and process death), so it lives beside the tokens but
+     * is never sent until the code is exchanged.
+     */
+    fun setPkceVerifier(verifier: String) {
+        prefs.edit().putString("pkce_verifier", verifier).apply()
+    }
+
+    fun getPkceVerifier(): String? = prefs.getString("pkce_verifier", null)
+
+    fun clearPkceVerifier() {
+        prefs.edit().remove("pkce_verifier").apply()
+    }
+
     fun isExpired(): Boolean {
         val tokens = getTokens() ?: return true
         return System.currentTimeMillis() >= tokens.expiresAt - 60_000
