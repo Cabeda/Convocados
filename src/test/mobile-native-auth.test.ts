@@ -271,7 +271,8 @@ describe("POST /api/auth/mobile-native — magic-link", () => {
     expect(mockAuthHandler).not.toHaveBeenCalled();
   });
 
-  it("returns success when better-auth accepts the request", async () => {
+  it("forwards the PKCE challenge to mobile-callback in the magic link", async () => {
+    mockAuthHandler.mockClear();
     mockAuthHandler.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
 
     const res = await POST(ctx({ action: "magic-link", email: "user@example.com", ...PKCE }));
@@ -279,6 +280,11 @@ describe("POST /api/auth/mobile-native — magic-link", () => {
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.message).toContain("Magic link sent");
+
+    // The callback must carry the exact challenge or every magic-link dies.
+    const { callbackURL } = await (mockAuthHandler.mock.calls[0][0] as Request).json();
+    expect(callbackURL).toContain(`code_challenge=${PKCE.code_challenge}`);
+    expect(callbackURL).toContain("code_challenge_method=S256");
   });
 
   it("returns 400 when better-auth rejects the request", async () => {

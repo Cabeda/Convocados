@@ -169,9 +169,6 @@ class ApiClient @Inject constructor(
         return response.body()
     }
 
-    fun getLoginUrl(redirectUri: String): String =
-        "$baseUrl/api/auth/mobile-callback?redirect_uri=${redirectUri.encodeURLParameter()}"
-
     suspend fun fetchCalendarIcs(eventId: String): String {
         val response = authenticatedRequest(HttpMethod.Get, "/api/events/$eventId/calendar")
         return response.bodyAsText()

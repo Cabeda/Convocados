@@ -117,6 +117,17 @@ describe("POST /api/auth/mobile-callback — PKCE verification", () => {
     expect(tokens.refresh_token).toBeDefined();
   });
 
+  it("refuses a legacy code minted without a challenge", async () => {
+    // Pre-PKCE codes carry no challenge and must never redeem (5-min expiry).
+    const code = crypto.randomBytes(32).toString("hex");
+    const data = { id: `mcode_${code}`, token: `mcode_${code}`, expiresAt: new Date(Date.now() + 60_000), userId: "pkce-user", clientId: "convocados-mobile-app", scopes: "_onetime_code", codeChallenge: null };
+    await prisma.oauthAccessToken.create({ data });
+    const res = await POST(postCtx({ code, code_verifier: VERIFIER }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/code_verifier/i);
+    expect(await findCode(code)).not.toBeNull();
+  });
+
   it("rejects a wrong verifier without consuming the code", async () => {
     const { code } = await requestCode();
 

@@ -66,7 +66,7 @@ class TokenStore @Inject constructor(@ApplicationContext context: Context) : OAu
         _isAuthenticated.value = true
     }
 
-    override     fun clearTokens() {
+    override fun clearTokens() {
         prefs.edit().clear().apply()
         _isAuthenticated.value = false
     }
