@@ -288,10 +288,27 @@ export async function isGamePayer(eventId: string, gameId: string, userId: strin
 }
 
 /**
+ * The share most of a played occurrence's roll was charged. A waived or stale,
+ * archived row must not decide what a new row pays, so take the modal amount
+ * (ties favour the higher share) instead of whichever row sorts first.
+ */
+function modalFrozenAmount(values: unknown[]): number | null {
+  const counts = new Map<number, number>();
+  for (const value of values) {
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    const cents = Math.round(value * 100);
+    counts.set(cents, (counts.get(cents) ?? 0) + 1);
+  }
+  if (!counts.size) return null;
+  const [cents] = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  return cents / 100;
+}
+
+/**
  * The share a played occurrence was charged, for a row this sync has to create.
- * Prefer an existing GamePayment row (the frozen roll); fall back to the
- * occurrence's history paymentsSnapshot. Null when the game has no frozen
- * source, so the caller keeps the computed share.
+ * Prefer the frozen roll's active rows; fall back to the occurrence's history
+ * paymentsSnapshot. Null when the game has no frozen source, so the caller
+ * keeps the computed share.
  */
 async function frozenShareForPlayedGame(
   db: DbClient,
@@ -299,12 +316,12 @@ async function frozenShareForPlayedGame(
   eventId: string,
   dateTime: Date,
 ): Promise<number | null> {
-  const row = await db.gamePayment.findFirst({
-    where: { gameId },
+  const rows = await db.gamePayment.findMany({
+    where: { gameId, archivedAt: null },
     select: { amount: true },
-    orderBy: { playerName: "asc" },
   });
-  if (row) return row.amount;
+  const frozen = modalFrozenAmount(rows.map((row) => row.amount));
+  if (frozen !== null) return frozen;
 
   const history = await db.gameHistory.findFirst({
     where: { eventId, dateTime },
@@ -314,10 +331,7 @@ async function frozenShareForPlayedGame(
   try {
     const entries = JSON.parse(history.paymentsSnapshot) as Array<{ amount?: unknown }>;
     if (!Array.isArray(entries)) return null;
-    const amount = entries
-      .map((entry) => entry?.amount)
-      .find((value): value is number => typeof value === "number" && Number.isFinite(value));
-    return amount ?? null;
+    return modalFrozenAmount(entries.map((entry) => entry?.amount));
   } catch {
     return null;
   }

@@ -748,6 +748,106 @@ describe("spec alignment", () => {
     ).toBe(0);
   });
 
+  it("ignores an archived row's stale amount when charging a played game's new player", async () => {
+    const { event, game } = await seedEvent({ cost: 20, players: ["Ana", "Bruno", "Cara"] });
+    await prisma.event.update({ where: { id: event.id }, data: { maxPlayers: 2 } });
+    await syncGamePayments(game.id, event.id); // Ana + Bruno @ €10
+
+    // Bruno is the only starter now, so Ana's row is archived pre-game.
+    const bruno = await prisma.eventPlayer.findFirstOrThrow({ where: { eventId: event.id, name: "Bruno" } });
+    await prisma.gameParticipant.update({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: bruno.id } },
+      data: { team: "Reds" },
+    });
+    await syncGamePayments(game.id, event.id);
+    mockGetSession.mockResolvedValue({ user: { id: "owner-settlement", name: "Owner" } });
+    const costRes = await setCost(ctx({ id: event.id }, { totalAmount: 30, currency: "EUR" }, "PUT"));
+    expect(costRes.status).toBe(200); // Bruno's active row becomes €15, Ana's archived row stays €10
+
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+    const snapshot = [
+      { team: "Reds", players: [{ name: "Bruno", order: 0 }] },
+      { team: "Blues", players: [{ name: "Cara", order: 0 }] },
+    ];
+    const patchRes = await patchHistory(
+      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+    );
+    expect(patchRes.status).toBe(200);
+
+    const active = await prisma.gamePayment.findMany({
+      where: { gameId: game.id, archivedAt: null },
+      orderBy: { playerName: "asc" },
+      select: { playerName: true, amount: true },
+    });
+    expect(active.map((r) => r.playerName)).toEqual(["Bruno", "Cara"]);
+    expect(active.every((r) => r.amount === 15)).toBe(true); // not Ana's stale archived €10
+  });
+
+  it("charges a played game's new player the base amount of a heterogeneous roll", async () => {
+    const { event, game } = await seedEvent({ cost: 20, players: ["Ana", "Bruno", "Cara"] });
+    await prisma.event.update({ where: { id: event.id }, data: { maxPlayers: 2 } });
+    await syncGamePayments(game.id, event.id); // Ana + Bruno @ €10
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+
+    // The organizer waives Ana to €0, then adds bench player Cara to the teams.
+    mockGetSession.mockResolvedValue({ user: { id: "owner-settlement", name: "Owner" } });
+    const waived = [{ playerName: "Ana", amount: 0, status: "paid" }, { playerName: "Bruno", amount: 10, status: "pending" }];
+    const paidRes = await patchHistory(
+      ctx({ id: event.id, historyId: game.id }, { paymentsSnapshot: waived }, "PATCH"),
+    );
+    expect(paidRes.status).toBe(200);
+
+    const snapshot = [
+      { team: "Reds", players: [{ name: "Ana", order: 0 }, { name: "Bruno", order: 1 }] },
+      { team: "Blues", players: [{ name: "Cara", order: 0 }] },
+    ];
+    const patchRes = await patchHistory(
+      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+    );
+    expect(patchRes.status).toBe(200);
+
+    const active = await prisma.gamePayment.findMany({
+      where: { gameId: game.id, archivedAt: null },
+      orderBy: { playerName: "asc" },
+      select: { playerName: true, amount: true },
+    });
+    expect(active.map((r) => r.playerName)).toEqual(["Ana", "Bruno", "Cara"]);
+    expect(active.find((r) => r.playerName === "Cara")!.amount).toBe(10); // base share, not Ana's €0
+  });
+
+  it("falls back to the history snapshot's base amount when the played game has no roll rows", async () => {
+    const { event, game } = await seedEvent({ cost: 20, players: ["Ana", "Bruno"] });
+    await prisma.event.update({ where: { id: event.id }, data: { maxPlayers: 2 } });
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+    await prisma.eventCost.update({ where: { eventId: event.id }, data: { totalAmount: 30 } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        teamsSnapshot: JSON.stringify([
+          { team: "Reds", players: [{ name: "Ana", order: 0 }, { name: "Bruno", order: 1 }] },
+          { team: "Blues", players: [] },
+        ]),
+        paymentsSnapshot: JSON.stringify([
+          { playerName: "Ana", amount: 0, status: "paid" },
+          { playerName: "Bruno", amount: 10, status: "pending" },
+        ]),
+      },
+    });
+
+    await syncGamePayments(game.id, event.id);
+
+    const rows = await prisma.gamePayment.findMany({
+      where: { gameId: game.id, archivedAt: null },
+      orderBy: { playerName: "asc" },
+      select: { playerName: true, amount: true },
+    });
+    expect(rows.map((r) => r.playerName)).toEqual(["Ana", "Bruno"]);
+    expect(rows.every((r) => r.amount === 10)).toBe(true); // frozen snapshot €10, not today's €15
+  });
+
   it("does not leak other debtors' rows to a player", async () => {
     const { event, game } = await seedEvent({ cost: 60 });
     await syncGamePayments(game.id, event.id);
