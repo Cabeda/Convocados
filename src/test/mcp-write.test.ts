@@ -169,6 +169,15 @@ describe("MCP write tools — create_event", () => {
     expect(res.status).toBe(400);
   });
 
+  it("rejects a malformed wall-clock dateTime without a server error", async () => {
+    const owner = await createOwner();
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["create:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_create_event", { title: "X", dateTime: "tomorrow 20:00", timezone: "Europe/Lisbon" })));
+    expect(res.status).toBe(400);
+    const body: any = await res.json();
+    expect(body.error.message).toBe("Invalid date/time.");
+  });
+
   it("rejects a past dateTime", async () => {
     const owner = await createOwner();
     mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["create:events"], authMethod: "oauth", clientId: "c1" });
@@ -1078,6 +1087,30 @@ describe("MCP write tools — update_event", () => {
     const updated = await prisma.event.findUnique({ where: { id: event.id } });
     // Same instant create_event stores for the identical wall-clock input.
     expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("parses a wall-clock dateTime in the event's timezone when none is supplied", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("rejects a malformed wall-clock dateTime without a server error", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "tomorrow 20:00",
+    })));
+    expect(res.status).toBe(400);
+    const body: any = await res.json();
+    expect(body.error.message).toBe("Invalid dateTime");
   });
 
   it("keeps the instant of an absolute ISO dateTime", async () => {
