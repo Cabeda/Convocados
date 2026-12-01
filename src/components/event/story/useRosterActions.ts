@@ -6,6 +6,7 @@ import { rememberAdded } from "~/lib/addedHere";
 import type { EventData, Player } from "../types";
 import type { MyRsvp } from "./useMyRsvp";
 import { rosterErrorMessage } from "./rosterErrors";
+import type { UndoState } from "./useRosterRemoval";
 
 /** The browser's stable id, sent so the server can tell two devices of one person apart. */
 function clientId(): string {
@@ -39,6 +40,8 @@ export interface RosterActionsArgs {
   rsvp: MyRsvp;
   setRsvp: (next: MyRsvp) => void;
   notify: (message: string) => void;
+  /** The player left: the server's Undo token, or null when it gave none. */
+  onLeft?: (undo: UndoState | null) => void;
 }
 
 /**
@@ -48,7 +51,7 @@ export interface RosterActionsArgs {
  */
 export function useRosterActions(a: RosterActionsArgs) {
   const t = useT();
-  const { eventId, event, setEvent, refetch, beginWrite, viewer, rsvp, setRsvp, notify } = a;
+  const { eventId, event, setEvent, refetch, beginWrite, viewer, rsvp, setRsvp, notify, onLeft } = a;
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,9 +131,10 @@ export function useRosterActions(a: RosterActionsArgs) {
       setEvent((e) => (e ? { ...e, players: e.players.filter((p) => p.id !== row.id) } : e));
       setRsvp("no");
       try {
-        await apiRequest("POST /api/events/{id}/leave", { params: { id: eventId }, init: { credentials: "include" } });
+        const left = (await apiRequest("POST /api/events/{id}/leave", { params: { id: eventId }, init: { credentials: "include" } })) as { undo?: UndoState | null } | null;
         end();
         notify(t("rsvpNoToast"));
+        onLeft?.(left?.undo ?? null);
         await refetch();
         return true;
       } catch {
@@ -148,7 +152,7 @@ export function useRosterActions(a: RosterActionsArgs) {
       }
     });
     return ran === true;
-  }, [beginWrite, event.players, eventId, exclusive, notify, refetch, rsvp, setEvent, setRsvp, t, viewer]);
+  }, [beginWrite, event.players, eventId, exclusive, notify, onLeft, refetch, rsvp, setEvent, setRsvp, t, viewer]);
 
   /** "Can't make it" from the choose row: the viewer is not on the list, so only the answer is recorded. */
   const decline = useCallback(async (): Promise<boolean> => {

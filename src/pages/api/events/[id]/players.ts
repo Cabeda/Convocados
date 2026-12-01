@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { getSession, checkOwnership } from "../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { archiveAndLeave } from "../../../../lib/leave.server";
+import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { activeRosterEventPlayerById } from "../../../../lib/rosterChange.server";
 import { applyRosterChange, resetInviteRateLimitStores } from "../../../../lib/applyRosterChange.server";
 import { readPosition } from "../../../../lib/positions";
@@ -146,7 +147,7 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   //
   // This only reads. Keeping resolution side-effect free is what guarantees the 403
   // below has not already changed anything.
-  const owner = await prisma.event.findUnique({ where: { id: eventId }, select: { ownerId: true } });
+  const owner = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, isPublic: true, accessPassword: true } });
   if (!owner) return Response.json({ error: "Not found." }, { status: 404 });
 
   const row = await prisma.player.findFirst({
@@ -201,9 +202,11 @@ export const DELETE: APIRoute = async ({ params, request }) => {
       : { kind: "organizer", userId: actorUserId },
     origin,
   });
+  // The undo token goes only to people undo-remove will accept: the player taking their own place back, and organizers.
+  const mayUndo = isSelf || (await authorizeEventMutation(request, owner, session)).allowed;
   return Response.json({
     ok: true,
     warned: result.warned,
-    undo: result.undo,
+    undo: mayUndo ? result.undo : null,
   });
 };

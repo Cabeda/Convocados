@@ -139,9 +139,9 @@ export function waitingCounts(invited: number, declined: number) {
 }
 
 /**
- * Whether the viewer may be offered "Undo" after removing someone. The undo route takes the
- * organizer only (owner, admin, or the open ownerless event), while the remove route also lets
- * a player take themselves off and anyone take off an anonymous row — those would get a 403.
+ * Whether the viewer may be offered "Undo" after removing someone from the list. Organizers only (owner, admin, or the
+ * open ownerless event): the remove route also lets anyone take off an anonymous row, and undo-remove would answer
+ * those a 403 (it answers `undo: null` instead of a token). A player who leaves takes their own place back via /leave.
  */
 export function canUndoRemoval(perms: { isOwner: boolean; isAdmin: boolean; canEditSettings: boolean }): boolean {
   return perms.isOwner || perms.isAdmin || perms.canEditSettings;
