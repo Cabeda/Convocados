@@ -162,6 +162,18 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: node scripts/factory/blocked-nudge.ts
 
+      # Mechanical queue hygiene, before the agent: an evidence Issue whose pull
+      # request merged, a Change whose review rounds are spent, a Change only
+      # behind main. Each is a deterministic rule, so it is a script rather than
+      # a paragraph in a prompt (and it runs even when the agent step fails).
+      - name: Reconcile queue state
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/factory/housekeep.ts
+
       - name: Housekeeping
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
