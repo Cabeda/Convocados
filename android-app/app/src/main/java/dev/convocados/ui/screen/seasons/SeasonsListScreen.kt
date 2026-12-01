@@ -38,6 +38,12 @@ class SeasonsListViewModel @Inject constructor(
     val loading: StateFlow<Boolean> = _loading
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
+    private val _creating = MutableStateFlow(false)
+    val creating: StateFlow<Boolean> = _creating
+    private val _createError = MutableStateFlow<String?>(null)
+    val createError: StateFlow<String?> = _createError
+    private val _created = MutableStateFlow(false)
+    val created: StateFlow<Boolean> = _created
 
     fun load(eventId: String) {
         viewModelScope.launch {
@@ -48,6 +54,23 @@ class SeasonsListViewModel @Inject constructor(
                 .onFailure { _error.value = it.message }
             _loading.value = false
         }
+    }
+
+    fun createSeason(eventId: String, name: String, opensAt: String, closesAt: String) {
+        viewModelScope.launch {
+            _creating.value = true
+            _createError.value = null
+            _created.value = false
+            runCatching { api.createSeason(eventId, name.trim(), opensAt, closesAt) }
+                .onSuccess { _created.value = true; load(eventId) }
+                .onFailure { _createError.value = it.message }
+            _creating.value = false
+        }
+    }
+
+    fun clearCreateError() {
+        _createError.value = null
+        _created.value = false
     }
 }
 
@@ -64,11 +87,31 @@ fun SeasonsListScreen(
     val seasons by viewModel.seasons.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val canManage by viewModel.canManage.collectAsStateWithLifecycle()
+    val creating by viewModel.creating.collectAsStateWithLifecycle()
+    val createError by viewModel.createError.collectAsStateWithLifecycle()
+    val created by viewModel.created.collectAsStateWithLifecycle()
+    var showCreate by remember { mutableStateOf(false) }
 
     LaunchedEffect(eventId) { viewModel.load(eventId) }
+    LaunchedEffect(created) { if (created) showCreate = false }
 
     val current = seasons.filter { it.status !in TerminalStatuses }
     val past = seasons.filter { it.status in TerminalStatuses }
+
+    if (showCreate) {
+        CreateSeasonDialog(
+            creating = creating,
+            error = createError,
+            onDismiss = {
+                if (!creating) {
+                    showCreate = false
+                    viewModel.clearCreateError()
+                }
+            },
+            onCreate = { name, opensAt, closesAt -> viewModel.createSeason(eventId, name, opensAt, closesAt) },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -83,23 +126,101 @@ fun SeasonsListScreen(
         when {
             loading -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
             error != null -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { Text(error!!, color = MaterialTheme.colorScheme.error) }
-            seasons.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { Text(stringResource(R.string.no_seasons), color = MaterialTheme.colorScheme.outline) }
-            else -> LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize().padding(padding),
-            ) {
-                if (current.isNotEmpty()) {
-                    item { SectionLabel(stringResource(R.string.seasons)) }
-                    items(current, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+            else -> Column(Modifier.fillMaxSize().padding(padding)) {
+                if (canManage) {
+                    Button(
+                        onClick = { viewModel.clearCreateError(); showCreate = true },
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                    ) { Text(stringResource(R.string.start_new_season)) }
                 }
-                if (past.isNotEmpty()) {
-                    item { SectionLabel(stringResource(R.string.past_seasons)) }
-                    items(past, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                if (seasons.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), Alignment.Center) { Text(stringResource(R.string.no_seasons), color = MaterialTheme.colorScheme.outline) }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (current.isNotEmpty()) {
+                            item { SectionLabel(stringResource(R.string.seasons)) }
+                            items(current, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                        }
+                        if (past.isNotEmpty()) {
+                            item { SectionLabel(stringResource(R.string.past_seasons)) }
+                            items(past, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * The organizer's "start a season" form — the Android entry point to the Season
+ * setup that web has had since GH #923. Registration dates are plain ISO days,
+ * the same shape the Season edit form already sends.
+ */
+@Composable
+private fun CreateSeasonDialog(
+    creating: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onCreate: (name: String, opensAt: String, closesAt: String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var opensAt by remember { mutableStateOf("") }
+    var closesAt by remember { mutableStateOf("") }
+    val canSubmit = name.isNotBlank() && opensAt.isNotBlank() && closesAt.isNotBlank() && closesAt > opensAt
+
+    AlertDialog(
+        onDismissRequest = { if (!creating) onDismiss() },
+        title = { Text(stringResource(R.string.start_new_season)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.season_period_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.season_name_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = opensAt,
+                    onValueChange = { opensAt = it },
+                    label = { Text(stringResource(R.string.registration_opens_at)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = closesAt,
+                    onValueChange = { closesAt = it },
+                    label = { Text(stringResource(R.string.registration_closes_at)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onCreate(name, opensAt, closesAt) },
+                enabled = canSubmit && !creating,
+            ) {
+                Text(stringResource(if (creating) R.string.creating else R.string.create_season))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !creating) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 @Composable

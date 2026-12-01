@@ -512,6 +512,13 @@
     <string name="added_player_confirm">%1$s aggiunto ✓</string>
     <string name="seasons">Stagioni</string>
     <string name="no_seasons">Nessuna stagione ancora.</string>
+    <string name="start_new_season">Avvia una nuova stagione</string>
+    <string name="create_season">Crea stagione</string>
+    <string name="creating">Creazione…</string>
+    <string name="season_name_label">Nome della stagione</string>
+    <string name="season_period_hint">Scegli il periodo di iscrizione. Non può sovrapporsi al periodo di un\'altra stagione.</string>
+    <string name="registration_opens_at">Iscrizioni aprono</string>
+    <string name="registration_closes_at">Iscrizioni chiudono</string>
     <string name="past_seasons">Stagioni passate</string>
     <string name="season_status_registration">Registrazione</string>
     <string name="season_status_active">Attiva</string>

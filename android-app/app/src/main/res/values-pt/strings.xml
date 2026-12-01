@@ -414,6 +414,13 @@
     <string name="continue_action">Continuar</string>
     <string name="seasons">Épocas</string>
     <string name="no_seasons">Ainda não há épocas.</string>
+    <string name="start_new_season">Iniciar uma nova época</string>
+    <string name="create_season">Criar época</string>
+    <string name="creating">A criar…</string>
+    <string name="season_name_label">Nome da época</string>
+    <string name="season_period_hint">Escolhe o período de inscrição. Não pode sobrepor-se ao período de outra época.</string>
+    <string name="registration_opens_at">Inscrições abrem</string>
+    <string name="registration_closes_at">Inscrições fecham</string>
     <string name="past_seasons">Épocas anteriores</string>
     <string name="season_status_registration">Inscrição</string>
     <string name="season_status_active">Ativa</string>

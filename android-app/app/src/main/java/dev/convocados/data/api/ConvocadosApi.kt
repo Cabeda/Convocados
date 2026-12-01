@@ -50,6 +50,12 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun fetchSeasons(id: String): SeasonsResponse =
         client.get("/api/events/$id/seasons")
 
+    suspend fun createSeason(eventId: String, name: String, opensAt: String, closesAt: String): OkResponse =
+        client.post(
+            "/api/events/$eventId/seasons",
+            CreateSeasonRequest(name = name, registrationOpensAt = opensAt, registrationClosesAt = closesAt),
+        )
+
     suspend fun fetchSeasonRank(eventId: String, seasonId: String): SeasonRankPayload =
         client.get("/api/events/$eventId/seasons/$seasonId/rank")
 
