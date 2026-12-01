@@ -248,6 +248,8 @@ fun RsvpRow(
     onJoin: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "Can't make it" from the choose row: the viewer is not on the list, so only the answer is recorded. */
+    onDecline: () -> Unit = {},
 ) {
     when (view) {
         RsvpView.SignIn -> Unit
@@ -266,6 +268,9 @@ fun RsvpRow(
                     textAlign = TextAlign.Center,
                 )
             }
+            TextButton(onClick = onDecline, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("rsvp-decline")) {
+                Text(stringResource(R.string.story_ng_cant_make_it), style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
             if (view.full) {
                 Text(
                     stringResource(R.string.story_ng_full_helper),
@@ -273,6 +278,27 @@ fun RsvpRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp).testTag("full-helper"),
                 )
+            }
+        }
+        RsvpView.Out -> {
+            var changing by rememberSaveable { mutableStateOf(false) }
+            Column(modifier.fillMaxWidth().testTag("rsvp-out")) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.story_ng_youre_out), style = StoryTextRole.Lead.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).testTag("rsvp-status"))
+                    TextButton(onClick = { changing = !changing }, enabled = !busy) {
+                        Text(stringResource(R.string.story_ng_change), style = StoryTextRole.Label.style(), textAlign = TextAlign.End)
+                    }
+                }
+                if (changing) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { changing = false; onJoin() }, enabled = join.enabled && !busy, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+                            Text(join.label, style = StoryTextRole.Label.style(), textAlign = TextAlign.Center)
+                        }
+                        TextButton(onClick = { changing = false }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+                            Text(stringResource(R.string.story_ng_stay_out), style = StoryTextRole.Label.style(), textAlign = TextAlign.Center)
+                        }
+                    }
+                }
             }
         }
         is RsvpView.In, is RsvpView.Bench -> {
