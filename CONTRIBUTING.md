@@ -16,7 +16,8 @@ licenses over contributed code.
 
 ## 2. Workflow
 
-1. Pick or open an issue (this repo tracks work in `dex`; see AGENTS.md).
+1. Pick or open an issue on GitHub (this repo tracks all work in GitHub Issues; see
+   AGENTS.md).
 2. Branch from `main`: `feat/…`, `fix/…`, `refactor/…`.
 3. **Test-driven development**: write a failing test first, implement the
    minimum to pass, then refactor.
