@@ -3,10 +3,12 @@ import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { resetViewerNamesCache } from "~/lib/postgame.server";
+import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: vi.fn(),
   checkOwnership: vi.fn(),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("~/lib/eventLog.server", () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
@@ -32,10 +34,10 @@ const mockCheckOwnership = vi.mocked(checkOwnership);
 const ACCOUNT = "anab99";
 const LEDGER = "Ana B";
 
-const ctx = (params: Record<string, string>, method = "GET", body?: unknown) => {
+const ctx = (params: Record<string, string>, method = "GET", body?: unknown, headers: Record<string, string> = {}) => {
   const url = "http://localhost/api/test";
   return {
-    request: new Request(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }),
+    request: new Request(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }),
     params, url: new URL(url),
   } as any;
 };
@@ -187,6 +189,71 @@ async function seedEndedOneOff() {
 
 const onRoster = async (gameId: string, eventPlayerId: string, status = "active", archivedAt: Date | null = null) =>
   prisma.gameParticipant.create({ data: { gameId, eventPlayerId, order: 0, status, archivedAt } });
+
+/**
+ * A played Game with no history row yet whose drawn teams do not include the
+ * viewer, who is nevertheless on its live roster. The PATCH offers that player
+ * the first score, so both READs must offer the same control.
+ */
+async function seedPlayedGameWithUndrawnRosterPlayer() {
+  await seedUser("owner-1", "Olga Owner");
+  const dateTime = new Date(Date.now() - 3_600_000);
+  const event = await prisma.event.create({
+    data: { title: "Recap", location: "Pitch", ownerId: "owner-1", isRecurring: false, dateTime, durationMinutes: 60, teamOneName: "Foxes", teamTwoName: "Lions" },
+  });
+  const game = await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played", teamOneName: "Foxes", teamTwoName: "Lions" } });
+  await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+  const a = await prisma.teamResult.create({ data: { name: "Foxes", eventId: event.id } });
+  await prisma.teamMember.create({ data: { name: "Bob", order: 0, teamResultId: a.id } });
+  const b = await prisma.teamResult.create({ data: { name: "Lions", eventId: event.id } });
+  await prisma.teamMember.create({ data: { name: "Charlie", order: 0, teamResultId: b.id } });
+  return { eventId: event.id, gameId: game.id };
+}
+
+describe("a password-holding participant on a locked Event sees the controls the PATCH accepts", () => {
+  it("agrees on viewerCanEdit for the list and detail reads", async () => {
+    const { eventId, historyId } = await seedGame();
+    const accessPassword = hashPassword("secret");
+    await prisma.event.update({ where: { id: eventId }, data: { accessPassword } });
+    const cookie = buildAccessCookie(null, eventId, accessPassword);
+    await seedUser("viewer", ACCOUNT);
+    await linkEventPlayer(eventId, "viewer");
+    signIn("viewer", ACCOUNT);
+
+    const list = await (await getHistoryList(ctx({ id: eventId }, "GET", undefined, { cookie }))).json();
+    expect(list.data.find((entry: { id: string }) => entry.id === historyId).viewerCanEdit).toBe(true);
+    expect((await (await getHistoryEntry(ctx({ id: eventId, historyId }, "GET", undefined, { cookie }))).json()).viewerCanEdit).toBe(true);
+    expect((await patchHistory(ctx({ id: eventId, historyId }, "PATCH", { scoreOne: 2, scoreTwo: 1 }, { cookie }))).status).toBe(200);
+  });
+
+  it("still hides the controls from a participant who does not hold the password", async () => {
+    const { eventId, historyId } = await seedGame();
+    await prisma.event.update({ where: { id: eventId }, data: { accessPassword: hashPassword("secret") } });
+    await seedUser("viewer", ACCOUNT);
+    await linkEventPlayer(eventId, "viewer");
+    signIn("viewer", ACCOUNT);
+
+    const list = await (await getHistoryList(ctx({ id: eventId }))).json();
+    expect(list.data.find((entry: { id: string }) => entry.id === historyId).viewerCanEdit).toBe(false);
+    expect((await (await getHistoryEntry(ctx({ id: eventId, historyId }))).json()).viewerCanEdit).toBe(false);
+    expect((await patchHistory(ctx({ id: eventId, historyId }, "PATCH", { scoreOne: 2, scoreTwo: 1 }))).status).toBe(403);
+  });
+});
+
+describe("a linked player on the live roster but not in the drawn teams", () => {
+  it("gets the first-score control from both reads, as the PATCH accepts the save", async () => {
+    const { eventId, gameId } = await seedPlayedGameWithUndrawnRosterPlayer();
+    await seedUser("viewer", ACCOUNT);
+    const eventPlayer = await linkEventPlayer(eventId, "viewer");
+    await onRoster(gameId, eventPlayer.id);
+    signIn("viewer", ACCOUNT);
+
+    const list = await (await getHistoryList(ctx({ id: eventId }))).json();
+    expect(list.data.find((entry: { id: string }) => entry.id === gameId).viewerCanEdit).toBe(true);
+    expect((await (await getHistoryEntry(ctx({ id: eventId, historyId: gameId }))).json()).viewerCanEdit).toBe(true);
+    expect((await patchHistory(ctx({ id: eventId, historyId: gameId }, "PATCH", { scoreOne: 2, scoreTwo: 1 }))).status).toBe(200);
+  });
+});
 
 interface EndedCase {
   label: string;
