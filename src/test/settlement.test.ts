@@ -815,6 +815,43 @@ describe("spec alignment", () => {
     expect(active.find((r) => r.playerName === "Cara")!.amount).toBe(10); // base share, not Ana's €0
   });
 
+  it("charges a played game's new player the base share when most of the roll was waived", async () => {
+    const { event, game } = await seedEvent({ cost: 30, players: ["Ana", "Bruno", "Dan", "Cara"] });
+    await prisma.event.update({ where: { id: event.id }, data: { maxPlayers: 3 } });
+    await syncGamePayments(game.id, event.id); // Ana + Bruno + Dan @ €10
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+
+    // The organizer waives two of the three players to €0, so the roll is
+    // [0, 0, 10]. The waiver majority must not set the newcomer's price.
+    mockGetSession.mockResolvedValue({ user: { id: "owner-settlement", name: "Owner" } });
+    const waived = [
+      { playerName: "Ana", amount: 0, status: "paid" },
+      { playerName: "Bruno", amount: 0, status: "paid" },
+      { playerName: "Dan", amount: 10, status: "pending" },
+    ];
+    const paidRes = await patchHistory(
+      ctx({ id: event.id, historyId: game.id }, { paymentsSnapshot: waived }, "PATCH"),
+    );
+    expect(paidRes.status).toBe(200);
+
+    const snapshot = [
+      { team: "Reds", players: [{ name: "Ana", order: 0 }, { name: "Bruno", order: 1 }, { name: "Dan", order: 2 }] },
+      { team: "Blues", players: [{ name: "Cara", order: 0 }] },
+    ];
+    const patchRes = await patchHistory(
+      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+    );
+    expect(patchRes.status).toBe(200);
+
+    const active = await prisma.gamePayment.findMany({
+      where: { gameId: game.id, archivedAt: null },
+      orderBy: { playerName: "asc" },
+      select: { playerName: true, amount: true },
+    });
+    expect(active.map((r) => r.playerName)).toEqual(["Ana", "Bruno", "Cara", "Dan"]);
+    expect(active.find((r) => r.playerName === "Cara")!.amount).toBe(10); // base share, not the waived €0
+  });
+
   it("falls back to the history snapshot's base amount when the played game has no roll rows", async () => {
     const { event, game } = await seedEvent({ cost: 20, players: ["Ana", "Bruno"] });
     await prisma.event.update({ where: { id: event.id }, data: { maxPlayers: 2 } });

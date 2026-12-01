@@ -294,13 +294,18 @@ export async function isGamePayer(eventId: string, gameId: string, userId: strin
  */
 function modalFrozenAmount(values: unknown[]): number | null {
   const counts = new Map<number, number>();
+  const positiveCounts = new Map<number, number>();
   for (const value of values) {
     if (typeof value !== "number" || !Number.isFinite(value)) continue;
     const cents = Math.round(value * 100);
     counts.set(cents, (counts.get(cents) ?? 0) + 1);
+    if (cents > 0) positiveCounts.set(cents, (positiveCounts.get(cents) ?? 0) + 1);
   }
   if (!counts.size) return null;
-  const [cents] = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  // A waiver is written as €0, so it must not outvote a positive share when
+  // most of the roll was waived. Only an all-zero roll (everyone waived) is €0.
+  const pool = positiveCounts.size ? positiveCounts : counts;
+  const [cents] = [...pool.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
   return cents / 100;
 }
 
