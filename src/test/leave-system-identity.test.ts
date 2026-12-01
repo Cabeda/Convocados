@@ -20,7 +20,7 @@ vi.mock("~/lib/webhook.server", () => ({
   fireWebhooks: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { getSession } from "~/lib/auth.helpers.server";
+import { getSession, checkOwnership } from "~/lib/auth.helpers.server";
 import { DELETE } from "~/pages/api/events/[id]/players";
 
 async function loadEvent(eventId: string) {
@@ -293,6 +293,8 @@ describe("self-removal after healing a synthetic-owned roster row", () => {
 
     await healSystemOwnedRosterIdentities();
     vi.mocked(getSession).mockResolvedValue({ user: { id: real.id, email: real.email } } as any);
+    // The removal answer asks the authorization seam whether to hand out an undo token.
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: false, isAdmin: false, session: null } as any);
 
     // The client hands the remove button the EventPlayer id (the event GET's
     // roster identity, ADR 0016).

@@ -1,12 +1,25 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
+import { getSession } from "../../../../lib/auth.helpers.server";
 
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { finishRosterAdd } from "../../../../lib/teamFormation.server";
 import { enqueuePushSetupHintSafe } from "../../../../lib/pushSetupHint";
 
 const UNDO_WINDOW_MS = 60_000; // 60 seconds
+
+/**
+ * A player may always take their own place back: the removal handed them this token (leave, the x on their own name).
+ * Only their own account, and only a name that was theirs on this event, so undo cannot be used to link someone else.
+ */
+async function isTakingOwnPlaceBack(request: Request, eventId: string, name: string, userId: unknown): Promise<boolean> {
+  const session = await getSession(request);
+  const me = session?.user?.id;
+  if (!me || userId !== me) return false;
+  const wasMine = await prisma.eventPlayer.findFirst({ where: { eventId, name, userId: me }, select: { id: true } });
+  return !!wasMine;
+}
 
 /** POST — undo a player removal by re-inserting them at their original position */
 export const POST: APIRoute = async ({ params, request }) => {
@@ -34,7 +47,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   // Undo re-adds a player and can link an account, so it is an organizer action.
   // Ownerless events stay openly manageable while unlisted (no-account flow).
   const authz = await authorizeEventMutation(request, event);
-  if (!authz.allowed) {
+  if (!authz.allowed && !(await isTakingOwnPlaceBack(request, eventId, name, userId))) {
     return Response.json({ error: "Only the event owner can do this." }, { status: 403 });
   }
 
