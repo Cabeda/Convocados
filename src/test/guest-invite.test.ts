@@ -264,6 +264,39 @@ describe("frictionless guest acceptance (no account)", () => {
   });
 });
 
+describe("invite kick-off time", () => {
+  it("carries the invite Game's kickoff and the Event timezone, not the Event's date", async () => {
+    const owner = await prisma.user.create({
+      data: { id: `u-owner-${Math.random().toString(36).slice(2, 6)}`, name: "Owner", email: "owner@t.com", emailVerified: true },
+    });
+    const eventDate = new Date("2030-06-10T18:00:00.000Z");
+    const gameDate = new Date("2030-06-10T20:00:00.000Z");
+    const event = await prisma.event.create({
+      data: {
+        id: `e-${Math.random().toString(36).slice(2, 8)}`,
+        title: "Game",
+        location: "Pitch",
+        dateTime: eventDate,
+        timezone: "Europe/Lisbon",
+        ownerId: owner.id,
+        maxPlayers: 10,
+      },
+    });
+    const game = await prisma.game.create({ data: { eventId: event.id, dateTime: gameDate } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+
+    mockGetSession.mockResolvedValue({ user: { id: owner.id } });
+    const created = await createInviteRoute(req({ id: event.id }, { name: "Manecas" }));
+    const token = ((await created.json()).inviteUrl as string).split("/invite/")[1];
+
+    mockGetSession.mockResolvedValue(null);
+    const body = await (await inviteLookup(req({ token }))).json();
+
+    expect(body.game.timezone).toBe("Europe/Lisbon");
+    expect(new Date(body.game.dateTime).toISOString()).toBe(gameDate.toISOString());
+  });
+});
+
 describe("binding an accepted guest row to an account", () => {
   async function seedAcceptedGuest() {
     const { owner, event, gameId, token } = await (async () => {
