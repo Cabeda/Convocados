@@ -59,7 +59,14 @@ echo "### Heartbeat" >> "$summary"
 # the same predicate the admission check uses: oldest Issue, not waiting on a
 # human, no Change yet. Two implementations here would drift and the heartbeat
 # would offer an Issue admission then refuses.
-ready_issue="$(node scripts/factory/admission.ts --pick 2>/dev/null || true)"
+picker_failed=0
+if ! ready_issue="$(node scripts/factory/admission.ts --pick)"; then
+  # A failed picker is not an empty queue: say so, keep the other roles
+  # dispatching, and leave the heartbeat red so the dead retry path is visible.
+  ready_issue=""
+  picker_failed=1
+  echo "- \`factory-issue.yml\`: the picker failed — the ready queue was not advanced" | tee -a "$summary"
+fi
 if [ -n "$ready_issue" ]; then
   dispatch factory-issue.yml 1 -f issue="$ready_issue"
 else
@@ -84,3 +91,8 @@ dispatch factory-fix-loop.yml 1
 # `dry-run` defaults to true on a dispatch; a heartbeat that never merged anything
 # would be a heartbeat in name only. The merge gate itself decides what lands.
 dispatch factory-merge.yml 1 -f dry-run=false
+
+if [ "$picker_failed" -eq 1 ]; then
+  echo "the ready-queue picker failed; see the log above" >&2
+  exit 1
+fi

@@ -14,7 +14,9 @@ describe("the heartbeat keeps the ready queue moving", () => {
     expect(wake).toMatch(/dispatch factory-issue\.yml 1 /);
   });
 
-  it("says so when there is nothing to dispatch", () => {
+  it("says so when there is nothing to dispatch, and reds when the picker fails", () => {
     expect(wake).toContain("no ready Issue");
+    expect(wake).toContain("the picker failed");
+    expect(wake).toContain('exit 1');
   });
 });

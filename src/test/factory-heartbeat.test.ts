@@ -44,7 +44,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
  * A `gh` that answers the three calls `wake.sh` makes and records every
  * dispatch. `waiting` is how many runs each workflow file already has queued.
  */
-function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; waiting?: Record<string, number>; paused?: boolean } = {}) {
+function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; waiting?: Record<string, number>; paused?: boolean; failPrList?: boolean } = {}) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const waiting = opts.waiting ?? {};
@@ -55,7 +55,7 @@ function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; 
       `echo "$*" >> "${log}"`,
       'case "$1 $2" in',
       `  "issue list") case "$*" in *ready-for-agent*) printf '%s' ${JSON.stringify(opts.readyJson ?? "[]")} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
-      `  "pr list") printf '%s' ${JSON.stringify(opts.claimedJson ?? "[]")} ;;`,
+      `  "pr list") ${opts.failPrList ? 'echo "rate limited" >&2; exit 1' : `printf '%s' ${JSON.stringify(opts.claimedJson ?? "[]")}`} ;;`,
       '  "run list")',
       '    wf=""; while [ $# -gt 0 ]; do [ "$1" = "--workflow" ] && wf="$2"; shift; done',
       `    case "$wf" in ${Object.entries(waiting)
@@ -119,6 +119,12 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     });
     const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
     expect(dispatch).toContain("issue=11");
+  });
+
+  it("surfaces a picker failure instead of calling the queue empty", () => {
+    const { out } = run({ queued: 0, failPrList: true });
+    expect(out.status).not.toBe(0);
+    expect(`${out.stdout}${out.stderr}`).toContain("the picker failed");
   });
 
   it("does not offer an older Issue that is waiting on a human", () => {
