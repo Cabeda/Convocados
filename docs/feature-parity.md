@@ -63,7 +63,7 @@
 | Sport Presets | ✅ | ✅ | ❌ |
 | Custom Team Names | ✅ | ✅ | ❌ |
 | Location Map Picker | ✅ | ✅ | ❌ |
-| Quick Add | ✅ | ❌ | ❌ |
+| Quick Add | ✅ | ✅ | ❌ |
 | Public By Default | ✅ | ✅ | ❌ |
 
 ### Event Detail

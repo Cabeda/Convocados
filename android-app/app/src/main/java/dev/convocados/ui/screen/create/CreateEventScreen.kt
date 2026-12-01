@@ -15,8 +15,11 @@ import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -58,6 +61,9 @@ val SPORT_PRESETS = listOf(
     SportPreset("other", "Other", 10),
 )
 
+/** #1171 quick-add cost currencies (mirrors the web quick-add list). */
+val QUICK_CURRENCIES: List<String> = listOf("EUR", "USD", "GBP", "BRL", "CHF")
+
 /** #454 quick-adjust offsets for the date/time picker. 15/30-minute steps let the
  *  user set non-hour-aligned times (e.g. 18:30, 19:45) without going through
  *  the full TimePicker dialog. */
@@ -93,6 +99,9 @@ class CreateEventViewModel @Inject constructor(private val api: ConvocadosApi) :
         title: String, location: String, dateTime: Instant, sport: String,
         maxPlayers: Int, teamOneName: String, teamTwoName: String,
         isRecurring: Boolean, recurrenceFreq: String?,
+        quick: Boolean = false,
+        costTotal: Double? = null,
+        costCurrency: String = "EUR",
         latitude: Double? = null, longitude: Double? = null,
         onSuccess: (String) -> Unit,
     ) {
@@ -100,7 +109,7 @@ class CreateEventViewModel @Inject constructor(private val api: ConvocadosApi) :
             _creating.value = true
             _error.value = null
             runCatching {
-                api.createEvent(CreateEventRequest(
+                val created = api.createEvent(CreateEventRequest(
                     title = title, location = location.ifBlank { null },
                     dateTime = dateTime.toString(),
                     timezone = TimeZone.getDefault().id,
@@ -110,9 +119,18 @@ class CreateEventViewModel @Inject constructor(private val api: ConvocadosApi) :
                     isRecurring = isRecurring,
                     recurrenceFreq = if (isRecurring) recurrenceFreq else null,
                     recurrenceInterval = if (isRecurring) 1 else null,
+                    // #1166: quick-add games are shared by link, never listed.
+                    isPublic = if (quick) false else null,
                     latitude = latitude,
                     longitude = longitude,
                 ))
+                // #1171 same submit contract as web quick-add: the creator is the
+                // owner, so an optional total cost is seeded right after create.
+                // A cost failure is non-fatal — creation already succeeded.
+                if (quick && costTotal != null && costTotal > 0) {
+                    runCatching { api.setEventCost(created.id, costTotal, costCurrency) }
+                }
+                created
             }.onSuccess { onSuccess(it.id) }
                 .onFailure { _error.value = it.message }
             _creating.value = false
@@ -129,6 +147,7 @@ class CreateEventViewModel @Inject constructor(private val api: ConvocadosApi) :
 fun CreateEventScreen(
     onCreated: (String) -> Unit,
     onBack: () -> Unit,
+    quick: Boolean = false,
     onPickMap: (lat: Double?, lng: Double?) -> Unit = { _, _ -> },
     pickedLat: Double? = null,
     pickedLng: Double? = null,
@@ -167,6 +186,11 @@ fun CreateEventScreen(
     var teamTwoName by remember { mutableStateOf("Gunas") }
     var isRecurring by remember { mutableStateOf(false) }
     var recurrenceFreq by remember { mutableStateOf("weekly") }
+    // #1171: optional total under More options; sent to the cost endpoint after
+    // the event exists. Quick games are usually paid, so it belongs in the
+    // lightweight density rather than a later screen.
+    var costTotal by remember { mutableStateOf("") }
+    var costCurrency by remember { mutableStateOf("EUR") }
 
     // Best-effort location bias for autocomplete, so "campo" offers the pitch
     // down the road before one in Brazil. Asking is deliberate: without it,
@@ -349,8 +373,14 @@ fun CreateEventScreen(
             )
             Text(stringResource(R.string.max_players_hint), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
 
-            TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.padding(top = 16.dp)) {
-                Text("${if (showAdvanced) "▼" else "▶"} ${stringResource(R.string.advanced_options)}", color = MaterialTheme.colorScheme.outline)
+            TextButton(
+                onClick = { showAdvanced = !showAdvanced },
+                modifier = Modifier.padding(top = 16.dp).testTag("create_more_options_toggle"),
+            ) {
+                Text(
+                    "${if (showAdvanced) "▼" else "▶"} ${stringResource(if (quick) R.string.more_options else R.string.advanced_options)}",
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
 
             if (showAdvanced) {
@@ -374,6 +404,35 @@ fun CreateEventScreen(
                         }
                     }
                 }
+
+                if (quick) {
+                    Label(stringResource(R.string.total_cost))
+                    OutlinedTextField(
+                        value = costTotal,
+                        onValueChange = { costTotal = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                        modifier = Modifier.fillMaxWidth().testTag("quick_cost_total"),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = textFieldColors(),
+                    )
+                    Label(stringResource(R.string.currency))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        QUICK_CURRENCIES.forEach { c ->
+                            FilterChip(
+                                selected = costCurrency == c,
+                                onClick = { costCurrency = c },
+                                label = { Text(c) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -383,6 +442,9 @@ fun CreateEventScreen(
                     viewModel.create(
                         title.trim(), location.trim(), dateTime, sport, mp,
                         teamOneName.trim(), teamTwoName.trim(), isRecurring, recurrenceFreq,
+                        quick = quick,
+                        costTotal = costTotal.replace(',', '.').toDoubleOrNull(),
+                        costCurrency = costCurrency,
                         latitude = latitude, longitude = longitude,
                         onSuccess = onCreated,
                     )

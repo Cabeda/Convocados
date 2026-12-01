@@ -5,7 +5,13 @@ sealed class Route(val route: String) {
     data object Games : Route("games")
     data object Stats : Route("stats")
     data object Profile : Route("profile")
-    data object CreateEvent : Route("create")
+    data class CreateEvent(val quick: Boolean = false) : Route("create?quick={quick}") {
+        companion object {
+            const val PATTERN = "create?quick={quick}"
+            /** Same destination, two densities — quick-add never gets a screen of its own (#1171). */
+            fun create(quick: Boolean = false): String = "create?quick=$quick"
+        }
+    }
     data object PublicGames : Route("public-games")
     data object NotificationPrefs : Route("notification-prefs")
     data class MapPicker(val lat: Double? = null, val lng: Double? = null) : Route("map-picker?lat={lat}&lng={lng}") {

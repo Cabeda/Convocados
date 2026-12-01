@@ -244,6 +244,7 @@ fun GamesScreen(
     onEventClick: (String) -> Unit,
     onPayments: (String) -> Unit,
     onCreateClick: () -> Unit,
+    onQuickAdd: () -> Unit = onCreateClick,
     onPublicClick: () -> Unit,
     onOpenSettings: (String) -> Unit = {},
     viewModel: GamesViewModel = hiltViewModel(),
@@ -363,7 +364,7 @@ fun GamesScreen(
                 if (!showArchived && showAddGamesPrompt) {
                     item(key = "add-games-prompt") {
                         AddGamesPromptCard(
-                            onAdd = onCreateClick,
+                            onAdd = onQuickAdd,
                             onDismiss = { viewModel.dismissAddGamesPrompt() },
                         )
                     }

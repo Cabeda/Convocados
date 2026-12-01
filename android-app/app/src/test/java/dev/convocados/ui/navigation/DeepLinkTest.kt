@@ -159,7 +159,7 @@ class DeepLinkTest {
     @Test
     fun `deepLinkToRoute resolves create`() {
         val route = DeepLink.deepLinkToRoute("convocados://create")
-        assertEquals("create", route)
+        assertEquals(Route.CreateEvent.create(), route)
     }
 
     @Test

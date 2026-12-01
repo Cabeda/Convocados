@@ -165,7 +165,7 @@ object DeepLink {
             "games" -> Route.Games.route
             // No dashboard screen on Android — organizer digest notifications land on Games
             "dashboard" -> Route.Games.route
-            "create" -> Route.CreateEvent.route
+            "create" -> Route.CreateEvent.create()
             "court-watches" -> Route.PublicGames.route
             else -> null
         }

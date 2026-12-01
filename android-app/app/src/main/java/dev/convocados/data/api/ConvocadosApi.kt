@@ -390,6 +390,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
         null
     }
 
+    /** #1171 quick-add: seed the total cost right after the event is created. */
+    suspend fun setEventCost(eventId: String, totalAmount: Double, currency: String): EventCost =
+        client.put("/api/events/$eventId/cost", SetEventCostRequest(totalAmount, currency))
+
     // ── Cost override ─────────────────────────────────────────────────────
     suspend fun setCostOverride(eventId: String, playerName: String, amount: Double): OkResponse =
         client.put("/api/events/$eventId/cost/override", CostOverrideRequest(playerName, amount))
@@ -505,6 +509,9 @@ data class CreateEventRequest(
     val isRecurring: Boolean = false,
     val recurrenceFreq: String? = null,
     val recurrenceInterval: Int? = null,
+    // #1166/#1171: quick-add games stay unlisted (false); full create leaves it
+    // null so the server applies its signed-in default.
+    val isPublic: Boolean? = null,
     // Explicit pin from the map picker; when set the server skips geocoding.
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -564,6 +571,7 @@ data class CreateEventRequest(
 @Serializable data class ProfilePhotoResponse(val ok: Boolean = false, val image: String? = null)
 @Serializable data class ReorderPlayersRequest(val playerIds: List<String>)
 @Serializable data class CostOverrideRequest(val playerName: String, val amount: Double)
+@Serializable data class SetEventCostRequest(val totalAmount: Double, val currency: String)
 @Serializable data class LocationWithCoordsRequest(val location: String, val latitude: Double, val longitude: Double)
 @Serializable data class RecurrenceRequest(val isRecurring: Boolean, val recurrenceFreq: String? = null, val recurrenceInterval: Int = 1)
 @Serializable data class RecurrenceResponse(val isRecurring: Boolean = false, val recurrenceRule: String? = null, val nextResetAt: String? = null)
