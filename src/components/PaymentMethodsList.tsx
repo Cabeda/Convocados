@@ -37,12 +37,19 @@ interface Props {
  * Reusable list of payment methods with deep-links, copy buttons, and MB WAY app-open.
  * Used in CostSection (payments page) and QuickJoin interstitial (player view).
  */
+const FREE_TEXT_TYPES: ReadonlySet<PaymentMethodType> = new Set(["cash", "other"]);
+
 export function PaymentMethodsList({ methods, amount, currency }: Props) {
   const t = useT();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const handleCopy = async (text: string, id: string) => {
-    const copyText = amount && amount > 0 ? `${text} — ${formatMoney(toCents(amount), currency)}` : text;
+  const handleCopy = async (method: PaymentMethod, id: string) => {
+    const text = method.type === "revolut_tag" ? `@${method.value}` : method.value;
+    // Keep the amount on free-text notes only. An identifier copied with an
+    // amount appended (e.g. "PT50… — 5.00€") cannot be pasted into a bank app.
+    const copyText = amount && amount > 0 && FREE_TEXT_TYPES.has(method.type)
+      ? `${text} — ${formatMoney(toCents(amount), currency)}`
+      : text;
     await navigator.clipboard.writeText(copyText);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2500);
@@ -117,7 +124,7 @@ export function PaymentMethodsList({ methods, amount, currency }: Props) {
               <IconButton
                 size="small"
                 color={isCopied ? "success" : "default"}
-                onClick={() => handleCopy(m.type === "revolut_tag" ? `@${m.value}` : m.value, `method-${idx}`)}
+                onClick={() => handleCopy(m, `method-${idx}`)}
               >
                 {isCopied ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
               </IconButton>
