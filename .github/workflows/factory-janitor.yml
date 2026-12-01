@@ -64,6 +64,7 @@ jobs:
     permissions:
       actions: write
       issues: read
+      pull-requests: read
     timeout-minutes: 5
     # A burst of events coalesces into one run waiting behind the one running,
     # and never cancels a wake that is mid-dispatch.

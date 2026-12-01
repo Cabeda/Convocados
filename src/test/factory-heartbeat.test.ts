@@ -213,9 +213,11 @@ describe("the janitor's heartbeat jobs", () => {
     expect(on.pull_request?.types).toEqual(["closed"]);
   });
 
-  it("gives `wake` exactly two scopes and no secret, token mint or agent", () => {
+  it("gives `wake` exactly three scopes and no secret, token mint or agent", () => {
     const wake = janitor().jobs?.wake;
-    expect(wake?.permissions).toEqual({ actions: "write", issues: "read" });
+    // `pull-requests: read` is the picker's `gh pr list`; without it the
+    // heartbeat 403s and no ready Issue is dispatched.
+    expect(wake?.permissions).toEqual({ actions: "write", issues: "read", "pull-requests": "read" });
     const uses = (wake?.steps ?? []).map((s) => s.uses ?? "");
     expect(uses.filter((u) => /create-github-app-token|opencode/.test(u))).toEqual([]);
     expect(JSON.stringify(wake)).not.toContain("secrets.");
