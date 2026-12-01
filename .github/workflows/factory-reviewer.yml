@@ -206,7 +206,27 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
+      # A queued run can start after a newer push has landed. Reviewing the
+      # older tree and stamping the newer head SHA is how one Change collected
+      # three refusals for code it no longer contained; the newer push has its
+      # own run, so this one has nothing left to say.
+      - name: Is this head still current?
+        id: current
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          latest="$(gh pr view "$PR" --repo "${{ github.repository }}" --json headRefOid -q .headRefOid)"
+          if [ "$latest" = "$HEAD" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "A newer push ($latest) superseded this review; skipping."
+          fi
       - name: Review the Change
+        if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
         # 20. The 12-minute cap was fitted to docs-only diffs (3-5 min) and killed
         # real code reviews mid-exploration: run 46071914557 was still reading
         # `cancelEvent.server.ts` at 11 minutes and wrote no verdict, which the

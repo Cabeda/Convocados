@@ -621,6 +621,15 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs?: Record<string, { steps?: Array<{ name?: string; "timeout-minutes"?: number }> }>;
     };
 
+  it("skips a review whose head a newer push superseded", () => {
+    const doc = reviewer();
+    const steps = doc.jobs?.reviewer?.steps ?? [];
+    const guard = steps.find((s) => (s as { id?: string }).id === "current");
+    expect(guard, "the reviewer must check whether its head is still current").toBeDefined();
+    const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
+    expect(review?.if ?? "").toContain("steps.current.outputs.current");
+  });
+
   it("caps the step and serialises rather than cancelling", () => {
     const doc = reviewer();
     // Serialised, not cancelled: the janitor dispatches review twice per tick,
