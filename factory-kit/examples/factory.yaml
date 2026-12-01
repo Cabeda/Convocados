@@ -1,0 +1,60 @@
+# The only file a repo writes. Everything machine-specific lives here.
+# Editor support: this comment points your YAML language server at the schema.
+# yaml-language-server: $schema=../config.schema.json
+version: 1
+
+# The pipeline refuses to run without this file. Point it at the repo's
+# existing agent contract rather than writing a second goal document.
+goal: AGENTS.md
+
+# Provider and harness are separate on purpose: the harness is the CLI that
+# runs the agent, the provider is the model API it calls.
+agents:
+  implementer:
+    harness: opencode
+    provider: anthropic
+    model: claude-sonnet-5
+    apiKeySecret: ANTHROPIC_API_KEY
+    maxSteps: 80
+  reviewer:
+    harness: opencode
+    provider: openai
+    model: gpt-5.1-codex
+    apiKeySecret: OPENAI_API_KEY
+    maxSteps: 40
+
+vcs:
+  host: github
+  repo: owner/name
+  # Two Apps, not one: GitHub refuses an approval from the pull request's
+  # author, so the reviewer cannot be the implementer.
+  actors:
+    implementer: { appIdSecret: IMPL_APP_ID, appKeySecret: IMPL_APP_KEY }
+    reviewer: { appIdSecret: REV_APP_ID, appKeySecret: REV_APP_KEY }
+
+pipeline:
+  branchPrefix: feat/agent-
+  scope:
+    maxLines: 400
+    maxFiles: 20
+  # Paths that always need a human: migrations, workflows, auth, money.
+  gatedPaths:
+    - prisma/migrations/**
+    - .github/workflows/**
+  gates:
+    - { name: lint, run: pnpm lint }
+    - { name: types, run: pnpm typecheck }
+    - { name: tests, run: pnpm vitest run --coverage }
+    - { name: e2e, run: pnpm test:e2e, when: "diff:^(src/pages/|e2e/)" }
+
+review:
+  maxRounds: 3
+  requireBodyMatchesDiff: true
+  approveAs: reviewer
+
+issues:
+  tracker: github
+  labels:
+    ready: agent:ready
+    blocked: agent:blocked
+    inReview: agent:in-review

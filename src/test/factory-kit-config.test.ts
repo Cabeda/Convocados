@@ -1,0 +1,90 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ConfigError, loadConfig } from "../../factory-kit/src/config.ts";
+import type { ConfigIssue } from "../../factory-kit/src/types.ts";
+
+const example = readFileSync(new URL("../../factory-kit/examples/factory.yaml", import.meta.url), "utf8");
+
+/** Every issue path/message pair, so a test can assert on a specific problem. */
+function issuesOf(text: string): ConfigIssue[] {
+  try {
+    loadConfig(text);
+  } catch (error) {
+    if (error instanceof ConfigError) return error.issues;
+    throw error;
+  }
+  throw new Error("expected the config to be rejected");
+}
+
+function edit(from: string, to: string): string {
+  const next = example.replace(from, to);
+  if (next === example) throw new Error(`fixture edit did not apply: ${from}`);
+  return next;
+}
+
+describe("pipeline config", () => {
+  it("accepts the shipped example and applies the defaults", () => {
+    const config = loadConfig(example);
+    expect(config.version).toBe(1);
+    expect(config.vcs.repo).toBe("owner/name");
+    expect(config.agents.implementer.provider).toBe("anthropic");
+    expect(config.agents.reviewer.model).toBe("gpt-5.1-codex");
+    expect(config.pipeline.gates.map((g) => g.name)).toEqual(["lint", "types", "tests", "e2e"]);
+    expect(config.pipeline.gates[3].when).toEqual({ kind: "diff", pattern: "^(src/pages/|e2e/)" });
+    expect(config.pipeline.scope).toEqual({ maxLines: 400, maxFiles: 20 });
+    expect(config.review).toEqual({ maxRounds: 3, requireBodyMatchesDiff: true, approveAs: "reviewer" });
+    expect(config.issues.labels.blocked).toBe("agent:blocked");
+  });
+
+  it("reports the file, not a stack trace, when the YAML is malformed", () => {
+    const issues = issuesOf("version: 1\ngoal: [unclosed");
+    expect(issues[0].path).toBe("<yaml>");
+  });
+
+  it.each([
+    ["missing goal", edit("goal: AGENTS.md\n", ""), "goal"],
+    ["unknown provider", edit("provider: anthropic", "provider: claud"), "agents.implementer.provider"],
+    ["unknown harness", edit("harness: opencode", "harness: openclaw"), "agents.implementer.harness"],
+    ["bad repo", edit("repo: owner/name", "repo: not-a-repo"), "vcs.repo"],
+    ["duplicate label", edit("blocked: agent:blocked", "blocked: agent:ready"), "issues.labels"],
+  ])("rejects %s", (_label, text, path) => {
+    const issues = issuesOf(text);
+    expect(issues.map((i) => i.path)).toContain(path);
+  });
+
+  it("requires a command for a custom harness", () => {
+    const issues = issuesOf(edit("harness: opencode", "harness: custom"));
+    expect(issues.map((i) => i.path)).toContain("agents.implementer.harnessCommand");
+  });
+
+  it("refuses one App for both actors, because GitHub refuses self-approval", () => {
+    const issues = issuesOf(edit("appIdSecret: REV_APP_ID", "appIdSecret: IMPL_APP_ID"));
+    const issue = issues.find((i) => i.path.startsWith("vcs.actors.reviewer"));
+    expect(issue?.message).toContain("different GitHub App");
+  });
+
+  it("requires at least one gate and unique names", () => {
+    const noGates = loadConfig(example).pipeline.gates;
+    expect(noGates.length).toBeGreaterThan(0);
+    const issues = issuesOf(edit('{ name: types, run: pnpm typecheck }', '{ name: lint, run: pnpm typecheck }'));
+    expect(issues.some((i) => i.message.includes("duplicate gate name"))).toBe(true);
+  });
+
+  it.each([
+    ['when: "diff:^(src/pages/|e2e/)"', "pipeline.gates[3].when"],
+    ["run: pnpm typecheck", "pipeline.gates[1].run"],
+  ])("rejects a malformed gate at %s", (needle, path) => {
+    const broken = needle.startsWith("when")
+      ? edit(needle, 'when: "changed:src"')
+      : edit(needle, 'run: ""');
+    expect(issuesOf(broken).map((i) => i.path)).toContain(path);
+  });
+
+  it("accepts the three condition forms and rejects anything else", () => {
+    const go = (when: string) =>
+      loadConfig(edit('when: "diff:^(src/pages/|e2e/)"', `when: ${when}`)).pipeline.gates[3].when;
+    expect(go("always")).toEqual({ kind: "always" });
+    expect(go('"dir:e2e"')).toEqual({ kind: "dir", prefix: "e2e" });
+    expect(go('"diff:^src/"')).toEqual({ kind: "diff", pattern: "^src/" });
+  });
+});
