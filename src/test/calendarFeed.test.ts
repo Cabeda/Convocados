@@ -57,6 +57,31 @@ describe("generateIcsFeed", () => {
     expect(ics).toContain("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU");
   });
 
+  it("emits the clamped February occurrence for a Jan-31 monthly series", () => {
+    const monthEnd = [
+      {
+        id: "month-end",
+        title: "Month-end game",
+        location: "",
+        dateTime: new Date("2026-01-31T19:00:00Z"),
+        recurrence: { freq: "monthly" as const, interval: 1, anchorDay: 31 },
+      },
+    ];
+    const ics = generateIcsFeed(monthEnd, "Month-end");
+    expect(ics).toContain("DTSTART:20260131T190000Z");
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+
+    // Expand the pinned RRULE for February the way Google/Apple Calendar do:
+    // BYMONTHDAY lists the candidate days, BYSETPOS=-1 takes the last present.
+    const [, monthDays, setPos] = ics.match(/BYMONTHDAY=([\d,]+);BYSETPOS=(-?\d+)/)!;
+    const februaryLastDay = new Date(Date.UTC(2026, 2, 0)).getUTCDate();
+    const candidates = monthDays.split(",").map(Number).filter((d) => d <= februaryLastDay);
+    const selected = setPos === "-1"
+      ? candidates[candidates.length - 1]
+      : candidates[Number(setPos) - 1];
+    expect(selected).toBe(28);
+  });
+
   it("uses correct date format", () => {
     const ics = generateIcsFeed([events[0]], "Test");
     expect(ics).toContain("DTSTART:20260324T190000Z");
