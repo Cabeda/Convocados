@@ -100,5 +100,12 @@ overrides:
   # DoS via memory leak on premature response close (GHSA-vc2v-76pw-4v95),
   # reached through @lhci/cli. Patched in 1.8.2; the dependent requests v1.
   compression@<1.8.2: '>=1.8.2'
+  # Argument-injection fix (GHSA-ghv9-86vm-4v8m), patched in 7.1.0. Reached
+  # through prisma -> @prisma/dev -> foreground-child and eslint's toolchain;
+  # all dependents request 7.x, so stay on it (8.x needs Node 22.13).
+  cross-spawn@<7.1.0: '>=7.1.0 <8.0.0'
   uuid@<11.1.1: '>=11.1.1'
-  ws@>=8.0.0 <8.20.1: '>=8.20.1'
+  # GHSA-37g9-w4hg-h9qr: ws <8.23.0 (uninitialised memory / DoS), patched in
+  # 8.23.0. Supersedes the older 8.20.1 pin, which left a vulnerable copy
+  # resolved; dependents request the 8.x line.
+  ws@>=8.0.0 <8.23.0: '>=8.23.0'
