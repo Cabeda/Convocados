@@ -5,8 +5,14 @@ import { authenticateRequest } from "../../../../lib/authenticate.server";
 import { enqueuePushSetupHintSafe } from "../../../../lib/pushSetupHint";
 import { getNotificationPrefs } from "../../../../lib/notificationPrefs.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
+import { buildDeviceCookie, newDeviceId, parseDeviceCookie } from "../../../../lib/deviceIdentity.server";
 
 const OVERRIDE_FIELDS = ["mutePlayerActivity", "muteReminders", "mutePostGame", "muteEventDetails"] as const;
+
+async function resolveUserId(request: Request): Promise<string | null> {
+  const authCtx = await authenticateRequest(request);
+  return authCtx?.userId ?? (await getSession(request))?.user?.id ?? null;
+}
 
 function pickOverrides(follow: Record<string, unknown> | null) {
   if (!follow) return {};
@@ -20,11 +26,17 @@ function pickOverrides(follow: Record<string, unknown> | null) {
  * DELETE /api/events/[id]/follow — unfollow an event.
  */
 export const GET: APIRoute = async ({ params, request }) => {
-  const authCtx = await authenticateRequest(request);
-  const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
-  if (!userId) return Response.json({ following: false });
-
+  const userId = await resolveUserId(request);
   const eventId = params.id ?? "";
+  if (!userId) {
+    const deviceId = parseDeviceCookie(request.headers.get("cookie"));
+    if (!deviceId) return Response.json({ following: false });
+    const follow = await prisma.deviceEventFollow.findUnique({
+      where: { eventId_deviceId: { eventId, deviceId } },
+    });
+    return Response.json({ following: !!follow });
+  }
+
   const follow = await prisma.eventFollow.findUnique({
     where: { eventId_userId: { eventId, userId } },
   });
@@ -54,13 +66,23 @@ export const GET: APIRoute = async ({ params, request }) => {
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
-  const authCtx = await authenticateRequest(request);
-  const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
-  if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const userId = await resolveUserId(request);
 
   const eventId = params.id ?? "";
   const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  if (!userId) {
+    const existing = parseDeviceCookie(request.headers.get("cookie"));
+    const deviceId = existing ?? newDeviceId();
+    await prisma.deviceEventFollow.upsert({
+      where: { eventId_deviceId: { eventId, deviceId } },
+      create: { eventId, deviceId },
+      update: {},
+    });
+    const headers = existing ? undefined : { "Set-Cookie": buildDeviceCookie(deviceId) };
+    return Response.json({ ok: true, following: true }, { headers });
+  }
 
   const follow = await prisma.eventFollow.upsert({
     where: { eventId_userId: { eventId, userId } },
@@ -78,8 +100,7 @@ export const POST: APIRoute = async ({ params, request }) => {
 export const PUT: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
-  const authCtx = await authenticateRequest(request);
-  const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
+  const userId = await resolveUserId(request);
   if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const eventId = params.id ?? "";
@@ -134,11 +155,16 @@ export const PUT: APIRoute = async ({ params, request }) => {
 export const DELETE: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
-  const authCtx = await authenticateRequest(request);
-  const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
-  if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
-
+  const userId = await resolveUserId(request);
   const eventId = params.id ?? "";
+
+  if (!userId) {
+    // A cleared or tampered device cookie names no device, so there is nothing
+    // to remove; the follow is already unreachable. Keep the call idempotent.
+    const deviceId = parseDeviceCookie(request.headers.get("cookie"));
+    if (deviceId) await prisma.deviceEventFollow.deleteMany({ where: { eventId, deviceId } });
+    return Response.json({ ok: true, following: false });
+  }
 
   // ADR 0003: a player who joins but later unfollows explicitly opts out of
   // notifications while keeping their spot on the roster. Do not block them.

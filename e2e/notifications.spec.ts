@@ -335,15 +335,20 @@ test.describe("Per-event notification overrides", () => {
 test.describe("Follow game UI", () => {
   test.setTimeout(30_000);
 
-  test("a signed-out visitor is offered 'Follow game', which asks them to sign in first", async ({ page, request }) => {
+  test("a signed-out visitor follows with the device and it stays followed after a reload", async ({ page, request }) => {
+    await page.context().setExtraHTTPHeaders({ "X-Forwarded-For": uniqueIp() }); // its own write budget
     const eventId = await createEvent(withIp(request, uniqueIp()), "E2E Follow Signed Out Test");
 
     await page.goto(`/events/${eventId}`);
     await expect(page.getByRole("heading", { name: "E2E Follow Signed Out Test" })).toBeVisible({ timeout: 10_000 });
-    // The action keeps one name; what it opens (the sign-in dialog) is said to assistive tech, and the tooltip says why.
     const follow = page.getByRole("button", { name: "Follow game" });
-    await expect(follow).toBeVisible();
-    await expect(follow).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(follow).toBeEnabled({ timeout: 10_000 });
+    await follow.click();
+
+    await expect(page.getByRole("button", { name: "Following" })).toBeVisible({ timeout: 5_000 });
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Following" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Follow game" })).toHaveCount(0);
   });
 
   test("following a game flips the button to 'Following' and it stays followed after a reload", async ({ page }) => {

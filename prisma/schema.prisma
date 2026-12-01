@@ -152,6 +152,7 @@ model Event {
   invites         EventInvite[]
   admins          EventAdmin[]
   followers        EventFollow[]
+  deviceFollowers  DeviceEventFollow[]
   notificationJobs NotificationJob[]
   inAppNotifications InAppNotification[] @relation("EventNotifications")
   monthlySubscriptions  MonthlySubscription[]
@@ -1045,6 +1046,20 @@ model EventFollow {
 
   @@unique([eventId, userId])
   @@index([userId])
+  @@index([eventId])
+}
+
+// ── Device-scoped follows (anonymous visitors, no account) ────────────────
+
+model DeviceEventFollow {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  deviceId  String
+  createdAt DateTime @default(now())
+
+  @@unique([eventId, deviceId])
+  @@index([deviceId])
   @@index([eventId])
 }
 

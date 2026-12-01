@@ -26,7 +26,7 @@ type Known = "idle" | "loading" | "failed" | "ready";
  *
  * The state lives in this hook because two controls drive it: the title row's button and the ⋮ sheet's row.
  */
-export function useFollow(eventId: string, enabled: boolean, onToast: (message: string) => void): Follow {
+export function useFollow(eventId: string, enabled: boolean, onToast: (message: string) => void, enablePush = true): Follow {
   const t = useT();
   const [following, setFollowing] = useState(false);
   const [known, setKnown] = useState<Known>("loading");
@@ -49,7 +49,7 @@ export function useFollow(eventId: string, enabled: boolean, onToast: (message: 
     try {
       await apiRequest(next ? "POST /api/events/{id}/follow" : "DELETE /api/events/{id}/follow", { params: { id: eventId } });
       onToast(t(next ? "followedToast" : "unfollowedToast"));
-      if (next) {
+      if (next && enablePush) {
         // Subscribe this device to push: asks for permission and reports every failure mode.
         const { reason } = await enableDevicePush().catch(() => ({ reason: "error" as const }));
         const problem = { "needs-install": "notifyDeviceNeedsInstall", blocked: "notifyDeviceBlocked", unsupported: "notifyDeviceUnsupported", error: "notifyPushEnableFailed" } as const;
@@ -67,26 +67,24 @@ export function useFollow(eventId: string, enabled: boolean, onToast: (message: 
 }
 
 interface ButtonProps {
-  /** Signed in: the toggle. Signed out: null, and a press asks to sign in instead. */
-  follow: Follow | null;
-  onSignIn: () => void;
+  follow: Follow;
 }
 
 /**
  * Follow, in the title row beside Share and More. An icon button with a tooltip and an accessible name below `md`;
- * the icon and its word from `md` up, where there is room for words.
+ * the icon and its word from `md` up, where there is room for words. Signed-out visitors follow the same way.
  */
-export function FollowButton({ follow, onSignIn }: ButtonProps) {
+export function FollowButton({ follow }: ButtonProps) {
   const t = useT();
-  const following = !!follow?.following;
+  const following = follow.following;
   const label = t(following ? "followingGame" : "followGame");
-  const tip = !follow ? t("signInToFollow") : follow.known === "failed" ? t("followLoadFailed") : label;
+  const tip = follow.known === "failed" ? t("followLoadFailed") : label;
   return (
     <Tooltip title={tip}>
       <span>
         <Button
-          aria-label={label} onClick={follow ? () => void follow.toggle() : onSignIn} disabled={!!follow && follow.known !== "ready"}
-          aria-busy={follow?.known === "loading" || undefined} aria-haspopup={follow ? undefined : "dialog"}
+          aria-label={label} onClick={() => void follow.toggle()} disabled={follow.known !== "ready"}
+          aria-busy={follow.known === "loading" || undefined}
           sx={{
             ...iconAction, minWidth: 44, px: { xs: 0, md: 1.5 }, width: { xs: 44, md: "auto" }, gap: 0.5, borderRadius: { xs: "50%", md: 999 },
             textTransform: "none", ...typo.label, color: following ? "primary.main" : "text.primary",
@@ -103,5 +101,5 @@ export function FollowButton({ follow, onSignIn }: ButtonProps) {
 /** Follow for someone who is signed in, as one control (the hook and the button together). */
 export function FollowToggle({ eventId, onToast }: { eventId: string; onToast: (message: string) => void }) {
   const follow = useFollow(eventId, true, onToast);
-  return <FollowButton follow={follow} onSignIn={() => {}} />;
+  return <FollowButton follow={follow} />;
 }
