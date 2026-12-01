@@ -54,6 +54,20 @@ dispatch() {
 
 echo "### Heartbeat" >> "$summary"
 
+# Ready Issues: the label is the offer, but a queue must keep moving after a
+# Change closes and the runners are free. Pick the OLDEST ready Issue and let
+# the workflow's admission gate decide whether it runs now (it checks the
+# in-flight cap and that no Change already exists for it).
+# Sort locally because `gh issue list` returns newest first, and FIFO is what
+# stops an old Issue starving behind a busy week.
+ready_issue="$(gh issue list --repo "$repo" --state open --label ready-for-agent --limit 100 \
+  --json number,createdAt --jq 'sort_by(.createdAt) | .[0].number // empty')"
+if [ -n "$ready_issue" ]; then
+  dispatch factory-issue.yml 1 -f issue="$ready_issue"
+else
+  echo "- \`factory-issue.yml\`: no ready Issue — skipped" | tee -a "$summary"
+fi
+
 # The Fixer: only when an Explorer has queued something.
 queued_issues="$(gh issue list --repo "$repo" --state open --label factory:explored \
   --limit 1 --json number --jq length)"

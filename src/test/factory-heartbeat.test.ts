@@ -44,7 +44,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
  * A `gh` that answers the three calls `wake.sh` makes and records every
  * dispatch. `waiting` is how many runs each workflow file already has queued.
  */
-function run(opts: { queued?: number; waiting?: Record<string, number>; paused?: boolean } = {}) {
+function run(opts: { queued?: number; ready?: number; waiting?: Record<string, number>; paused?: boolean } = {}) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const waiting = opts.waiting ?? {};
@@ -54,7 +54,7 @@ function run(opts: { queued?: number; waiting?: Record<string, number>; paused?:
       "#!/usr/bin/env bash",
       `echo "$*" >> "${log}"`,
       'case "$1 $2" in',
-      `  "issue list") echo ${opts.queued ?? 0} ;;`,
+      `  "issue list") case "$*" in *ready-for-agent*) echo ${opts.ready ?? ""} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
       '  "run list")',
       '    wf=""; while [ $# -gt 0 ]; do [ "$1" = "--workflow" ] && wf="$2"; shift; done',
       `    case "$wf" in ${Object.entries(waiting)
@@ -87,8 +87,8 @@ function run(opts: { queued?: number; waiting?: Record<string, number>; paused?:
 }
 
 describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () => {
-  it("dispatches the reviewer, the loop and the merge gate, and the lanes when work is queued", () => {
-    const { out, dispatched } = run({ queued: 1 });
+  it("dispatches the reviewer, the loop, the merge gate, the next ready Issue and the lanes", () => {
+    const { out, dispatched } = run({ queued: 1, ready: 7 });
     expect(out.status).toBe(0);
     expect(dispatched.sort()).toEqual(
       [
@@ -96,6 +96,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
         "factory-fix.yml",
         "factory-fix.yml",
         "factory-fix.yml",
+        "factory-issue.yml",
         "factory-merge.yml",
         "factory-reviewer.yml",
       ].sort(),
@@ -112,19 +113,21 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     // each later wake sees it and adds nothing.
     const { dispatched } = run({
       queued: 1,
+      ready: 7,
       waiting: {
         "factory-fix.yml": 3,
         "factory-reviewer.yml": 1,
         "factory-fix-loop.yml": 1,
         "factory-merge.yml": 1,
+        "factory-issue.yml": 1,
       },
     });
     expect(dispatched).toEqual([]);
   });
 
   it("is bounded: one pass dispatches at most one run per role and one per lane", () => {
-    const { dispatched } = run({ queued: 1 });
-    expect(dispatched.length).toBeLessThanOrEqual(3 + 3);
+    const { dispatched } = run({ queued: 1, ready: 7 });
+    expect(dispatched.length).toBeLessThanOrEqual(3 + 3 + 1);
   });
 
   it("dispatches nothing while the factory is paused", () => {
@@ -149,11 +152,13 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     expect(merge).toContain("dry-run=false");
   });
 
-  it("only ever names the four roles it exists to wake", () => {
+  it("only ever names the five roles it exists to wake", () => {
     const script = readFileSync(WAKE, "utf8");
     const named = [...script.matchAll(/factory-[a-z-]+\.yml/g)].map((m) => m[0]);
     expect(new Set(named)).toEqual(
-      new Set(["factory-fix.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml"]),
+      new Set([
+        "factory-issue.yml", "factory-fix.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml",
+      ]),
     );
   });
 });
