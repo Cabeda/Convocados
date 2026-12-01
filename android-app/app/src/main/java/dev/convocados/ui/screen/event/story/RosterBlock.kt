@@ -94,6 +94,10 @@ fun RosterRows(
     tag: String = "lineup-list",
     /** False for a list that is not an order (people not in a team yet). */
     numbered: Boolean = true,
+    /** The row the viewer is asked "That's you?" about (see [claimableRow]); it gets a "That's me" button. */
+    claimId: String? = null,
+    claimBusy: Boolean = false,
+    onClaim: () -> Unit = {},
 ) {
     Column(modifier.fillMaxWidth().testTag(tag)) {
         players.forEachIndexed { i, player ->
@@ -126,6 +130,11 @@ fun RosterRows(
                 positionText(player.position)?.let {
                     Text(it, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
                 }
+                if (claimId != null && player.id == claimId) {
+                    TextButton(onClick = onClaim, enabled = !claimBusy, modifier = Modifier.heightIn(min = 44.dp).testTag("claim-mine")) {
+                        Text(stringResource(R.string.story_ng_claim_mine), style = StoryTextRole.Label.style())
+                    }
+                }
                 if (rule != RemoveRule.None) {
                     IconButton(onClick = { onRemove(player) }, modifier = Modifier.size(44.dp)) {
                         Icon(
@@ -150,6 +159,9 @@ fun BenchList(
     onRemove: (Player) -> Unit,
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    claimId: String? = null,
+    claimBusy: Boolean = false,
+    onClaim: () -> Unit = {},
 ) {
     Column(modifier.fillMaxWidth().testTag("bench")) {
         Text(
@@ -157,7 +169,7 @@ fun BenchList(
             style = StoryTextRole.Section.style(),
             modifier = Modifier.heightIn(min = 44.dp).semantics { heading() },
         )
-        RosterRows(players, viewerId, removeRuleOf, onRemove, onProfile, tag = "bench-list")
+        RosterRows(players, viewerId, removeRuleOf, onRemove, onProfile, tag = "bench-list", claimId = claimId, claimBusy = claimBusy, onClaim = onClaim)
     }
 }
 

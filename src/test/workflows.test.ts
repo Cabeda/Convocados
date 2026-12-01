@@ -907,7 +907,7 @@ describe("only the events the agent action supports reach a round", () => {
 });
 
 describe("only the offer takes an Issue's lock", () => {
-  // `dex` and `dex:priority-*` labels arrive in a burst beside `ready-for-agent`.
+  // Triage labels arrive in a burst beside `ready-for-agent`.
   // Their runs skip the work, but under a per-Issue key each took the single
   // pending slot and cancelled the run carrying the offer (run 46119422461).
   const doc = () =>

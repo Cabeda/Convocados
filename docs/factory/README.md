@@ -179,7 +179,8 @@ reads the truth from GitHub.
 | `factory:explored` | Filed by an Explorer, and **queued for the Fixer**. `factory:blocked` takes it out again. |
 | `wayfinder:grilling` | Spec not yet implementable — needs a grilling session first. **Not** queued. |
 
-Queue order: `dex:priority-1` → `-2` → `-3`, oldest first within each. A Claim is a comment
+Queue order: oldest first. The `dex:priority-1` → `-2` → `-3` labels still sitting on older
+Issues are legacy and ignored. A Claim is a comment
 on the Issue; the next run reads claims before selecting, and a stale claim is reclaimed
 after its run's own timeout.
 
@@ -224,7 +225,8 @@ Steps 2 and 3 are where the risk is, and they are deliberately cheap.
 - No resident daemon. Every role is an event or a cron, and GitHub holds all the state.
 - No remediation. The Sentinel tells a human; it never scales, restarts, or rolls back.
   ADR 0045.
-- No machine-written dex tasks. dex is a local CLI, absent from the runner. ADR 0043.
+- No machine-written ledger entries: a machine files GitHub Issues only, so the queue it
+  writes and the tracker a human reads are the same list. ADR 0043.
 - No metric work before a committed Baseline. ADR 0047.
 
 ## Roles, reach, budgets, and the automerge exception
@@ -304,7 +306,7 @@ branch.
 
 **Locks.** A run that is not a round or a kick takes a group of its own (`noise-<run id>`), so an
 unrelated comment or check suite can no longer take the single pending slot of a Change, and a
-`dex` label can no longer take an Issue's and cancel the `ready-for-agent` run waiting there. A
+unrelated label can no longer take an Issue's slot and cancel the `ready-for-agent` run waiting there. A
 Fixer lane's key is `lane-<n>` for every event, so a run with no inputs still lands in its lane.
 `factory-fix.yml` no longer listens for `issues: labeled` or `repository_dispatch`: the agent
 cannot run either for the App, and the janitor's heartbeat dispatches it on the same events.
