@@ -55,13 +55,25 @@ dispatch() {
 echo "### Heartbeat" >> "$summary"
 
 # Ready Issues: the label is the offer, but a queue must keep moving after a
-# Change closes and the runners are free. Pick the OLDEST ready Issue and let
-# the workflow's admission gate decide whether it runs now (it checks the
-# in-flight cap and that no Change already exists for it).
+# Change closes and the runners are free. Pick the OLDEST ready Issue that does
+# not already have a Change — the label is never removed, so the globally oldest
+# labelled Issue is usually the one already in flight, and offering it forever
+# would starve every younger Issue. Admission applies the same exclusion; the
+# dispatcher must offer the same candidate set or the two disagree.
 # Sort locally because `gh issue list` returns newest first, and FIFO is what
 # stops an old Issue starving behind a busy week.
-ready_issue="$(gh issue list --repo "$repo" --state open --label ready-for-agent --limit 100 \
-  --json number,createdAt --jq 'sort_by(.createdAt) | .[0].number // empty')"
+claimed_branches="$(gh pr list --repo "$repo" --state open --limit 100 --json headRefName \
+  --jq '.[].headRefName' 2>/dev/null || true)"
+ready_issue=""
+while IFS= read -r number; do
+  [ -n "$number" ] || continue
+  if [ -n "$claimed_branches" ] && printf '%s\n' "$claimed_branches" | grep -q "^factory/$number-"; then
+    continue
+  fi
+  ready_issue="$number"
+  break
+done < <(gh issue list --repo "$repo" --state open --label ready-for-agent --limit 100 \
+  --json number,createdAt --jq 'sort_by(.createdAt) | .[].number')
 if [ -n "$ready_issue" ]; then
   dispatch factory-issue.yml 1 -f issue="$ready_issue"
 else

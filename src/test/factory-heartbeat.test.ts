@@ -44,7 +44,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
  * A `gh` that answers the three calls `wake.sh` makes and records every
  * dispatch. `waiting` is how many runs each workflow file already has queued.
  */
-function run(opts: { queued?: number; ready?: number; waiting?: Record<string, number>; paused?: boolean } = {}) {
+function run(opts: { queued?: number; ready?: string; claimed?: string; waiting?: Record<string, number>; paused?: boolean } = {}) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const waiting = opts.waiting ?? {};
@@ -54,7 +54,8 @@ function run(opts: { queued?: number; ready?: number; waiting?: Record<string, n
       "#!/usr/bin/env bash",
       `echo "$*" >> "${log}"`,
       'case "$1 $2" in',
-      `  "issue list") case "$*" in *ready-for-agent*) echo ${opts.ready ?? ""} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
+      `  "issue list") case "$*" in *ready-for-agent*) printf '%b\\n' ${JSON.stringify(opts.ready ?? "")} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
+      `  "pr list") printf '%b\\n' ${JSON.stringify(opts.claimed ?? "")} ;;`,
       '  "run list")',
       '    wf=""; while [ $# -gt 0 ]; do [ "$1" = "--workflow" ] && wf="$2"; shift; done',
       `    case "$wf" in ${Object.entries(waiting)
@@ -88,7 +89,7 @@ function run(opts: { queued?: number; ready?: number; waiting?: Record<string, n
 
 describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () => {
   it("dispatches the reviewer, the loop, the merge gate, the next ready Issue and the lanes", () => {
-    const { out, dispatched } = run({ queued: 1, ready: 7 });
+    const { out, dispatched } = run({ queued: 1, ready: "7" });
     expect(out.status).toBe(0);
     expect(dispatched.sort()).toEqual(
       [
@@ -103,6 +104,14 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     );
   });
 
+  it("offers the oldest ready Issue that has no Change yet", () => {
+    // The label is never removed, so the globally oldest labelled Issue is
+    // usually already in flight. Offering it forever starves every younger one.
+    const { calls } = run({ queued: 0, ready: "9\n11", claimed: "factory/9-fix" });
+    const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
+    expect(dispatch).toContain("issue=11");
+  });
+
   it("starts no Fixer lane when no Explorer has queued anything", () => {
     const { dispatched } = run({ queued: 0 });
     expect(dispatched).not.toContain("factory-fix.yml");
@@ -113,7 +122,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     // each later wake sees it and adds nothing.
     const { dispatched } = run({
       queued: 1,
-      ready: 7,
+      ready: "7",
       waiting: {
         "factory-fix.yml": 3,
         "factory-reviewer.yml": 1,
@@ -126,7 +135,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
   });
 
   it("is bounded: one pass dispatches at most one run per role and one per lane", () => {
-    const { dispatched } = run({ queued: 1, ready: 7 });
+    const { dispatched } = run({ queued: 1, ready: "7" });
     expect(dispatched.length).toBeLessThanOrEqual(3 + 3 + 1);
   });
 
@@ -140,7 +149,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
   it("only dispatches: it never comments, labels, closes or merges", () => {
     const { calls } = run({ queued: 1 });
     for (const call of calls) {
-      expect(call, call).toMatch(/^(workflow run|run list|issue list) /);
+      expect(call, call).toMatch(/^(workflow run|run list|issue list|pr list) /);
     }
     const script = readFileSync(WAKE, "utf8");
     expect(script).not.toMatch(/gh (pr|issue) (comment|edit|close|merge|review|create)/);
