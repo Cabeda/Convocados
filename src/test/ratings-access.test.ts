@@ -127,6 +127,28 @@ describe("Skill Rating access — owner/admin only", () => {
       expect(body.data[0].rating).toBe(1101);
     });
 
+    it("rounds a legacy fractional stored initial rating to a whole number", async () => {
+      const event = await seedEvent("owner1");
+      await prisma.playerRating.create({
+        data: {
+          eventId: event.id,
+          name: "Alice",
+          rating: 1100,
+          initialRating: 1100.6,
+          gamesPlayed: 1,
+          wins: 1,
+          draws: 0,
+          losses: 0,
+        },
+      });
+      asOwner();
+
+      const res = await GET(ctx({ id: event.id }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.data[0].initialRating).toBe(1101);
+    });
+
     it("returns 200 for an event admin", async () => {
       const event = await seedEvent("owner1");
       await prisma.playerRating.create({
