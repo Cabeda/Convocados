@@ -168,12 +168,14 @@ export async function advanceDueRecurringEvent(
   // a GameHistory on demand).
   const existingSnapshot = await prisma.gameHistory.findFirst({
     where: { eventId: event.id, dateTime: event.dateTime },
+    select: { id: true, scoreOne: true, scoreTwo: true, scoreSets: true },
   });
+  // Only fill a snapshot a first save left blank; never overwrite a result it already recorded.
+  const snapshotBlank = !!existingSnapshot && existingSnapshot.scoreOne === null && existingSnapshot.scoreTwo === null && existingSnapshot.scoreSets === null;
   await prisma.$transaction([
     ...(existingSnapshot
       ? [
-          // Freeze the live score into the row the watch or a first save made.
-          ...(liveScore
+          ...(liveScore && snapshotBlank
             ? [prisma.gameHistory.update({ where: { id: existingSnapshot.id }, data: liveScore })]
             : []),
         ]

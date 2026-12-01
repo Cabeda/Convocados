@@ -349,6 +349,7 @@ export function NextGame(p: NextGameProps) {
           scoreOne={event.gameScoreOne ?? null} scoreTwo={event.gameScoreTwo ?? null}
           canScore={perms.isOwner || perms.isAdmin || perms.isParticipant}
           onChange={({ scoreOne, scoreTwo }) => p.setEvent((e) => e ? { ...e, gameScoreOne: scoreOne, gameScoreTwo: scoreTwo } : e)}
+          beginWrite={beginWrite}
         />
       )}
       {phase !== "signupsSoon" && (

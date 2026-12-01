@@ -343,7 +343,6 @@ fun LiveScore(
     var correcting by remember { mutableStateOf<String?>(null) }
     var value by remember { mutableStateOf("") }
     val sides = listOf("one" to teamOneName, "two" to teamTwoName)
-    val correctingName = sides.firstOrNull { it.first == correcting }?.second ?: ""
     fun scoreOf(side: String): Int? = if (side == "one") scoreOne else scoreTwo
     Column(modifier.fillMaxWidth().padding(top = 12.dp).testTag("live-score")) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -359,18 +358,11 @@ fun LiveScore(
             }
         }
     }
-    if (correcting != null) {
-        AlertDialog(
-            onDismissRequest = { correcting = null },
-            title = { Text(stringResource(R.string.score) + " " + correctingName) },
-            text = { OutlinedTextField(value = value, onValueChange = { value = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val score = value.toIntOrNull()
-                    if (score != null && score >= 0) { onCorrect(correcting!!, score); correcting = null }
-                }) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
+    if (correcting != null) AlertDialog(
+        onDismissRequest = { correcting = null },
+        title = { Text(stringResource(R.string.score) + " " + (sides.firstOrNull { it.first == correcting }?.second ?: "")) },
+        text = { OutlinedTextField(value = value, onValueChange = { value = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.testTag("live-score-input")) },
+        confirmButton = { TextButton(onClick = { value.toIntOrNull()?.takeIf { it >= 0 }?.let { onCorrect(correcting!!, it); correcting = null } }) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
+    )
 }

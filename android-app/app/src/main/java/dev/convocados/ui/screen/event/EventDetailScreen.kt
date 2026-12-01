@@ -1703,11 +1703,11 @@ fun EventDetailScreen(
                                         nowMs = nowMs,
                                         onSetPrice = onPayments,
                                     )
-                                    if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport) && (ds.liveScore != null || (effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)))) {
+                                    if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport)) {
+                                        val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
                                         LiveScore(
                                             ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
-                                            ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo,
-                                            effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer),
+                                            ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
                                             { viewModel.incrementLiveScore(eventId, it) },
                                             { side, score -> viewModel.correctLiveScore(eventId, side, score) },
                                         )

@@ -22,17 +22,14 @@ async function liveGame(params: { id?: string }, request: Request) {
 }
 /** Public read, mirroring the score the event payload serves to anonymous viewers. */
 export const GET: APIRoute = async ({ params }) => {
-  const event = await prisma.event.findUnique({ where: { id: params.id }, select: { currentGameId: true } });
-  if (!event) return fail(404, "Not found.");
+  const event = await prisma.event.findUnique({ where: { id: params.id }, select: { currentGameId: true } }); if (!event) return fail(404, "Not found.");
   const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true } }) : null;
   return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null });
 };
 /** POST `{ side, delta }` increments atomically; `{ side, score }` writes a typed correction. */
 export const POST: APIRoute = async ({ params, request }) => {
-  const limited = await rateLimitResponse(request, "write");
-  if (limited) return limited;
-  const resolved = await liveGame(params, request);
-  if (resolved instanceof Response) return resolved;
+  const limited = await rateLimitResponse(request, "write"); if (limited) return limited;
+  const resolved = await liveGame(params, request); if (resolved instanceof Response) return resolved;
   const { game } = resolved;
   let body: { side?: Side; delta?: unknown; score?: unknown };
   try {
@@ -40,8 +37,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   } catch {
     return fail(400, "Invalid JSON body.");
   }
-  const side = body?.side;
-  if (side !== "one" && side !== "two") return fail(400, "side must be \"one\" or \"two\".");
+  const side = body?.side; if (side !== "one" && side !== "two") return fail(400, "side must be \"one\" or \"two\".");
   let updated: { scoreOne: number | null; scoreTwo: number | null };
   if (body.score !== undefined) {
     const score = Number(body.score);
