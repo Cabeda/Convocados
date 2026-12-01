@@ -1,6 +1,7 @@
 package dev.convocados.ui.screen.event.story
 
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.UndoData
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -128,11 +129,11 @@ data class WaitingCounts(val invited: Int, val declined: Int) {
 fun waitingCounts(invited: Int, declined: Int) = WaitingCounts(invited, declined)
 
 /**
- * Whether the viewer may be offered "Undo" after removing someone. The undo route takes the organizer only (owner,
- * admin, or the open ownerless event), while the remove route also lets a player take themselves off and anyone take
- * off an anonymous row; those would get a 403. See "Server follow-ups" on issue #1910.
+ * Whether to offer "Undo" after a removal: whenever the server's answer carries a token. The server hands a token only
+ * to people the undo route will accept (the organizer, and a player taking back their own removal) and answers
+ * `undo: null` to everyone else, so the client has no rule of its own to keep in step.
  */
-fun canUndoRemoval(isOwner: Boolean, isAdmin: Boolean, canEditSettings: Boolean): Boolean = isOwner || isAdmin || canEditSettings
+fun offersUndo(undo: UndoData?): Boolean = undo != null
 
 /** The length of the window in which the server takes an undo (`UNDO_WINDOW_MS`). */
 const val UNDO_WINDOW_MS: Long = 60_000L

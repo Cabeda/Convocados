@@ -110,7 +110,7 @@ import dev.convocados.ui.screen.event.story.RemoveRule
 import dev.convocados.ui.screen.event.story.RosterRows
 import dev.convocados.ui.screen.event.story.UNDO_WINDOW_MS
 import dev.convocados.ui.screen.event.story.WaitingRow
-import dev.convocados.ui.screen.event.story.canUndoRemoval
+import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.removeRule
 import dev.convocados.ui.screen.event.story.splitRoster
 import dev.convocados.ui.screen.event.story.waitingCounts
@@ -1286,18 +1286,12 @@ fun EventDetailScreen(
         )
         if (result == SnackbarResult.ActionPerformed) viewModel.undoTeamMove(eventId)
     }
-    // "Ana removed · Undo": only to the people the server will take the undo from (the organizer). A player who
-    // removed themselves, or a guest, gets no Undo: the undo route would answer 403 (see issue #1910, server follow-ups).
+    // "Ana removed · Undo": whenever the server's answer carried a token (it sends `undo: null` to people it would refuse).
     val undoData = state.undoData
     val undoMessage = undoData?.let { stringResource(R.string.story_undo_remove_desc, it.name) } ?: ""
     val storyUndoLabel = stringResource(R.string.story_undo_remove)
-    val canUndo = canUndoRemoval(
-        isOwner = user?.id != null && user?.id == event?.ownerId,
-        isAdmin = state.isAdmin,
-        canEditSettings = event != null && event?.ownerId == null,
-    )
     LaunchedEffect(undoData) {
-        if (undoData == null || !canUndo) return@LaunchedEffect
+        if (!offersUndo(undoData)) return@LaunchedEffect
         // The server takes the undo for a minute; the snackbar stays that long.
         val result = withTimeoutOrNull(UNDO_WINDOW_MS) {
             snackbarHostState.showSnackbar(message = undoMessage, actionLabel = storyUndoLabel, withDismissAction = true, duration = SnackbarDuration.Indefinite)

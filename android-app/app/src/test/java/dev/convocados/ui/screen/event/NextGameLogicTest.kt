@@ -1,6 +1,7 @@
 package dev.convocados.ui.screen.event
 
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.UndoData
 import dev.convocados.ui.screen.event.story.Countdown
 import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.RemoveRule
@@ -9,7 +10,7 @@ import dev.convocados.ui.screen.event.story.gameDateParts
 import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
-import dev.convocados.ui.screen.event.story.canUndoRemoval
+import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.countdownOf
 import dev.convocados.ui.screen.event.story.foreignTimezoneLabel
 import dev.convocados.ui.screen.event.story.isGameDay
@@ -150,11 +151,9 @@ class NextGameLogicTest {
         assertTrue(waitingCounts(0, 2).any)
     }
 
-    @Test fun `undo is offered only to the people the server takes it from`() {
-        assertTrue(canUndoRemoval(isOwner = true, isAdmin = false, canEditSettings = false))
-        assertTrue(canUndoRemoval(isOwner = false, isAdmin = true, canEditSettings = false))
-        assertTrue(canUndoRemoval(isOwner = false, isAdmin = false, canEditSettings = true))
-        assertFalse(canUndoRemoval(isOwner = false, isAdmin = false, canEditSettings = false))
+    @Test fun `undo is offered whenever the server sent a token, and never without one`() {
+        assertTrue(offersUndo(UndoData(name = "Ana", order = 2, userId = null, removedAt = 1L)))
+        assertFalse(offersUndo(null))
     }
 
     @Test fun `your own row is leaving`() {
