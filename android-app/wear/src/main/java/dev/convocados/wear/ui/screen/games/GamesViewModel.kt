@@ -32,17 +32,11 @@ data class GamesUiState(
     val pendingSyncCount: Int = 0,
     /** Queued writes that hit the retry cap and need a user decision. */
     val stuckCount: Int = 0,
+    val confirmingDiscard: Boolean = false,
     val error: String? = null,
     val canScoreGameIds: Set<String> = emptySet(),
     val showPastGames: Boolean = false,
     val visiblePastCount: Int = 5,
-)
-
-private data class GamesSnapshot(
-    val games: List<WearGameEntity>,
-    val archived: List<WearGameEntity>,
-    val pending: Int,
-    val stuck: Int,
 )
 
 @HiltViewModel
@@ -72,12 +66,15 @@ class GamesViewModel @Inject constructor(
                 repository.observeGames(),
                 repository.observeArchivedGames(),
                 scoreRepository.observePendingCount(),
-                scoreRepository.observeStuckCount(),
-                repository.observeStuckActionCount(),
-            ) { games, archived, pending, stuckScores, stuckActions ->
-                GamesSnapshot(games, archived, pending, stuckScores + stuckActions)
+            ) { values ->
+                @Suppress("UNCHECKED_CAST")
+                Triple(
+                    values[0] as List<WearGameEntity>,
+                    values[1] as List<WearGameEntity>,
+                    values[2] as Int,
+                )
             } // combine emits only when data changes — no 1-minute tick re-emits.
-                .collect { (games, archived, pending, stuck) ->
+                .collect { (games, archived, pending) ->
                     val now = Instant.now()
                     val upcoming = games.filter { !isStalePastGame(it.dateTime, it.isRecurring) }
                     val suggested = findBestGame(upcoming, now)
@@ -92,10 +89,17 @@ class GamesViewModel @Inject constructor(
                         suggestedGameId = suggested?.id,
                         isLoading = false,
                         pendingSyncCount = pending,
-                        stuckCount = stuck,
                         canScoreGameIds = scorable,
                     )
                 }
+        }
+
+        viewModelScope.launch {
+            combine(
+                scoreRepository.observeStuckCount(),
+                repository.observeStuckActionCount(),
+            ) { scores, actions -> scores + actions }
+                .collect { stuck -> _uiState.update { it.copy(stuckCount = stuck) } }
         }
 
         refresh()
@@ -126,12 +130,22 @@ class GamesViewModel @Inject constructor(
         _uiState.update { it.copy(visiblePastCount = it.visiblePastCount + 5) }
     }
 
-    /** Force-clear every queued write that exhausted its automatic retries. */
+    /** Ask before an irreversible wipe of the stuck score, add and start queues. */
+    fun requestDiscardStuck() {
+        _uiState.update { it.copy(confirmingDiscard = true) }
+    }
+
+    fun cancelDiscardStuck() {
+        _uiState.update { it.copy(confirmingDiscard = false) }
+    }
+
+    /** Force-clear the stuck score, add and start queues after confirmation. */
     fun discardStuck() {
         viewModelScope.launch {
             scoreRepository.discardStuckScores()
             teamRepository.discardStuckAdds()
             repository.discardStuckStarts()
+            _uiState.update { it.copy(confirmingDiscard = false) }
         }
     }
 

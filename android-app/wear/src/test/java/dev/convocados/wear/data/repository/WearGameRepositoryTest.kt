@@ -407,41 +407,28 @@ class WearGameRepositoryTest {
     }
 
     @Test
-    fun `syncPendingStarts stops auto-retrying a start that hit the cap`() = runTest {
-        val action = PendingActionEntity(
-            id = 20L,
-            kind = PendingActionEntity.KIND_START_GAME,
-            eventId = "e1",
-            retryCount = 8,
-        )
-        coEvery { pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME) } returns listOf(action)
+    fun `a capped start is skipped unless a sign-in can still drain it`() = runTest {
+        val capped = PendingActionEntity(id = 20L, kind = PendingActionEntity.KIND_START_GAME, eventId = "e1", retryCount = 8)
+        val blocked = capped.copy(id = 23L, eventId = "e2", needsSignIn = true)
+        coEvery { pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME) } returns listOf(capped, blocked)
+        coEvery { client.createWatchGameHistory("e2") } returns WatchGameResponse(id = "h2", created = true)
+        coEvery { historyDao.getByEvent("e2") } returns emptyList()
+        coEvery { client.get<PaginatedHistory>(any()) } returns PaginatedHistory(data = emptyList())
+        coEvery { pendingScoreDao.getAll() } returns emptyList()
 
-        assertEquals(0, repository.syncPendingStarts())
+        assertEquals(1, repository.syncPendingStarts())
 
-        coVerify(exactly = 0) { client.createWatchGameHistory(any()) }
-        coVerify(exactly = 0) { pendingActionDao.incrementRetry(20L) }
+        coVerify(exactly = 0) { client.createWatchGameHistory("e1") }
+        coVerify { client.createWatchGameHistory("e2") }
+        coVerify { pendingActionDao.deleteById(23L) }
         coVerify(exactly = 0) { pendingActionDao.deleteById(20L) }
     }
 
     @Test
     fun `discardStuckStarts removes a capped start with its local game and scores`() = runTest {
-        val stale = PendingActionEntity(
-            id = 21L,
-            kind = PendingActionEntity.KIND_START_GAME,
-            eventId = "e1",
-            retryCount = 8,
-        )
+        val stale = PendingActionEntity(id = 21L, kind = PendingActionEntity.KIND_START_GAME, eventId = "e1", retryCount = 8)
         val fresh = stale.copy(id = 22L, eventId = "e2", retryCount = 3)
-        val local = WearHistoryEntity(
-            id = WearGameRepository.LOCAL_START_PREFIX + "e1",
-            eventId = "e1",
-            dateTime = "2025-01-01T10:00:00Z",
-            scoreOne = 0,
-            scoreTwo = 0,
-            teamOneName = "Red",
-            teamTwoName = "Blue",
-            editable = true,
-        )
+        val local = WearHistoryEntity(WearGameRepository.LOCAL_START_PREFIX + "e1", "e1", "2025-01-01T10:00:00Z", 0, 0, "Red", "Blue", editable = true)
         coEvery { pendingActionDao.getAll() } returns listOf(stale, fresh)
         coEvery { historyDao.getByEvent("e1") } returns listOf(local)
 

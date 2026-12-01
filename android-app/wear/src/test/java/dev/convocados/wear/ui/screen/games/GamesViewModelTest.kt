@@ -339,7 +339,7 @@ class GamesViewModelTest {
     }
 
     @Test
-    fun `discardStuck clears every stuck queue`() = runTest {
+    fun `discardStuck clears every stuck queue only after the organizer confirms`() = runTest {
         coEvery { repository.observeGames() } returns flowOf(emptyList())
         coEvery { repository.observeArchivedGames() } returns flowOf(emptyList())
         coEvery { scoreRepository.observePendingCount() } returns flowOf(0)
@@ -348,9 +348,18 @@ class GamesViewModelTest {
         val viewModel = makeViewModel()
         advanceUntilIdle()
 
+        viewModel.requestDiscardStuck()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.confirmingDiscard)
+        viewModel.cancelDiscardStuck()
+        assertFalse(viewModel.uiState.value.confirmingDiscard)
+        coVerify(exactly = 0) { scoreRepository.discardStuckScores() }
+
+        viewModel.requestDiscardStuck()
         viewModel.discardStuck()
         advanceUntilIdle()
 
+        assertFalse(viewModel.uiState.value.confirmingDiscard)
         coVerify { scoreRepository.discardStuckScores() }
         coVerify { teamRepository.discardStuckAdds() }
         coVerify { repository.discardStuckStarts() }

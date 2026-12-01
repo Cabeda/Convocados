@@ -38,12 +38,19 @@ class GamesScreenStuckScreenshotTest {
     @Config(qualifiers = "w227dp-h227dp-round")
     fun smallRoundAfterStuckActions() = shot("small_round_games_stuck_after", 2)
 
-    private fun shot(name: String, stuck: Int) {
+    @Test
+    fun roundConfirmsDiscard() = shot("round_games_stuck_confirm", 2, confirming = true)
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun squareConfirmsDiscard() = shot("square_games_stuck_confirm", 2, confirming = true)
+
+    private fun shot(name: String, stuck: Int, confirming: Boolean = false) {
         val viewModel = mockk<GamesViewModel>(relaxed = true)
         every { viewModel.uiState } returns MutableStateFlow(
             GamesUiState(
                 games = listOf(game), suggestedGameId = game.id, canScoreGameIds = setOf(game.id),
-                isLoading = false, pendingSyncCount = 1, stuckCount = stuck,
+                isLoading = false, pendingSyncCount = 1, stuckCount = stuck, confirmingDiscard = confirming,
             ),
         )
         composeRule.setContent {

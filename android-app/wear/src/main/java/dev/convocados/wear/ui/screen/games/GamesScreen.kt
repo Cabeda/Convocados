@@ -322,13 +322,30 @@ fun GamesScreen(
                                         textAlign = TextAlign.Center,
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
+                                    if (state.confirmingDiscard) {
+                                        Text(
+                                            text = stringResource(R.string.discard_stuck_confirm),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        TextButton(onClick = { viewModel.cancelDiscardStuck() }) {
+                                            Text(text = stringResource(R.string.cancel))
+                                        }
+                                    }
                                     Button(
-                                        onClick = { viewModel.discardStuck() },
+                                        onClick = {
+                                            if (state.confirmingDiscard) viewModel.discardStuck()
+                                            else viewModel.requestDiscardStuck()
+                                        },
                                         modifier = Modifier.fillMaxWidth(),
                                         colors = ButtonDefaults.filledTonalButtonColors(),
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.discard_stuck),
+                                            text = stringResource(
+                                                if (state.confirmingDiscard) R.string.discard_stuck_confirm_action
+                                                else R.string.discard_stuck
+                                            ),
                                             color = MaterialTheme.colorScheme.error,
                                         )
                                     }

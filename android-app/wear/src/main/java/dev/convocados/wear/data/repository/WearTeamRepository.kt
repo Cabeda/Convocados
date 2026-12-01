@@ -172,9 +172,9 @@ class WearTeamRepository @Inject constructor(
         val adopted = mutableListOf<AdoptedAdd>()
         val touchedEvents = linkedSetOf<String>()
         for (action in pendingActionDao.getByKind(PendingActionEntity.KIND_ADD_PLAYER)) {
-            // A retryable error that never clears stops being auto-attempted at
-            // the cap; the stuck count surfaces it so the organizer can discard.
-            if (action.retryCount >= MAX_ATTEMPTS) continue
+            // Stop auto-retrying at the cap, unless an expired session is the
+            // reason it is failing — a sign-in can still drain it.
+            if (action.retryCount >= MAX_ATTEMPTS && !action.needsSignIn) continue
             val name = action.playerName
             val key = action.idempotencyKey
             if (name == null || key == null) {

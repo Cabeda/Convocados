@@ -193,9 +193,9 @@ class WearGameRepository @Inject constructor(
     suspend fun syncPendingStarts(): Int {
         var synced = 0
         for (action in pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME)) {
-            // Stop auto-retrying at the cap; the stuck count surfaces it so the
-            // organizer can discard a start that can never succeed.
-            if (action.retryCount >= MAX_ATTEMPTS) continue
+            // Stop auto-retrying at the cap, unless an expired session is the
+            // reason it is failing — a sign-in can still drain it.
+            if (action.retryCount >= MAX_ATTEMPTS && !action.needsSignIn) continue
             try {
                 val created = client.createWatchGameHistory(action.eventId)
                 adoptServerHistory(action.eventId, created.id)
