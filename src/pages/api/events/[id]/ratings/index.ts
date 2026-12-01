@@ -57,6 +57,7 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   const ratingsWithMvp = ratings.map((r) => ({
     ...r,
+    rating: Math.round(r.rating),
     mvpAwards: mvpCounts.get(r.name.toLowerCase()) ?? 0,
   }));
 
@@ -153,7 +154,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
 
     return Response.json({
       ok: true,
-      rating: final?.rating ?? updated.rating,
+      rating: Math.round(final?.rating ?? updated.rating),
       initialRating: final?.initialRating ?? updated.initialRating,
       needsRecalculate: false,
       recalculated,
