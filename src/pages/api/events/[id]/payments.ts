@@ -151,7 +151,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
     await recordReceived({ eventId, playerName, markedById });
   }
 
-  // ADR 0017: Notify the player when their payment is confirmed (via queue, respects tier + overrides)
+  // ADR 0017: Notify the player when their payment is confirmed (via queue, addressed to the payer)
   if (status === "paid" && !isSelfReport) {
     const player = await prisma.player.findFirst({
       where: { eventId, name: playerName, userId: { not: null } },
@@ -164,7 +164,8 @@ export const PUT: APIRoute = async ({ params, request }) => {
         params: { title: event.title },
         url: `/events/${eventId}?action=pay`,
         spotsLeft: 0,
-      }, player.userId);
+        recipientUserIds: [player.userId],
+      });
       if (!process.env.VITEST) {
         await drainNotificationQueue().catch(() => {});
       }
