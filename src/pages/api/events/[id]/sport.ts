@@ -4,6 +4,7 @@ import { getDefaultMaxPlayers } from "../../../../lib/sports";
 
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
+import { syncGamePayments } from "../../../../lib/settlement.server";
 import { enqueueNotification, drainNotificationQueue } from "../../../../lib/notificationQueue.server";
 
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -29,6 +30,20 @@ export const PUT: APIRoute = async ({ params, request }) => {
     where: { id: params.id },
     data: { sport, maxPlayers: defaultMaxPlayers },
   });
+
+  // maxPlayers is the denominator of the per-player share, so a sport change
+  // re-prices the game. Re-sync the payment roll and its ledger debits for the
+  // current game; a played or cancelled game's money is frozen and must not be
+  // rewritten (ADR 0009 / spec point 4).
+  if (event.currentGameId) {
+    const currentGame = await prisma.game.findUnique({
+      where: { id: event.currentGameId },
+      select: { status: true },
+    });
+    if (currentGame && currentGame.status !== "played" && currentGame.status !== "cancelled") {
+      await syncGamePayments(event.currentGameId, params.id!);
+    }
+  }
 
   // ADR 0017: If maxPlayers increased, notify bench players who got promoted (Tier 2, via queue)
   if (defaultMaxPlayers > oldMaxPlayers) {
