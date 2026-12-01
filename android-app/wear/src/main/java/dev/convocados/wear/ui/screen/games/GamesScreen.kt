@@ -412,8 +412,8 @@ internal fun GameChip(
     nowOverride: java.time.Instant? = null,
 ) {
     val now = nowOverride ?: Instant.now()
-    val timeState = remember(game.dateTime, game.sport, now) {
-        gameListTimeState(game.dateTime, game.sport, now)
+    val timeState = remember(game.dateTime, game.sport, game.durationMinutes, now) {
+        gameListTimeState(game.dateTime, game.sport, now, game.durationMinutes)
     }
     val timeLabel = when (timeState) {
         GameListTimeState.LIVE -> stringResource(R.string.in_progress)

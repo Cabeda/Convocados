@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
@@ -7,7 +9,7 @@ import {
   getSportPreset,
   getDefaultDurationMinutes,
 } from "~/lib/sports";
-import { isGameEnded } from "~/lib/gameStatus";
+import { gamePhase, isGameEnded } from "~/lib/gameStatus";
 import { POST as createEvent } from "~/pages/api/events/index";
 import { GET as getEvent } from "~/pages/api/events/[id]/index";
 import { PUT as updateDuration } from "~/pages/api/events/[id]/duration";
@@ -107,6 +109,27 @@ describe("getDefaultDurationMinutes", () => {
 
   it("returns default for unknown sport", () => {
     expect(getDefaultDurationMinutes("curling")).toBe(SPORT_PRESETS[0].defaultDurationMinutes);
+  });
+});
+
+// ── gamePhase helper ───────────────────────────────────────────────────────
+
+describe("gamePhase", () => {
+  const start = new Date("2027-01-01T19:00:00Z");
+  const at = (offsetMs: number) => new Date(start.getTime() + offsetMs);
+
+  it("derives upcoming, in_progress and played from kickoff + duration", () => {
+    expect(gamePhase({ dateTime: start }, 60, at(-1))).toBe("upcoming");
+    expect(gamePhase({ dateTime: start }, 60, at(1))).toBe("in_progress");
+    expect(gamePhase({ dateTime: start }, 60, at(60 * 60_000 - 1))).toBe("in_progress");
+    expect(gamePhase({ dateTime: start.toISOString() }, 60, at(60 * 60_000))).toBe("played");
+  });
+
+  it("keeps a started played, never a rescheduled one, and always cancellation", () => {
+    expect(gamePhase({ dateTime: start, status: "played" }, 60, at(1))).toBe("played");
+    expect(gamePhase({ dateTime: start, status: "played" }, 60, at(-60 * 60_000))).toBe("upcoming");
+    expect(gamePhase({ dateTime: start, status: "cancelled" }, 60, at(-1))).toBe("cancelled");
+    expect(gamePhase({ dateTime: start, status: "cancelled" }, 60, at(120 * 60_000))).toBe("cancelled");
   });
 });
 
@@ -308,5 +331,20 @@ describe("PUT /api/events/:id/duration", () => {
   it("returns 404 for non-existent event", async () => {
     const res = await updateDuration(putCtx({ id: "nonexistent" }, { durationMinutes: 60 }));
     expect(res.status).toBe(404);
+  });
+});
+
+// ── Web/Wear phase parity ───────────────────────────────────────────────────
+
+const WEAR_UTIL = "android-app/wear/src/main/java/dev/convocados/wear/util/DateTimeUtil.kt";
+const WEAR_GAMES_SCREEN = "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/games/GamesScreen.kt";
+const readRepoFile = (file: string) => readFileSync(path.resolve(process.cwd(), file), "utf8");
+
+describe("web and Wear agree on a game's phase", () => {
+  it("phases from the Event duration on both sides, not a sport default", () => {
+    const util = readRepoFile(WEAR_UTIL);
+    expect(util).toMatch(/durationMinutes: Int = sportDurationMinutes\(sport\)/);
+    expect(util).toMatch(/start\.plus\(durationMinutes\.toLong\(\), ChronoUnit\.MINUTES\)/);
+    expect(readRepoFile(WEAR_GAMES_SCREEN)).toMatch(/gameListTimeState\(.*game\.durationMinutes\)/);
   });
 });
