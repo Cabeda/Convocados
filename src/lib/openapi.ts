@@ -1156,9 +1156,14 @@ export const openApiSpec = {
     "/api/events/{id}/match-stats": {
       get: {
         summary: "Get the per-player scorer table for an event, replayed from its match events",
+        description: "Returns an empty scorers list when the Event hides competitive data from the caller. A password-locked Event requires the event password.",
         tags: ["Events"],
         parameters: [eventIdParam],
-        responses: { "200": { description: "Top scorers" }, "404": { description: "Event not found" } },
+        responses: {
+          "200": { description: "Top scorers, or an empty list when competitive data is hidden from the caller" },
+          "403": { description: "Event is password-locked and the caller has no access" },
+          "404": { description: "Event not found" },
+        },
       },
     },
     "/api/users/{id}/stats": {
