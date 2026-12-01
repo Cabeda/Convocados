@@ -93,7 +93,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
 import dev.convocados.ui.screen.event.story.claimableRow
 import dev.convocados.ui.screen.event.story.namesAfterRename
+import dev.convocados.ui.screen.event.story.PAY_DEEP_LINK_WAIT_MS
+import dev.convocados.ui.screen.event.story.PayDeepLinkStep
 import dev.convocados.ui.screen.event.story.STAKES_DEBOUNCE_MS
+import dev.convocados.ui.screen.event.story.payDeepLinkStep
 import dev.convocados.ui.screen.event.story.StakesSheet
 import dev.convocados.ui.screen.event.story.crewChips
 import dev.convocados.ui.screen.event.story.crewMapFromLineup
@@ -1408,10 +1411,22 @@ fun EventDetailScreen(
         }
     }
     LaunchedEffect(eventId) { viewModel.load(eventId) }
-    LaunchedEffect(autoOpenPay, state.balance) {
-        if (shouldShowAutoPaymentPrompt(autoOpenPay, state.balance)) {
-            viewModel.showPaymentNudge()
-            onAutoOpenPaymentConsumed()
+    // `?action=pay` (a link, or the payment-nudge push) lands on the recap's pay row; the payment dialog is only the
+    // fallback for a page whose recap is hidden. The recap says whether it shows that row; a slow answer is waited for.
+    var payRowShown by remember { mutableStateOf(false) }
+    var payHighlight by remember { mutableStateOf(false) }
+    var payGaveUp by remember { mutableStateOf(false) }
+    LaunchedEffect(autoOpenPay) {
+        if (!autoOpenPay) return@LaunchedEffect
+        delay(PAY_DEEP_LINK_WAIT_MS)
+        payGaveUp = true
+    }
+    LaunchedEffect(autoOpenPay, payRowShown, state.postGame, payGaveUp, state.balance) {
+        if (!autoOpenPay) return@LaunchedEffect
+        when (payDeepLinkStep(payRowShown, state.postGame != null || payGaveUp, shouldShowAutoPaymentPrompt(true, state.balance))) {
+            PayDeepLinkStep.Highlight -> { payHighlight = true; onAutoOpenPaymentConsumed() }
+            PayDeepLinkStep.Nudge -> { viewModel.showPaymentNudge(); onAutoOpenPaymentConsumed() }
+            PayDeepLinkStep.Wait -> Unit
         }
     }
     // ADR 0025: an invite that could not be delivered (or "Share link") is handed to the share sheet.
@@ -1579,6 +1594,8 @@ fun EventDetailScreen(
                                 viewModel = viewModel,
                                 onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
                                 onShownChange = { recapVisible = it },
+                                onPayRowShown = { payRowShown = it },
+                                highlightPay = payHighlight,
                             )
                             // Match events (ADR 0039): logged only once the game is settled.
                             val settledHistoryId = ds.postGame?.latestHistoryId
