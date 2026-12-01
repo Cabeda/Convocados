@@ -42,6 +42,7 @@ const FREE_TEXT_TYPES: ReadonlySet<PaymentMethodType> = new Set(["cash", "other"
 export function PaymentMethodsList({ methods, amount, currency }: Props) {
   const t = useT();
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [revealedId, setRevealedId] = useState<string | null>(null);
 
   const handleCopy = async (method: PaymentMethod, id: string) => {
     const text = method.type === "revolut_tag" ? `@${method.value}` : method.value;
@@ -50,9 +51,16 @@ export function PaymentMethodsList({ methods, amount, currency }: Props) {
     const copyText = amount && amount > 0 && FREE_TEXT_TYPES.has(method.type)
       ? `${text} — ${formatMoney(toCents(amount), currency)}`
       : text;
-    await navigator.clipboard.writeText(copyText);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2500);
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopiedId(id);
+      setRevealedId((r) => (r === id ? null : r));
+      setTimeout(() => setCopiedId(null), 2500);
+    } catch {
+      // A masked IBAN is only recoverable through the clipboard. If the
+      // browser refuses it, show the full value so it can be copied by hand.
+      setRevealedId(id);
+    }
   };
 
   if (methods.length === 0) return null;
@@ -61,8 +69,11 @@ export function PaymentMethodsList({ methods, amount, currency }: Props) {
     <Stack spacing={0.75}>
       {methods.map((m, idx) => {
         const deepLink = getDeepLink(m, amount, currency);
-        const display = getDisplayValue(m);
-        const isCopied = copiedId === `method-${idx}`;
+        const id = `method-${idx}`;
+        const isCopied = copiedId === id;
+        const isRevealed = revealedId === id;
+        const showFull = isRevealed && m.type === "iban";
+        const display = showFull ? m.value : getDisplayValue(m);
         const label = t(LABEL_KEYS[m.type]);
 
         return (
@@ -77,10 +88,17 @@ export function PaymentMethodsList({ methods, amount, currency }: Props) {
               </Typography>
               <Typography variant="body2" sx={{
                 fontFamily: "monospace", fontSize: "0.85rem",
-                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                overflow: "hidden", textOverflow: "ellipsis",
+                whiteSpace: showFull ? "normal" : "nowrap",
+                wordBreak: showFull ? "break-all" : undefined,
               }}>
                 {display}
               </Typography>
+              {isRevealed && (
+                <Typography variant="caption" color="error" role="status">
+                  {t("paymentMethodCopyFailed")}
+                </Typography>
+              )}
               {m.type === "mbway" && (
                 <>
                   <Typography variant="caption" color="text.secondary" sx={{ fontStyle: "italic" }}>
@@ -124,7 +142,7 @@ export function PaymentMethodsList({ methods, amount, currency }: Props) {
               <IconButton
                 size="small"
                 color={isCopied ? "success" : "default"}
-                onClick={() => handleCopy(m, `method-${idx}`)}
+                onClick={() => handleCopy(m, id)}
               >
                 {isCopied ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
               </IconButton>

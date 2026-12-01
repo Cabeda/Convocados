@@ -29,24 +29,34 @@ interface Props {
 export function PayVia({ methods, amount, currency, inset = true }: Props) {
   const t = useT();
   const [copied, setCopied] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<string | null>(null);
   if (methods.length === 0) return null;
 
   const copy = async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(key);
+      setRevealed((r) => (r === key ? null : r));
       setTimeout(() => setCopied((c) => (c === key ? null : c)), 2500);
-    } catch { /* the number is on the screen to be read */ }
+    } catch {
+      // A phone number or MB Way ID is readable on screen; a masked IBAN is
+      // not, so reveal the full value for a manual copy when the clipboard fails.
+      setRevealed(key);
+    }
   };
 
   return (
     <Box component="ul" role="list" data-testid="pay-via" sx={{ listStyle: "none", m: 0, ...(inset ? { px: 2, pl: 6, pb: 1 } : { p: 0 }), display: "grid", gap: 0 }}>
-      <Box role="status" aria-live="polite" sx={srOnly}>{copied ? t("paymentMethodCopied") : ""}</Box>
+      <Box role="status" aria-live="polite" sx={srOnly}>
+        {copied ? t("paymentMethodCopied") : revealed ? t("paymentMethodCopyFailed") : ""}
+      </Box>
       {methods.map((m, i) => {
         const key = `${m.type}-${i}`;
         const method = t(LABEL[m.type]);
         const href = getDeepLink(m, amount, currency ?? undefined);
         const shown = getDisplayValue(m);
+        const isRevealed = revealed === key && m.type === "iban";
+        const shownValue = isRevealed ? m.value : shown;
         const note = m.label ? ` — ${m.label}` : "";
         const isRevolut = m.type === "revolut_tag" || m.type === "revolut_link";
         return (
@@ -61,9 +71,11 @@ export function PayVia({ methods, amount, currency, inset = true }: Props) {
             )}
             {(m.type === "mbway" || m.type === "iban") && (
               <>
-                <Typography sx={{ ...typo.caption, color: "text.primary" }}>{method} {shown}{note}</Typography>
+                <Typography sx={{ ...typo.caption, color: "text.primary", whiteSpace: isRevealed ? "normal" : undefined, wordBreak: isRevealed ? "break-all" : undefined }}>
+                  {method} {shownValue}{note}
+                </Typography>
                 <Button
-                  onClick={() => void copy(key, m.value)} aria-label={t("payViaCopyAria", { method, value: shown })}
+                  onClick={() => void copy(key, m.value)} aria-label={t("payViaCopyAria", { method, value: shownValue })}
                   sx={{ minHeight: 44, minWidth: 44, px: 0, textTransform: "none", borderRadius: 999, ...typo.label, color: "primary.main", ...tappable }}
                 >
                   {copied === key ? t("paymentMethodCopied") : t("paymentMethodCopy")}
