@@ -122,6 +122,27 @@ describe("InvitePage — frictionless guest acceptance", () => {
     });
   });
 
+  it("renders the kick-off in the Event timezone for a viewer in another zone", async () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "Europe/Berlin"; // viewer's device: 21:00 for a 20:00Z kickoff
+    try {
+      mockLookup(lookup({
+        game: {
+          ...GAME,
+          dateTime: "2025-01-15T20:00:00.000Z",
+          timezone: "Europe/Lisbon", // venue: 20:00 for the same instant
+        },
+      }));
+      renderWithTheme(<InvitePage token="tok-1" />);
+      const chip = await waitFor(() => screen.getByText(/20:00/));
+      expect(chip.textContent).toContain("20:00");
+      expect(screen.queryByText(/21:00/)).toBeNull();
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
+  });
+
   it("registered invitee keeps the simple Accept/Decline pair", async () => {
     mockLookup(lookup({ claimable: false, claimPlayerId: null, isInvitee: true, authenticated: true, viewerName: "Luís Lopes" }));
     renderWithTheme(<InvitePage token="tok-1" />);

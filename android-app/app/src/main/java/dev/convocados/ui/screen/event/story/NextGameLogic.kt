@@ -1,6 +1,7 @@
 package dev.convocados.ui.screen.event.story
 
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.UndoData
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -108,16 +109,19 @@ sealed interface RsvpView {
     data class Choose(val full: Boolean) : RsvpView
     data class In(val team: String?) : RsvpView
     data class Bench(val position: Int) : RsvpView
+    /** The viewer answered "can't make it" and is not on the list. */
+    data object Out : RsvpView
 }
 
 /**
  * The viewer is matched through the linked account only: an unlinked row that merely shares their name is not them
  * (name match is removal-only, #1331).
  */
-fun rsvpView(viewerId: String?, players: List<Player>, maxPlayers: Int, teamName: String?): RsvpView {
+fun rsvpView(viewerId: String?, players: List<Player>, maxPlayers: Int, teamName: String?, rsvp: String? = null): RsvpView {
     if (viewerId.isNullOrEmpty()) return RsvpView.SignIn
     val index = players.indexOfFirst { it.userId == viewerId }
     if (index >= 0) return if (index >= maxPlayers) RsvpView.Bench(index - maxPlayers + 1) else RsvpView.In(teamName)
+    if (rsvp == "no") return RsvpView.Out
     return RsvpView.Choose(full = players.size >= maxPlayers)
 }
 
@@ -128,11 +132,19 @@ data class WaitingCounts(val invited: Int, val declined: Int) {
 fun waitingCounts(invited: Int, declined: Int) = WaitingCounts(invited, declined)
 
 /**
- * Whether the viewer may be offered "Undo" after removing someone. The undo route takes the organizer only (owner,
- * admin, or the open ownerless event), while the remove route also lets a player take themselves off and anyone take
- * off an anonymous row; those would get a 403. See "Server follow-ups" on issue #1910.
+ * Whether to offer "Undo" after a removal: whenever the server's answer carries a token. The server hands a token only
+ * to people the undo route will accept (the organizer, and a player taking back their own removal) and answers
+ * `undo: null` to everyone else, so the client has no rule of its own to keep in step.
  */
-fun canUndoRemoval(isOwner: Boolean, isAdmin: Boolean, canEditSettings: Boolean): Boolean = isOwner || isAdmin || canEditSettings
+fun offersUndo(undo: UndoData?): Boolean = undo != null
+
+/**
+ * Whether the "Next game" label shows: the recap above it says "Last game", so the next one is named too. While the
+ * recap's status is still on its way, an event that has a game to recap ([hasLastGame], from the event itself) already
+ * says so, so the label does not pop in and move the page when the recap arrives.
+ */
+fun nextGameLabelShown(recapVisible: Boolean, hasLastGame: Boolean, recapSettled: Boolean): Boolean =
+    recapVisible || (hasLastGame && !recapSettled)
 
 /** The length of the window in which the server takes an undo (`UNDO_WINDOW_MS`). */
 const val UNDO_WINDOW_MS: Long = 60_000L

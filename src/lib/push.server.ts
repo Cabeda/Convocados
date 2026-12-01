@@ -87,6 +87,7 @@ const CAPACITY_SUFFIX_POLICY: Record<NotificationJobType, CapacitySuffixPolicy> 
   bench_promoted_capacity: "none",
   payment_confirmed: "none",
   payment_self_reported: "none",
+  payment_payer_check_in: "none",
   payer_assigned: "none",
   payer_changed: "none",
   payer_vacant: "none",

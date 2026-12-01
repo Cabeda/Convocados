@@ -271,7 +271,7 @@ async function probeHealth(): Promise<Response> {
   }
 }
 
-export const GET: APIRoute = async () => {
+async function respond(strict: boolean): Promise<Response> {
   const cached = cachedHealth;
   if (cached && Date.now() < cached.expiresAt) {
     return Response.json(cached.body);
@@ -290,8 +290,19 @@ export const GET: APIRoute = async () => {
     if (res.status === 200 && !body.degraded) {
       cachedHealth = { body, expiresAt: Date.now() + HEALTH_CACHE_TTL_MS };
     }
+    // The public route stays 200 when degraded: a 503 takes the instance out
+    // of Fly's rotation and the scheduler polls through that URL, so it could
+    // never refresh the heartbeat. The strict route is the monitor's signal.
+    if (strict && res.status === 200 && body.degraded) {
+      return Response.json(body, { status: 503 });
+    }
     return res;
   } finally {
     if (inFlightHealth === pending) inFlightHealth = null;
   }
-};
+}
+
+export const GET: APIRoute = async () => respond(false);
+
+/** Strict monitor probe: the same body, but 503 while degraded. */
+export const GET_STRICT: APIRoute = async () => respond(true);
