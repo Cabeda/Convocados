@@ -138,7 +138,8 @@ describe("InvitePage — frictionless guest acceptance", () => {
       expect(chip.textContent).toContain("20:00");
       expect(screen.queryByText(/21:00/)).toBeNull();
     } finally {
-      process.env.TZ = originalTz;
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
     }
   });
 

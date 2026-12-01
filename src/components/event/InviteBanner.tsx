@@ -184,7 +184,7 @@ export function InviteBanner({ token, eventId, onAccepted }: { token: string; ev
       <Typography variant="h6" fontWeight={700}>{data.game.title}</Typography>
       <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap" }}>
         {data.game.location && <Chip size="small" label={data.game.location} variant="outlined" />}
-        <Chip size="small" label={new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(data.game.dateTime))} variant="outlined" />
+        <Chip size="small" label={formatDateInTz(new Date(data.game.dateTime), locale, data.game.timezone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} variant="outlined" />
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
         {t("inviteBannerDesc" as any) || `You've been invited to join this game. Accept to join the roster, or decline if you can't make it.`}
