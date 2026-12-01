@@ -1,5 +1,12 @@
 # GitHub is the factory's runtime ledger; dex stays the planning ledger
 
+> **Superseded in part (2026-12-01, #1994):** there is no planning ledger any more. The dex CLI
+> and `.dex/tasks.jsonl` were removed, so GitHub Issues is the only tracker and the "two
+> ledgers, one owner each" split below no longer exists — it could not be kept honest, because
+> the CLI is not installed on any machine that writes. What still holds: the factory's runtime
+> state (queue, Claim, Handoff, Blocked) lives in GitHub labels and comments, and promotion to
+> `ready-for-agent` remains a human action.
+
 The factory keeps all of its runtime state in GitHub — labels, claim comments, transcripts
 — rather than in the repository's dex task file. dex is authoritative for human planning
 (`.dex/tasks.jsonl`, synced to GitHub Issues); GitHub labels are authoritative for the
