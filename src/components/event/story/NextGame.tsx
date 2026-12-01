@@ -99,9 +99,10 @@ export function NextGame(p: NextGameProps) {
   const viewerBusy = useCallback(() => ownWritesRef.current.active > 0 || Date.now() - ownWritesRef.current.lastEnd < 2500, []);
   const announcement = useRosterAnnouncements(event.players, viewer?.id ?? null, viewerBusy);
 
+  const removal = useRosterRemoval({ eventId: p.eventId, players: event.players, setEvent: p.setEvent, refetch: p.refetch, beginWrite, perms, notify: p.notify });
   const roster = useRosterActions({
     eventId: p.eventId, event, setEvent: p.setEvent, refetch: p.refetch, beginWrite,
-    viewer, rsvp: p.rsvp, setRsvp: p.setRsvp, notify: p.notify,
+    viewer, rsvp: p.rsvp, setRsvp: p.setRsvp, notify: p.notify, onLeft: removal.offerUndo,
   });
   const invites = useInviteActions({ eventId: p.eventId, refetch: p.refetch, notify: p.notify });
   const gate = usePaymentGate(p.eventId);
@@ -109,7 +110,6 @@ export function NextGame(p: NextGameProps) {
     canEdit: perms.canEditSettings, isParticipant: perms.isParticipant, isOwnerless: perms.isOwnerless, isPublic: !!event.isPublic,
   });
   const price = useEventPrice(p.eventId, mayViewPrice);
-  const removal = useRosterRemoval({ eventId: p.eventId, players: event.players, setEvent: p.setEvent, refetch: p.refetch, beginWrite, perms, notify: p.notify });
 
   const playAgain = usePlayAgain({
     event, setEvent: p.setEvent, refetch: p.refetch, beginWrite, notify: p.notify, locale,
