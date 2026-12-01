@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment */
-// @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { cleanup, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
@@ -8,6 +6,15 @@ import { UpdateBanner } from "~/components/ResponsiveLayout";
 
 type Listener = (event: Event) => void;
 
+type StubRegistration = Pick<
+  ServiceWorkerRegistration,
+  "waiting" | "installing" | "addEventListener" | "removeEventListener"
+>;
+type StubContainer = Pick<
+  ServiceWorkerContainer,
+  "controller" | "register" | "addEventListener" | "removeEventListener"
+>;
+
 /**
  * Stub the browser surfaces UpdateBanner's effect touches. `hasController`
  * models whether a service worker already controlled the page when it loaded:
@@ -15,15 +22,15 @@ type Listener = (event: Event) => void;
  */
 function stubServiceWorker({ hasController }: { hasController: boolean }) {
   const listeners = new Map<string, Set<Listener>>();
-  const registration = {
+  const registration: StubRegistration = {
     waiting: null,
     installing: null,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   };
-  const serviceWorker = {
-    controller: hasController ? {} : null,
-    register: vi.fn(async () => registration),
+  const serviceWorker: StubContainer = {
+    controller: hasController ? ({} as ServiceWorker) : null,
+    register: vi.fn(async () => registration as unknown as ServiceWorkerRegistration),
     addEventListener: vi.fn((type: string, listener: Listener) => {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type)!.add(listener);
