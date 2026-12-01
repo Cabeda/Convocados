@@ -22,29 +22,59 @@ export type EventForAdvance = Prisma.EventGetPayload<{
 }>;
 
 /**
- * Keep a moved occurrence's stored deadline and reminder jobs in step.
+ * Keep a moved occurrence's stored deadline, reminder jobs and current Game in
+ * step.
  *
  * `nextResetAt` is a stored copy of `dateTime + durationMinutes` and the only
  * deadline the advance sweep reads. Rescheduling or re-timing an occurrence
  * without recomputing it leaves the old deadline live, so the sweep advances
  * the occurrence the organizer just moved (phantom history, cleared teams).
  * Recurring Events own a deadline; every occurrence-time edit must call this.
+ *
+ * The current Game row is the live instant for the home pay prompt, the
+ * invitation inbox, invite expiry, payer instructions and the history mirror,
+ * so a moved occurrence must move it too. A played or cancelled Game records a
+ * past occurrence — rewriting its date would break the history mirror match
+ * and the ELO/season windows — so the mirror skips those statuses.
  */
 export async function syncOccurrenceTime(
-  event: { id: string; isRecurring: boolean; dateTime: Date; durationMinutes: number },
+  event: {
+    id: string;
+    isRecurring: boolean;
+    dateTime: Date;
+    durationMinutes: number;
+    currentGameId?: string | null;
+  },
   changes: { dateTime?: Date; durationMinutes?: number },
 ): Promise<void> {
   const dateTime = changes.dateTime ?? event.dateTime;
   const durationMinutes = changes.durationMinutes ?? event.durationMinutes;
+
+  const timeChanged =
+    dateTime.getTime() !== event.dateTime.getTime() ||
+    durationMinutes !== event.durationMinutes;
+
+  if (changes.dateTime && timeChanged) {
+    const currentGameId =
+      event.currentGameId !== undefined
+        ? event.currentGameId
+        : (await prisma.event.findUnique({
+            where: { id: event.id },
+            select: { currentGameId: true },
+          }))?.currentGameId;
+    if (currentGameId) {
+      await prisma.game.updateMany({
+        where: { id: currentGameId, status: { notIn: ["played", "cancelled"] } },
+        data: { dateTime },
+      });
+    }
+  }
 
   if (event.isRecurring) {
     const nextResetAt = new Date(dateTime.getTime() + durationMinutes * 60_000);
     await prisma.event.update({ where: { id: event.id }, data: { nextResetAt } });
   }
 
-  const timeChanged =
-    dateTime.getTime() !== event.dateTime.getTime() ||
-    durationMinutes !== event.durationMinutes;
   if (timeChanged) {
     try {
       await cancelEventJobs(event.id);

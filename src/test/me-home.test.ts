@@ -1,14 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET } from "~/pages/api/me/home";
+import { PUT as updateDateTime } from "~/pages/api/events/[id]/datetime";
 import { getSession } from "~/lib/auth.helpers.server";
 import { authenticateRequest } from "~/lib/authenticate.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
-vi.mock("~/lib/auth.helpers.server", () => ({
-  getSession: vi.fn(),
-}));
+vi.mock("~/lib/auth.helpers.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/lib/auth.helpers.server")>();
+  return { ...actual, getSession: vi.fn() };
+});
 
 vi.mock("~/lib/authenticate.server", () => ({
   authenticateRequest: vi.fn(),
@@ -339,6 +341,49 @@ describe("GET /api/me/home", () => {
     expect(body.invitations[0].eventTitle).toBe("Invited Me");
     expect(body.invitations[0].token).toBe("tok-invite-1");
     expect(body.invitations[0].invitedByName).toBe(owner.name);
+  });
+
+  it("keeps a pending invitation after the Event is moved later", async () => {
+    const user = await seedUser();
+    const owner = await seedUser("inviter-user");
+    authAs(user.id);
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { id: (await seedEvent({
+        title: "Invited Later",
+        ownerId: null,
+        dateTime: new Date(Date.now() - HOUR),
+        status: "upcoming",
+      })).id },
+    });
+    const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    await prisma.playerInvite.create({
+      data: {
+        gameId: event.currentGameId!,
+        eventPlayerId: ep.id,
+        invitedByUserId: owner.id,
+        token: "tok-moved",
+        status: "pending",
+      },
+    });
+
+    // The Game is still in the past, so the invite is hidden before the move.
+    expect((await (await GET(ctx())).json()).invitations).toHaveLength(0);
+
+    const moved = new Date(Date.now() + DAY).toISOString();
+    const res = await updateDateTime({
+      request: new Request("http://localhost/api/test", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dateTime: moved }),
+      }),
+      params: { id: event.id },
+    } as any);
+    expect(res.status).toBe(200);
+
+    const body = await (await GET(ctx())).json();
+    expect(body.invitations).toHaveLength(1);
+    expect(body.invitations[0].eventId).toBe(event.id);
+    expect(body.invitations[0].token).toBe("tok-moved");
   });
 
   it("omits invitations for other people and accepted ones", async () => {

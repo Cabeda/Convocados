@@ -1113,6 +1113,21 @@ describe("MCP write tools — update_event", () => {
     expect(updated.dateTime.toISOString()).toBe(moved.toISOString());
     expect(updated.nextResetAt!.getTime()).toBe(moved.getTime() + 75 * 60_000);
   });
+
+  it("mirrors a reschedule onto the current Game", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const moved = new Date(Date.now() + 3 * 86400_000);
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: moved.toISOString(),
+    })));
+    expect(res.status).toBe(200);
+
+    const game = await prisma.game.findUnique({ where: { id: event.currentGameId! } });
+    expect(game?.dateTime.toISOString()).toBe(moved.toISOString());
+  });
 });
 
 describe("MCP write tools — cancel_event", () => {
