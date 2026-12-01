@@ -53,7 +53,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
     }
   }
 
-  // ADR 0017: Notify each player whose payment was confirmed (via queue, respects tier + overrides)
+  // ADR 0017: Notify each player whose payment was confirmed (via queue, addressed to the payer)
   if (pendingPayments.length > 0) {
     const playerNames = pendingPayments.map((p) => p.playerName);
     const players = await prisma.player.findMany({
@@ -68,7 +68,8 @@ export const PUT: APIRoute = async ({ params, request }) => {
         params: { title: event.title },
         url: `/events/${eventId}?action=pay`,
         spotsLeft: 0,
-      }, p.userId);
+        recipientUserIds: [p.userId],
+      });
     }
     if (!process.env.VITEST) {
       await drainNotificationQueue().catch(() => {});

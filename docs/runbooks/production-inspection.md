@@ -136,6 +136,12 @@ the shape a lost volume leaves after `prisma migrate deploy` recreates an empty
 schema. The status stays `ok` on purpose: a 503 would remove the instance from
 Fly's load balancer and the scheduler polls through that URL.
 
+External monitors should probe `/api/health/strict` instead. It returns the same
+body but a 503 while `degraded` is true, so a stale scheduler heartbeat, a lost
+volume or a failing replica raises an alarm within the monitor's interval. Fly's
+own `[http_service]` check keeps using `/api/health`; switching it to the strict
+route would recreate the deadlock the public status code avoids.
+
 ## Related
 
 - [Disaster recovery](../disaster-recovery.md) — restoring the database.

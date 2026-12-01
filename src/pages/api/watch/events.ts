@@ -1,7 +1,9 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../lib/db.server";
-import { getSession, checkOwnership } from "../../../lib/auth.helpers.server";
+import { getSession, checkOwnership, checkEventAdmin } from "../../../lib/auth.helpers.server";
 import { getScoringType, parseScoreSets } from "../../../lib/scoring";
+import { checkAccess } from "../../../lib/eventAccess";
+import { hasValidInviteToken } from "../../../lib/invite.server";
 
 /** How many minutes before/after the event dateTime we consider it "happening now" */
 const HAPPENING_WINDOW_MS = 90 * 60 * 1000; // 90 minutes
@@ -118,8 +120,10 @@ export const POST: APIRoute = async ({ request }) => {
  * GET /api/watch/events
  * Returns today's events that have teams assigned, with current scores.
  *
- * For logged-in users: filters to events where the user is a player.
- * For anonymous users: returns all today's events with teams.
+ * For logged-in users: filters to events where the user is a player, with score.
+ * For anonymous users: only discoverable Events in today's window, never a
+ * password-locked one, and never a roster or score — the listing is not a way
+ * around the access seam.
  *
  * Response includes `autoSelectId` — the event to auto-navigate to when:
  *   - There is exactly one event, OR
@@ -129,28 +133,33 @@ export const GET: APIRoute = async ({ request }) => {
   const url = new URL(request.url);
   const eventId = url.searchParams.get("eventId");
 
-  // If eventId is provided, return just that event's data
-  if (eventId) {
-    return getSingleEvent(eventId);
-  }
-
   const session = await getSession(request);
   const userId = session?.user?.id ?? null;
 
-  const startOfDay = new Date();
+  // If eventId is provided, return just that event's data
+  if (eventId) {
+    return getSingleEvent(eventId, request, session);
+  }
+
+  const now = new Date();
+  const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
-  const endOfDay = new Date();
+  const endOfDay = new Date(now);
   endOfDay.setHours(23, 59, 59, 999);
 
-  const where: Record<string, unknown> = {
-    dateTime: { gte: startOfDay, lte: endOfDay },
-    archivedAt: null,
-  };
-
-  // For logged-in users, only show events they participate in
-  if (userId) {
-    where.players = { some: { userId } };
-  }
+  const where: Record<string, unknown> = userId
+    ? {
+        dateTime: { gte: startOfDay, lte: endOfDay },
+        archivedAt: null,
+        // For logged-in users, only show events they participate in
+        players: { some: { userId } },
+      }
+    : {
+        isPublic: true,
+        archivedAt: null,
+        dateTime: { gte: startOfDay, lte: endOfDay },
+        accessPassword: null,
+      };
 
   const events = await prisma.event.findMany({
     where,
@@ -162,7 +171,7 @@ export const GET: APIRoute = async ({ request }) => {
       teamOneName: true,
       teamTwoName: true,
       teamResults: {
-        select: { id: true, name: true, members: { select: { name: true } } },
+        select: { id: true },
       },
       history: {
         where: {
@@ -184,10 +193,10 @@ export const GET: APIRoute = async ({ request }) => {
     orderBy: { dateTime: "asc" },
   });
 
-  const now = Date.now();
+  const requestTime = now.getTime();
 
   const mapped = events.map((e) => {
-    const diff = Math.abs(e.dateTime.getTime() - now);
+    const diff = Math.abs(e.dateTime.getTime() - requestTime);
     const hasTeams = e.teamResults.length >= 2;
     return {
       id: e.id,
@@ -199,7 +208,7 @@ export const GET: APIRoute = async ({ request }) => {
       hasTeams,
       isHappeningNow: diff <= HAPPENING_WINDOW_MS,
       hasHistory: e.history.length > 0,
-      latestGame: e.history[0]
+      latestGame: userId && e.history[0]
         ? {
             id: e.history[0].id,
             scoreOne: e.history[0].scoreOne,
@@ -228,7 +237,11 @@ export const GET: APIRoute = async ({ request }) => {
   return Response.json({ events: mapped, autoSelectId });
 };
 
-async function getSingleEvent(eventId: string) {
+async function getSingleEvent(
+  eventId: string,
+  request: Request,
+  session: Awaited<ReturnType<typeof getSession>>,
+) {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: {
@@ -238,8 +251,10 @@ async function getSingleEvent(eventId: string) {
       dateTime: true,
       teamOneName: true,
       teamTwoName: true,
+      ownerId: true,
+      accessPassword: true,
       teamResults: {
-        select: { id: true, name: true, members: { select: { name: true } } },
+        select: { id: true },
       },
       history: {
         where: { status: "played" },
@@ -259,6 +274,35 @@ async function getSingleEvent(eventId: string) {
 
   if (!event) {
     return Response.json({ error: "Event not found" }, { status: 404 });
+  }
+
+  // Same gate as GET /api/events/{id}: owner, invite, admin and ev_access
+  // cookie unlock a password-locked Event; everyone else gets `locked`.
+  if (event.accessPassword) {
+    const isInvited = session?.user
+      ? (await prisma.eventInvite.count({
+          where: { eventId: event.id, userId: session.user.id },
+        })) > 0
+      : false;
+    const isEventAdmin = session?.user
+      ? await checkEventAdmin(event.id, session.user.id)
+      : false;
+    const inviteTokenValid = await hasValidInviteToken(request, event.id);
+    const access = checkAccess({
+      eventOwnerId: event.ownerId,
+      accessPassword: event.accessPassword,
+      requestUserId: session?.user?.id ?? null,
+      cookieHeader: request.headers.get("cookie"),
+      eventId: event.id,
+      isInvited: isInvited || isEventAdmin || inviteTokenValid,
+    });
+
+    if (!access.granted) {
+      return Response.json(
+        { locked: true, id: event.id, title: event.title, hasPassword: true },
+        { status: 403 },
+      );
+    }
   }
 
   const now = Date.now();

@@ -38,6 +38,9 @@ overrides:
   # Patched in 6.2.1. This single entry replaces the older version-scoped
   # basic-ftp pins, which shadowed it and left the vulnerable 6.0.1 resolved.
   basic-ftp: '>=6.2.1'
+  # cross-spawn 7.0.x: GHSA-ghv9-86vm-4v8m, patched in 7.1.0. Reached only through the dev toolchain
+  # (prisma -> @prisma/dev -> foreground-child), not the production graph.
+  'cross-spawn@>=7.0.0 <7.1.0': '>=7.1.0'
   better-auth@<1.6.2: '>=1.6.2'
   body-parser@<1.20.6: '>=1.20.6'
   # Trailing-bytes DoS after a compressed body (GHSA-27r3-jxmh-p828).
