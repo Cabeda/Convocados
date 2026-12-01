@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.repository.WearGameRepository
 import dev.convocados.wear.data.repository.WearScoreRepository
+import dev.convocados.wear.data.repository.WearTeamRepository
 import dev.convocados.wear.data.sync.ScoreSyncWorker
 import dev.convocados.wear.util.canScoreGame
 import dev.convocados.wear.util.isStalePastGame
@@ -29,16 +30,26 @@ data class GamesUiState(
     val isLoading: Boolean = true,
     val isOffline: Boolean = false,
     val pendingSyncCount: Int = 0,
+    /** Queued writes that hit the retry cap and need a user decision. */
+    val stuckCount: Int = 0,
     val error: String? = null,
     val canScoreGameIds: Set<String> = emptySet(),
     val showPastGames: Boolean = false,
     val visiblePastCount: Int = 5,
 )
 
+private data class GamesSnapshot(
+    val games: List<WearGameEntity>,
+    val archived: List<WearGameEntity>,
+    val pending: Int,
+    val stuck: Int,
+)
+
 @HiltViewModel
 class GamesViewModel @Inject constructor(
     private val repository: WearGameRepository,
     private val scoreRepository: WearScoreRepository,
+    private val teamRepository: WearTeamRepository,
     private val workManager: WorkManager,
 ) : ViewModel() {
 
@@ -61,15 +72,12 @@ class GamesViewModel @Inject constructor(
                 repository.observeGames(),
                 repository.observeArchivedGames(),
                 scoreRepository.observePendingCount(),
-            ) { values ->
-                @Suppress("UNCHECKED_CAST")
-                Triple(
-                    values[0] as List<WearGameEntity>,
-                    values[1] as List<WearGameEntity>,
-                    values[2] as Int,
-                )
+                scoreRepository.observeStuckCount(),
+                repository.observeStuckActionCount(),
+            ) { games, archived, pending, stuckScores, stuckActions ->
+                GamesSnapshot(games, archived, pending, stuckScores + stuckActions)
             } // combine emits only when data changes — no 1-minute tick re-emits.
-                .collect { (games, archived, pending) ->
+                .collect { (games, archived, pending, stuck) ->
                     val now = Instant.now()
                     val upcoming = games.filter { !isStalePastGame(it.dateTime, it.isRecurring) }
                     val suggested = findBestGame(upcoming, now)
@@ -84,6 +92,7 @@ class GamesViewModel @Inject constructor(
                         suggestedGameId = suggested?.id,
                         isLoading = false,
                         pendingSyncCount = pending,
+                        stuckCount = stuck,
                         canScoreGameIds = scorable,
                     )
                 }
@@ -115,6 +124,15 @@ class GamesViewModel @Inject constructor(
 
     fun loadMorePast() {
         _uiState.update { it.copy(visiblePastCount = it.visiblePastCount + 5) }
+    }
+
+    /** Force-clear every queued write that exhausted its automatic retries. */
+    fun discardStuck() {
+        viewModelScope.launch {
+            scoreRepository.discardStuckScores()
+            teamRepository.discardStuckAdds()
+            repository.discardStuckStarts()
+        }
     }
 
     private fun findBestGame(games: List<WearGameEntity>, now: Instant): WearGameEntity? {

@@ -450,4 +450,78 @@ class WearTeamRepositoryTest {
             id++
         }
     }
+
+    @Test
+    fun `syncPendingAddPlayers stops auto-retrying an add that hit the cap`() = runTest {
+        val action = PendingActionEntity(
+            id = 99L,
+            kind = PendingActionEntity.KIND_ADD_PLAYER,
+            eventId = "e1",
+            playerName = "Alice",
+            idempotencyKey = "stuck-key",
+            retryCount = 8,
+        )
+        coEvery { pendingActionDao.getByKind(PendingActionEntity.KIND_ADD_PLAYER) } returns listOf(action)
+
+        assertEquals(0, repository.syncPendingAddPlayers())
+
+        coVerify(exactly = 0) { client.addPlayer(any(), any(), any()) }
+        coVerify(exactly = 0) { pendingActionDao.incrementRetry(99L) }
+        coVerify(exactly = 0) { pendingActionDao.deleteById(99L) }
+    }
+
+    @Test
+    fun `discardStuckAdds removes a capped add and its offline echo`() = runTest {
+        val stale = PendingActionEntity(
+            id = 100L,
+            kind = PendingActionEntity.KIND_ADD_PLAYER,
+            eventId = "e1",
+            playerName = "Alice",
+            idempotencyKey = "k1",
+            retryCount = 8,
+        )
+        val fresh = stale.copy(id = 101L, playerName = "Bob", idempotencyKey = "k2", retryCount = 2)
+        coEvery { pendingActionDao.getAll() } returns listOf(stale, fresh)
+
+        repository.discardStuckAdds()
+
+        coVerify { playerDao.deleteById(WearPlayerEntity.LOCAL_PREFIX + "k1") }
+        coVerify { pendingActionDao.deleteById(100L) }
+        coVerify(exactly = 0) { playerDao.deleteById(WearPlayerEntity.LOCAL_PREFIX + "k2") }
+        coVerify(exactly = 0) { pendingActionDao.deleteById(101L) }
+    }
+
+    @Test
+    fun `a server-assigned adopted add supersedes the stale queued change`() = runTest {
+        val localId = WearPlayerEntity.LOCAL_PREFIX + "k4"
+        val action = PendingActionEntity(
+            id = 15L,
+            kind = PendingActionEntity.KIND_ADD_PLAYER,
+            eventId = "e1",
+            playerName = "Alice",
+            idempotencyKey = "k4",
+        )
+        coEvery { pendingActionDao.getByKind(PendingActionEntity.KIND_ADD_PLAYER) } returns listOf(action)
+        coEvery { playerDao.getById(localId) } returns WearPlayerEntity(
+            localId, "e1", "Alice", Int.MAX_VALUE, "teamOne",
+        )
+        // The phone assigned Alice in the same round-trip, so the refreshed
+        // server roster no longer has her unassigned.
+        coEvery { playerDao.observePlayers("e1") } returns flowOf(
+            listOf(WearPlayerEntity("p1", "e1", "Alice", 0, "teamOne")),
+        )
+        coEvery { client.addPlayer(any(), any(), any()) } just Runs
+        coEvery { client.getTeams("e1") } returns TeamsResponse(
+            teamOne = TeamInfo(name = "Team 1", players = listOf(TeamPlayer("p1", "Alice", 0))),
+            teamTwo = TeamInfo(name = "Team 2"),
+            maxPlayers = 10,
+        )
+
+        assertEquals(1, repository.syncPendingAddPlayers())
+
+        // Server wins, but the stale pre-add roster change must not replay and
+        // drop the player the phone just assigned.
+        coVerify { pendingRosterChangeDao.deleteByEventId("e1") }
+        coVerify(exactly = 0) { client.updateTeams(any(), any()) }
+    }
 }

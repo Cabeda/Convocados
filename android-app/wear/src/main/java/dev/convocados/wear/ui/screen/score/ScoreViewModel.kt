@@ -14,6 +14,7 @@ import dev.convocados.wear.data.api.advanceTennisPoint
 import dev.convocados.wear.data.api.rewindTennisSetPoint
 import dev.convocados.wear.data.api.tennisGameScore
 import dev.convocados.wear.data.api.withTennisGameScore
+import dev.convocados.wear.data.alarm.GameSettings
 import dev.convocados.wear.data.alarm.GameSettingsStore
 import dev.convocados.wear.data.alarm.computeAlarmFractions
 import dev.convocados.wear.data.alarm.computeAlarmTimes
@@ -95,7 +96,6 @@ class ScoreViewModel @Inject constructor(
 
             // Durable: a queued start blocked on an expired session still asks
             // for a sign-in after a process death or a screen re-entry.
-            val needsSignIn = repository.startNeedsSignIn(eventId)
             val game = repository.getGame(eventId)
             val scheduledKickoffMs = game?.dateTime?.let { parseInstant(it)?.toEpochMilli() }
             val durationMinutes = game?.let { sportDurationMinutes(it.sport) } ?: 60
@@ -105,9 +105,12 @@ class ScoreViewModel @Inject constructor(
                 repository.observeLatestHistoryForEvent(eventId),
                 settingsStore.settings(eventId),
                 tickProvider(),
-            ) { history, settings, _ ->
-                Triple(history, settings, System.currentTimeMillis())
-            }.collect { (history, settings, now) ->
+                // Observe the flag, not a one-shot read: a background sync that
+                // drains the queue must clear the sign-in message on its own.
+                repository.observeStartNeedsSignIn(eventId),
+            ) { history, settings, _, needsSignIn ->
+                ScoreLoopInputs(history, settings, needsSignIn, System.currentTimeMillis())
+            }.collect { (history, settings, needsSignIn, now) ->
                 val kickoffMs = settings.kickoffEpochMs ?: scheduledKickoffMs
                 val nextAlarm = kickoffMs?.let {
                     computeAlarmTimes(it, settings.alarms, durationMinutes, now).firstOrNull()?.triggerAtMs
@@ -155,7 +158,7 @@ class ScoreViewModel @Inject constructor(
                         nextAlarmFraction = nextAlarmFraction,
                         keepScreenOn = settings.keepScreenOn,
                         isLocalStart = history?.id?.startsWith(WearHistoryEntity.LOCAL_START_PREFIX) == true,
-                        signInRequired = needsSignIn || state.signInRequired,
+                        signInRequired = needsSignIn,
                         isLoading = false,
                     )
                 }
@@ -371,6 +374,13 @@ class ScoreViewModel @Inject constructor(
         _tierUp.tryEmit(Unit)
     }
 }
+
+private data class ScoreLoopInputs(
+    val history: WearHistoryEntity?,
+    val settings: GameSettings,
+    val needsSignIn: Boolean,
+    val now: Long,
+)
 
 private fun isTennisSport(sport: String?): Boolean = sport?.lowercase() in setOf("tennis", "tennis-singles", "tennis-doubles", "padel")
 

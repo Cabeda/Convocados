@@ -309,6 +309,33 @@ fun GamesScreen(
                             }
                         }
 
+                        if (state.stuckCount > 0) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.stuck_actions, state.stuckCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Button(
+                                        onClick = { viewModel.discardStuck() },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.filledTonalButtonColors(),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.discard_stuck),
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (showOfflineBanner) {
                             item {
                                 Text(

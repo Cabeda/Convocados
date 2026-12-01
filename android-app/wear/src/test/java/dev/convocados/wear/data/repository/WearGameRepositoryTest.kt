@@ -24,6 +24,7 @@ import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -403,6 +404,60 @@ class WearGameRepositoryTest {
 
         assertTrue(result.isSuccess)
         coVerify { historyDao.refreshHistory("e1", match { it.isEmpty() }) }
+    }
+
+    @Test
+    fun `syncPendingStarts stops auto-retrying a start that hit the cap`() = runTest {
+        val action = PendingActionEntity(
+            id = 20L,
+            kind = PendingActionEntity.KIND_START_GAME,
+            eventId = "e1",
+            retryCount = 8,
+        )
+        coEvery { pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME) } returns listOf(action)
+
+        assertEquals(0, repository.syncPendingStarts())
+
+        coVerify(exactly = 0) { client.createWatchGameHistory(any()) }
+        coVerify(exactly = 0) { pendingActionDao.incrementRetry(20L) }
+        coVerify(exactly = 0) { pendingActionDao.deleteById(20L) }
+    }
+
+    @Test
+    fun `discardStuckStarts removes a capped start with its local game and scores`() = runTest {
+        val stale = PendingActionEntity(
+            id = 21L,
+            kind = PendingActionEntity.KIND_START_GAME,
+            eventId = "e1",
+            retryCount = 8,
+        )
+        val fresh = stale.copy(id = 22L, eventId = "e2", retryCount = 3)
+        val local = WearHistoryEntity(
+            id = WearGameRepository.LOCAL_START_PREFIX + "e1",
+            eventId = "e1",
+            dateTime = "2025-01-01T10:00:00Z",
+            scoreOne = 0,
+            scoreTwo = 0,
+            teamOneName = "Red",
+            teamTwoName = "Blue",
+            editable = true,
+        )
+        coEvery { pendingActionDao.getAll() } returns listOf(stale, fresh)
+        coEvery { historyDao.getByEvent("e1") } returns listOf(local)
+
+        repository.discardStuckStarts()
+
+        coVerify { pendingScoreDao.deleteByHistory("e1", WearGameRepository.LOCAL_START_PREFIX + "e1") }
+        coVerify { historyDao.deleteById(WearGameRepository.LOCAL_START_PREFIX + "e1") }
+        coVerify { pendingActionDao.deleteById(21L) }
+        coVerify(exactly = 0) { pendingActionDao.deleteById(22L) }
+    }
+
+    @Test
+    fun `observeStuckActionCount delegates to the queue`() = runTest {
+        coEvery { pendingActionDao.observeStuckCount(8) } returns flowOf(2)
+
+        assertEquals(2, repository.observeStuckActionCount().first())
     }
 
     private fun eventSummary(id: String) = EventSummary(

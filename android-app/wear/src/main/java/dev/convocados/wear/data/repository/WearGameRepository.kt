@@ -177,6 +177,13 @@ class WearGameRepository @Inject constructor(
         pendingActionDao.getByKindAndEvent(PendingActionEntity.KIND_START_GAME, eventId)
             .any { it.needsSignIn }
 
+    /** Observe the durable sign-in flag so a background replay clears the message. */
+    fun observeStartNeedsSignIn(eventId: String): Flow<Boolean> =
+        pendingActionDao.observeNeedsSignIn(PendingActionEntity.KIND_START_GAME, eventId)
+
+    /** Queued actions that hit the retry cap and are no longer auto-attempted. */
+    fun observeStuckActionCount(): Flow<Int> = pendingActionDao.observeStuckCount(MAX_ATTEMPTS)
+
     /**
      * Replay queued starts. The server create is idempotent per day, so a
      * replay is safe; the returned id replaces the local placeholder and any
@@ -188,6 +195,9 @@ class WearGameRepository @Inject constructor(
         // No retry cap: the create is idempotent and the placeholder must not be
         // abandoned locally; a non-transient answer removes the action below.
         for (action in pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME)) {
+            // Stop auto-retrying at the cap; the stuck count surfaces it so the
+            // organizer can discard a start that can never succeed.
+            if (action.retryCount >= MAX_ATTEMPTS) continue
             try {
                 val created = client.createWatchGameHistory(action.eventId)
                 adoptServerHistory(action.eventId, created.id)
@@ -274,6 +284,16 @@ class WearGameRepository @Inject constructor(
             }
     }
 
+    /** Discard stuck queued starts (user-initiated), with their local game and scores. */
+    suspend fun discardStuckStarts() {
+        pendingActionDao.getAll()
+            .filter { it.kind == PendingActionEntity.KIND_START_GAME && it.retryCount >= MAX_ATTEMPTS }
+            .forEach { action ->
+                discardLocalStart(action.eventId)
+                pendingActionDao.deleteById(action.id)
+            }
+    }
+
     /** Get a cached game by ID. */
     suspend fun getGame(eventId: String): WearGameEntity? = gameDao.getGame(eventId)
 
@@ -312,5 +332,7 @@ class WearGameRepository @Inject constructor(
     companion object {
         /** Prefix for a locally-started history that has no server id yet. */
         const val LOCAL_START_PREFIX = WearHistoryEntity.LOCAL_START_PREFIX
+
+        private const val MAX_ATTEMPTS = 8
     }
 }

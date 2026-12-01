@@ -19,6 +19,8 @@
     <string name="no_games">No games yet</string>
     <string name="now_label">NOW </string>
     <string name="pending_sync">%1$d score(s) pending sync</string>
+    <string name="stuck_actions">%1$d item(s) can\'t sync</string>
+    <string name="discard_stuck">Discard</string>
     <string name="offline_cached">Offline — showing cached</string>
     <string name="sign_out">Sign Out</string>
     <string name="in_progress">In progress</string>
