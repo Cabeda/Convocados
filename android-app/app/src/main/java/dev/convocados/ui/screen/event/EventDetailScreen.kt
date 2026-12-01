@@ -1355,6 +1355,8 @@ fun EventDetailScreen(
     val event by viewModel.event.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // Configuration-aware resources for text looked up inside callbacks (lint: LocalContextGetResourceValueCall).
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val isOnline = rememberNetworkAvailable()
     var newPlayer by remember { mutableStateOf("") }
     var editingScoreId by remember { mutableStateOf<String?>(null) }
@@ -1739,7 +1741,7 @@ fun EventDetailScreen(
                                     onLeave = { leaveOpen = true },
                                     onDecline = {
                                         viewModel.declineRsvp(eventId) { ok ->
-                                            scope.launch { snackbarHostState.showSnackbar(context.getString(if (ok) R.string.story_ng_rsvp_no_toast else R.string.story_ng_rsvp_error), duration = SnackbarDuration.Short) }
+                                            scope.launch { snackbarHostState.showSnackbar(resources.getString(if (ok) R.string.story_ng_rsvp_no_toast else R.string.story_ng_rsvp_error), duration = SnackbarDuration.Short) }
                                         }
                                     },
                                 )
@@ -1836,7 +1838,7 @@ fun EventDetailScreen(
                                     onOpenStakes = { stakesOpen = true },
                                     onRename = { index, name ->
                                         viewModel.renameTeam(eventId, index, name, one = ev.teamOneName, two = ev.teamTwoName) { ok ->
-                                            scope.launch { snackbarHostState.showSnackbar(if (ok) context.getString(R.string.story_tb_renamed, name) else renameFailedText, duration = SnackbarDuration.Short) }
+                                            scope.launch { snackbarHostState.showSnackbar(if (ok) resources.getString(R.string.story_tb_renamed, name) else renameFailedText, duration = SnackbarDuration.Short) }
                                         }
                                     },
                                 )
@@ -1991,7 +1993,7 @@ fun EventDetailScreen(
                         resetUndo = state.resetUndo != null,
                         onResetOrder = {
                             viewModel.resetPlayerOrder(eventId) { ok ->
-                                if (!ok) scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.story_ng_manage_error), duration = SnackbarDuration.Short) }
+                                if (!ok) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.story_ng_manage_error), duration = SnackbarDuration.Short) }
                             }
                         },
                         onUndoReset = { viewModel.undoResetOrder(eventId) },
