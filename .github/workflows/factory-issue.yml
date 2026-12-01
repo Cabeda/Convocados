@@ -17,7 +17,7 @@ on:
 # One run per Issue. A second run must wait, not race the first.
 #
 # Only the offer takes the Issue's lock. Every label event on the Issue starts a
-# run, and the `dex` and `dex:priority-*` labels arrive in bursts next to
+# run, and triage labels arrive in bursts next to
 # `ready-for-agent`: their runs skip the work, but under a per-Issue key they
 # took the one pending slot and cancelled the run that carried the offer (run
 # 46119422461). The predicate is the one the `factory` and `deliver` jobs' `if:`

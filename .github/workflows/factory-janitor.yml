@@ -50,7 +50,7 @@ jobs:
     # Same activation as every role, plus the two event guards that matter:
     #  * a `pull_request` from a fork or from Dependabot gets a read-only token,
     #    so the dispatch would 403 — skipped, not failed, like the Reviewer;
-    #  * only the label that queues work wakes the Fixer; `dex` and the rest are
+    #  * only the label that queues work wakes the Fixer; every other label is
     #    noise and each would have started a run.
     if: >-
       vars.FACTORY_PAUSED != 'true' &&

@@ -238,7 +238,7 @@ describe("the janitor's heartbeat jobs", () => {
     // A fork's or Dependabot's pull_request token is read-only: skip, do not fail.
     expect(cond).toContain("github.event.pull_request.head.repo.full_name == github.repository");
     expect(cond).toContain("github.event.pull_request.user.login != 'dependabot[bot]'");
-    // `dex` and `dex:priority-*` must not each start a run.
+    // Triage labels must not each start a run.
     expect(cond).toContain("github.event.label.name == 'factory:explored'");
   });
 
