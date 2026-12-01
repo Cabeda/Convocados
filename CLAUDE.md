@@ -2,26 +2,16 @@
 
 This file provides instructions and context for AI coding agents working on this project.
 
-<!-- Issue tracking uses dex — see AGENTS.md for full workflow -->
-## Issue Tracker (dex)
+<!-- Issues live in GitHub Issues — see AGENTS.md -->
+## Issue Tracker
 
-This project uses **[dex](https://dex.rip)** for issue tracking. Run `dex --help` for the CLI.
-
-### Quick Reference
-
-```bash
-dex ready              # Find available work
-dex show <id>          # View issue details
-dex start <id>         # Claim work
-dex complete <id>      # Complete work
-dex sync               # Push tasks to GitHub Issues
-```
+Issues live in **GitHub Issues**. `gh issue list` for the backlog, `gh issue create` to file
+one.
 
 ### Rules
 
-- Use `dex` for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
-- GitHub sync is enabled with `on_change = true` (auto-sync on every mutation)
-- Tasks are stored at `.dex/tasks.jsonl` (committed to repo) and synced to GitHub Issues
+- Use GitHub Issues for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
+- One tracker, no local ledger: what a human edits and what the Factory reads is the same list
 
 ## Session Completion
 
@@ -29,9 +19,9 @@ dex sync               # Push tasks to GitHub Issues
 
 **MANDATORY WORKFLOW:**
 
-1. **File issues for remaining work** - `dex create "..."` for anything that needs follow-up
+1. **File issues for remaining work** - `gh issue create` for anything that needs follow-up
 2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - `dex complete` finished work, `dex start` in-progress items
+3. **Update issue status** - `Closes #<n>` in the PR body closes it on merge
 4. **Create PR and push branch** - This is MANDATORY
 5. **Wait for CI** - Check `gh pr checks <number>` passes
 6. **Clean up** - Clear stashes, prune remote branches
