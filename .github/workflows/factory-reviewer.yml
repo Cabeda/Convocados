@@ -212,21 +212,28 @@ jobs:
       # own run, so this one has nothing left to say.
       - name: Is this head still current?
         id: current
-        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ needs.pick.outputs.pr }}
+          # For a push this is the tree the run was started for; a dispatch has
+          # no such head, so the head at start becomes the expected one.
+          EXPECTED: ${{ github.event.pull_request.head.sha || '' }}
         run: |
           set -euo pipefail
           # A failed lookup is not a supersession: fail closed and let the run
           # be red, rather than silently dropping a review on a network blip.
-          latest="$(gh pr view "$PR" --repo "${{ github.repository }}" --json headRefOid -q .headRefOid)"
-          if [ "$latest" = "$HEAD" ]; then
+          latest="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid -q .headRefOid)"
+          expected="${EXPECTED:-$latest}"
+          mkdir -p .factory-review
+          if [ "$latest" = "$expected" ]; then
+            echo "expected=$expected" >> "$GITHUB_OUTPUT"
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
+            # The marker is what makes the skip a clean no-op: the agent step is
+            # skipped, so the signing step never runs to write it.
+            echo "superseded" > .factory-review/superseded
             echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "A newer push ($latest) superseded this review; skipping."
+            echo "::notice title=Reviewer::superseded — a newer push ($latest) owns this review"
           fi
       - name: Review the Change
         if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
@@ -301,6 +308,13 @@ jobs:
           PR: ${{ needs.pick.outputs.pr }}
         run: |
           set -euo pipefail
+          # A superseded run has nothing to post: the run that owns the current
+          # head writes the verdict. Checked before the body test, because a
+          # pre-run skip leaves no body at all.
+          if [ -f .factory-review/superseded ]; then
+            echo "::notice title=Reviewer::superseded — the newer run owns the verdict"
+            exit 0
+          fi
           body=.factory-review/review.md
           verdict="$(cat .factory-review/verdict 2>/dev/null || echo "")"
           if [ ! -f "$body" ]; then
@@ -319,10 +333,10 @@ jobs:
           head="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
           # The agent spends 3-20 minutes; a push can land while it reads. Signing
           # that newer head with a review of the older tree is the defect this
-          # guard exists to stop, so drop the post when the head has moved — the
-          # run the newer push started owns the verdict.
-          event_head="${{ github.event.pull_request.head.sha }}"
-          if [ -n "$event_head" ] && [ "$head" != "$event_head" ]; then
+          # guard exists to stop, so drop the post when the head has moved.
+          expected="${{ steps.current.outputs.expected }}"
+          if [ -n "$expected" ] && [ "$head" != "$expected" ]; then
+            mkdir -p .factory-review
             echo "superseded" > .factory-review/superseded
             echo "::notice title=Reviewer::superseded — a newer push ($head) owns this review"
             exit 0

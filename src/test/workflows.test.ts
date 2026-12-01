@@ -634,9 +634,16 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
     expect(review?.if ?? "").toContain("steps.current.outputs.current");
 
+    // The pre-run skip leaves no body, so the marker must be written by the
+    // guard itself — otherwise the signing step exits at its missing-body check
+    // before it ever sees a supersession, and the verdict step reddens.
+    expect(run("Is this head still current?")).toContain("superseded");
     // A push during the agent step must drop the post rather than sign the
     // newer head with a review of the older tree, and must not fail the check.
-    expect(run("Sign and post the review")).toContain("superseded");
+    const sign = run("Sign and post the review");
+    expect(sign).toContain("superseded");
+    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -f "$body" ]'));
+    expect(sign).toContain("steps.current.outputs.expected");
     expect(run("Record the verdict")).toContain("superseded");
     expect(run("Record the verdict")).toContain("exit 0");
   });
