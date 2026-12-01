@@ -92,6 +92,7 @@ import dev.convocados.ui.screen.event.story.LineupHeader
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
 import dev.convocados.ui.screen.event.story.claimableRow
+import dev.convocados.ui.screen.event.story.namesAfterRename
 import dev.convocados.ui.screen.event.story.PlayAgain
 import dev.convocados.ui.screen.event.story.playAgainShown
 import dev.convocados.ui.screen.event.story.playAgainView
@@ -878,6 +879,16 @@ class EventDetailViewModel @Inject constructor(
         }
     }
 
+    /** The organizer renames one team: both names go to the server, the other side as it is. [onDone] says whether it took. */
+    fun renameTeam(eventId: String, index: Int, name: String, one: String, two: String, onDone: (Boolean) -> Unit = {}) {
+        val (nextOne, nextTwo) = namesAfterRename(index, name, one, two)
+        viewModelScope.launch {
+            runCatching { api.updateTeamNames(eventId, nextOne, nextTwo) }
+                .onSuccess { repository.refreshEventDetail(eventId); onDone(true) }
+                .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
+        }
+    }
+
     fun reorderPlayers(eventId: String, playerIds: List<String>) {
         viewModelScope.launch {
             runCatching { api.reorderPlayers(eventId, playerIds) }
@@ -1613,6 +1624,7 @@ fun EventDetailScreen(
                                     onLeave = { leaveOpen = true },
                                 )
                             }
+                            val renameFailedText = stringResource(R.string.story_tb_rename_failed)
                             val claimFailed = claimable?.let { stringResource(R.string.story_ng_claim_error, it.name) }
                             val onClaim: () -> Unit = {
                                 if (claimable != null && !claiming) {
@@ -1677,12 +1689,18 @@ fun EventDetailScreen(
                                         arrived = state.teamMoveAnimation?.playerName,
                                         claimName = claimable?.name,
                                         claimBusy = claiming,
+                                        canRename = canEdit,
                                     ),
                                     mode = state.teamViewMode,
                                     onMode = { viewModel.setTeamViewMode(it) },
                                     onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
                                     onProfile = onUserClick,
                                     onClaim = onClaim,
+                                    onRename = { index, name ->
+                                        viewModel.renameTeam(eventId, index, name, one = ev.teamOneName, two = ev.teamTwoName) { ok ->
+                                            scope.launch { snackbarHostState.showSnackbar(if (ok) context.getString(R.string.story_tb_renamed, name) else renameFailedText, duration = SnackbarDuration.Short) }
+                                        }
+                                    },
                                 )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.

@@ -725,4 +725,8 @@
     <string name="story_ng_thats_you">Sei tu? Tocca il tuo nome per uscire o prenderlo.</string>
     <string name="story_ng_claim_mine">Sono io</string>
     <string name="story_ng_claim_error">Impossibile collegare %1$s al tuo account. Controlla la connessione e riprova.</string>
+    <string name="story_tb_rename_team">Rinomina %1$s</string>
+    <string name="story_tb_save_name">Salva il nome</string>
+    <string name="story_tb_renamed">Squadra rinominata in %1$s</string>
+    <string name="story_tb_rename_failed">Non è stato possibile rinominare la squadra. Riprova.</string>
 </resources>

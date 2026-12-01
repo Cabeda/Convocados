@@ -11,6 +11,8 @@ import dev.convocados.ui.screen.event.story.benchWithoutDrawn
 import dev.convocados.ui.screen.event.story.defaultTeamName
 import dev.convocados.ui.screen.event.story.drawGateOpen
 import dev.convocados.ui.screen.event.story.drawStep
+import dev.convocados.ui.screen.event.story.namesAfterRename
+import dev.convocados.ui.screen.event.story.renamedTo
 import dev.convocados.ui.screen.event.story.shortNames
 import dev.convocados.ui.screen.event.story.showRatings
 import dev.convocados.ui.screen.event.story.teamTitle
@@ -111,5 +113,38 @@ class TeamsLogicTest {
 
     @Test fun `a CJK name is one word and an initial outside the BMP is one whole character`() {
         assertEquals(listOf("李小龍", "Ana \uD83D\uDE00."), shortNames(listOf("李小龍", "Ana \uD83D\uDE00")))
+    }
+
+    // ── rename (organizer) ─────────────────────────────────────────────
+
+    @Test fun `typing a new name renames the team to it, trimmed`() {
+        assertEquals("Lions", renamedTo(0, team = "Ninjas", label = "Team 1", typed = "  Lions "))
+    }
+
+    @Test fun `the name the column already shows changes nothing`() {
+        assertNull(renamedTo(0, team = "Ninjas", label = "Team 1", typed = "Team 1"))
+        assertNull(renamedTo(1, team = "Lions", label = "Lions", typed = "Lions"))
+    }
+
+    @Test fun `typing the stored name again changes nothing`() {
+        assertNull(renamedTo(0, team = "Lions", label = "Lions", typed = "Lions "))
+    }
+
+    @Test fun `an empty name puts the team back to its stock name`() {
+        assertEquals("Ninjas", renamedTo(0, team = "Lions", label = "Lions", typed = "   "))
+        assertEquals("Gunas", renamedTo(1, team = "Tigers", label = "Tigers", typed = ""))
+    }
+
+    @Test fun `a name already stock and an empty field change nothing`() {
+        assertNull(renamedTo(0, team = "Ninjas", label = "Team 1", typed = ""))
+    }
+
+    @Test fun `a name is cut to 50 characters, the server's limit`() {
+        assertEquals("x".repeat(50), renamedTo(0, team = "Ninjas", label = "Team 1", typed = "x".repeat(80)))
+    }
+
+    @Test fun `a rename sends both names, the other side unchanged`() {
+        assertEquals("Lions" to "Gunas", namesAfterRename(0, "Lions", one = "Ninjas", two = "Gunas"))
+        assertEquals("Ninjas" to "Tigers", namesAfterRename(1, "Tigers", one = "Ninjas", two = "Gunas"))
     }
 }

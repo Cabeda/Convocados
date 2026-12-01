@@ -24,12 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -95,6 +104,8 @@ data class TeamsUi(
     /** The name the viewer is asked "That's you?" about (see [claimableRow]): its row gets a "That's me" button. */
     val claimName: String? = null,
     val claimBusy: Boolean = false,
+    /** The organizer renames a team: a pencil beside each heading. */
+    val canRename: Boolean = false,
 )
 
 /** How long the teams take to unfold when they appear while the page is open. */
@@ -123,6 +134,7 @@ fun TeamsSection(
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
     onClaim: () -> Unit = {},
+    onRename: (index: Int, name: String) -> Unit = { _, _ -> },
 ) {
     val hasTeams = ui.teams.size == 2
     // What the page showed when it was first drawn: teams already there are plain, teams that arrive unfold.
@@ -188,7 +200,7 @@ fun TeamsSection(
                         positions = ui.positions,
                     )
                 } else {
-                    TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp), onClaim)
+                    TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp), onClaim, onRename)
                 }
             }
         }
@@ -216,7 +228,11 @@ fun TeamColumns(
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
     onClaim: () -> Unit = {},
+    onRename: (index: Int, name: String) -> Unit = { _, _ -> },
 ) {
+    // One field open at a time; it starts from the name the column shows, so what is typed is what the group will see.
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var draft by rememberSaveable { mutableStateOf("") }
     Row(modifier.fillMaxWidth().testTag("team-columns"), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         ui.teams.forEachIndexed { index, team ->
             val mine = ui.viewerTeam == index
@@ -225,22 +241,67 @@ fun TeamColumns(
             val otherLabel = teamLabel(ui.teams[otherIndex].name, otherIndex)
             val youTag = stringResource(R.string.story_ng_you_tag)
             Column(Modifier.weight(1f).testTag("team-col-$index")) {
-                Row(
+                val save = {
+                    val to = renamedTo(index, team.name, label, draft)
+                    editing = null
+                    if (to != null) onRename(index, to)
+                }
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
                         .drawUnderline(if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                         .padding(bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        label,
-                        style = StoryNumeralRole.Sm.style(),
-                        color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { contentDescription = if (mine) "$label ($youTag)" else label; heading(); testTag = "team-heading-$index" },
-                    )
+                    if (editing == index) {
+                        val renameLabel = stringResource(R.string.story_tb_rename_team, label)
+                        val focus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it.take(TEAM_NAME_MAX) },
+                            singleLine = true,
+                            textStyle = StoryTextRole.Caption.style(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { save() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focus)
+                                .semantics { contentDescription = renameLabel }
+                                .testTag("team-rename-field-$index"),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            IconButton(onClick = { save() }, modifier = Modifier.size(44.dp).testTag("team-rename-save-$index")) {
+                                Icon(Icons.Default.Check, stringResource(R.string.story_tb_save_name), modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { editing = null }, modifier = Modifier.size(44.dp).testTag("team-rename-cancel-$index")) {
+                                Icon(Icons.Default.Close, stringResource(R.string.cancel), modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                label,
+                                style = StoryNumeralRole.Sm.style(),
+                                color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { contentDescription = if (mine) "$label ($youTag)" else label; heading(); testTag = "team-heading-$index" },
+                            )
+                            if (ui.canRename) {
+                                IconButton(
+                                    onClick = { draft = label; editing = index },
+                                    modifier = Modifier.size(44.dp).testTag("team-rename-$index"),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        stringResource(R.string.story_tb_rename_team, label),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 team.members.forEach { member ->
                     androidx.compose.runtime.key(member.name) {

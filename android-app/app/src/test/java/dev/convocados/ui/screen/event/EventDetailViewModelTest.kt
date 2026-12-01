@@ -994,4 +994,47 @@ class EventDetailViewModelTest {
         }
     }
 
+
+    @Test
+    fun `renaming a team sends both names and reads the event again`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.updateTeamNames(eventId, "Lions", "Gunas") } returns OkResponse(true)
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.renameTeam(eventId, 0, "Lions", one = "Ninjas", two = "Gunas") { reported = it }
+            advanceUntilIdle()
+            assertEquals(true, reported)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify { api.updateTeamNames(eventId, "Lions", "Gunas") }
+        coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
+    }
+
+    @Test
+    fun `a refused rename says so to the caller and reads the event again`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.updateTeamNames(eventId, "Ninjas", "Tigers") } throws ApiException(403, "Only the event owner can do this.")
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.renameTeam(eventId, 1, "Tigers", one = "Ninjas", two = "Gunas") { reported = it }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
+    }
 }

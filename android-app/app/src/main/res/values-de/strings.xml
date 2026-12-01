@@ -725,4 +725,8 @@
     <string name="story_ng_thats_you">Bist du das? Tippe auf deinen Namen, um auszutreten oder ihn zu übernehmen.</string>
     <string name="story_ng_claim_mine">Das bin ich</string>
     <string name="story_ng_claim_error">%1$s konnte nicht mit deinem Konto verknüpft werden. Prüfe die Verbindung und versuche es noch einmal.</string>
+    <string name="story_tb_rename_team">%1$s umbenennen</string>
+    <string name="story_tb_save_name">Namen speichern</string>
+    <string name="story_tb_renamed">Team umbenannt in %1$s</string>
+    <string name="story_tb_rename_failed">Das Team konnte nicht umbenannt werden. Versuche es erneut.</string>
 </resources>

@@ -375,6 +375,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun removeProfilePhoto(): ProfilePhotoResponse =
         client.delete("/api/me/photo")
 
+    // ── Team names ────────────────────────────────────────────────────────
+    suspend fun updateTeamNames(eventId: String, teamOneName: String, teamTwoName: String): OkResponse =
+        client.put("/api/events/$eventId/team-names", TeamNamesRequest(teamOneName, teamTwoName))
+
     // ── Reorder players ───────────────────────────────────────────────────
     suspend fun reorderPlayers(eventId: String, playerIds: List<String>): OkResponse =
         client.put("/api/events/$eventId/reorder-players", ReorderPlayersRequest(playerIds))
@@ -562,6 +566,7 @@ data class CreateEventRequest(
 @Serializable data class UpdateProfileRequest(val name: String)
 @Serializable data class UpdateProfilePhotoRequest(val image: String)
 @Serializable data class ProfilePhotoResponse(val ok: Boolean = false, val image: String? = null)
+@Serializable data class TeamNamesRequest(val teamOneName: String, val teamTwoName: String)
 @Serializable data class ReorderPlayersRequest(val playerIds: List<String>)
 @Serializable data class CostOverrideRequest(val playerName: String, val amount: Double)
 @Serializable data class LocationWithCoordsRequest(val location: String, val latitude: Double, val longitude: Double)

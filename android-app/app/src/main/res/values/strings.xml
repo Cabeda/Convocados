@@ -744,4 +744,8 @@
     <string name="story_ng_thats_you">That\'s you? Tap your name to leave or claim it.</string>
     <string name="story_ng_claim_mine">That\'s me</string>
     <string name="story_ng_claim_error">Couldn\'t link %1$s to your account. Check your connection and try again.</string>
+    <string name="story_tb_rename_team">Rename %1$s</string>
+    <string name="story_tb_save_name">Save name</string>
+    <string name="story_tb_renamed">Team renamed to %1$s</string>
+    <string name="story_tb_rename_failed">Couldn\'t rename the team. Try again.</string>
 </resources>

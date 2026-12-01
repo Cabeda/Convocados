@@ -27,6 +27,24 @@ fun teamTitle(name: String, index: Int): TeamTitle =
 /** The stored name a team has when the group never chose one. */
 fun defaultTeamName(index: Int): String = STOCK_NAMES.getOrElse(index) { "" }
 
+/** The longest team name the server keeps (`team-names.ts` cuts at 50). */
+const val TEAM_NAME_MAX = 50
+
+/**
+ * What a rename sends, or null when there is nothing to send. A port of `save` in the web's `TeamColumns`: the field
+ * starts from the name the column shows ([label]), so what is typed is what the group will see; the same name changes
+ * nothing, and an empty one puts the team back to its stock name.
+ */
+fun renamedTo(index: Int, team: String, label: String, typed: String): String? {
+    val clean = typed.trim().take(TEAM_NAME_MAX)
+    val value = clean.ifEmpty { defaultTeamName(index) }
+    return if (clean == label || value == team) null else value
+}
+
+/** The pair `PUT /team-names` takes: both names, the side that was not renamed as it is. */
+fun namesAfterRename(index: Int, name: String, one: String, two: String): Pair<String, String> =
+    if (index == 0) name to two else one to name
+
 /** Which team (0 or 1) the viewer plays in, matched through their account first and by name only as a fallback. */
 fun viewerTeamIndex(teams: List<TeamResult>, players: List<Player>, viewer: UserProfile?): Int? {
     val row = findSelfRosterRow(players, viewer) ?: return null
