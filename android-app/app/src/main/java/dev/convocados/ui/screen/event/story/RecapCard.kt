@@ -192,6 +192,8 @@ data class LastGameRecapState(
     val tasks: List<RecapTask>,
     val canCollapse: Boolean,
     val hasCost: Boolean,
+    /** Cost is set but the settled game has no payment roll to settle. */
+    val costWithoutRoll: Boolean = false,
     val mvpWinners: List<String>,
     val mvpCandidates: List<MvpCandidateUi>,
     /** How the collector can be paid (only what they shared), and the cost's currency code for the Revolut link. */
@@ -331,6 +333,14 @@ fun LastGameRecap(
                     }
                     if (done.isEmpty() && pending == 0 && state.role == RecapRole.Played && hasScore) {
                         RecapTaskRow(stringResource(R.string.story_all_done), done = true)
+                    }
+                    if (state.costWithoutRoll && state.role != RecapRole.SignedOut) {
+                        RecapTaskRow(
+                            stringResource(R.string.story_cost_no_split_title),
+                            sub = stringResource(R.string.story_cost_no_split_sub),
+                            needsYou = false,
+                            modifier = Modifier.testTag("recap-cost-no-split"),
+                        )
                     }
                     if (state.role == RecapRole.SignedOut) RecapTaskRow(stringResource(R.string.story_sign_in_row))
                     Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

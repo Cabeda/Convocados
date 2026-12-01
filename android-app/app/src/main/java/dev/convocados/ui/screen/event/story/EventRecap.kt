@@ -184,7 +184,7 @@ fun EventRecap(
             dateLabel = recapDateLabel(lastGame, ev.timezone, locale),
             summary = scoreSummary(summaryInput.copy(seasonDelta = seasonDelta), words),
             stripOutcome = stripOutcome(pg.viewerTeam, outcome),
-            role = role, tasks = tasks, canCollapse = pending == 0, hasCost = pg.hasCost, mvpWinners = mvpWinners,
+            role = role, tasks = tasks, canCollapse = pending == 0, hasCost = pg.hasCost, costWithoutRoll = pg.costWithoutRoll, mvpWinners = mvpWinners,
             mvpCandidates = ev.players.filter { it.name.trim().lowercase() !in selfNames }.map { MvpCandidateUi(it.id, it.name) },
             payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency,
         ),

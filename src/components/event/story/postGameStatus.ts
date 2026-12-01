@@ -8,6 +8,8 @@ export interface PostGameStatus {
   gameEnded: boolean;
   hasScore: boolean;
   hasCost: boolean;
+  /** Cost is set but the settled game has no payment roll to settle. */
+  costWithoutRoll?: boolean;
   allPaid: boolean;
   allComplete: boolean;
   isParticipant: boolean;

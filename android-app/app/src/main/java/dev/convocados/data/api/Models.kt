@@ -386,6 +386,8 @@ data class PostGameStatus(
     val gameEnded: Boolean = false,
     val hasScore: Boolean = false,
     val hasCost: Boolean = false,
+    // Cost is set but the settled game has no payment roll to settle.
+    val costWithoutRoll: Boolean = false,
     val allPaid: Boolean = false,
     val allComplete: Boolean = false,
     val isParticipant: Boolean = false,

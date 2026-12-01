@@ -579,6 +579,8 @@
     <string name="story_nopayer_sub_admin">Aún nadie cobra</string>
     <string name="story_choose_who">Elegir quién</string>
     <string name="story_all_done">Todo listo</string>
+    <string name="story_cost_no_split_title">Coste definido</string>
+    <string name="story_cost_no_split_sub">No se repartieron pagos en este partido</string>
     <string name="story_sign_in_row">Inicia sesión para votar y ver lo que debes</string>
     <string name="story_reminder_title">Aún debes %1$s</string>
     <string name="story_reminder_sub">del último partido · %1$s cobra</string>

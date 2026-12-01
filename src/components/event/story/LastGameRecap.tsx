@@ -315,6 +315,9 @@ export function LastGameRecap(p: LastGameRecapProps) {
       >
         <Box sx={{ overflow: "clip", minHeight: 0 }}>
           {rows}
+          {status.costWithoutRoll && role !== "signedOut" && (
+            <RecapTaskRow testId="recap-cost-no-split" needsYou={false} title={t("recapCostNoSplitTitle")} sub={t("recapCostNoSplitSub")} />
+          )}
           {showAllDoneRow && <RecapTaskRow done title={t("recapAllDone")} />}
           {role === "signedOut" && (
             <RecapTaskRow testId="recap-signin" title={t("recapSignInRow")} needsYou={false}>

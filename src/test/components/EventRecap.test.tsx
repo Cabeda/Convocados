@@ -55,6 +55,15 @@ describe("EventRecap", () => {
     expect(screen.queryByRole("button", { name: "Hide details of the last game" })).toBeNull(); // a task is left
   });
 
+  it("says the cost is set and offers no Set cost when the settled game has no roll", async () => {
+    mount({ ...base, hasCost: true, costWithoutRoll: true, allPaid: true, gamePayments: null, gameConfig: null });
+    expect(await screen.findByText("Cost is set")).toBeInTheDocument();
+    expect(screen.getByText("No payments were split for this game.")).toBeInTheDocument();
+    expect(screen.queryByText(/Cost not set yet/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Set cost/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Payments/ })).toHaveAttribute("href", "/events/e1/payments");
+  });
+
   it("shows the full card once when everything is done, then a strip on the next visit", async () => {
     const first = mount(paid);
     expect(await screen.findByText("All done")).toBeInTheDocument();

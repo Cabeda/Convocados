@@ -579,6 +579,8 @@
     <string name="story_nopayer_sub_admin">Nessuno incassa ancora</string>
     <string name="story_choose_who">Scegli chi</string>
     <string name="story_all_done">Tutto fatto</string>
+    <string name="story_cost_no_split_title">Costo impostato</string>
+    <string name="story_cost_no_split_sub">Nessun pagamento è stato suddiviso per questa partita</string>
     <string name="story_sign_in_row">Accedi per votare e vedere cosa devi</string>
     <string name="story_reminder_title">Devi ancora %1$s</string>
     <string name="story_reminder_sub">per l\'ultima partita · %1$s incassa</string>

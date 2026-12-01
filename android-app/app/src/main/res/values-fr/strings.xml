@@ -579,6 +579,8 @@
     <string name="story_nopayer_sub_admin">Personne n\'encaisse encore</string>
     <string name="story_choose_who">Choisir qui</string>
     <string name="story_all_done">Tout est fait</string>
+    <string name="story_cost_no_split_title">Coût défini</string>
+    <string name="story_cost_no_split_sub">Aucun paiement n\'a été réparti pour ce match</string>
     <string name="story_sign_in_row">Connecte-toi pour voter et voir ce que tu dois</string>
     <string name="story_reminder_title">Tu dois encore %1$s</string>
     <string name="story_reminder_sub">pour le dernier match · %1$s encaisse</string>

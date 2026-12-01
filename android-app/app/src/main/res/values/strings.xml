@@ -598,6 +598,8 @@
     <string name="story_nopayer_sub_admin">Nobody is collecting yet</string>
     <string name="story_choose_who">Choose who</string>
     <string name="story_all_done">All done</string>
+    <string name="story_cost_no_split_title">Cost is set</string>
+    <string name="story_cost_no_split_sub">No payments were split for this game.</string>
     <string name="story_sign_in_row">Sign in to vote and see what you owe</string>
     <string name="story_reminder_title">You still owe %1$s</string>
     <string name="story_reminder_sub">for the last game · %1$s is collecting</string>
