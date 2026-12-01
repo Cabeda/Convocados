@@ -11,7 +11,7 @@
  * Two failure modes to separate, because they need opposite treatment:
  *
  * - **Not an offer.** Most `issues: labeled` events are somebody tagging an
- *   Issue `dex:pending`. Declining those is correct and must stay quiet, or the
+ *   Issue with a triage label. Declining those is correct and must stay quiet, or the
  *   Factory comments on the entire backlog every time somebody triages.
  * - **An offer we cannot honour.** The label was placed, the human reasonably
  *   expects work to start, and we are dropping it on the floor. That is a bug

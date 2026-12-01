@@ -20,8 +20,7 @@ A unit of work with an acceptance criterion, small enough to finish in one sessi
 propose Issues and label them `factory:explored`, which puts them in the Fixer's queue. Cabeda
 labels an Issue `ready-for-agent` to hand it to the Factory instead, and an Explorer never
 promotes its own finding.
-_Avoid_: task (that is a dex task, a human ledger entry), ticket (use Issue), bug (an Issue
-may be a bug, a feature, or a chore)
+_Avoid_: ticket (use Issue), bug (an Issue may be a bug, a feature, or a chore)
 
 ## Fixer
 The agent that drains the Explorer queue: it takes the oldest `factory:explored` Issue with no

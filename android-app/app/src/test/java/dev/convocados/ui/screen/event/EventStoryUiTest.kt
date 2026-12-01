@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -201,4 +202,25 @@ class EventStoryUiTest {
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithContentDescriptionCount(text: String): Int =
         onAllNodes(androidx.compose.ui.test.hasContentDescription(text)).fetchSemanticsNodes().size
+
+    @Test fun `a viewer who is not on the list can say they can't make it`() {
+        var declined = 0
+        themed { RsvpRow(RsvpView.Choose(full = false), join, busy = false, onJoin = {}, onLeave = {}, onDecline = { declined++ }) }
+        composeRule.onNode(hasText("Can't make it")).performClick()
+        assertEquals(1, declined)
+    }
+
+    @Test fun `once they said no the row says they are out, and offers I'm in`() {
+        var joined = 0
+        themed { RsvpRow(RsvpView.Out, join, busy = false, onJoin = { joined++ }, onLeave = {}) }
+        composeRule.onNode(hasText("You're out")).assertIsDisplayed()
+        composeRule.onNode(hasText("Change my answer")).performClick()
+        composeRule.onNode(hasText("I'm in")).performClick()
+        assertEquals(1, joined)
+    }
+
+    @Test fun `a busy row cannot be answered twice`() {
+        themed { RsvpRow(RsvpView.Choose(full = false), join, busy = true, onJoin = {}, onLeave = {}) }
+        composeRule.onNode(hasText("Can't make it")).assertIsNotEnabled()
+    }
 }

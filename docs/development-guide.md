@@ -286,23 +286,15 @@ export function MyComponent() {
 2. Add translations to all locale files: `pt.ts`, `es.ts`, `fr.ts`, `de.ts`, `it.ts`
 3. Use `t("newKey")` in components
 
-## The two dex ledgers, and the machine exception
+## One tracker
 
+Issues live in **GitHub Issues**, and that is the only ledger: the queue a human edits and
+the queue the Factory reads are the same list, so a task cannot be open in one and missing
+from the other. The Factory's runtime state — Claim, Handoff, Blocked — stays in labels and
+comments on those same Issues.
 
-| Ledger | Owner | Holds |
-|---|---|---|
-| **dex** (`.dex/tasks.jsonl`) | Humans | Plans, follow-ups, postmortem actions |
-| **GitHub labels + comments** | The factory | Runtime state: queue, Claim, Handoff, Blocked |
-
-`dex` is a local CLI and is **not installed on the GitHub runner**, so machine-written
-issues cannot be dex tasks. The one exception to "use dex for ALL task tracking":
-
-> **Explorers and the Sentinel file GitHub issues directly**, labelled `factory:explored`,
-> and commit their reasoning to `docs/explorations/`. Humans keep dex.
-
-Agents running an implementation wave: exploration notes go in `docs/explorations/` (one
-file per wave), so the next session's implementers and reviewers can read them — `/tmp`
-notes die with the machine.
+Agent exploration notes still go in `docs/explorations/` (one file per wave), so the next
+session's implementers and reviewers can read them — `/tmp` notes die with the machine.
 
 An Explorer never applies `ready-for-agent` to its own issue. Promotion from
 `factory:explored` to `ready-for-agent` is the human's decision, always.
