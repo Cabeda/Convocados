@@ -134,8 +134,10 @@ import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
+import dev.convocados.ui.screen.event.story.LiveScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGameUi
+import dev.convocados.ui.screen.event.story.isSetsScoringSport
 import dev.convocados.ui.screen.event.story.RsvpRow
 import dev.convocados.ui.screen.event.story.canViewPrice
 import dev.convocados.ui.screen.event.story.perPlayerShare
@@ -182,6 +184,7 @@ data class EventScreenState(
     val refreshing: Boolean = false,
     val event: EventDetail? = null,
     val history: List<GameHistory> = emptyList(),
+    val liveScore: LiveScore? = null,
     val historyHasMore: Boolean = false,
     val historyCursor: String? = null,
     val knownPlayers: List<KnownPlayer> = emptyList(),
@@ -458,6 +461,7 @@ class EventDetailViewModel @Inject constructor(
                 runCatching { api.fetchEventSuggestions(eventId) }.getOrNull()?.suggestions ?: emptyList()
             else emptyList()
             val cost = runCatching { api.fetchEventCost(eventId) }.getOrNull()
+            val liveScore = runCatching { api.fetchLiveScore(eventId) }.getOrNull()
             val coPlayers = runCatching { api.fetchCoPlayers() }.getOrNull()?.players ?: emptyList()
             // Seed the editable past-game payment snapshot from the server, but
             // don't clobber unsaved local edits.
@@ -482,6 +486,7 @@ class EventDetailViewModel @Inject constructor(
                 cost = cost,
                 costLoaded = true,
                 coPlayers = coPlayers,
+                liveScore = liveScore,
             )
         }
     }
@@ -1018,6 +1023,17 @@ class EventDetailViewModel @Inject constructor(
         ids.removeAt(idx)
         ids.add(idx + 1, playerId)
         reorderPlayers(eventId, ids)
+    }
+
+    fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
+    fun correctLiveScore(eventId: String, side: String, score: Int) = pushLiveScore { api.correctLiveScore(eventId, side, score) }
+
+    private fun pushLiveScore(call: suspend () -> LiveScore) {
+        viewModelScope.launch {
+            runCatching { call() }
+                .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                .onFailure { e -> _state.value = _state.value.copy(error = parseApiErrorMessage(e) ?: "Failed to update score") }
+        }
     }
 
     fun saveScore(eventId: String, historyId: String, s1: Int? = null, s2: Int? = null, scoreSets: List<SetScore>? = null) {
@@ -1687,6 +1703,15 @@ fun EventDetailScreen(
                                         nowMs = nowMs,
                                         onSetPrice = onPayments,
                                     )
+                                    if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport) && (ds.liveScore != null || (effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)))) {
+                                        LiveScore(
+                                            ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
+                                            ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo,
+                                            effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer),
+                                            { viewModel.incrementLiveScore(eventId, it) },
+                                            { side, score -> viewModel.correctLiveScore(eventId, side, score) },
+                                        )
+                                    }
                                     WhoCollects(
                                         eventId = eventId,
                                         enabled = effectiveUser != null && cost != null && gamePhase.rosterOpen(),

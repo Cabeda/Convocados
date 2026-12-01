@@ -145,6 +145,18 @@ describe("advanceDueRecurringEvent", () => {
     expect(await prisma.reminderLog.count({ where: { eventId: seeded.id, type: "24h" } })).toBe(1);
   });
 
+  it.each([false, true])("freezes the live score into the occurrence's history snapshot (existing snapshot: %s)", async (existing) => {
+    const { event: seeded, game } = await seedRecurring();
+    await prisma.game.update({ where: { id: game.id }, data: { scoreOne: 4, scoreTwo: 1 } });
+    if (existing) {
+      await prisma.gameHistory.create({ data: { eventId: seeded.id, dateTime: seeded.dateTime, teamOneName: "A", teamTwoName: "B" } });
+    }
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
+    const history = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: seeded.id } });
+    expect(history).toMatchObject({ scoreOne: 4, scoreTwo: 1 });
+    expect(await prisma.gameHistory.count({ where: { eventId: seeded.id } })).toBe(1);
+  });
+
   it("re-arms the few-spots nudge on the new occurrence", async () => {
     const { event: seeded } = await seedRecurring();
     expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");

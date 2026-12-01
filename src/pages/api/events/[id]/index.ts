@@ -151,14 +151,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     }));
   }
 
-  // ADR 0016: include current game status for the UI
+  // ADR 0016: include current game status and live score for the UI
   let gameStatus: string | null = null;
+  let gameScoreOne: number | null = null;
+  let gameScoreTwo: number | null = null;
   if (event.currentGameId) {
     const currentGame = await prisma.game.findUnique({
       where: { id: event.currentGameId },
-      select: { status: true },
+      select: { status: true, scoreOne: true, scoreTwo: true },
     });
     gameStatus = currentGame?.status ?? null;
+    gameScoreOne = currentGame?.scoreOne ?? null;
+    gameScoreTwo = currentGame?.scoreTwo ?? null;
   }
 
   // ADR 0025: declined roster (rsvp=no on the current game) + pending invitees —
@@ -314,6 +318,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamResults: filteredTeamResults,
     gameId: event.currentGameId ?? null,
     gameStatus,
+    gameScoreOne,
+    gameScoreTwo,
     accessPassword: undefined, // never expose the hash
     hasPassword: !!event.accessPassword,
     ownerId: event.ownerId ?? null,

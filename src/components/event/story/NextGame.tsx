@@ -7,6 +7,7 @@ import { teamTitle } from "~/lib/teamsView";
 import { splitRoster } from "~/lib/rosterCapacity";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
 import { apiRequest } from "~/lib/api/client";
+import { isSetsScoringSport } from "~/lib/eventStory";
 import { addedNamesHere, forgetAdded } from "~/lib/addedHere";
 import { normalizeForMatch } from "~/lib/stringMatch";
 import { canViewPrice } from "~/lib/eventHeader";
@@ -19,6 +20,7 @@ import { AddFriendPanel } from "./AddFriendPanel";
 import { LineupCount, RosterRows, SectionHead } from "./Lineup";
 import { NextGameHeader } from "./NextGameHeader";
 import { GameMeta } from "./GameMeta";
+import { LiveScore } from "./LiveScore";
 import { WhoCollects } from "./WhoCollects";
 import { PageSection, nextArea, rosterArea } from "./PageSection";
 import { PlayAgain } from "./PlayAgain";
@@ -339,6 +341,16 @@ export function NextGame(p: NextGameProps) {
       <Box role="status" aria-live="polite" aria-atomic data-testid="roster-announcement" sx={srOnly}>{announcement}</Box>
       <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} showLabel={p.recapVisible} meta={meta} />
 
+      {phase === "live" && !isSetsScoringSport(event.sport) && (
+        <LiveScore
+          eventId={p.eventId}
+          teamOneName={event.teamResults[0]?.name || event.teamOneName || t("tbTeam1")}
+          teamTwoName={event.teamResults[1]?.name || event.teamTwoName || t("tbTeam2")}
+          scoreOne={event.gameScoreOne ?? null} scoreTwo={event.gameScoreTwo ?? null}
+          canScore={perms.isOwner || perms.isAdmin || perms.isParticipant}
+          onChange={({ scoreOne, scoreTwo }) => p.setEvent((e) => e ? { ...e, gameScoreOne: scoreOne, gameScoreTwo: scoreTwo } : e)}
+        />
+      )}
       {phase !== "signupsSoon" && (
         <>
           <RsvpRow

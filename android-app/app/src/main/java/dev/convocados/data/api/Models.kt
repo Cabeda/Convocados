@@ -113,6 +113,9 @@ data class EventDetail(
 )
 
 @Serializable
+data class LiveScore(val scoreOne: Int? = null, val scoreTwo: Int? = null)
+
+@Serializable
 data class RosterPlayer(
     val id: String,
     val name: String,

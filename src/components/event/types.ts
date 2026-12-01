@@ -63,6 +63,9 @@ export interface EventData {
   longitude?: number | null;
   gameStatus?: string | null;
   gameId?: string | null;
+  /** The current Game's live score (null until somebody scores). */
+  gameScoreOne?: number | null;
+  gameScoreTwo?: number | null;
   /** Post-game wrap-up status delivered with the initial payload so the
    *  banner visibility is decided on load, not after a client fetch. */
   postGameStatus?: PostGameStatus | null;
