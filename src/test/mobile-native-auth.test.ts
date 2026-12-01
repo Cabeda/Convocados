@@ -252,6 +252,9 @@ describe("POST /api/auth/mobile-native — google-id-token", () => {
 });
 
 describe("POST /api/auth/mobile-native — magic-link", () => {
+  // RFC 7636 Appendix B challenge (S256 of the matching verifier).
+  const PKCE = { code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256" };
+
   it("returns 400 when email is missing", async () => {
     const res = await POST(ctx({ action: "magic-link", email: "" }));
     expect(res.status).toBe(400);
@@ -259,10 +262,19 @@ describe("POST /api/auth/mobile-native — magic-link", () => {
     expect(body.error).toContain("Email is required");
   });
 
+  it("rejects a magic link without a PKCE challenge", async () => {
+    mockAuthHandler.mockClear();
+    const res = await POST(ctx({ action: "magic-link", email: "user@example.com" }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("code_challenge");
+    expect(mockAuthHandler).not.toHaveBeenCalled();
+  });
+
   it("returns success when better-auth accepts the request", async () => {
     mockAuthHandler.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
 
-    const res = await POST(ctx({ action: "magic-link", email: "user@example.com" }));
+    const res = await POST(ctx({ action: "magic-link", email: "user@example.com", ...PKCE }));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
@@ -272,7 +284,7 @@ describe("POST /api/auth/mobile-native — magic-link", () => {
   it("returns 400 when better-auth rejects the request", async () => {
     mockAuthHandler.mockResolvedValueOnce(new Response(JSON.stringify({ error: "rate limited" }), { status: 429 }));
 
-    const res = await POST(ctx({ action: "magic-link", email: "user@example.com" }));
+    const res = await POST(ctx({ action: "magic-link", email: "user@example.com", ...PKCE }));
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain("Could not send magic link");

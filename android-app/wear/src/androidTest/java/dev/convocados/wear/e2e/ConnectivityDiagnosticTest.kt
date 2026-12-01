@@ -150,10 +150,14 @@ class ConnectivityDiagnosticTest {
             ?: fail("No cookies")
         Log.d(TAG, "Got cookies: $cookies")
 
-        // Get mobile-callback code
+        // Get mobile-callback code. The verifier never leaves the watch.
+        val verifier = dev.convocados.wear.data.auth.Pkce.generateVerifier()
+        val challenge = dev.convocados.wear.data.auth.Pkce.challenge(verifier)
         val callbackResponse = ktorClient.get("$backendUrl/api/auth/mobile-callback") {
             header("Cookie", cookies)
             parameter("redirect_uri", "convocados://auth")
+            parameter("code_challenge", challenge)
+            parameter("code_challenge_method", "S256")
         }
         Log.d(TAG, "Callback status: ${callbackResponse.status}")
         Log.d(TAG, "Callback location: ${callbackResponse.headers["Location"]}")
@@ -167,7 +171,7 @@ class ConnectivityDiagnosticTest {
         // Exchange code for tokens
         val tokenResponse = ktorClient.post("$backendUrl/api/auth/mobile-callback") {
             contentType(ContentType.Application.Json)
-            setBody("""{"code":"$code"}""")
+            setBody("""{"code":"$code","code_verifier":"$verifier"}""")
         }
         val tokenBody = tokenResponse.bodyAsText()
         Log.d(TAG, "Token response: status=${tokenResponse.status}, body=${tokenBody.take(200)}")

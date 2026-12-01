@@ -1291,6 +1291,8 @@ model OauthAccessToken {
   revoked                 DateTime?
   confirmation            String?
   scopes                  String?
+  /// PKCE S256 challenge for the mobile one-time code (RFC 7636). Never the verifier.
+  codeChallenge           String?
 
   @@index([clientId])
   @@index([userId])
