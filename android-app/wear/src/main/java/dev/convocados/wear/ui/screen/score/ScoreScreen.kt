@@ -38,6 +38,7 @@ import dev.convocados.wear.ui.scoreEdgePadding
 import androidx.compose.ui.graphics.RectangleShape
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeWidth
+import dev.convocados.wear.ui.squareScoreTileHeightCap
 import dev.convocados.wear.ui.ongoing.OngoingLaunch
 import dev.convocados.wear.ui.ongoing.RememberOngoingActivity
 import dev.convocados.wear.ui.ongoing.ongoingScoreText
@@ -589,11 +590,15 @@ internal fun ScoreEditor(
     ) {
         // The whole display is the control: left half scores team one, right
         // half team two. The progress ring, the hint pill and the clock draw
-        // over it, so nothing is reserved for them and every pixel is tappable.
-        // On a round display roundBezelClip cuts the pair into the circle.
+        // over it, so nothing is reserved for them. On a round display
+        // roundBezelClip cuts the pair into the circle; on square each tile is
+        // capped at its own width, so the pair reads as two square tiles rather
+        // than two tall rectangles.
+        val isRound = LocalConfiguration.current.isScreenRound
         Row(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             TeamScoreButton(
                 teamName = state.teamOneName,
@@ -603,8 +608,8 @@ internal fun ScoreEditor(
                 onIncrement = incOne,
                 onDecrement = decOne,
                 enabled = true,
-                modifier = Modifier.weight(1f),
-                shape = RectangleShape,
+                modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = true),
             )
             TeamScoreButton(
                 teamName = state.teamTwoName,
@@ -614,7 +619,12 @@ internal fun ScoreEditor(
                 onIncrement = incTwo,
                 onDecrement = decTwo,
                 enabled = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                shape = if (isRound) {
+                    MaterialTheme.shapes.large
+                } else {
+                    teamScoreTileShape(false, isLeft = false)
+                },
             )
         }
 
@@ -672,8 +682,9 @@ internal fun ScoreTimeOverlay(
             // hittable (#1361). The teams hint stays under it so the swipe
             // that opens the roster is still discoverable.
             Column(
-                // Clears the 12-o'clock progress marker on round screens.
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 20.dp),
+                // Clears the whole 12-o'clock progress band (stroke + next tick)
+                // rather than a magic number kept in sync by hand.
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = SCORE_HINT_TOP_INSET),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Button(onClick = onFinish) {

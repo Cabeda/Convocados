@@ -24,8 +24,10 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -56,6 +58,52 @@ import kotlinx.coroutines.launch
 
 /** Interval between auto-repeats while a long-press is held (score decrement). */
 private const val REPEAT_DECREMENT_DELAY_MS = 160L
+
+/**
+ * The edge-progress ring's stroke width. Also the starting point of every mark
+ * that reaches inward from the ring, so the 12 o'clock safe band and the ring
+ * itself stay in step.
+ */
+internal val EDGE_PROGRESS_STROKE = 5.dp
+
+/**
+ * Distance from the display edge to the ring's inner edge. The ring is drawn
+ * centred on the bounds, then the buffer keeps the stroke's anti-aliased edge
+ * off the bezel / display boundary.
+ */
+internal val EDGE_PROGRESS_RING_INNER = EDGE_PROGRESS_STROKE / 2 + 1.dp
+
+/** Inward reach of the emphasised next-alarm tick beyond the ring's inner edge. */
+internal val EDGE_PROGRESS_NEXT_TICK = 7.dp
+
+/**
+ * Quiet band between the ring's inward marks and the 12 o'clock hint pill.
+ * 9.5dp keeps the computed inset at 20dp, the value both screens shipped with,
+ * so deriving the inset does not move the pill as a side effect.
+ */
+internal val EDGE_PROGRESS_HINT_GAP = 9.5.dp
+
+/**
+ * Top inset for the hint pill the score screens draw at 12 o'clock.
+ *
+ * The pill used to be pushed down by a hard-coded 20dp on both screens. That
+ * number happened to clear today's ring, but it was not tied to what the ring
+ * draws: a thicker stroke or a longer next-alarm tick would move the marks
+ * under the pill. The inset is now the whole band the marks occupy — the ring's
+ * inner edge plus the next tick — with a small gap above it.
+ */
+internal val SCORE_HINT_TOP_INSET =
+    EDGE_PROGRESS_RING_INNER + EDGE_PROGRESS_NEXT_TICK + EDGE_PROGRESS_HINT_GAP
+
+/**
+ * Corner radius of a square score tile.
+ *
+ * On a square display the tile is the display's rectangle, so this is 0. It is
+ * named rather than inlined because the edge-progress ring traces the tile's
+ * outline: if the tile ever gains a radius, the ring follows it here instead of
+ * inventing a second, hard-coded corner (the old 28dp one matched no watch).
+ */
+internal val SQUARE_SCORE_TILE_CORNER_RADIUS = 0.dp
 
 /**
  * A full-height team tile: tap to add a point, long-press to subtract one.
@@ -293,12 +341,17 @@ internal fun TeamScoreButton(
  * centred on it — a rounded rectangle whose corner radius happens to equal
  * half the short side only collapses into a circle when the canvas is square,
  * so a non-square canvas used to yield a stadium instead. On a square watch it
- * is the display's rectangle itself, **sharp-cornered**: the old hard-coded
- * 28dp radius described no watch that exists.
+ * is the display's rectangle itself. Its corner radius comes from the score
+ * tile's outline ([squareCornerRadiusPx]); the old hard-coded 28dp radius
+ * described no watch that exists.
  *
  * [bounds] is the canvas the ring is drawn into, which is the full display.
  */
-internal fun edgeProgressPath(bounds: Rect, isRound: Boolean): Path = Path().apply {
+internal fun edgeProgressPath(
+    bounds: Rect,
+    isRound: Boolean,
+    squareCornerRadiusPx: Float = 0f,
+): Path = Path().apply {
     if (isRound) {
         val radius = minOf(bounds.width, bounds.height) / 2f
         addOval(
@@ -307,6 +360,15 @@ internal fun edgeProgressPath(bounds: Rect, isRound: Boolean): Path = Path().app
                 bounds.center.y - radius,
                 bounds.center.x + radius,
                 bounds.center.y + radius,
+            ),
+        )
+    } else if (squareCornerRadiusPx > 0f) {
+        // The square ring follows the score tile's own corner radius instead
+        // of a number chosen for the ring alone.
+        addRoundRect(
+            RoundRect(
+                rect = bounds,
+                cornerRadius = CornerRadius(squareCornerRadiusPx, squareCornerRadiusPx),
             ),
         )
     } else {
@@ -342,9 +404,14 @@ internal fun GameEdgeProgress(
     val tokens = expressiveTokens()
     val endColor = tokens.colorFor(ExpressiveSemanticRole.Warning)
 
+    val squareCornerRadiusPx = with(LocalDensity.current) {
+        SQUARE_SCORE_TILE_CORNER_RADIUS.toPx()
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
-        val stroke = 5.dp.toPx()
-        val left = stroke / 2f + 1.dp.toPx()
+        val stroke = EDGE_PROGRESS_STROKE.toPx()
+        val innerFrom = EDGE_PROGRESS_RING_INNER.toPx()
+        val left = innerFrom
         val top = left
         val right = size.width - left
         val bottom = size.height - top
@@ -352,7 +419,11 @@ internal fun GameEdgeProgress(
         val h = bottom - top
         val cx = left + w / 2f
         val cy = top + h / 2f
-        val path = edgeProgressPath(Rect(left, top, right, bottom), isRound)
+        val path = edgeProgressPath(
+            Rect(left, top, right, bottom),
+            isRound,
+            squareCornerRadiusPx,
+        )
 
         drawPath(path, trackColor, style = Stroke(width = stroke))
 
@@ -367,7 +438,7 @@ internal fun GameEdgeProgress(
         val center = Offset(cx, cy)
         // Room between the ring's inner edge and the canvas edge, so every mark
         // drawn inward stays clear of the bezel clip.
-        val inwardFrom = stroke / 2f + 1.dp.toPx()
+        val inwardFrom = innerFrom
 
         // End-of-game notch at full time.
         val endPos = measure.getPosition(measure.length)
@@ -379,7 +450,7 @@ internal fun GameEdgeProgress(
         // Alarm ticks: hairlines reaching inward, next one emphasised, passed
         // ones dimmed. Deliberately thinner than the ring they mark, so 60 of
         // them read as a fine toothed ring rather than a caterpillar.
-        val nextTickLength = 7.dp.toPx()
+        val nextTickLength = EDGE_PROGRESS_NEXT_TICK.toPx()
         val tickLength = 4.dp.toPx()
         alarmFractions.forEach { f ->
             val pos = measure.getPosition(measure.length * f.coerceIn(0f, 1f))

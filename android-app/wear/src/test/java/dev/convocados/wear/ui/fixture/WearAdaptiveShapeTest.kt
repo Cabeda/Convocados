@@ -381,6 +381,57 @@ class WearAdaptiveShapeTest {
         )
     }
 
+    /**
+     * A square display caps each score tile's height at its own width, so the
+     * two halves read as square tiles instead of two tall rectangles the full
+     * height of the watch. The colour block is what the user sees; the cap is
+     * applied to the tile surface, not just its content.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun squareLiveScore_capsEachTileHeightAtItsWidth() {
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                ScoreFixtureContent(
+                    state = WearFixtures.liveScore,
+                    now = WearFixtures.now,
+                    onIncrementOne = {},
+                    onIncrementTwo = {},
+                    onDecrementOne = {},
+                    onDecrementTwo = {},
+                    onUndo = {},
+                )
+            }
+        }
+        assertTilesAreNoTallerThanWide(
+            composeRule.onRoot().captureToImage(),
+            context = "square live score",
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun squareQuickScore_capsEachTileHeightAtItsWidth() {
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                QuickScoreContent(
+                    state = WearFixtures.quickScore,
+                    nowOverride = WearFixtures.now,
+                    onIncrementOne = {},
+                    onDecrementOne = {},
+                    onIncrementTwo = {},
+                    onDecrementTwo = {},
+                    onNextSet = {},
+                    onToggleTiebreak = {},
+                )
+            }
+        }
+        assertTilesAreNoTallerThanWide(
+            composeRule.onRoot().captureToImage(),
+            context = "square quick score",
+        )
+    }
+
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
     fun squareGames_usesFullWidth() {
@@ -823,6 +874,47 @@ class WearAdaptiveShapeTest {
                 .format(context, widthFraction * 100, heightFraction * 100),
             widthFraction >= 0.90f && heightFraction >= 0.90f,
         )
+    }
+
+    /**
+     * Each team-tile colour must occupy a block no taller than it is wide on a
+     * square display. Before the cap each half was the full height of the
+     * content (roughly twice its width), which is the tall-rectangle shape the
+     * fix removes.
+     */
+    private fun assertTilesAreNoTallerThanWide(
+        image: ImageBitmap,
+        context: String,
+    ) {
+        val pixels = image.toPixelMap()
+        val colours = listOf("team one" to TEAM_ONE_TILE, "team two" to TEAM_TWO_TILE)
+        colours.forEach { (name, colour) ->
+            var minX = pixels.width
+            var maxX = 0
+            var minY = pixels.height
+            var maxY = 0
+            var found = false
+            for (y in 0 until pixels.height step 2) {
+                for (x in 0 until pixels.width step 2) {
+                    if (pixelsEqual(pixels[x, y], colour)) {
+                        found = true
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            assertTrue("$context: no $name tile found", found)
+            val width = (maxX - minX + 1).toFloat()
+            val height = (maxY - minY + 1).toFloat()
+            assertTrue(
+                ("%s: the %s tile is %.0fpx tall and %.0fpx wide — a square display must cap the " +
+                    "height at the tile's width, not stretch it to the full display height")
+                    .format(context, name, height, width),
+                height <= width + 12f,
+            )
+        }
     }
 
     private fun assertTeamTilesUseWidth(

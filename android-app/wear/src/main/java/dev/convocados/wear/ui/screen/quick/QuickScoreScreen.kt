@@ -36,15 +36,18 @@ import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.scoreContentPadding
 import dev.convocados.wear.ui.scoreEdgePadding
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.squareScoreTileHeightCap
 import dev.convocados.wear.ui.ongoing.OngoingLaunch
 import dev.convocados.wear.ui.ongoing.RememberOngoingActivity
 import dev.convocados.wear.ui.ongoing.ongoingScoreText
 import dev.convocados.wear.ui.ongoing.shouldShowQuickGameOngoing
 import dev.convocados.wear.ui.screen.score.GameClock
 import dev.convocados.wear.ui.screen.score.GameEdgeProgress
+import dev.convocados.wear.ui.screen.score.SCORE_HINT_TOP_INSET
 import dev.convocados.wear.ui.screen.score.LARGE_FONT_SCALE
 import dev.convocados.wear.ui.screen.score.MIN_DISPLAY_DP_FOR_SET_HISTORY
 import dev.convocados.wear.ui.screen.score.TeamScoreButton
+import dev.convocados.wear.ui.screen.score.teamScoreTileShape
 import dev.convocados.wear.ui.screen.score.tennisNameStyle
 import dev.convocados.wear.ui.screen.score.TennisActionLabel
 import kotlinx.coroutines.delay
@@ -177,10 +180,13 @@ internal fun QuickScoreContent(
                 } else {
                     // The whole display is the control: left half scores team
                     // one, right half team two. The ring and the clock draw
-                    // over it, so nothing is reserved for them.
+                    // over it, so nothing is reserved for them. On square each
+                    // tile is capped at its own width so the pair stays square.
+                    val isRound = LocalConfiguration.current.isScreenRound
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TeamScoreButton(
                             teamName = stringResource(R.string.team_default_1),
@@ -190,8 +196,8 @@ internal fun QuickScoreContent(
                             onIncrement = onIncrementOne,
                             onDecrement = onDecrementOne,
                             enabled = true,
-                            modifier = Modifier.weight(1f),
-                shape = RectangleShape,
+                            modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                            shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = true),
                         )
                         TeamScoreButton(
                             teamName = stringResource(R.string.team_default_2),
@@ -201,8 +207,8 @@ internal fun QuickScoreContent(
                             onIncrement = onIncrementTwo,
                             onDecrement = onDecrementTwo,
                             enabled = true,
-                            modifier = Modifier.weight(1f),
-                shape = RectangleShape,
+                            modifier = Modifier.weight(1f).squareScoreTileHeightCap(),
+                            shape = if (isRound) RectangleShape else teamScoreTileShape(false, isLeft = false),
                         )
                     }
                 }
@@ -233,7 +239,7 @@ internal fun QuickScoreContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 20.dp)
+                        .padding(top = SCORE_HINT_TOP_INSET)
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surfaceContainer)
                         .padding(horizontal = 10.dp, vertical = 2.dp),
