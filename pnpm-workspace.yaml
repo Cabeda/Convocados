@@ -56,6 +56,9 @@ overrides:
   # the range rather than ignore the advisory.
   brace-expansion@>=5.0.0 <5.0.11: '>=5.0.11 <6.0.0'
   browserslist@<=4.28.6: '>=4.28.7'
+  # cross-spawn 7.0.x: command injection via crafted argument (GHSA-ghv9-86vm-4v8m),
+  # patched in 7.1.0. Reached through the dev toolchain; stay on the 7.x line.
+  cross-spawn@>=7.0.0 <7.1.0: '>=7.1.2 <8.0.0'
   deepmerge-ts@<8.0.0: '>=8.0.0'
   devalue@>=5.6.3 <=5.8.0: '>=5.8.1'
   # ReDoS in Schema.TemplateLiteral's compiled regex (GHSA-7589-6fvf-x4pw),
