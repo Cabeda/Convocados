@@ -161,6 +161,8 @@ export function loadConfig(text: string): PipelineConfig {
   const pipelineRaw = c.object(raw, "pipeline", "");
   const scopeRaw = isObj(pipelineRaw.scope) ? pipelineRaw.scope : {};
   const gates = gateSteps(pipelineRaw.gates, "pipeline.gates", c);
+  const admissionRaw = isObj(pipelineRaw.admission) ? pipelineRaw.admission : {};
+  const reconcileRaw = isObj(pipelineRaw.reconcile) ? pipelineRaw.reconcile : {};
   const gatedPaths = Array.isArray(pipelineRaw.gatedPaths)
     ? pipelineRaw.gatedPaths.filter((p): p is string => typeof p === "string" && p !== "")
     : [];
@@ -192,6 +194,14 @@ export function loadConfig(text: string): PipelineConfig {
         maxLines: c.int(scopeRaw, "maxLines", "pipeline.scope", 400),
         maxFiles: c.int(scopeRaw, "maxFiles", "pipeline.scope", 20),
       },
+      admission: {
+        maxActive: c.int(admissionRaw, "maxActive", "pipeline.admission", 4),
+        activeHours: c.int(admissionRaw, "activeHours", "pipeline.admission", 2),
+      },
+      rebase: pipelineRaw.rebase === "off" ? "off" : "auto",
+      reconcile: {
+        closeStaleSweeperIssues: reconcileRaw.closeStaleSweeperIssues !== false,
+      },
       gatedPaths,
       gates,
     },
@@ -199,6 +209,8 @@ export function loadConfig(text: string): PipelineConfig {
       maxRounds,
       requireBodyMatchesDiff: reviewRaw.requireBodyMatchesDiff !== false,
       approveAs: "reviewer",
+      submit: reviewRaw.submit === "comment" ? "comment" : "review",
+      onExhausted: reviewRaw.onExhausted === "stop" ? "stop" : "needs-human",
     },
     issues: {
       tracker: oneOf(c.string(issuesRaw, "tracker", "issues"), ["github"] as const, "issues.tracker", c),

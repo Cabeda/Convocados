@@ -37,6 +37,11 @@ pipeline:
   scope:
     maxLines: 400
     maxFiles: 20
+  # At most 4 Changes actively worked; one untouched for 2h is stuck, not in
+  # flight, and must not deadlock the queue.
+  admission: { maxActive: 4, activeHours: 2 }
+  rebase: auto
+  reconcile: { closeStaleSweeperIssues: true }
   # Paths that always need a human: migrations, workflows, auth, money.
   gatedPaths:
     - prisma/migrations/**
@@ -51,6 +56,8 @@ review:
   maxRounds: 3
   requireBodyMatchesDiff: true
   approveAs: reviewer
+  submit: review
+  onExhausted: needs-human
 
 issues:
   tracker: github

@@ -59,9 +59,24 @@ export interface GateStep {
   when: GateCondition;
 }
 
+export interface AdmissionSpec {
+  /** Changes that may be actively worked at once. */
+  maxActive: number;
+  /** A Change untouched for longer is stuck and stops counting. */
+  activeHours: number;
+}
+
+export interface ReconcileSpec {
+  /** Close a sweeper evidence Issue once its pull request has resolved. */
+  closeStaleSweeperIssues: boolean;
+}
+
 export interface PipelineSpec {
   branchPrefix: string;
   scope: { maxLines: number; maxFiles: number };
+  admission: AdmissionSpec;
+  rebase: "auto" | "off";
+  reconcile: ReconcileSpec;
   /** Paths that always need a human, never auto-merged. */
   gatedPaths: string[];
   gates: GateStep[];
@@ -71,6 +86,10 @@ export interface ReviewSpec {
   maxRounds: number;
   requireBodyMatchesDiff: boolean;
   approveAs: "reviewer";
+  /** Submit the verdict as a GitHub review, not a comment. */
+  submit: "review" | "comment";
+  /** What a Change becomes when every round is spent. */
+  onExhausted: "needs-human" | "stop";
 }
 
 export interface IssuesSpec {

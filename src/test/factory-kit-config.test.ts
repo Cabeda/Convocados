@@ -32,7 +32,13 @@ describe("pipeline config", () => {
     expect(config.pipeline.gates.map((g) => g.name)).toEqual(["lint", "types", "tests", "e2e"]);
     expect(config.pipeline.gates[3].when).toEqual({ kind: "diff", pattern: "^(src/pages/|e2e/)" });
     expect(config.pipeline.scope).toEqual({ maxLines: 400, maxFiles: 20 });
-    expect(config.review).toEqual({ maxRounds: 3, requireBodyMatchesDiff: true, approveAs: "reviewer" });
+    expect(config.review).toEqual({
+      maxRounds: 3, requireBodyMatchesDiff: true, approveAs: "reviewer",
+      submit: "review", onExhausted: "needs-human",
+    });
+    expect(config.pipeline.admission).toEqual({ maxActive: 4, activeHours: 2 });
+    expect(config.pipeline.rebase).toBe("auto");
+    expect(config.pipeline.reconcile).toEqual({ closeStaleSweeperIssues: true });
     expect(config.issues.labels.blocked).toBe("agent:blocked");
   });
 
@@ -78,6 +84,35 @@ describe("pipeline config", () => {
       ? edit(needle, 'when: "changed:src"')
       : edit(needle, 'run: ""');
     expect(issuesOf(broken).map((i) => i.path)).toContain(path);
+  });
+
+  it("honours the queue and handoff overrides", () => {
+    const tuned = loadConfig(`
+version: 1
+goal: AGENTS.md
+agents:
+  implementer: { harness: opencode, provider: anthropic, model: m, apiKeySecret: A }
+  reviewer: { harness: opencode, provider: openai, model: m, apiKeySecret: B }
+vcs:
+  host: github
+  repo: owner/name
+  actors:
+    implementer: { appIdSecret: IMPL_ID, appKeySecret: IMPL_KEY }
+    reviewer: { appIdSecret: REV_ID, appKeySecret: REV_KEY }
+pipeline:
+  rebase: off
+  admission: { maxActive: 2, activeHours: 6 }
+  reconcile: { closeStaleSweeperIssues: false }
+  gates: [{ name: tests, run: pnpm test }]
+review: { maxRounds: 5, submit: comment, onExhausted: stop }
+issues:
+  tracker: github
+  labels: { ready: agent:ready, blocked: agent:blocked, inReview: agent:in-review }
+`);
+    expect(tuned.pipeline.rebase).toBe("off");
+    expect(tuned.pipeline.admission).toEqual({ maxActive: 2, activeHours: 6 });
+    expect(tuned.pipeline.reconcile).toEqual({ closeStaleSweeperIssues: false });
+    expect(tuned.review).toMatchObject({ maxRounds: 5, submit: "comment", onExhausted: "stop" });
   });
 
   it("accepts the three condition forms and rejects anything else", () => {
