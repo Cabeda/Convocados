@@ -97,6 +97,14 @@ describe("the work job cannot outlive its credential", () => {
 });
 
 describe("delivery runs after the work, with a fresh token", () => {
+  it("admits only the label that queues work", () => {
+    const admit = jobs().admit;
+    expect(admit, "factory-issue.yml must have an admit job").toBeDefined();
+    const cond = (admit?.if ?? "").replace(/\s+/g, " ");
+    expect(cond).toContain("github.event_name == 'workflow_dispatch'");
+    expect(cond).toContain("contains(github.event.label.name, 'ready-for-agent')");
+  });
+
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
     const deliver = jobs().deliver;
     expect(deliver, "factory-issue.yml must have a deliver job").toBeDefined();

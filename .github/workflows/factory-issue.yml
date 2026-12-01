@@ -79,6 +79,11 @@ jobs:
   # `FACTORY_MAX_IN_FLIGHT` actionable Changes are open. A skip is a decision,
   # so the job stays green and the queue moves instead of stampeding.
   admit:
+    # Only the label that queues work: `dex` and the other labels would each
+    # start a checkout to answer a question nobody asked.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && contains(github.event.label.name, 'ready-for-agent'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
