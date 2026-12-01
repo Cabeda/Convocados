@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { decideAdmission, type AdmissionInput, type IssueRef, type OpenChange } from "../../scripts/factory/admission.ts";
+import {
+  decideAdmission,
+  nextReadyIssue,
+  type AdmissionInput,
+  type IssueRef,
+  type OpenChange,
+} from "../../scripts/factory/admission.ts";
 
 const day = (n: number) => new Date(Date.UTC(2026, 11, n)).toISOString();
 const issue = (number: number, createdAt: string, labels: string[] = []): IssueRef => ({ number, createdAt, labels });
@@ -111,6 +117,17 @@ describe("factory admission", () => {
     });
     // #10 is blocked and the one Change is blocked too, so #12 runs with room.
     expect(decision.run).toBe(true);
+  });
+
+  it("picks the same candidate admission will accept", () => {
+    const issues = [
+      issue(9, day(1), ["factory:blocked"]),
+      issue(10, day(2)),
+      issue(11, day(3)),
+    ];
+    const openChanges = [change(90, "factory/10-fix")];
+    expect(nextReadyIssue(issues, openChanges)?.number).toBe(11);
+    expect(nextReadyIssue([], openChanges)).toBeNull();
   });
 
   it("says why when nothing is ready", () => {

@@ -78,20 +78,34 @@ export function changeForIssue(issue: number, changes: OpenChange[]): OpenChange
   return changes.find((c) => c.headRefName.startsWith(prefix));
 }
 
+/**
+ * The oldest Issue admission would consider: not waiting on a human, and not
+ * already carrying a Change. The dispatcher and the admission check must share
+ * this predicate, or the heartbeat offers an Issue admission then refuses and
+ * the one admission calls "next" is never dispatched.
+ */
+export function nextReadyIssue(
+  issues: IssueRef[],
+  openChanges: OpenChange[],
+  waitingOnHuman: readonly string[] = DEFAULT_WAITING_ON_HUMAN,
+): IssueRef | null {
+  const waiting = new Set(waitingOnHuman);
+  const ready = issues
+    .filter((i) => !i.labels.some((l) => waiting.has(l)))
+    .filter((i) => !changeForIssue(i.number, openChanges));
+  return (
+    [...ready].sort(
+      (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.number - b.number,
+    )[0] ?? null
+  );
+}
+
 export function decideAdmission(input: AdmissionInput): Admission {
   const already = changeForIssue(input.candidate, input.openChanges);
   if (already) return { run: false, reason: `already has Change #${already.number}` };
 
-  const waiting = new Set(input.waitingOnHuman ?? DEFAULT_WAITING_ON_HUMAN);
   if (!input.force) {
-    // An Issue that already has a Change is not a candidate: leaving it in the
-    // list makes it permanently "oldest" and blocks every younger Issue.
-    const ready = input.issues
-      .filter((i) => !i.labels.some((l) => waiting.has(l)))
-      .filter((i) => !changeForIssue(i.number, input.openChanges));
-    const oldest = [...ready].sort(
-      (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.number - b.number,
-    )[0];
+    const oldest = nextReadyIssue(input.issues, input.openChanges, input.waitingOnHuman);
     if (!oldest) return { run: false, reason: "no ready issue" };
     if (oldest.number !== input.candidate) {
       return { run: false, reason: `older issue #${oldest.number} goes first` };
@@ -116,12 +130,20 @@ function flag(args: string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
+function fetchQueue(readyLabel: string): { issues: IssueRef[]; openChanges: OpenChange[] } {
+  type RawIssue = Omit<IssueRef, "labels"> & { labels: Array<{ name: string }> };
+  type RawChange = Omit<OpenChange, "labels"> & { labels: Array<{ name: string }> };
+  const issues = gh<RawIssue[]>([
+    "issue", "list", "--state", "open", "--label", readyLabel,
+    "--limit", "100", "--json", "number,createdAt,labels",
+  ]).map((i) => ({ ...i, labels: i.labels.map((l) => l.name) }));
+  const openChanges = gh<RawChange[]>([
+    "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,labels,isDraft,updatedAt",
+  ]).map((p) => ({ ...p, labels: p.labels.map((l) => l.name) }));
+  return { issues, openChanges };
+}
+
 function main(args: string[]): number {
-  const issue = Number(flag(args, "--issue") ?? process.env.ISSUE_NUMBER ?? "");
-  if (!Number.isInteger(issue) || issue <= 0) {
-    console.error("admission: --issue <number> is required");
-    return 64;
-  }
   const positive = (value: string | undefined, fallback: number) =>
     value && Number(value) > 0 ? Number(value) : fallback;
   const maxInFlight = positive(flag(args, "--max") ?? process.env.FACTORY_MAX_IN_FLIGHT, 4);
@@ -129,18 +151,21 @@ function main(args: string[]): number {
   const readyLabel = process.env.FACTORY_READY_LABEL || DEFAULT_READY_LABEL;
   const blockedLabel = process.env.FACTORY_BLOCKED_LABEL || "factory:blocked";
   const waitingOnHuman = ["needs-human", blockedLabel];
+  const { issues, openChanges } = fetchQueue(readyLabel);
 
-  type RawIssue = Omit<IssueRef, "labels"> & { labels: Array<{ name: string }> };
-  type RawChange = Omit<OpenChange, "labels"> & { labels: Array<{ name: string }> };
+  // The dispatcher asks "which Issue next?"; it must get the same answer the
+  // admission check will accept, or the heartbeat offers one it then refuses.
+  if (args.includes("--pick")) {
+    const next = nextReadyIssue(issues, openChanges, waitingOnHuman);
+    console.log(next ? String(next.number) : "");
+    return 0;
+  }
 
-  const issues = gh<RawIssue[]>([
-    "issue", "list", "--state", "open", "--label", readyLabel,
-    "--limit", "100", "--json", "number,createdAt,labels",
-  ]).map((i) => ({ ...i, labels: i.labels.map((l) => l.name) }));
-
-  const openChanges = gh<RawChange[]>([
-    "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,labels,isDraft,updatedAt",
-  ]).map((p) => ({ ...p, labels: p.labels.map((l) => l.name) }));
+  const issue = Number(flag(args, "--issue") ?? process.env.ISSUE_NUMBER ?? "");
+  if (!Number.isInteger(issue) || issue <= 0) {
+    console.error("admission: --issue <number> is required (or --pick)");
+    return 64;
+  }
 
   const decision = decideAdmission({
     candidate: issue,

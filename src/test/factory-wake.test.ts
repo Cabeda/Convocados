@@ -4,9 +4,8 @@ import { describe, expect, it } from "vitest";
 const wake = readFileSync(new URL("../../scripts/factory/wake.sh", import.meta.url), "utf8");
 
 describe("the heartbeat keeps the ready queue moving", () => {
-  it("dispatches the factory for the OLDEST ready issue", () => {
-    expect(wake).toContain("--label ready-for-agent");
-    expect(wake).toContain("sort_by(.createdAt)");
+  it("asks admission.ts which issue is next, and dispatches that one", () => {
+    expect(wake).toContain("admission.ts --pick");
     expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
   });
 

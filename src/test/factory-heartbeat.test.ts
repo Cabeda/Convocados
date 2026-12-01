@@ -44,7 +44,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
  * A `gh` that answers the three calls `wake.sh` makes and records every
  * dispatch. `waiting` is how many runs each workflow file already has queued.
  */
-function run(opts: { queued?: number; ready?: string; claimed?: string; waiting?: Record<string, number>; paused?: boolean } = {}) {
+function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; waiting?: Record<string, number>; paused?: boolean } = {}) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const waiting = opts.waiting ?? {};
@@ -54,8 +54,8 @@ function run(opts: { queued?: number; ready?: string; claimed?: string; waiting?
       "#!/usr/bin/env bash",
       `echo "$*" >> "${log}"`,
       'case "$1 $2" in',
-      `  "issue list") case "$*" in *ready-for-agent*) printf '%b\\n' ${JSON.stringify(opts.ready ?? "")} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
-      `  "pr list") printf '%b\\n' ${JSON.stringify(opts.claimed ?? "")} ;;`,
+      `  "issue list") case "$*" in *ready-for-agent*) printf '%s' ${JSON.stringify(opts.readyJson ?? "[]")} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
+      `  "pr list") printf '%s' ${JSON.stringify(opts.claimedJson ?? "[]")} ;;`,
       '  "run list")',
       '    wf=""; while [ $# -gt 0 ]; do [ "$1" = "--workflow" ] && wf="$2"; shift; done',
       `    case "$wf" in ${Object.entries(waiting)
@@ -89,7 +89,7 @@ function run(opts: { queued?: number; ready?: string; claimed?: string; waiting?
 
 describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () => {
   it("dispatches the reviewer, the loop, the merge gate, the next ready Issue and the lanes", () => {
-    const { out, dispatched } = run({ queued: 1, ready: "7" });
+    const { out, dispatched } = run({ queued: 1, readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]) });
     expect(out.status).toBe(0);
     expect(dispatched.sort()).toEqual(
       [
@@ -107,7 +107,28 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
   it("offers the oldest ready Issue that has no Change yet", () => {
     // The label is never removed, so the globally oldest labelled Issue is
     // usually already in flight. Offering it forever starves every younger one.
-    const { calls } = run({ queued: 0, ready: "9\n11", claimed: "factory/9-fix" });
+    const { calls } = run({
+      queued: 0,
+      readyJson: JSON.stringify([
+        { number: 9, createdAt: "2026-12-01T00:00:00Z", labels: [] },
+        { number: 11, createdAt: "2026-12-02T00:00:00Z", labels: [] },
+      ]),
+      claimedJson: JSON.stringify([
+        { headRefName: "factory/9-fix", labels: [], isDraft: false, updatedAt: "2026-12-01T00:00:00Z" },
+      ]),
+    });
+    const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
+    expect(dispatch).toContain("issue=11");
+  });
+
+  it("does not offer an older Issue that is waiting on a human", () => {
+    const { calls } = run({
+      queued: 0,
+      readyJson: JSON.stringify([
+        { number: 9, createdAt: "2026-12-01T00:00:00Z", labels: [{ name: "factory:blocked" }] },
+        { number: 11, createdAt: "2026-12-02T00:00:00Z", labels: [] },
+      ]),
+    });
     const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
     expect(dispatch).toContain("issue=11");
   });
@@ -122,7 +143,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     // each later wake sees it and adds nothing.
     const { dispatched } = run({
       queued: 1,
-      ready: "7",
+      readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]),
       waiting: {
         "factory-fix.yml": 3,
         "factory-reviewer.yml": 1,
@@ -135,7 +156,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
   });
 
   it("is bounded: one pass dispatches at most one run per role and one per lane", () => {
-    const { dispatched } = run({ queued: 1, ready: "7" });
+    const { dispatched } = run({ queued: 1, readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]) });
     expect(dispatched.length).toBeLessThanOrEqual(3 + 3 + 1);
   });
 
