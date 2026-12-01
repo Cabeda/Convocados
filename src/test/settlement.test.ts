@@ -45,6 +45,7 @@ import { PUT as bulkSettle } from "~/pages/api/events/[id]/payments/settlement/b
 import { POST as selfReport } from "~/pages/api/events/[id]/payments/settlement/self-report";
 import { GET as getCurrentGame } from "~/pages/api/events/[id]/payments/game";
 import { PUT as setCost } from "~/pages/api/events/[id]/cost";
+import { PATCH as patchHistory } from "~/pages/api/events/[id]/history/[historyId]";
 
 function ctx(params: Record<string, string>, body?: unknown, method = "GET") {
   const request = new Request("http://localhost/api/test", {
@@ -686,6 +687,65 @@ describe("spec alignment", () => {
     const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id, archivedAt: null } });
     expect(rows).toHaveLength(3);
     expect(rows.every((r) => r.amount === 6)).toBe(true); // frozen — not recomputed to 9
+  });
+
+  it("charges a played game's newly added player at the frozen share, not today's cost", async () => {
+    const { event, game } = await seedEvent({ cost: 20, players: ["Ana", "Bruno", "Cara", "Dan"] });
+    await prisma.event.update({ where: { id: event.id }, data: { maxPlayers: 2 } });
+    await syncGamePayments(game.id, event.id); // Ana + Bruno @ €10 (20 / maxPlayers 2)
+
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+    const beforeRows = await prisma.gamePayment.findMany({
+      where: { gameId: game.id, archivedAt: null },
+      orderBy: { playerName: "asc" },
+      select: { playerName: true, amount: true },
+    });
+    const beforeDebits = await prisma.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "per_game_share", direction: "debit" },
+      orderBy: { userId: "asc" },
+      select: { userId: true, amountCents: true },
+    });
+    expect(beforeRows).toHaveLength(2);
+    expect(beforeRows.every((r) => r.amount === 10)).toBe(true);
+
+    // An organizer corrects the price after the game.
+    mockGetSession.mockResolvedValue({ user: { id: "owner-settlement", name: "Owner" } });
+    const costRes = await setCost(ctx({ id: event.id }, { totalAmount: 30, currency: "EUR" }, "PUT"));
+    expect(costRes.status).toBe(200);
+
+    // A teams edit moves bench player Cara onto a team, re-running the sync.
+    const snapshot = [
+      { team: "Reds", players: [{ name: "Ana", order: 0 }, { name: "Bruno", order: 1 }] },
+      { team: "Blues", players: [{ name: "Cara", order: 0 }] },
+    ];
+    const patchRes = await patchHistory(
+      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+    );
+    expect(patchRes.status).toBe(200);
+
+    const active = await prisma.gamePayment.findMany({
+      where: { gameId: game.id, archivedAt: null },
+      orderBy: { playerName: "asc" },
+      select: { playerName: true, amount: true },
+    });
+    expect(active.map((r) => r.playerName)).toEqual(["Ana", "Bruno", "Cara"]);
+    expect(active.every((r) => r.amount === 10)).toBe(true); // frozen at 20 / 2, not 30 / 2
+
+    // The fix cannot re-price a settled game: existing rows and debits are untouched.
+    for (const row of beforeRows) {
+      expect(active.find((r) => r.playerName === row.playerName)).toMatchObject({ amount: row.amount });
+    }
+    const afterDebits = await prisma.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "per_game_share", direction: "debit" },
+      orderBy: { userId: "asc" },
+      select: { userId: true, amountCents: true },
+    });
+    for (const debit of beforeDebits) expect(afterDebits).toContainEqual(debit);
+    expect(
+      await prisma.walletTransaction.count({
+        where: { eventId: event.id, eventInstanceId: game.id, reason: "cost_adjustment" },
+      }),
+    ).toBe(0);
   });
 
   it("does not leak other debtors' rows to a player", async () => {

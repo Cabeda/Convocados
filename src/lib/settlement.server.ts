@@ -288,6 +288,42 @@ export async function isGamePayer(eventId: string, gameId: string, userId: strin
 }
 
 /**
+ * The share a played occurrence was charged, for a row this sync has to create.
+ * Prefer an existing GamePayment row (the frozen roll); fall back to the
+ * occurrence's history paymentsSnapshot. Null when the game has no frozen
+ * source, so the caller keeps the computed share.
+ */
+async function frozenShareForPlayedGame(
+  db: DbClient,
+  gameId: string,
+  eventId: string,
+  dateTime: Date,
+): Promise<number | null> {
+  const row = await db.gamePayment.findFirst({
+    where: { gameId },
+    select: { amount: true },
+    orderBy: { playerName: "asc" },
+  });
+  if (row) return row.amount;
+
+  const history = await db.gameHistory.findFirst({
+    where: { eventId, dateTime },
+    select: { paymentsSnapshot: true },
+  });
+  if (!history?.paymentsSnapshot) return null;
+  try {
+    const entries = JSON.parse(history.paymentsSnapshot) as Array<{ amount?: unknown }>;
+    if (!Array.isArray(entries)) return null;
+    const amount = entries
+      .map((entry) => entry?.amount)
+      .find((value): value is number => typeof value === "number" && Number.isFinite(value));
+    return amount ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Reconcile GamePayment rows for a game against the players who actually played.
  * - Charges only lineup players; falls back to the ordered starters before teams exist.
  * - Creates/revives a pending row for each charged player at the current share.
@@ -314,6 +350,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
 
   const { total, mode, maxPlayers } = effective;
   const share = shareFor(total, participants.length, maxPlayers);
+  const played = game?.status === "played";
 
   // Revert rows auto-settled as payer that are no longer the payer, then settle
   // the current player-payer. Runs for played games too (payer changes post-game).
@@ -414,7 +451,14 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   // Played games: shares are frozen once the game ends (spec point 4) — rows
   // are created/revived at the frozen share but amounts never change, so a
   // post-game roster mutation can't rewrite what the group already settled.
-  const amountUpdate = game?.status === "played" ? {} : { amount: share };
+  // A row this sync has to create (a bench player moved onto a team) inherits
+  // the frozen share from an existing row or the occurrence's history
+  // snapshot, never today's recomputed cost.
+  const frozenShare = played && game
+    ? await frozenShareForPlayedGame(db, gameId, eventId, game.dateTime)
+    : null;
+  const newRowAmount = frozenShare ?? share;
+  const amountUpdate = played ? {} : { amount: share };
   for (const p of charged) {
     await db.gamePayment.upsert({
       where: { gameId_eventPlayerId: { gameId, eventPlayerId: p.eventPlayer.id } },
@@ -422,7 +466,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
         gameId,
         eventPlayerId: p.eventPlayer.id,
         playerName: p.eventPlayer.name,
-        amount: share,
+        amount: newRowAmount,
         status: "pending",
       },
       update: { archivedAt: null, playerName: p.eventPlayer.name, ...amountUpdate },
@@ -431,7 +475,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
 
   // ADR 0007/0019: charge each lineup player a `per_game_share` debit, at the
   // row's frozen amount for a played game; only pre-game sync reverses one.
-  const frozen = game?.status === "played";
+  const frozen = played;
   const rows = await db.gamePayment.findMany({
     where: { gameId, archivedAt: null },
     select: { eventPlayerId: true, amount: true },
@@ -439,7 +483,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   const amountByPlayer = new Map(rows.map((r) => [r.eventPlayerId, r.amount]));
   const chargedWithAmount = charged.map((p) => ({
     ...p,
-    amount: amountByPlayer.get(p.eventPlayer.id) ?? share,
+    amount: amountByPlayer.get(p.eventPlayer.id) ?? newRowAmount,
   }));
   await syncChargeDebits(db, gameId, eventId, chargedWithAmount, effective.currency, frozen);
 
