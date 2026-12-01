@@ -375,6 +375,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun removeProfilePhoto(): ProfilePhotoResponse =
         client.delete("/api/me/photo")
 
+    // ── Stakes preview ────────────────────────────────────────────────────
+    suspend fun fetchStakesPreview(eventId: String, teamOne: List<String>, teamTwo: List<String>): StakesPreviewResponse =
+        client.post("/api/events/$eventId/stakes-preview", StakesPreviewRequest(teamOne, teamTwo))
+
     // ── Team names ────────────────────────────────────────────────────────
     suspend fun updateTeamNames(eventId: String, teamOneName: String, teamTwoName: String): OkResponse =
         client.put("/api/events/$eventId/team-names", TeamNamesRequest(teamOneName, teamTwoName))
