@@ -9,7 +9,7 @@ import java.net.URI
 enum class MenuItemId {
     Ics, Gcal, Cancel,
     History, Seasons, Attendance, Log, Ratings, Payments, Watch,
-    Notifications, Lineup, Settings, Follow, Edit,
+    Notifications, Lineup, Settings, Transfer, Follow, Edit,
 }
 
 enum class MenuGroupId { Game, Back, You, Manage }
@@ -34,6 +34,8 @@ data class MenuInput(
     val canFollow: Boolean = false,
     /** The payments page would show something to this viewer. */
     val paymentsReachable: Boolean,
+    /** The event's owner, who alone may hand it over. An admin cannot. */
+    val isOwner: Boolean = false,
 )
 
 fun menuGroups(i: MenuInput): List<MenuGroup> {
@@ -53,6 +55,7 @@ fun menuGroups(i: MenuInput): List<MenuGroup> {
     // Cancel game is the destructive row: last, away from the calendar rows it used to sit beside.
     val manage = if (i.canEdit) buildList {
         add(MenuItemId.Edit); add(MenuItemId.Lineup); add(MenuItemId.Settings)
+        if (i.isOwner) add(MenuItemId.Transfer)
         if (!i.isCancelled) add(MenuItemId.Cancel)
     } else emptyList()
     return listOf(

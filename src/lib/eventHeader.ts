@@ -9,7 +9,7 @@ import { COMMON_TIMEZONES, dateFormatTag } from "./timezones";
 export type MenuItemId =
   | "ics" | "gcal" | "cancel"
   | "history" | "seasons" | "attendance" | "log" | "ratings" | "payments" | "watch"
-  | "notifications" | "lineup" | "settings" | "follow" | "edit";
+  | "notifications" | "lineup" | "settings" | "transfer" | "follow" | "edit";
 
 export type MenuGroupId = "game" | "back" | "you" | "manage";
 
@@ -18,6 +18,8 @@ export interface MenuGroup { id: MenuGroupId; items: MenuItemId[] }
 export interface MenuInput {
   /** Owner or event admin. */
   canEdit: boolean;
+  /** The event's owner, who alone may hand it over. An admin cannot. */
+  isOwner: boolean;
   isOwnerless: boolean;
   isAuthenticated: boolean;
   /** Skill ratings are enabled for this event. */
@@ -52,7 +54,9 @@ export function menuGroups(i: MenuInput): MenuGroup[] {
   ];
   const you: MenuItemId[] = [...(i.canFollow ? (["follow"] as const) : []), ...(i.isAuthenticated ? (["notifications"] as const) : [])];
   // Cancel game is the destructive row: last, away from the calendar rows it used to sit beside.
-  const manage: MenuItemId[] = i.canEdit ? ["edit", "lineup", "settings", ...(i.isCancelled ? [] : (["cancel"] as const))] : [];
+  const manage: MenuItemId[] = i.canEdit
+    ? ["edit", "lineup", "settings", ...(i.isOwner ? (["transfer"] as const) : []), ...(i.isCancelled ? [] : (["cancel"] as const))]
+    : [];
   const groups: MenuGroup[] = [
     { id: "game", items: game }, { id: "back", items: back },
     { id: "you", items: you }, { id: "manage", items: manage },

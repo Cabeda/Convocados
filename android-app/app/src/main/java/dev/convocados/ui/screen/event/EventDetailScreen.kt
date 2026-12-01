@@ -875,6 +875,16 @@ class EventDetailViewModel @Inject constructor(
         }
     }
 
+    fun transferOwnership(eventId: String, targetUserId: String) {
+        viewModelScope.launch {
+            runCatching { api.transferOwnership(eventId, targetUserId) }
+                .onSuccess { repository.refreshEventDetail(eventId) }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(error = parseApiErrorMessage(e) ?: "Failed to transfer ownership")
+                }
+        }
+    }
+
     fun reorderPlayers(eventId: String, playerIds: List<String>) {
         viewModelScope.launch {
             runCatching { api.reorderPlayers(eventId, playerIds) }
@@ -1438,12 +1448,14 @@ fun EventDetailScreen(
                 var leaveOpen by remember { mutableStateOf(false) }
                 var adding by remember { mutableStateOf(false) }
                 var manageOpen by remember { mutableStateOf(false) }
+                var transferOpen by remember { mutableStateOf(false) }
+                var transferTarget by remember { mutableStateOf<Player?>(null) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
                 var playAgainBusy by remember { mutableStateOf(false) }
                 var playAgainError by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
                 val playAgain = playAgainShown(gamePhase)
-                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
+                val menu = remember(canEdit, isOwner, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
                     menuGroups(
                         MenuInput(
                             canEdit = canEdit,
@@ -1456,6 +1468,7 @@ fun EventDetailScreen(
                             isCancelled = cancelled,
                             canFollow = effectiveUser != null && !cancelled,
                             paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                            isOwner = isOwner,
                         ),
                     ).without(ANDROID_HIDDEN_MENU_ITEMS)
                 }
@@ -1821,11 +1834,49 @@ fun EventDetailScreen(
                                 MenuItemId.Follow -> viewModel.toggleFollow(eventId)
                                 MenuItemId.Edit, MenuItemId.Settings -> onSettings()
                                 MenuItemId.Lineup -> manageOpen = true
+                                MenuItemId.Transfer -> transferOpen = true
                                 MenuItemId.Cancel, MenuItemId.Watch, MenuItemId.Gcal -> Unit
                             }
                         },
                         onOpenOwner = { menuOpen = false; onUserClick(it) },
                         onDismiss = { menuOpen = false },
+                    )
+                }
+                if (transferOpen) {
+                    val candidates = ev.players.filter { it.userId != null && it.userId != ev.ownerId }
+                    val target = transferTarget
+                    AlertDialog(
+                        onDismissRequest = { if (target == null) transferOpen = false else transferTarget = null },
+                        title = { Text(stringResource(R.string.transfer_ownership)) },
+                        text = {
+                            if (target == null) {
+                                Column {
+                                    Text(stringResource(R.string.select_transfer_player), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    candidates.forEach { player ->
+                                        TextButton(onClick = { transferTarget = player }, modifier = Modifier.fillMaxWidth()) {
+                                            Text(player.name)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(target.name, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.transfer_ownership), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        },
+                        confirmButton = {
+                            if (target != null) {
+                                TextButton(onClick = {
+                                    target.userId?.let { viewModel.transferOwnership(eventId, it) }
+                                    transferOpen = false
+                                    transferTarget = null
+                                }) { Text(stringResource(R.string.confirm)) }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { if (target == null) transferOpen = false else transferTarget = null }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
                     )
                 }
                 // Add-player confirm — Invite or Add for registered users (web parity),

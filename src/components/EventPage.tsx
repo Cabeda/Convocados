@@ -268,6 +268,11 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
     fetchEvent();
   };
 
+  const handleTransferOwnership = async (targetUserId: string) => {
+    await apiRequest("POST /api/events/{id}/transfer", { params: { id: eventId }, body: { targetUserId } });
+    await fetchEvent();
+  };
+
   const handleRelinquishOwnership = async () => {
     setRelinquishConfirmOpen(false);
     try {
@@ -371,6 +376,7 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 sport={event.sport}
                 gameDate={gameDate}
                 canEditSettings={canEditSettings}
+                isOwner={isOwner}
                 isAuthenticated={isAuthenticated}
                 isOwnerless={isOwnerless}
                 hasTeams={event.teamResults.length > 0}
@@ -381,6 +387,7 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 onSaveDateTime={handleSaveDateTime}
                 onSaveSport={handleSaveSport}
                 onClaimOwnership={handleClaimOwnership}
+                onTransferOwnership={handleTransferOwnership}
                 onSignedIn={() => { refetchSession?.(); fetchEvent(); }}
                 onCancelGame={() => setCancelConfirmOpen(true)}
               />

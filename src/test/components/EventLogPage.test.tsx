@@ -66,6 +66,7 @@ describe("EventMenuSheet — invite token", () => {
   it("carries the invite token onto the Activity link", async () => {
     const groups = menuGroups({
       canEdit: false,
+      isOwner: false,
       isOwnerless: false,
       isAuthenticated: false,
       ratingsOn: true,
@@ -91,6 +92,7 @@ describe("EventMenuSheet — invite token", () => {
         following={null}
         onFollow={() => {}}
         onEdit={() => {}}
+        onTransfer={() => {}}
       />,
     );
 

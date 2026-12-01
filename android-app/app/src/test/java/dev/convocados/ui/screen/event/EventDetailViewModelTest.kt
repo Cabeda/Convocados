@@ -61,6 +61,20 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `transferring ownership posts the target and refreshes the event`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.transferOwnership(eventId, "user-2")
+        advanceUntilIdle()
+
+        coVerify { api.transferOwnership(eventId, "user-2") }
+        coVerify { repository.refreshEventDetail(eventId) }
+    }
+
+    @Test
     fun `enabled event exposes player ratings for team totals`() = runTest {
         val eloEvent = mockEvent.copy(
             eloEnabled = true,

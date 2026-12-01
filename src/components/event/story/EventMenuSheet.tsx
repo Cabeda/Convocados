@@ -15,6 +15,7 @@ import PaymentsIcon from "@mui/icons-material/Payments";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
 import SettingsIcon from "@mui/icons-material/Settings";
 import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
+import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import EditIcon from "@mui/icons-material/Edit";
 import BookmarkIcon from "@mui/icons-material/Bookmark";
 import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
@@ -41,6 +42,7 @@ interface Props {
   following: boolean | null;
   onFollow: () => void;
   onEdit: () => void;
+  onTransfer: () => void;
 }
 
 const GROUP_LABEL: Record<MenuGroupId, TranslationKey> = {
@@ -52,7 +54,7 @@ const LABEL: Record<MenuItemId, TranslationKey> = {
   history: "menuHistory", seasons: "menuSeasons", attendance: "attendance", log: "activityLog",
   ratings: "menuRatings", payments: "paymentsPageTitle", watch: "watchScore",
   notifications: "myNotificationsMenu", lineup: "menuManageLineup", settings: "menuEventSettings",
-  follow: "followGame", edit: "editDateTime",
+  transfer: "transferOwnership", follow: "followGame", edit: "editDateTime",
 };
 
 /** The two ways to add a game to a calendar say who each is for, in words people use. */
@@ -63,7 +65,7 @@ const ICON: Record<MenuItemId, ReactNode> = {
   history: <HistoryIcon />, seasons: <LeaderboardIcon />, attendance: <EmojiPeopleIcon />, log: <AssignmentIcon />,
   ratings: <EmojiEventsIcon />, payments: <PaymentsIcon />, watch: <SportsSoccerIcon />,
   notifications: <NotificationsIcon />, lineup: <FormatListNumberedIcon />, settings: <SettingsIcon />,
-  follow: <BookmarkBorderIcon />, edit: <EditIcon />,
+  transfer: <SwapHorizIcon />, follow: <BookmarkBorderIcon />, edit: <EditIcon />,
 };
 
 const row = {
@@ -96,7 +98,7 @@ const scrollShadow = (th: Theme) => {
  * Groups of 48px rows under a visible Close; it closes on Close, Esc, swipe or a tap outside,
  * and on a short screen the rows scroll under it.
  */
-export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, inviteToken, onCancelGame, onOpenNotifications, following, onFollow, onEdit }: Props) {
+export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, googleCalendarHref, inviteToken, onCancelGame, onOpenNotifications, following, onFollow, onEdit, onTransfer }: Props) {
   const t = useT();
   const theme = useTheme();
   const calm = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -123,6 +125,7 @@ export function EventMenuSheet({ open, onClose, groups, eventId, menuId, owner, 
       case "notifications": return { onClick: () => { onClose(); onOpenNotifications(); } };
       case "follow": return { onClick: () => { onClose(); onFollow(); } };
       case "edit": return { onClick: () => { onClose(); onEdit(); } };
+      case "transfer": return { onClick: () => { onClose(); onTransfer(); } };
     }
   };
 

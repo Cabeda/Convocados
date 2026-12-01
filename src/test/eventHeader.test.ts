@@ -3,7 +3,7 @@ import { menuGroups, repeatLabel, venueParts, mapsHref, foreignTimezoneLabel, ca
 import { createT } from "~/lib/i18n";
 
 const base: MenuInput = {
-  canEdit: false, isOwnerless: false, isAuthenticated: false, ratingsOn: true,
+  canEdit: false, isOwner: false, isOwnerless: false, isAuthenticated: false, ratingsOn: true,
   calendarOpen: true, showAttendance: true, canWatch: false, isCancelled: false, paymentsReachable: true,
 };
 const ids = (i: Partial<MenuInput>) => menuGroups({ ...base, ...i }).flatMap((g) => g.items);
@@ -58,6 +58,14 @@ describe("menuGroups", () => {
 
   it("does not offer Cancel game on a game that is already cancelled", () => {
     expect(ids({ canEdit: true, isCancelled: true })).not.toContain("cancel");
+  });
+
+  it("offers Hand over the game to the owner only, after Settings and before Cancel", () => {
+    expect(menuGroups({ ...base, canEdit: true, isOwner: true }).at(-1)).toEqual({
+      id: "manage", items: ["edit", "lineup", "settings", "transfer", "cancel"],
+    });
+    expect(ids({ canEdit: true, isOwner: false })).not.toContain("transfer");
+    expect(ids({ canEdit: false, isOwner: false })).not.toContain("transfer");
   });
 
   it("drops a group instead of showing it empty", () => {

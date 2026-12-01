@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,6 +74,7 @@ private fun MenuItemId.label(following: Boolean): Int = when (this) {
     MenuItemId.Notifications -> R.string.story_my_notifications_menu
     MenuItemId.Lineup -> R.string.story_menu_manage_lineup
     MenuItemId.Settings -> R.string.story_menu_event_settings
+    MenuItemId.Transfer -> R.string.transfer_ownership
     MenuItemId.Follow -> if (following) R.string.story_following_game else R.string.story_follow_game
     MenuItemId.Edit -> R.string.story_edit_date_time
 }
@@ -90,6 +92,7 @@ private fun MenuItemId.icon(following: Boolean): ImageVector = when (this) {
     MenuItemId.Notifications -> Icons.Default.Notifications
     MenuItemId.Lineup -> Icons.Default.FormatListNumbered
     MenuItemId.Settings -> Icons.Default.Settings
+    MenuItemId.Transfer -> Icons.Default.SwapHoriz
     MenuItemId.Follow -> if (following) Icons.Default.Bookmark else Icons.Default.BookmarkBorder
     MenuItemId.Edit -> Icons.Default.Edit
 }
