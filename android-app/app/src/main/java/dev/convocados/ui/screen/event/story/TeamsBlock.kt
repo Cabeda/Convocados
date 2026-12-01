@@ -24,12 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,8 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,6 +73,7 @@ import dev.convocados.data.api.TeamResult
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.screen.event.TeamFieldView
+import dev.convocados.util.normalizeForMatch
 import dev.convocados.ui.screen.event.TeamMoveAnimation
 import dev.convocados.ui.screen.event.TeamViewMode
 import dev.convocados.designsystem.ExpressiveMotion
@@ -92,7 +103,21 @@ data class TeamsUi(
     val drawnEarly: Boolean,
     /** The name that just arrived in a team (a move that is in flight or just landed). */
     val arrived: String?,
+    /** The name the viewer is asked "That's you?" about (see [claimableRow]): its row gets a "That's me" button. */
+    val claimName: String? = null,
+    val claimBusy: Boolean = false,
+    /** The organizer renames a team: a pencil beside each heading. */
+    val canRename: Boolean = false,
+    /** The Crew each person plays for, by name: only when the season has stakes for this lineup. */
+    val crews: Map<String, String> = emptyMap(),
+    /** Each team's Crews with their round score for the selected result ([teamOne, teamTwo]); null when there are none. */
+    val crewChips: List<List<CrewChip>>? = null,
+    /** There is a "What's at stake" to open. */
+    val hasStakes: Boolean = false,
 )
+
+/** The chips sit in the pitch view from a tablet width up: on a phone they would crowd the pitch (the web hides them below 600 dp too). */
+private const val CHIPS_MIN_WIDTH_DP = 600
 
 /** How long the teams take to unfold when they appear while the page is open. */
 private const val REVEAL_MS = 280
@@ -111,6 +136,7 @@ fun teamLabel(name: String, index: Int): String = when (val title = teamTitle(na
  * The block unfolds once when the teams appear while the page is open, never when it is opened onto teams that were
  * drawn yesterday (a screen reader hears "Teams are ready" once, as a polite live region).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TeamsSection(
     ui: TeamsUi,
@@ -119,6 +145,9 @@ fun TeamsSection(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onClaim: () -> Unit = {},
+    onRename: (index: Int, name: String) -> Unit = { _, _ -> },
+    onOpenStakes: () -> Unit = {},
 ) {
     val hasTeams = ui.teams.size == 2
     // What the page showed when it was first drawn: teams already there are plain, teams that arrive unfold.
@@ -170,6 +199,14 @@ fun TeamsSection(
             }
             if (ui.teams.size == 2) {
                 if (mode == TeamViewMode.Field) {
+                    val wide = LocalConfiguration.current.screenWidthDp >= CHIPS_MIN_WIDTH_DP
+                    ui.crewChips?.takeIf { wide && it.any(List<CrewChip>::isNotEmpty) }?.let { chips ->
+                        FlowRow(
+                            Modifier.fillMaxWidth().padding(top = 8.dp).testTag("crew-chips"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) { chips.flatten().forEach { CrewChipView(it, withPlace = false) } }
+                    }
                     TeamFieldView(
                         teams = ui.teams,
                         sport = ui.sport,
@@ -184,7 +221,12 @@ fun TeamsSection(
                         positions = ui.positions,
                     )
                 } else {
-                    TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp))
+                    TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp), onClaim, onRename)
+                }
+            }
+            if (ui.hasStakes) {
+                TextButton(onClick = onOpenStakes, modifier = Modifier.heightIn(min = 44.dp).testTag("stakes-open")) {
+                    Text(stringResource(R.string.story_stakes_title), style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -211,7 +253,12 @@ fun TeamColumns(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onClaim: () -> Unit = {},
+    onRename: (index: Int, name: String) -> Unit = { _, _ -> },
 ) {
+    // One field open at a time; it starts from the name the column shows, so what is typed is what the group will see.
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var draft by rememberSaveable { mutableStateOf("") }
     Row(modifier.fillMaxWidth().testTag("team-columns"), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         ui.teams.forEachIndexed { index, team ->
             val mine = ui.viewerTeam == index
@@ -220,22 +267,67 @@ fun TeamColumns(
             val otherLabel = teamLabel(ui.teams[otherIndex].name, otherIndex)
             val youTag = stringResource(R.string.story_ng_you_tag)
             Column(Modifier.weight(1f).testTag("team-col-$index")) {
-                Row(
+                val save = {
+                    val to = renamedTo(index, team.name, label, draft)
+                    editing = null
+                    if (to != null) onRename(index, to)
+                }
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
                         .drawUnderline(if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                         .padding(bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        label,
-                        style = StoryNumeralRole.Sm.style(),
-                        color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { contentDescription = if (mine) "$label ($youTag)" else label; heading(); testTag = "team-heading-$index" },
-                    )
+                    if (editing == index) {
+                        val renameLabel = stringResource(R.string.story_tb_rename_team, label)
+                        val focus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it.take(TEAM_NAME_MAX) },
+                            singleLine = true,
+                            textStyle = StoryTextRole.Caption.style(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { save() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focus)
+                                .semantics { contentDescription = renameLabel }
+                                .testTag("team-rename-field-$index"),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            IconButton(onClick = { save() }, modifier = Modifier.size(44.dp).testTag("team-rename-save-$index")) {
+                                Icon(Icons.Default.Check, stringResource(R.string.story_tb_save_name), modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { editing = null }, modifier = Modifier.size(44.dp).testTag("team-rename-cancel-$index")) {
+                                Icon(Icons.Default.Close, stringResource(R.string.cancel), modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                label,
+                                style = StoryNumeralRole.Sm.style(),
+                                color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { contentDescription = if (mine) "$label ($youTag)" else label; heading(); testTag = "team-heading-$index" },
+                            )
+                            if (ui.canRename) {
+                                IconButton(
+                                    onClick = { draft = label; editing = index },
+                                    modifier = Modifier.size(44.dp).testTag("team-rename-$index"),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        stringResource(R.string.story_tb_rename_team, label),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 team.members.forEach { member ->
                     androidx.compose.runtime.key(member.name) {
@@ -251,6 +343,9 @@ fun TeamColumns(
                             onMove = onMove,
                             userId = ui.userIds[member.name],
                             onProfile = onProfile,
+                            crew = ui.crews[member.name]?.takeIf { normalizeForMatch(it) != normalizeForMatch(label) },
+                            claim = onClaim.takeIf { ui.claimName != null && member.name == ui.claimName },
+                            claimBusy = ui.claimBusy,
                             toOtherIcon = if (index == 0) Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack,
                         )
                     }
@@ -279,6 +374,9 @@ private fun TeamPlayerRow(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     userId: String?,
     onProfile: (String) -> Unit,
+    crew: String?,
+    claim: (() -> Unit)?,
+    claimBusy: Boolean,
     toOtherIcon: androidx.compose.ui.graphics.vector.ImageVector,
 ) {
     val youTag = stringResource(R.string.story_ng_you_tag)
@@ -294,24 +392,19 @@ private fun TeamPlayerRow(
         label = "team-arrival",
     )
     val positionText = positionLabel(position)
-    val sub = listOfNotNull(positionText, rating?.toString()).joinToString(" · ")
+    val sub = listOfNotNull(crew, positionText, rating?.toString()).joinToString(" · ")
     val ratingSpoken = rating?.let { stringResource(R.string.story_tb_rating, it) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .background(glow, RoundedCornerShape(8.dp))
-            .testTag("team-player-${member.name}"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    // A name that would be cut in the middle of a word beside the move arrow gets the whole column instead, and the
+    // arrow drops under it. It only ever goes from beside to under, so the layout settles (no measure loop).
+    var stacked by remember(member.name) { mutableStateOf(false) }
+    val nameBlock: @Composable (Modifier) -> Unit = { m ->
         Column(
-            Modifier
-                .weight(1f)
+            m
                 .heightIn(min = 44.dp)
-                .let { m -> userId?.let { id -> m.clickable { onProfile(id) } } ?: m }
+                .let { x -> userId?.let { id -> x.clickable { onProfile(id) } } ?: x }
                 .padding(vertical = 4.dp)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = listOfNotNull(member.name + if (me) " ($youTag)" else "", ratingSpoken, positionText).joinToString(", ")
+                    contentDescription = listOfNotNull(member.name + if (me) " ($youTag)" else "", crew, ratingSpoken, positionText).joinToString(", ")
                 },
             verticalArrangement = Arrangement.Center,
         ) {
@@ -319,9 +412,22 @@ private fun TeamPlayerRow(
                 member.name,
                 style = StoryTextRole.Body.style().copy(fontWeight = if (me) FontWeight.Bold else FontWeight.Normal),
                 color = if (me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                onTextLayout = { layout ->
+                    if (!stacked && layout.lineCount > 1) {
+                        val ends = (0 until layout.lineCount).map { layout.getLineEnd(it, visibleEnd = false) }
+                        if (breaksMidWord(layout.layoutInput.text.text, ends)) stacked = true
+                    }
+                },
             )
             if (sub.isNotEmpty()) {
                 Text(sub, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        if (claim != null) {
+            TextButton(onClick = claim, enabled = !claimBusy, modifier = Modifier.heightIn(min = 44.dp).testTag("claim-mine")) {
+                Text(stringResource(R.string.story_ng_claim_mine), style = StoryTextRole.Label.style())
             }
         }
         if (playerId != null) {
@@ -336,6 +442,22 @@ private fun TeamPlayerRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+    }
+    val outer = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 44.dp)
+        .background(glow, RoundedCornerShape(8.dp))
+        .testTag("team-player-${member.name}")
+    if (stacked) {
+        Column(outer) {
+            nameBlock(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { actions() }
+        }
+    } else {
+        Row(outer, verticalAlignment = Alignment.CenterVertically) {
+            nameBlock(Modifier.weight(1f))
+            actions()
         }
     }
 }
