@@ -270,6 +270,8 @@ describe("payment_nudge webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith(event.id, "payment_nudge", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       stage: 1,
       amountCents: 500,
       currency: "EUR",
@@ -280,7 +282,7 @@ describe("payment_nudge webhook", () => {
   it("omits debtor name when showDebtorNames is off", async () => {
     const owner = await seedUser("u-dr-12", "Owner");
     const debtor = await seedUser("u-dr-13", "Debtor");
-    await seedOwedGame("evt-dr-6", owner.id, 1, {
+    const event = await seedOwedGame("evt-dr-6", owner.id, 1, {
       showDebtorNames: false,
       debtorUserId: debtor.id,
     });
@@ -289,6 +291,31 @@ describe("payment_nudge webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith("evt-dr-6", "payment_nudge", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
+      stage: 1,
+      amountCents: 500,
+      currency: "EUR",
+    });
+  });
+
+  it("names the owed occurrence after the event rolled on to a new game", async () => {
+    const owner = await seedUser("u-dr-30", "Owner");
+    const debtor = await seedUser("u-dr-31", "Debtor");
+    const owed = await seedOwedGame("evt-dr-30", owner.id, 1, { debtorUserId: debtor.id });
+    // The recurrence sweep has already moved Event.currentGameId forward; the
+    // debt still belongs to the ended Game the loop found.
+    const next = await prisma.game.create({
+      data: { eventId: owed.id, dateTime: new Date(Date.now() + 86400_000) },
+    });
+    await prisma.event.update({ where: { id: owed.id }, data: { currentGameId: next.id } });
+
+    const { processPaymentEscalation } = await import("~/lib/paymentNudgeEscalation.server");
+    await processPaymentEscalation();
+
+    expect(fireWebhooks).toHaveBeenCalledWith(owed.id, "payment_nudge", {
+      gameId: owed.currentGameId,
+      dateTime: owed.dateTime.toISOString(),
       stage: 1,
       amountCents: 500,
       currency: "EUR",
@@ -312,6 +339,8 @@ describe("payment_organizer_alert webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith(event.id, "payment_organizer_alert", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       unpaidCount: 1,
       unpaidNames: ["Debtor"],
     });
@@ -332,6 +361,8 @@ describe("payment_organizer_alert webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith(event.id, "payment_organizer_alert", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       unpaidCount: 1,
     });
   });
