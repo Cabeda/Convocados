@@ -101,6 +101,18 @@ describe("factory admission", () => {
     ).toBe(false);
   });
 
+  it("honours the repo's own label vocabulary", () => {
+    const decision = decideAdmission({
+      ...base,
+      candidate: 12,
+      issues: [issue(10, day(1), ["agent:blocked"]), issue(12, day(3))],
+      openChanges: [change(1, "factory/1-a", { labels: ["agent:blocked"] })],
+      waitingOnHuman: ["needs-human", "agent:blocked"],
+    });
+    // #10 is blocked and the one Change is blocked too, so #12 runs with room.
+    expect(decision.run).toBe(true);
+  });
+
   it("says why when nothing is ready", () => {
     expect(decideAdmission({ ...base, candidate: 10, issues: [], openChanges: [] }).reason).toContain("no ready issue");
   });

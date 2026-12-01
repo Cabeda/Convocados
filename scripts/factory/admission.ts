@@ -45,6 +45,8 @@ export interface AdmissionInput {
    */
   activeHours: number;
   now: string;
+  /** Label names from the repo's own vocabulary; the defaults are this repo's. */
+  waitingOnHuman?: string[];
   /** Manual dispatch: keep the cap, skip the FIFO rule. */
   force?: boolean;
 }
@@ -52,14 +54,20 @@ export interface AdmissionInput {
 export type Admission = { run: boolean; reason: string };
 
 /** Labels that mean "a human owes this a decision", not "the machine must work". */
-export const WAITING_ON_HUMAN = new Set(["needs-human", "factory:blocked"]);
+export const DEFAULT_WAITING_ON_HUMAN = ["needs-human", "factory:blocked"];
+export const DEFAULT_READY_LABEL = "ready-for-agent";
 
 const AGENT_BRANCH = /^(factory|opencode)\//;
 
-export function isActionable(change: OpenChange, now: string, activeHours: number): boolean {
+export function isActionable(
+  change: OpenChange,
+  now: string,
+  activeHours: number,
+  waitingOnHuman: readonly string[] = DEFAULT_WAITING_ON_HUMAN,
+): boolean {
   if (change.isDraft) return false;
   if (!AGENT_BRANCH.test(change.headRefName)) return false;
-  if (change.labels.some((label) => WAITING_ON_HUMAN.has(label))) return false;
+  if (change.labels.some((label) => waitingOnHuman.includes(label))) return false;
   const age = Date.parse(now) - Date.parse(change.updatedAt);
   return Number.isFinite(age) && age <= activeHours * 3_600_000;
 }
@@ -74,11 +82,12 @@ export function decideAdmission(input: AdmissionInput): Admission {
   const already = changeForIssue(input.candidate, input.openChanges);
   if (already) return { run: false, reason: `already has Change #${already.number}` };
 
+  const waiting = new Set(input.waitingOnHuman ?? DEFAULT_WAITING_ON_HUMAN);
   if (!input.force) {
     // An Issue that already has a Change is not a candidate: leaving it in the
     // list makes it permanently "oldest" and blocks every younger Issue.
     const ready = input.issues
-      .filter((i) => !i.labels.some((l) => WAITING_ON_HUMAN.has(l)))
+      .filter((i) => !i.labels.some((l) => waiting.has(l)))
       .filter((i) => !changeForIssue(i.number, input.openChanges));
     const oldest = [...ready].sort(
       (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.number - b.number,
@@ -89,7 +98,9 @@ export function decideAdmission(input: AdmissionInput): Admission {
     }
   }
 
-  const inFlight = input.openChanges.filter((c) => isActionable(c, input.now, input.activeHours)).length;
+  const inFlight = input.openChanges.filter((c) =>
+    isActionable(c, input.now, input.activeHours, input.waitingOnHuman),
+  ).length;
   if (inFlight >= input.maxInFlight) {
     return { run: false, reason: `${inFlight} actionable Change(s) open (cap ${input.maxInFlight})` };
   }
@@ -115,12 +126,15 @@ function main(args: string[]): number {
     value && Number(value) > 0 ? Number(value) : fallback;
   const maxInFlight = positive(flag(args, "--max") ?? process.env.FACTORY_MAX_IN_FLIGHT, 4);
   const activeHours = positive(flag(args, "--active-hours") ?? process.env.FACTORY_ACTIVE_HOURS, 2);
+  const readyLabel = process.env.FACTORY_READY_LABEL || DEFAULT_READY_LABEL;
+  const blockedLabel = process.env.FACTORY_BLOCKED_LABEL || "factory:blocked";
+  const waitingOnHuman = ["needs-human", blockedLabel];
 
   type RawIssue = Omit<IssueRef, "labels"> & { labels: Array<{ name: string }> };
   type RawChange = Omit<OpenChange, "labels"> & { labels: Array<{ name: string }> };
 
   const issues = gh<RawIssue[]>([
-    "issue", "list", "--state", "open", "--label", "ready-for-agent",
+    "issue", "list", "--state", "open", "--label", readyLabel,
     "--limit", "100", "--json", "number,createdAt,labels",
   ]).map((i) => ({ ...i, labels: i.labels.map((l) => l.name) }));
 
@@ -134,6 +148,7 @@ function main(args: string[]): number {
     openChanges,
     maxInFlight,
     activeHours,
+    waitingOnHuman,
     now: new Date().toISOString(),
     force: args.includes("--force"),
   });
