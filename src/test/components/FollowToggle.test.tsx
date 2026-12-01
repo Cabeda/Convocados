@@ -5,7 +5,7 @@ import { screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
-import { FollowToggle } from "~/components/event/story/FollowToggle";
+import { FollowButton, FollowToggle, useFollow } from "~/components/event/story/FollowToggle";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -50,7 +50,24 @@ const setup = async (toasts: string[] = []) => {
   return { user, button };
 };
 
+function SignedOutFollow({ onToast }: { onToast: (message: string) => void }) {
+  return <FollowButton follow={useFollow("e1", true, onToast, false)} />;
+}
+
 describe("FollowToggle", () => {
+  it("tells a signed-out follower the follow is saved here, not that reminders are on", async () => {
+    const f = stubFetch();
+    const toasts: string[] = [];
+    const user = userEvent.setup();
+    renderWithTheme(<SignedOutFollow onToast={(m) => toasts.push(m)} />);
+    const button = await screen.findByRole("button", { name: /^(Follow game|Following)$/ });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await waitFor(() => expect(toasts).toContain("Saved on this device. Sign in to get reminders."));
+    expect(toasts).not.toContain("You'll get reminders for this game");
+    expect(f.mock.calls.some(([url]) => url === "/api/push/subscribe")).toBe(false);
+  });
+
   it("is disabled until the server has said whether you follow, instead of guessing \"not following\"", async () => {
     let answer;
     vi.stubGlobal("fetch", vi.fn(() => new Promise((r) => { answer = () => r(json({ following: true })); })));
