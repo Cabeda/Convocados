@@ -97,5 +97,8 @@ export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWri
     return () => clearTimeout(id);
   }, [undo]);
 
-  return { remove, undo, runUndo, dismissUndo, error, clearError: useCallback(() => setError(null), []), busy };
+  /** Show the Undo for a removal made elsewhere (the player leaving): the server only sent a token it will accept. */
+  const offerUndo = useCallback((token: UndoState | null | undefined) => setUndo(token ?? null), []);
+
+  return { remove, undo, offerUndo, runUndo, dismissUndo, error, clearError: useCallback(() => setError(null), []), busy };
 }

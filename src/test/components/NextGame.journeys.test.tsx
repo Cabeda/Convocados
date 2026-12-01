@@ -456,6 +456,30 @@ describe("Next game — changing your answer", () => {
     await waitFor(() => expect(screen.getByTestId("rsvp-row")).toHaveFocus());
   });
 
+  it("offers Undo after leaving by mistake, and takes the place back with the token the server gave", async () => {
+    const user = userEvent.setup();
+    renderPage({ players: [me, ...rows(3)] });
+    const token = { name: me.name, order: 0, userId: me.userId, removedAt: Date.now() };
+    server.on("POST", "/leave", () => { server.state.event.players = server.state.event.players.filter((p: Row) => p.id !== "me"); return { ok: true, undo: token }; });
+    await user.click(await screen.findByRole("button", { name: "Change my answer" }));
+    await user.click(screen.getByRole("button", { name: "Can't make it" }));
+    await user.click(await screen.findByTestId("leave-dialog-confirm"));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("POST", "/undo-remove")).toHaveLength(1));
+    expect(server.sent("POST", "/undo-remove")[0].body).toMatchObject({ name: me.name, userId: me.userId });
+  });
+
+  it("offers no Undo after leaving when the server gave no token", async () => {
+    const user = userEvent.setup();
+    renderPage({ players: [me, ...rows(3)] });
+    server.on("POST", "/leave", () => { server.state.event.players = server.state.event.players.filter((p: Row) => p.id !== "me"); return { ok: true }; });
+    await user.click(await screen.findByRole("button", { name: "Change my answer" }));
+    await user.click(screen.getByRole("button", { name: "Can't make it" }));
+    await user.click(await screen.findByTestId("leave-dialog-confirm"));
+    await screen.findByText("You're out");
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
   it("'Keep my spot' closes the panel and puts focus back on 'Change'", async () => {
     const user = userEvent.setup();
     renderPage({ players: [me] });

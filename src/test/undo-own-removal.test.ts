@@ -71,9 +71,10 @@ beforeEach(async () => {
   event = { id: created.id, currentGameId: game.id };
 });
 
-async function seedOnRoster(name: string, userId: string | null, order: number) {
+/** `epUserId` defaults to the account link; pass null for the gameDualWrite shape: an unlinked EventPlayer, a linked Player. */
+async function seedOnRoster(name: string, userId: string | null, order: number, epUserId: string | null | undefined = userId) {
   await prisma.player.create({ data: { eventId: event.id, name, userId, order } });
-  const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name, userId } });
+  const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name, userId: epUserId } });
   await prisma.gameParticipant.create({ data: { gameId: event.currentGameId, eventPlayerId: ep.id, order } });
   return ep.id;
 }
@@ -104,6 +105,31 @@ describe("undo of a removal", () => {
     expect(res.status).toBe(200);
     const back = await prisma.player.findFirst({ where: { eventId: event.id, name: "alice", archivedAt: null } });
     expect(back?.userId).toBe("u-alice");
+  });
+
+  it("takes the identity the way leave does: a linked Player row counts when the EventPlayer carries no account", async () => {
+    await seedOnRoster("alice", "u-alice", 0, null);
+    actAs("u-alice");
+    const left = await (await leave()).json();
+    expect(left.undo).toMatchObject({ userId: "u-alice" });
+    expect((await undo(left.undo)).status).toBe(200);
+  });
+
+  it("does not let a player the organizer removed put themselves back, even inside the minute", async () => {
+    const bob = await seedOnRoster("bob", "u-bob", 0);
+    actAs("u-owner", true);
+    await clickX(bob);
+
+    actAs("u-bob");
+    expect((await undo({ name: "bob", order: 0, userId: "u-bob" })).status).toBe(403);
+  });
+
+  it("counts the minute on the server's clock, not the client's removedAt", async () => {
+    const alice = await seedOnRoster("alice", "u-alice", 0);
+    actAs("u-alice");
+    const left = await (await leave()).json();
+    await prisma.rsvp.updateMany({ where: { eventPlayerId: alice }, data: { respondedAt: new Date(Date.now() - 120_000) } });
+    expect((await undo({ ...left.undo, removedAt: Date.now() })).status).toBe(403);
   });
 
   it("does not let a player undo someone else's removal, or link an account that is not theirs", async () => {
