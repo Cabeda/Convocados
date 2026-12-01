@@ -1,4 +1,6 @@
 export interface Imatch {
+  /** Stored team identity, when the match came from a persisted draw. */
+  id?: string;
   team: string;
   players: Player[];
   /** Sport-specific formation id (e.g. "4-3-3"), or null when unset. */
