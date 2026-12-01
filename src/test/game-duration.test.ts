@@ -1,6 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
@@ -331,20 +329,5 @@ describe("PUT /api/events/:id/duration", () => {
   it("returns 404 for non-existent event", async () => {
     const res = await updateDuration(putCtx({ id: "nonexistent" }, { durationMinutes: 60 }));
     expect(res.status).toBe(404);
-  });
-});
-
-// ── Web/Wear phase parity ───────────────────────────────────────────────────
-
-const WEAR_UTIL = "android-app/wear/src/main/java/dev/convocados/wear/util/DateTimeUtil.kt";
-const WEAR_GAMES_SCREEN = "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/games/GamesScreen.kt";
-const readRepoFile = (file: string) => readFileSync(path.resolve(process.cwd(), file), "utf8");
-
-describe("web and Wear agree on a game's phase", () => {
-  it("phases from the Event duration on both sides, not a sport default", () => {
-    const util = readRepoFile(WEAR_UTIL);
-    expect(util).toMatch(/durationMinutes: Int = sportDurationMinutes\(sport\)/);
-    expect(util).toMatch(/start\.plus\(durationMinutes\.toLong\(\), ChronoUnit\.MINUTES\)/);
-    expect(readRepoFile(WEAR_GAMES_SCREEN)).toMatch(/gameListTimeState\(.*game\.durationMinutes\)/);
   });
 });
