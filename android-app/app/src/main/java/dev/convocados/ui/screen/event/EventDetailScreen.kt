@@ -207,6 +207,8 @@ data class EventScreenState(
     /** "What's at stake" for the drawn lineups; null when there is no Season for this viewer or nothing left to project. */
     val stakes: StakesPreview? = null,
     val stakesScenario: Int = 0,
+    /** The order before "Reset order", offered back for a minute; null when there is nothing to undo. */
+    val resetUndo: List<String>? = null,
     val teamViewMode: TeamViewMode = TeamViewMode.List,
     val isFollowing: Boolean = false,
     val isPlayer: Boolean = false,
@@ -931,6 +933,31 @@ class EventDetailViewModel @Inject constructor(
                 .onSuccess { repository.refreshEventDetail(eventId); onDone(true) }
                 .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
         }
+    }
+
+    /**
+     * Put the list back in sign-up order. The order it had is kept for a minute so the organizer can take it back
+     * ([undoResetOrder]); [onDone] says whether the server took it.
+     */
+    fun resetPlayerOrder(eventId: String, onDone: (Boolean) -> Unit = {}) {
+        val previous = state.value.event?.players?.map { it.id } ?: return
+        viewModelScope.launch {
+            runCatching { api.resetPlayerOrder(eventId) }
+                .onSuccess {
+                    _state.value = _state.value.copy(resetUndo = previous)
+                    repository.refreshEventDetail(eventId)
+                    onDone(true)
+                    delay(UNDO_WINDOW_MS)
+                    if (_state.value.resetUndo === previous) _state.value = _state.value.copy(resetUndo = null)
+                }
+                .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
+        }
+    }
+
+    fun undoResetOrder(eventId: String) {
+        val ids = _state.value.resetUndo ?: return
+        _state.value = _state.value.copy(resetUndo = null)
+        reorderPlayers(eventId, ids)
     }
 
     fun reorderPlayers(eventId: String, playerIds: List<String>) {
@@ -1912,6 +1939,13 @@ fun EventDetailScreen(
                         onMoveDown = { viewModel.movePlayerDown(eventId, it.id) },
                         onSetPosition = { p, position -> viewModel.setPlayerPosition(eventId, p.name, position) },
                         onRemove = { viewModel.removePlayer(eventId, it.id) },
+                        resetUndo = state.resetUndo != null,
+                        onResetOrder = {
+                            viewModel.resetPlayerOrder(eventId) { ok ->
+                                if (!ok) scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.story_ng_manage_error), duration = SnackbarDuration.Short) }
+                            }
+                        },
+                        onUndoReset = { viewModel.undoResetOrder(eventId) },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -2542,8 +2576,8 @@ private fun OfflineStaleBanner() {
             }
         }
         if (canReorder) {
-            IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.move_up), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
-            IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.move_down), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+            IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.story_ng_manage_move_up, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+            IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
         if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }

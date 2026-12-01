@@ -759,4 +759,13 @@
     <string name="story_stakes_crew_place">#%1$s of the table</string>
     <string name="story_stakes_provisional">Provisional</string>
     <string name="story_ng_close_aria">Close</string>
+    <string name="story_ng_reset_order">Reset order to sign-up order</string>
+    <string name="story_ng_reset_title">Back to sign-up order?</string>
+    <string name="story_ng_reset_body">Everyone goes back to the order they signed up in. You can undo it for a minute.</string>
+    <string name="story_ng_reset_keep">Keep my order</string>
+    <string name="story_ng_reset_confirm">Reset order</string>
+    <string name="story_ng_order_reset">Order reset</string>
+    <string name="story_ng_manage_error">Couldn\'t save the change. Check your connection and try again.</string>
+    <string name="story_ng_manage_move_up">Move %1$s up</string>
+    <string name="story_ng_manage_move_down">Move %1$s down</string>
 </resources>

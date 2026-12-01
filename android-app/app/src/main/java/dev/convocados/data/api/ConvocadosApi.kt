@@ -387,6 +387,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun reorderPlayers(eventId: String, playerIds: List<String>): OkResponse =
         client.put("/api/events/$eventId/reorder-players", ReorderPlayersRequest(playerIds))
 
+    /** Back to sign-up order. The server may also clear teams that held bench players. */
+    suspend fun resetPlayerOrder(eventId: String): OkResponse =
+        client.post("/api/events/$eventId/reset-player-order")
+
     // ── Ratings recalculate ───────────────────────────────────────────────
     suspend fun recalculateRatings(eventId: String): OkResponse =
         client.post("/api/events/$eventId/ratings/recalculate")

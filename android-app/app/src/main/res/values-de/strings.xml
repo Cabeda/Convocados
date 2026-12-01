@@ -740,4 +740,13 @@
     <string name="story_stakes_crew_place">#%1$s in der Tabelle</string>
     <string name="story_stakes_provisional">Vorläufig</string>
     <string name="story_ng_close_aria">Schließen</string>
+    <string name="story_ng_reset_order">Reihenfolge auf Anmeldereihenfolge zurücksetzen</string>
+    <string name="story_ng_reset_title">Zurück zur Anmeldereihenfolge?</string>
+    <string name="story_ng_reset_body">Alle kommen zurück in die Reihenfolge, in der sie sich angemeldet haben. Du kannst es eine Minute lang rückgängig machen.</string>
+    <string name="story_ng_reset_keep">Meine Reihenfolge behalten</string>
+    <string name="story_ng_reset_confirm">Reihenfolge zurücksetzen</string>
+    <string name="story_ng_order_reset">Reihenfolge zurückgesetzt</string>
+    <string name="story_ng_manage_error">Die Änderung konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es noch einmal.</string>
+    <string name="story_ng_manage_move_up">%1$s nach oben</string>
+    <string name="story_ng_manage_move_down">%1$s nach unten</string>
 </resources>

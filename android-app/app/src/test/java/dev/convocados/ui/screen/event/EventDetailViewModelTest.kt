@@ -1114,4 +1114,72 @@ class EventDetailViewModelTest {
         }
         coVerify(exactly = 0) { api.fetchStakesPreview(any(), any(), any()) }
     }
+
+    private val threePlayers = listOf(Player("p3", "Cris", 0), Player("p1", "Ana", 1), Player("p2", "Bia", 2))
+
+    private fun orderViewModel(): EventDetailViewModel {
+        val event = mockEvent.copy(players = threePlayers)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(event)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(threePlayers)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        return EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+    }
+
+    @Test
+    fun `resetting the order keeps the old one to take back, for a minute`() = runTest {
+        coEvery { api.resetPlayerOrder(eventId) } returns OkResponse(true)
+        coEvery { api.reorderPlayers(eventId, any()) } returns OkResponse(true)
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            var reported: Boolean? = null
+            viewModel.resetPlayerOrder(eventId) { reported = it }
+            runCurrent()
+            assertEquals(true, reported)
+            assertEquals(listOf("p3", "p1", "p2"), viewModel.state.value.resetUndo)
+
+            viewModel.undoResetOrder(eventId)
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.resetUndo)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify { api.reorderPlayers(eventId, listOf("p3", "p1", "p2")) }
+    }
+
+    @Test
+    fun `the old order is let go after the undo window`() = runTest {
+        coEvery { api.resetPlayerOrder(eventId) } returns OkResponse(true)
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.resetPlayerOrder(eventId)
+            runCurrent()
+            assertNotNull(viewModel.state.value.resetUndo)
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.resetUndo)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a refused reset offers no undo and says so`() = runTest {
+        coEvery { api.resetPlayerOrder(eventId) } throws ApiException(403, "Only the event owner can reset player order.")
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.resetPlayerOrder(eventId) { reported = it }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            assertNull(viewModel.state.value.resetUndo)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }

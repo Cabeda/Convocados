@@ -740,4 +740,13 @@
     <string name="story_stakes_crew_place">#%1$s en la tabla</string>
     <string name="story_stakes_provisional">Provisional</string>
     <string name="story_ng_close_aria">Cerrar</string>
+    <string name="story_ng_reset_order">Restablecer orden de inscripción</string>
+    <string name="story_ng_reset_title">¿Volver al orden de inscripción?</string>
+    <string name="story_ng_reset_body">Todos vuelven al orden en que se apuntaron. Puedes deshacerlo durante un minuto.</string>
+    <string name="story_ng_reset_keep">Mantener mi orden</string>
+    <string name="story_ng_reset_confirm">Restablecer el orden</string>
+    <string name="story_ng_order_reset">Orden restablecido</string>
+    <string name="story_ng_manage_error">No se pudo guardar el cambio. Comprueba la conexión e inténtalo de nuevo.</string>
+    <string name="story_ng_manage_move_up">Subir a %1$s</string>
+    <string name="story_ng_manage_move_down">Bajar a %1$s</string>
 </resources>
