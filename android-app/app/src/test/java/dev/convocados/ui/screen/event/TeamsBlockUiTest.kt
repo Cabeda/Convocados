@@ -29,6 +29,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.TeamMember
 import dev.convocados.data.api.TeamResult
 import dev.convocados.ui.screen.event.story.DrawRow
+import dev.convocados.ui.screen.event.story.breaksMidWord
 import dev.convocados.ui.screen.event.story.TeamsSection
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.theme.ConvocadosTheme
@@ -129,6 +130,28 @@ class TeamsBlockUiTest {
             assertFalse("$full overflowed", layout.hasVisualOverflow)
             assertEquals("$full is not cut to fewer characters", full.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
         }
+    }
+
+    @Test fun `at 320 dp a long name is never cut in the middle of a word, and its arrow still works`() {
+        val longNames = listOf("João Pedro Albuquerque Mendonça", "Marta Silva-Nogueira", "Maximiliano Vasconcelos")
+        val withLong = listOf(
+            TeamResult("t0", "Ninjas", longNames.take(2).mapIndexed { i, n -> TeamMember("a$i", n, i, slot = i) }),
+            TeamResult("t1", "Gunas", listOf(TeamMember("b0", longNames[2], 0, slot = 0), TeamMember("b1", "Zé", 1, slot = 1))),
+        )
+        var moved: String? = null
+        themed(content = section(ui(teams = withLong), onMove = { _, name, _ -> moved = name }))
+        longNames.forEach { full ->
+            val node = composeRule.onNode(hasText(full)).fetchSemanticsNode()
+            val results = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+            val layout = results.single()
+            val ends = (0 until layout.lineCount).map { layout.getLineEnd(it, visibleEnd = false) }
+            assertFalse("$full was cut in the middle of a word: $ends", breaksMidWord(full, ends))
+        }
+        composeRule.onNodeWithTag("team-player-move-${longNames[0]}").assertIsDisplayed().performClick()
+        assertEquals(longNames[0], moved)
+        // A short name keeps its arrow beside it, on one line.
+        composeRule.onNodeWithTag("team-player-move-Zé").assertIsDisplayed()
     }
 
     @Test fun `the viewer's own row is announced as them and their team heading says so`() {

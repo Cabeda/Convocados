@@ -67,6 +67,9 @@ fun EventRecap(
     onOpenHistory: () -> Unit,
     onViewSeason: (String) -> Unit,
     onShownChange: (Boolean) -> Unit = {},
+    /** The recap is showing the viewer's own pay row: `?action=pay` lands there instead of opening a dialog. */
+    onPayRowShown: (Boolean) -> Unit = {},
+    highlightPay: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val pg = state.postGame
@@ -127,6 +130,8 @@ fun EventRecap(
     val showing = pg != null && lastGame != null && (phase == RecapPhase.Full || phase == RecapPhase.Strip)
     val reminderShown = pg != null && lastGame != null && phase == RecapPhase.Reminder && (payTask != null || reported != null || scoreTask != null)
     LaunchedEffect(showing || reminderShown) { onShownChange(showing || reminderShown) }
+    val payRowShown = (showing || reminderShown) && payTask != null
+    LaunchedEffect(payRowShown) { onPayRowShown(payRowShown) }
     LaunchedEffect(showing, phase, seenKey) { if (showing && phase == RecapPhase.Full && gameKey.isNotEmpty()) viewModel.markRecapSeen(seenKey) }
 
     val hasScore = pg?.scoreOne != null && pg.scoreTwo != null
@@ -158,7 +163,7 @@ fun EventRecap(
                 reported = res.getString(R.string.story_pay_reported, money(task.amount), task.payerName)
             }, reported = reported,
                 how = payTask?.let { payHowOf(pg.payerPaymentMethods, it.hasPaymentDetails, it.amount, pg.costCurrency) },
-                onOpenPayments = onOpenPayments)
+                onOpenPayments = onOpenPayments, highlight = highlightPay)
         }
         return
     }
@@ -186,7 +191,7 @@ fun EventRecap(
             stripOutcome = stripOutcome(pg.viewerTeam, outcome),
             role = role, tasks = tasks, canCollapse = pending == 0, hasCost = pg.hasCost, mvpWinners = mvpWinners,
             mvpCandidates = ev.players.filter { it.name.trim().lowercase() !in selfNames }.map { MvpCandidateUi(it.id, it.name) },
-            payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency,
+            payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency, highlightPay = highlightPay,
         ),
         expanded = expanded,
         onToggle = { if (expanded) { open = false; justCompleted = false } else open = true },
