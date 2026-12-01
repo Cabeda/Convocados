@@ -27,9 +27,6 @@ minimumReleaseAgeExclude:
   - playwright-core@1.62.0
   - playwright@1.62.0
 overrides:
-  # Command injection in cross-spawn's shebang parsing (GHSA-ghv9-86vm-4v8m,
-  # critical), patched in 7.1.0. Transitive through the Astro/Vite toolchain.
-  'cross-spawn@>=7.0.0 <7.1.0': '^7.1.2'
   # zod 4.x: memory exhaustion while validating oversized constrained
   # collections (GHSA-mrhx-c7xc-m3w5), patched in 4.6.6. Reached through astro
   # and @better-auth/core in the production graph. Pin the 4.x line to 4.6.7;

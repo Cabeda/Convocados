@@ -70,10 +70,32 @@ describe("pipeline config", () => {
   });
 
   it("requires at least one gate and unique names", () => {
-    const noGates = loadConfig(example).pipeline.gates;
-    expect(noGates.length).toBeGreaterThan(0);
-    const issues = issuesOf(edit('{ name: types, run: pnpm typecheck }', '{ name: lint, run: pnpm typecheck }'));
-    expect(issues.some((i) => i.message.includes("duplicate gate name"))).toBe(true);
+    const empty = issuesOf(example.replace(/ {2}gates:\n(?: {4}- .*\n)+/, "  gates: []\n"));
+    expect(empty.map((i) => i.path)).toContain("pipeline.gates");
+
+    const missing = issuesOf(example.replace(/ {2}gates:\n(?: {4}- .*\n)+/, ""));
+    expect(missing.map((i) => i.path)).toContain("pipeline.gates");
+
+    const duplicate = issuesOf(edit("{ name: types, run: pnpm typecheck }", "{ name: lint, run: pnpm typecheck }"));
+    expect(duplicate.some((i) => i.message.includes("duplicate gate name"))).toBe(true);
+  });
+
+  it.each([
+    ["an unknown top-level key", edit("goal: AGENTS.md", "goal: AGENTS.md\ngoalPath: x"), "goalPath"],
+    ["an unknown nested key", edit("    maxSteps: 80", "    maxStep: 80"), "agents.implementer.maxStep"],
+    ["an unknown gate key", edit("run: pnpm typecheck", "cmd: pnpm typecheck"), "pipeline.gates[1].cmd"],
+    ["a non-object review", example.replace(/review:\n(?: {2}.*\n)+/, "review: 3\n"), "review"],
+    ["a tracker we have no adapter for", edit("tracker: github", "tracker: gitlab"), "issues.tracker"],
+    ["a zero line cap", edit("maxLines: 400", "maxLines: 0"), "pipeline.scope.maxLines"],
+    ["an empty branch prefix", edit("branchPrefix: feat/agent-", 'branchPrefix: ""'), "pipeline.branchPrefix"],
+    [
+      "a gatedPaths string instead of a list",
+      example.replace(/ {2}gatedPaths:\n(?: {4}- .*\n)+/, "  gatedPaths: prisma/migrations/**\n"),
+      "pipeline.gatedPaths",
+    ],
+    ["an unknown submit value", edit("submit: review", "submit: comment-only"), "review.submit"],
+  ])("rejects %s", (_label, text, path) => {
+    expect(issuesOf(text).map((i) => i.path)).toContain(path);
   });
 
   it.each([

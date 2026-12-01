@@ -78,6 +78,7 @@ function condition(raw: unknown, path: string, c: Collector): GateCondition {
 }
 
 function agent(raw: Obj, path: string, c: Collector): AgentSpec {
+  closed(raw, ["harness", "harnessCommand", "provider", "model", "apiKeySecret", "maxSteps"], path, c);
   const harness = oneOf(c.string(raw, "harness", path), HARNESSES, at(path, "harness"), c);
   const spec: AgentSpec = {
     harness,
@@ -105,6 +106,7 @@ function gateSteps(raw: unknown, path: string, c: Collector): GateStep[] {
       c.add(here, "expected an object with name and run");
       return { name: "", run: "", when: { kind: "always" } };
     }
+    closed(entry, ["name", "run", "when"], here, c);
     const name = c.string(entry, "name", here);
     if (seen.has(name)) c.add(at(here, "name"), `duplicate gate name "${name}"`);
     seen.add(name);
@@ -127,24 +129,29 @@ export function loadConfig(text: string): PipelineConfig {
   }
   if (!isObj(raw)) throw new ConfigError([{ path: "<root>", message: "expected a YAML mapping" }]);
 
+  closed(raw, ["version", "goal", "agents", "vcs", "pipeline", "review", "issues"], "", c);
   if (raw.version !== 1) c.add("version", "expected 1");
   const goal = c.string(raw, "goal", "");
 
   const agentsRaw = c.object(raw, "agents", "");
+  closed(agentsRaw, ["implementer", "reviewer"], "agents", c);
   const agents = {
     implementer: agent(c.object(agentsRaw, "implementer", "agents"), "agents.implementer", c),
     reviewer: agent(c.object(agentsRaw, "reviewer", "agents"), "agents.reviewer", c),
   };
 
   const vcsRaw = c.object(raw, "vcs", "");
+  closed(vcsRaw, ["host", "repo", "actors"], "vcs", c);
   const host = oneOf(c.string(vcsRaw, "host", "vcs"), ["github"] as const, "vcs.host", c);
   const repo = c.string(vcsRaw, "repo", "vcs");
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) c.add("vcs.repo", 'expected "owner/name"');
 
   const actorsRaw = c.object(vcsRaw, "actors", "vcs");
+  closed(actorsRaw, ["implementer", "reviewer"], "vcs.actors", c);
   const actor = (key: "implementer" | "reviewer") => {
     const path = `vcs.actors.${key}`;
     const o = c.object(actorsRaw, key, "vcs.actors");
+    closed(o, ["appIdSecret", "appKeySecret"], path, c);
     return {
       appIdSecret: c.string(o, "appIdSecret", path),
       appKeySecret: c.string(o, "appKeySecret", path),
@@ -159,20 +166,52 @@ export function loadConfig(text: string): PipelineConfig {
   }
 
   const pipelineRaw = c.object(raw, "pipeline", "");
-  const scopeRaw = isObj(pipelineRaw.scope) ? pipelineRaw.scope : {};
-  const gates = gateSteps(pipelineRaw.gates, "pipeline.gates", c);
-  const admissionRaw = isObj(pipelineRaw.admission) ? pipelineRaw.admission : {};
-  const reconcileRaw = isObj(pipelineRaw.reconcile) ? pipelineRaw.reconcile : {};
-  const gatedPaths = Array.isArray(pipelineRaw.gatedPaths)
-    ? pipelineRaw.gatedPaths.filter((p): p is string => typeof p === "string" && p !== "")
-    : [];
+  closed(pipelineRaw, ["branchPrefix", "scope", "admission", "rebase", "reconcile", "gatedPaths", "gates"], "pipeline", c);
 
-  const reviewRaw = isObj(raw.review) ? raw.review : {};
+  // Everything is validated before the throw below: a field read inside the
+  // returned object would append its issue after the check and be discarded.
+  const branchPrefix = c.string(pipelineRaw, "branchPrefix", "pipeline", "feat/agent-");
+  const scopeRaw = optionalObject(pipelineRaw, "scope", "pipeline", c);
+  closed(scopeRaw, ["maxLines", "maxFiles"], "pipeline.scope", c);
+  const scope = {
+    maxLines: c.int(scopeRaw, "maxLines", "pipeline.scope", 400),
+    maxFiles: c.int(scopeRaw, "maxFiles", "pipeline.scope", 20),
+  };
+  const admissionRaw = optionalObject(pipelineRaw, "admission", "pipeline", c);
+  closed(admissionRaw, ["maxActive", "activeHours"], "pipeline.admission", c);
+  const admission = {
+    maxActive: c.int(admissionRaw, "maxActive", "pipeline.admission", 4),
+    activeHours: c.int(admissionRaw, "activeHours", "pipeline.admission", 2),
+  };
+  const reconcileRaw = optionalObject(pipelineRaw, "reconcile", "pipeline", c);
+  closed(reconcileRaw, ["closeStaleSweeperIssues"], "pipeline.reconcile", c);
+  const rebase = oneOf(
+    c.string(pipelineRaw, "rebase", "pipeline", "auto"),
+    ["auto", "off"] as const,
+    "pipeline.rebase",
+    c,
+  );
+  const gates = gateSteps(pipelineRaw.gates, "pipeline.gates", c);
+  const gatedPaths = pathList(pipelineRaw.gatedPaths, "pipeline.gatedPaths", c);
+
+  const reviewRaw = c.object(raw, "review", "");
+  closed(reviewRaw, ["maxRounds", "requireBodyMatchesDiff", "approveAs", "submit", "onExhausted"], "review", c);
   const maxRounds = c.int(reviewRaw, "maxRounds", "review", 3);
   if (maxRounds > 10) c.add("review.maxRounds", "expected <= 10");
+  const submit = oneOf(c.string(reviewRaw, "submit", "review", "review"), ["review", "comment"] as const, "review.submit", c);
+  const onExhausted = oneOf(
+    c.string(reviewRaw, "onExhausted", "review", "needs-human"),
+    ["needs-human", "stop"] as const,
+    "review.onExhausted",
+    c,
+  );
+  oneOf(c.string(reviewRaw, "approveAs", "review", "reviewer"), ["reviewer"] as const, "review.approveAs", c);
 
   const issuesRaw = c.object(raw, "issues", "");
-  const labelsRaw = isObj(issuesRaw.labels) ? issuesRaw.labels : {};
+  closed(issuesRaw, ["tracker", "labels"], "issues", c);
+  const tracker = oneOf(c.string(issuesRaw, "tracker", "issues"), ["github"] as const, "issues.tracker", c);
+  const labelsRaw = c.object(issuesRaw, "labels", "issues");
+  closed(labelsRaw, ["ready", "blocked", "inReview"], "issues.labels", c);
   const labels = {
     ready: c.string(labelsRaw, "ready", "issues.labels"),
     blocked: c.string(labelsRaw, "blocked", "issues.labels"),
@@ -189,19 +228,11 @@ export function loadConfig(text: string): PipelineConfig {
     agents,
     vcs: { host, repo, actors },
     pipeline: {
-      branchPrefix: c.string(pipelineRaw, "branchPrefix", "pipeline", "feat/agent-"),
-      scope: {
-        maxLines: c.int(scopeRaw, "maxLines", "pipeline.scope", 400),
-        maxFiles: c.int(scopeRaw, "maxFiles", "pipeline.scope", 20),
-      },
-      admission: {
-        maxActive: c.int(admissionRaw, "maxActive", "pipeline.admission", 4),
-        activeHours: c.int(admissionRaw, "activeHours", "pipeline.admission", 2),
-      },
-      rebase: pipelineRaw.rebase === "off" ? "off" : "auto",
-      reconcile: {
-        closeStaleSweeperIssues: reconcileRaw.closeStaleSweeperIssues !== false,
-      },
+      branchPrefix,
+      scope,
+      admission,
+      rebase,
+      reconcile: { closeStaleSweeperIssues: reconcileRaw.closeStaleSweeperIssues !== false },
       gatedPaths,
       gates,
     },
@@ -209,14 +240,44 @@ export function loadConfig(text: string): PipelineConfig {
       maxRounds,
       requireBodyMatchesDiff: reviewRaw.requireBodyMatchesDiff !== false,
       approveAs: "reviewer",
-      submit: reviewRaw.submit === "comment" ? "comment" : "review",
-      onExhausted: reviewRaw.onExhausted === "stop" ? "stop" : "needs-human",
+      submit,
+      onExhausted,
     },
-    issues: {
-      tracker: oneOf(c.string(issuesRaw, "tracker", "issues"), ["github"] as const, "issues.tracker", c),
-      labels,
-    },
+    issues: { tracker, labels },
   };
+}
+
+/** Reject keys the schema does not define, so a typo cannot silently default. */
+function closed(obj: Obj, allowed: readonly string[], path: string, c: Collector): void {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.includes(key)) c.add(at(path, key), "unknown key");
+  }
+}
+
+function optionalObject(obj: Obj, key: string, path: string, c: Collector): Obj {
+  const value = obj[key];
+  if (value === undefined) return {};
+  if (isObj(value)) return value;
+  c.add(at(path, key), "expected an object");
+  return {};
+}
+
+/**
+ * A list of paths. A single string is a natural YAML slip that would silently
+ * empty the human gate, so it is an error instead of a quiet `[]`.
+ */
+function pathList(raw: unknown, path: string, c: Collector): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    c.add(path, "expected a list of paths (a single string would silently disable the human gate)");
+    return [];
+  }
+  const out: string[] = [];
+  raw.forEach((entry, index) => {
+    if (typeof entry === "string" && entry !== "") out.push(entry);
+    else c.add(`${path}[${index}]`, "expected a non-empty string");
+  });
+  return out;
 }
 
 /** Read and validate a file. */
