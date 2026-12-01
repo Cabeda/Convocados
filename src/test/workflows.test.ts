@@ -622,12 +622,23 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     };
 
   it("skips a review whose head a newer push superseded", () => {
-    const doc = reviewer();
-    const steps = doc.jobs?.reviewer?.steps ?? [];
+    const steps = reviewer().jobs?.reviewer?.steps ?? [];
+    const run = (name: string) => String((steps.find((s) => s.name === name) as { run?: string })?.run ?? "");
+
     const guard = steps.find((s) => (s as { id?: string }).id === "current");
     expect(guard, "the reviewer must check whether its head is still current").toBeDefined();
+    // The comparison, not merely the step: a guard that compares nothing passes
+    // an existence check while protecting nothing.
+    expect(run("Is this head still current?")).toContain("headRefOid");
+    expect(run("Is this head still current?")).toContain("set -euo pipefail");
     const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
     expect(review?.if ?? "").toContain("steps.current.outputs.current");
+
+    // A push during the agent step must drop the post rather than sign the
+    // newer head with a review of the older tree, and must not fail the check.
+    expect(run("Sign and post the review")).toContain("superseded");
+    expect(run("Record the verdict")).toContain("superseded");
+    expect(run("Record the verdict")).toContain("exit 0");
   });
 
   it("caps the step and serialises rather than cancelling", () => {

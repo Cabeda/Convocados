@@ -218,6 +218,9 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          set -euo pipefail
+          # A failed lookup is not a supersession: fail closed and let the run
+          # be red, rather than silently dropping a review on a network blip.
           latest="$(gh pr view "$PR" --repo "${{ github.repository }}" --json headRefOid -q .headRefOid)"
           if [ "$latest" = "$HEAD" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
@@ -314,6 +317,16 @@ jobs:
             *) echo "No verdict; posting the body without a marker." >&2 ;;
           esac
           head="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+          # The agent spends 3-20 minutes; a push can land while it reads. Signing
+          # that newer head with a review of the older tree is the defect this
+          # guard exists to stop, so drop the post when the head has moved — the
+          # run the newer push started owns the verdict.
+          event_head="${{ github.event.pull_request.head.sha }}"
+          if [ -n "$event_head" ] && [ "$head" != "$event_head" ]; then
+            echo "superseded" > .factory-review/superseded
+            echo "::notice title=Reviewer::superseded — a newer push ($head) owns this review"
+            exit 0
+          fi
           # Sign head **and** verdict: a refusal's signature replayed with an
           # approve marker was a real hole in the first draft.
           sig="$(printf '%s' "$head|$verdict" | openssl dgst -sha256 -hmac "$APP_KEY" -hex | awk '{print $NF}')"
@@ -355,6 +368,12 @@ jobs:
         id: verdict
         run: |
           set -euo pipefail
+          # An intentional supersession is a no-op, not a missing verdict: the
+          # newer push's run will write the verdict for the current tree.
+          if [ -f .factory-review/superseded ]; then
+            echo "::notice title=Reviewer::superseded — the newer run owns the verdict"
+            exit 0
+          fi
           verdict="$(cat .factory-review/verdict 2>/dev/null || echo "")"
           case "$verdict" in
             approve) echo "::notice title=Reviewer::approve" ;;
