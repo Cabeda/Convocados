@@ -50,15 +50,14 @@ function bestEffort(work: Promise<unknown>): Promise<unknown> {
 }
 
 /**
- * Parse an event dateTime: a wall-clock value (YYYY-MM-DDTHH:mm) is read in
- * `timezone`, while an absolute ISO (Z or offset) keeps the instant it names.
- * A malformed wall-clock value yields an Invalid Date so the caller can return
- * a 400, instead of letting `fromDateTimeLocalValue` throw a TypeError that the
- * API maps to a 500.
+ * Parse an event dateTime: exactly `YYYY-MM-DDTHH:mm` is a wall-clock value read
+ * in `timezone`; every other shape (Z, ±HH:MM, ±HHMM, date-only) already names
+ * its instant and is left to `Date`. A wall-clock value the zone cannot resolve
+ * yields an Invalid Date so the caller returns a 400, instead of letting
+ * `fromDateTimeLocalValue` throw a TypeError that the API maps to a 500.
  */
 function parseEventDateTime(dateTimeRaw: string, timezone: string): Date {
-  const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
-  if (looksLikeUtc || timezone === "UTC") return new Date(dateTimeRaw);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateTimeRaw)) return new Date(dateTimeRaw);
   try {
     return new Date(fromDateTimeLocalValue(dateTimeRaw, timezone));
   } catch {
