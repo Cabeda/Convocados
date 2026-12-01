@@ -7,6 +7,14 @@ vi.mock("~/lib/auth.helpers.server", () => ({
   checkOwnership: vi.fn(),
 }));
 
+vi.mock("~/lib/authenticate.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/lib/authenticate.server")>();
+  return {
+    ...actual,
+    authenticateRequest: vi.fn().mockResolvedValue({ userId: "owner-1", scopes: ["*"], authMethod: "session" }),
+  };
+});
+
 import { getSession, checkOwnership } from "~/lib/auth.helpers.server";
 const mockGetSession = vi.mocked(getSession);
 const mockCheckOwnership = vi.mocked(checkOwnership);

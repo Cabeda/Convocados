@@ -3,6 +3,7 @@ import { prisma } from "../../../../../lib/db.server";
 import { parsePaginationParams, buildPaginatedResponse } from "../../../../../lib/pagination";
 import { checkOwnership, getSession } from "../../../../../lib/auth.helpers.server";
 import { authorizeEventMutation } from "../../../../../lib/eventAuthz.server";
+import { canReadEventFinances } from "../../../../../lib/eventReadAccess.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { buildSettlementRows, chargedParticipants, resolveGameLineups, type PaymentMode } from "../../../../../lib/settlement.server";
@@ -15,6 +16,11 @@ import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.serve
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: params.id } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  // The paid roll (payer, shares, paid/pending) is the Event's ledger. On a
+  // password-locked Event it needs the same grant as /payments and /cost; the
+  // link alone is not a licence to read who paid what.
+  const canReadFinances = await canReadEventFinances(request, event);
 
   // Determine if caller can see competitive data
   let hideCompetitive = false;
@@ -103,7 +109,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   // roll is served as paymentsSnapshot — the frozen JSON stays only as
   // residue for pre-Game rows.
   const paymentsByDate = new Map<string, Array<{ playerName: string; amount: number; status: string; method?: string | null }>>();
-  for (const g of playedGames) {
+  for (const g of canReadFinances ? playedGames : []) {
     if (g.payments.length) {
       paymentsByDate.set(
         g.dateTime.toISOString(),
@@ -127,7 +133,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamOneName: h.teamOneName,
     teamTwoName: h.teamTwoName,
     teamsSnapshot: h.teamsSnapshot,
-    paymentsSnapshot: paymentsByDate.get(h.dateTime.toISOString()) ? JSON.stringify(paymentsByDate.get(h.dateTime.toISOString())) : h.paymentsSnapshot,
+    paymentsSnapshot: !canReadFinances
+      ? null
+      : paymentsByDate.get(h.dateTime.toISOString())
+        ? JSON.stringify(paymentsByDate.get(h.dateTime.toISOString()))
+        : h.paymentsSnapshot,
     createdAt: h.createdAt.toISOString(),
     source: h.source,
     eloUpdates: hideCompetitive ? null : (eloMap.get(h.id) ?? null),
@@ -145,7 +155,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamOneName: g.teamOneName,
     teamTwoName: g.teamTwoName,
     teamsSnapshot: teamsSnapshotForGame, // reconstructed from event teamResults
-    paymentsSnapshot: g.payments.length
+    paymentsSnapshot: canReadFinances && g.payments.length
       ? JSON.stringify(g.payments.map((p) => ({ playerName: p.eventPlayer?.name ?? "?", amount: p.amount, status: p.status })))
       : null,
     createdAt: g.createdAt.toISOString(),
@@ -194,7 +204,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   // Only players who played owe; same rule as the roll.
   const lineups = await resolveGameLineups(prisma, event, playedGames.map((g) => ({ id: g.id, dateTime: g.dateTime })));
   const paymentConfigByDate = new Map<string, unknown>();
-  for (const g of playedGames) {
+  for (const g of canReadFinances ? playedGames : []) {
     const participants = chargedParticipants(g.participants, lineups.get(g.id), event.maxPlayers);
     paymentConfigByDate.set(g.dateTime.toISOString(), {
       gameId: g.id,
@@ -207,7 +217,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   }
   const pageWithConfig = page.map((entry) => ({
     ...entry,
-    paymentConfig: paymentConfigByDate.get(entry.dateTime) ?? null,
+    paymentConfig: canReadFinances ? (paymentConfigByDate.get(entry.dateTime) ?? null) : null,
   }));
 
   // Ship each page entry's MVP summary with the list response. The card used to

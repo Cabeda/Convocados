@@ -12,6 +12,7 @@ import {
   hasEventPasswordAccess,
 } from "../../../../../lib/eventAuthz.server";
 import { computeHistoryDeltas } from "./index";
+import { canReadEventFinances } from "../../../../../lib/eventReadAccess.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { createLogger } from "../../../../../lib/logger.server";
 import { isSettledGameParticipant } from "../../../../../lib/participants.server";
@@ -98,6 +99,11 @@ export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
+  // The paid roll (payer, shares, paid/pending) is the Event's ledger. On a
+  // password-locked Event it needs the same grant as /payments and /cost; the
+  // link alone is not a licence to read who paid what.
+  const canReadFinances = await canReadEventFinances(request, event);
+
   let hideCompetitive = false;
   if (!event.showCompetitiveData && event.ownerId) {
     const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, eventId);
@@ -109,15 +115,19 @@ export const GET: APIRoute = async ({ params, request }) => {
     const eloUpdates = hideCompetitive ? null : (computeHistoryDeltas(await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } })).get(gh.id) ?? null);
     // Resolve the source Game (same occurrence) so payments read from the
     // durable GamePayment rows instead of the stale legacy snapshot.
-    const sourceGame = await prisma.game.findFirst({
-      where: { eventId, status: "played", dateTime: gh.dateTime },
-      orderBy: { createdAt: "desc" },
-      select: { id: true },
-    });
+    const sourceGame = canReadFinances
+      ? await prisma.game.findFirst({
+          where: { eventId, status: "played", dateTime: gh.dateTime },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        })
+      : null;
     const paymentConfig = sourceGame ? await getGameSettlement(eventId, sourceGame.id) : null;
-    const paymentsSnapshot = paymentConfig
-      ? settlementPaymentsSnapshot(paymentConfig)
-      : gh.paymentsSnapshot;
+    const paymentsSnapshot = !canReadFinances
+      ? null
+      : paymentConfig
+        ? settlementPaymentsSnapshot(paymentConfig)
+        : gh.paymentsSnapshot;
 
     // Goal timeline (ADR 0039). Set-based sports have no goals.
     const matchEvents = getScoringType(event.sport) === "tennis"
@@ -172,8 +182,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     const snap = await buildSnapshotForGame(eventId, game);
     // Payments come from the game's settlement rows (who actually paid), not
     // the stale eventCost snapshot.
-    const paymentConfig = await getGameSettlement(eventId, game.id);
-    const paymentsSnapshot = settlementPaymentsSnapshot(paymentConfig);
+    const paymentConfig = canReadFinances ? await getGameSettlement(eventId, game.id) : null;
+    const paymentsSnapshot = canReadFinances ? settlementPaymentsSnapshot(paymentConfig) : null;
     return Response.json({
       id: game.id,
       eventId,
