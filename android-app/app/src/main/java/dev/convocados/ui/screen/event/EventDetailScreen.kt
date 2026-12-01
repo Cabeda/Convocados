@@ -210,6 +210,8 @@ data class EventScreenState(
     /** "What's at stake" for the drawn lineups; null when there is no Season for this viewer or nothing left to project. */
     val stakes: StakesPreview? = null,
     val stakesScenario: Int = 0,
+    /** The signed-in viewer's own answer for the next game (`yes`, `no`, `maybe`), or null. */
+    val myRsvp: String? = null,
     /** The order before "Reset order", offered back for a minute; null when there is nothing to undo. */
     val resetUndo: List<String>? = null,
     val teamViewMode: TeamViewMode = TeamViewMode.List,
@@ -435,6 +437,7 @@ class EventDetailViewModel @Inject constructor(
             _state.value = _state.value.copy(loading = event.value == null)
             val refreshed = repository.refreshEventDetail(eventId)
             val postGame = runCatching { api.fetchPostGameStatus(eventId) }.getOrNull()
+            val myRsvp = runCatching { api.fetchMyRsvp(eventId) }.getOrNull()?.status
             val known = runCatching { api.fetchKnownPlayers(eventId) }.getOrNull()?.players ?: emptyList()
             val following = runCatching { api.getFollowState(eventId) }.getOrNull()
             val balance = runCatching { api.fetchBalance(eventId) }.getOrNull()
@@ -461,7 +464,7 @@ class EventDetailViewModel @Inject constructor(
                 _state.value.postGamePayments
             else postGame?.paymentsSnapshot
             _state.value = _state.value.copy(
-                loading = false, refreshing = false, postGame = postGame, knownPlayers = known,
+                loading = false, refreshing = false, postGame = postGame, myRsvp = myRsvp, knownPlayers = known,
                 refreshFailed = !refreshed,
                 postGamePayments = seededPayments,
                 isFollowing = following?.following ?: false,
@@ -579,6 +582,27 @@ class EventDetailViewModel @Inject constructor(
         load(eventId)
     }
 
+    /** Read the viewer's own answer again (a signed-out viewer, or an older server, has none). */
+    fun refreshMyRsvp(eventId: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(myRsvp = runCatching { api.fetchMyRsvp(eventId) }.getOrNull()?.status)
+        }
+    }
+
+    /**
+     * "Can't make it" from the choose row: the viewer is not on the list, so only the answer is recorded. It shows at
+     * once; if the server refuses, the old answer comes back and [onDone] says so.
+     */
+    fun declineRsvp(eventId: String, onDone: (Boolean) -> Unit = {}) {
+        val previous = _state.value.myRsvp
+        _state.value = _state.value.copy(myRsvp = "no")
+        viewModelScope.launch {
+            runCatching { api.submitRsvp(eventId, "no") }
+                .onSuccess { onDone(true) }
+                .onFailure { _state.value = _state.value.copy(myRsvp = previous); onDone(false) }
+        }
+    }
+
     fun addPlayer(eventId: String, name: String, link: Boolean = true, email: String? = null, position: String? = null) {
         // Generate a fresh UUID per add. Server replays the cached 2xx response
         // if the same key + same body is sent twice (e.g. on a network retry).
@@ -597,6 +621,7 @@ class EventDetailViewModel @Inject constructor(
                     // Joining auto-follows and makes the caller a player — re-sync
                     // so the hero hides the toggle and shows the bell immediately.
                     refreshFollowState(eventId)
+                    refreshMyRsvp(eventId)
                     // Auto-open payment dialog after join if preference is set
                     if (autoPayOnJoin.value && _state.value.balance?.callerBalance?.let { it.amount > 0 } == true) {
                         _state.value = _state.value.copy(showPaymentNudge = true)
@@ -781,6 +806,7 @@ class EventDetailViewModel @Inject constructor(
                     // Leaving archives the player row and auto-unfollows — re-sync
                     // so the follow toggle reappears without a manual refresh.
                     refreshFollowState(eventId)
+                    refreshMyRsvp(eventId)
                     delay(60_000)
                     _state.value = _state.value.copy(undoData = null)
                 }
@@ -1701,7 +1727,7 @@ fun EventDetailScreen(
                                 val rsvpPlayers = ev.players.map { if (myPlayer != null && it.id == myPlayer.id && it.userId == null) it.copy(userId = effectiveUser.id) else it }
                                 val teamName = myPlayer?.let { me -> ev.teamResults?.firstOrNull { tr -> tr.members.any { it.name == me.name } }?.name }
                                 RsvpRow(
-                                    view = rsvpView(effectiveUser.id, rsvpPlayers, ev.maxPlayers, teamName),
+                                    view = rsvpView(effectiveUser.id, rsvpPlayers, ev.maxPlayers, teamName, rsvp = ds.myRsvp),
                                     join = JoinUi(
                                         label = if (debtGate && callerBalance != null) stringResource(R.string.pay_and_join, formatMoney(callerBalance.amount, currency)) else stringResource(R.string.story_ng_im_in),
                                         note = if (debtGate && callerBalance != null) stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, currency), callerBalance.gamesOwed) else null,
@@ -1710,6 +1736,11 @@ fun EventDetailScreen(
                                     busy = false,
                                     onJoin = { if (debtGate) viewModel.showPaymentNudge() else viewModel.addPlayer(eventId, userName, true) },
                                     onLeave = { leaveOpen = true },
+                                    onDecline = {
+                                        viewModel.declineRsvp(eventId) { ok ->
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(if (ok) R.string.story_ng_rsvp_no_toast else R.string.story_ng_rsvp_error), duration = SnackbarDuration.Short) }
+                                        }
+                                    },
                                 )
                             }
                             val renameFailedText = stringResource(R.string.story_tb_rename_failed)

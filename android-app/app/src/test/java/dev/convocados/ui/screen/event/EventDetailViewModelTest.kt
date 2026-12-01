@@ -1182,4 +1182,46 @@ class EventDetailViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    @Test
+    fun `can't make it shows at once and is sent as a no`() = runTest {
+        coEvery { api.fetchMyRsvp(eventId) } returns RsvpStatusResponse(null)
+        val release = CompletableDeferred<OkResponse>()
+        coEvery { api.submitRsvp(eventId, "no") } coAnswers { release.await() }
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().myRsvp)
+
+            var reported: Boolean? = null
+            viewModel.declineRsvp(eventId) { reported = it }
+            runCurrent()
+            assertEquals("no", viewModel.state.value.myRsvp)
+            assertNull(reported)
+            release.complete(OkResponse(true))
+            advanceUntilIdle()
+            assertEquals(true, reported)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify { api.submitRsvp(eventId, "no") }
+    }
+
+    @Test
+    fun `a refused can't make it puts the old answer back and says so`() = runTest {
+        coEvery { api.fetchMyRsvp(eventId) } returns RsvpStatusResponse("maybe")
+        coEvery { api.submitRsvp(eventId, "no") } throws ApiException(409, "The game has already started.")
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals("maybe", expectMostRecentItem().myRsvp)
+            var reported: Boolean? = null
+            viewModel.declineRsvp(eventId) { reported = it }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            assertEquals("maybe", viewModel.state.value.myRsvp)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }

@@ -145,6 +145,25 @@ class NextGameLogicTest {
 
     // ── waiting, remove, undo ──────────────────────────────────────────
 
+    @Test fun `someone who said no and is not on the list is out, and can change their mind`() {
+        val roster = listOf(player("a", userId = "u1"))
+        assertEquals(RsvpView.Out, rsvpView("me", roster, 4, null, rsvp = "no"))
+    }
+
+    @Test fun `being on the list outranks an old no`() {
+        val roster = listOf(player("a", userId = "me"))
+        assertEquals(RsvpView.In(null), rsvpView("me", roster, 4, null, rsvp = "no"))
+    }
+
+    @Test fun `yes, maybe and no answer at all still ask the question`() {
+        val roster = listOf(player("a", userId = "u1"))
+        listOf("yes", "maybe", null).forEach { assertEquals(RsvpView.Choose(full = false), rsvpView("me", roster, 4, null, rsvp = it)) }
+    }
+
+    @Test fun `signed out stays signed out whatever an earlier visit said`() {
+        assertEquals(RsvpView.SignIn, rsvpView(null, emptyList(), 4, null, rsvp = "no"))
+    }
+
     @Test fun `waiting counts know whether there is anything to say`() {
         assertFalse(waitingCounts(0, 0).any)
         assertTrue(waitingCounts(1, 0).any)

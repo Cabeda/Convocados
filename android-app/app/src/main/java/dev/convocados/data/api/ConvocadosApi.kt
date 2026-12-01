@@ -332,6 +332,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun submitRsvp(eventId: String, status: String): OkResponse =
         client.post("/api/events/$eventId/rsvp", RsvpSubmitRequest(status))
 
+    /** The signed-in viewer's own answer for this game (`yes`, `no`, `maybe`), or null when they have not answered. */
+    suspend fun fetchMyRsvp(eventId: String): RsvpStatusResponse =
+        client.get("/api/events/$eventId/rsvp")
+
     /** Leave the event: archives the Player row, sets RSVP "no" and unfollows */
     suspend fun leaveEvent(eventId: String): OkResponse =
         client.post("/api/events/$eventId/leave")
@@ -598,3 +602,4 @@ data class FollowOverridesRequest(
 @Serializable data class InvitationOptOutResponse(val ok: Boolean = false, val optedOut: Boolean = false)
 
 @Serializable data class RsvpSubmitRequest(val status: String)
+@Serializable data class RsvpStatusResponse(val status: String? = null)

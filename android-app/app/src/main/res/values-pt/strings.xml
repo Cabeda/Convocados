@@ -749,4 +749,8 @@
     <string name="story_ng_manage_error">Não foi possível guardar a alteração. Verifica a ligação e tenta outra vez.</string>
     <string name="story_ng_manage_move_up">Subir %1$s</string>
     <string name="story_ng_manage_move_down">Descer %1$s</string>
+    <string name="story_ng_youre_out">Ficaste de fora</string>
+    <string name="story_ng_stay_out">Continuar de fora</string>
+    <string name="story_ng_rsvp_error">Não foi possível guardar a tua resposta. Verifica a ligação e tenta outra vez.</string>
+    <string name="story_ng_rsvp_no_toast">Marcado como ausente</string>
 </resources>

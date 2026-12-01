@@ -109,16 +109,19 @@ sealed interface RsvpView {
     data class Choose(val full: Boolean) : RsvpView
     data class In(val team: String?) : RsvpView
     data class Bench(val position: Int) : RsvpView
+    /** The viewer answered "can't make it" and is not on the list. */
+    data object Out : RsvpView
 }
 
 /**
  * The viewer is matched through the linked account only: an unlinked row that merely shares their name is not them
  * (name match is removal-only, #1331).
  */
-fun rsvpView(viewerId: String?, players: List<Player>, maxPlayers: Int, teamName: String?): RsvpView {
+fun rsvpView(viewerId: String?, players: List<Player>, maxPlayers: Int, teamName: String?, rsvp: String? = null): RsvpView {
     if (viewerId.isNullOrEmpty()) return RsvpView.SignIn
     val index = players.indexOfFirst { it.userId == viewerId }
     if (index >= 0) return if (index >= maxPlayers) RsvpView.Bench(index - maxPlayers + 1) else RsvpView.In(teamName)
+    if (rsvp == "no") return RsvpView.Out
     return RsvpView.Choose(full = players.size >= maxPlayers)
 }
 
