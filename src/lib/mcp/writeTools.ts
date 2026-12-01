@@ -49,6 +49,23 @@ function bestEffort(work: Promise<unknown>): Promise<unknown> {
   return work.catch(() => {});
 }
 
+/**
+ * Parse an event dateTime: a wall-clock value (YYYY-MM-DDTHH:mm) is read in
+ * `timezone`, while an absolute ISO (Z or offset) keeps the instant it names.
+ * A malformed wall-clock value yields an Invalid Date so the caller can return
+ * a 400, instead of letting `fromDateTimeLocalValue` throw a TypeError that the
+ * API maps to a 500.
+ */
+function parseEventDateTime(dateTimeRaw: string, timezone: string): Date {
+  const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
+  if (looksLikeUtc || timezone === "UTC") return new Date(dateTimeRaw);
+  try {
+    return new Date(fromDateTimeLocalValue(dateTimeRaw, timezone));
+  } catch {
+    return new Date(NaN);
+  }
+}
+
 const VALID_PAYMENT_STATUSES = ["pending", "sent", "paid"] as const;
 const VALID_RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
 
@@ -338,13 +355,7 @@ async function createEvent(args: Record<string, unknown>, ctx: AuthContext) {
     // fall back to UTC silently
   }
 
-  let dateTime: Date;
-  const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
-  if (!looksLikeUtc && timezone !== "UTC") {
-    dateTime = new Date(fromDateTimeLocalValue(dateTimeRaw, timezone));
-  } else {
-    dateTime = new Date(dateTimeRaw);
-  }
+  const dateTime = parseEventDateTime(dateTimeRaw, timezone);
   if (isNaN(dateTime.getTime())) throw new McpError("Invalid date/time.", -32602, 400);
   if (dateTime < new Date()) throw new McpError("Event must be in the future.", -32602, 400);
 
@@ -452,11 +463,7 @@ async function updateEvent(args: Record<string, unknown>, ctx: AuthContext) {
     const timezone = data.timezone ?? event.timezone ?? "UTC";
     // A wall-clock value means local time in the Event's timezone, exactly like
     // create_event. An absolute ISO (Z or offset) already names its instant.
-    const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
-    const dateTime =
-      !looksLikeUtc && timezone !== "UTC"
-        ? new Date(fromDateTimeLocalValue(dateTimeRaw, timezone))
-        : new Date(dateTimeRaw);
+    const dateTime = parseEventDateTime(dateTimeRaw, timezone);
     if (isNaN(dateTime.getTime())) throw new McpError("Invalid dateTime", -32602, 400);
     if (dateTime.getTime() <= Date.now()) throw new McpError("dateTime must be in the future", -32602, 400);
     data.dateTime = dateTime;

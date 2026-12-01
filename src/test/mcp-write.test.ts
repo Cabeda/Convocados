@@ -169,6 +169,15 @@ describe("MCP write tools — create_event", () => {
     expect(res.status).toBe(400);
   });
 
+  it("returns 400, not 500, for a malformed wall-clock dateTime", async () => {
+    const owner = await createOwner();
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["create:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_create_event", {
+      title: "X", dateTime: "tomorrow 20:00", timezone: "Europe/Lisbon",
+    })));
+    expect(res.status).toBe(400);
+  });
+
   it("rejects a past dateTime", async () => {
     const owner = await createOwner();
     mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["create:events"], authMethod: "oauth", clientId: "c1" });
@@ -1078,6 +1087,29 @@ describe("MCP write tools — update_event", () => {
     const updated = await prisma.event.findUnique({ where: { id: event.id } });
     // Same instant create_event stores for the identical wall-clock input.
     expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("falls back to the Event's own timezone for a wall-clock dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // 18:00 wall-clock in the Event's Europe/Lisbon zone (UTC+1 in June) is 17:00Z.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("returns 400, not 500, for a malformed wall-clock dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "tomorrow 20:00", timezone: "Europe/Lisbon",
+    })));
+    expect(res.status).toBe(400);
   });
 
   it("keeps the instant of an absolute ISO dateTime", async () => {
