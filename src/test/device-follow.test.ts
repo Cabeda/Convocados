@@ -125,6 +125,22 @@ describe("anonymous follow by device", () => {
   });
 });
 
+describe("device follow survives sign-in", () => {
+  it("adopts a device follow into EventFollow and clears the device row on the first signed-in read", async () => {
+    const id = await seedEvent();
+    const post = await POST(ctx(id, "POST"));
+    const cookie = cookiePair(post);
+    const deviceId = (await prisma.deviceEventFollow.findFirst({ where: { eventId: id } }))!.deviceId;
+    const user = await seedUser();
+    mockGetSession.mockResolvedValue({ user: { id: user.id, name: user.name } } as any);
+
+    const get = await GET(ctx(id, "GET", cookie));
+    expect((await get.json()).following).toBe(true);
+    expect(await prisma.eventFollow.findUnique({ where: { eventId_userId: { eventId: id, userId: user.id } } })).not.toBeNull();
+    expect(await prisma.deviceEventFollow.findMany({ where: { eventId: id, deviceId } })).toHaveLength(0);
+  });
+});
+
 describe("signed-in follow stays user-scoped", () => {
   it("writes EventFollow, not DeviceEventFollow, and still unfollows normally", async () => {
     const user = await seedUser();

@@ -20,6 +20,28 @@ function pickOverrides(follow: Record<string, unknown> | null) {
 }
 
 /**
+ * A visitor who followed while signed out carries the follow on this device's
+ * cookie. Once there is a session, fold that row into the user's own follow so
+ * signing in does not silently drop the bookmark, and clear the orphan.
+ */
+async function adoptDeviceFollow(eventId: string, userId: string, request: Request) {
+  const deviceId = parseDeviceCookie(request.headers.get("cookie"));
+  if (!deviceId) return;
+  const deviceFollow = await prisma.deviceEventFollow.findUnique({
+    where: { eventId_deviceId: { eventId, deviceId } },
+  });
+  if (!deviceFollow) return;
+  await prisma.$transaction([
+    prisma.eventFollow.upsert({
+      where: { eventId_userId: { eventId, userId } },
+      create: { eventId, userId },
+      update: {},
+    }),
+    prisma.deviceEventFollow.deleteMany({ where: { eventId, deviceId } }),
+  ]);
+}
+
+/**
  * GET /api/events/[id]/follow — check follow state + per-event notification overrides.
  * POST /api/events/[id]/follow — follow an event.
  * PUT /api/events/[id]/follow — update per-event notification overrides.
@@ -36,6 +58,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     });
     return Response.json({ following: !!follow });
   }
+
+  await adoptDeviceFollow(eventId, userId, request);
 
   const follow = await prisma.eventFollow.findUnique({
     where: { eventId_userId: { eventId, userId } },
@@ -83,6 +107,8 @@ export const POST: APIRoute = async ({ params, request }) => {
     const headers = existing ? undefined : { "Set-Cookie": buildDeviceCookie(deviceId) };
     return Response.json({ ok: true, following: true }, { headers });
   }
+
+  await adoptDeviceFollow(eventId, userId, request);
 
   const follow = await prisma.eventFollow.upsert({
     where: { eventId_userId: { eventId, userId } },
@@ -168,6 +194,7 @@ export const DELETE: APIRoute = async ({ params, request }) => {
 
   // ADR 0003: a player who joins but later unfollows explicitly opts out of
   // notifications while keeping their spot on the roster. Do not block them.
+  await adoptDeviceFollow(eventId, userId, request);
   await prisma.eventFollow.deleteMany({ where: { eventId, userId } });
   return Response.json({ ok: true, following: false });
 };

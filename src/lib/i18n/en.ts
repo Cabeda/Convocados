@@ -304,6 +304,8 @@ const en = {
   unfollowGame: "Unfollow",
   followedToast: "You'll get reminders for this game",
   unfollowedToast: "Removed from My Games",
+  followedDeviceToast: "Saved on this device. Sign in to get reminders.",
+  unfollowedDeviceToast: "Removed from this device",
   followSettingsTitle: "Following this game",
   followSettingsDesc: "This game appears in your My Games dashboard. Configure notifications below.",
   notifyUnsupported: "Notifications not supported in this browser",

@@ -26,7 +26,7 @@ type Known = "idle" | "loading" | "failed" | "ready";
  *
  * The state lives in this hook because two controls drive it: the title row's button and the ⋮ sheet's row.
  */
-export function useFollow(eventId: string, enabled: boolean, onToast: (message: string) => void, enablePush = true): Follow {
+export function useFollow(eventId: string, enabled: boolean, onToast: (message: string) => void, signedIn = true): Follow {
   const t = useT();
   const [following, setFollowing] = useState(false);
   const [known, setKnown] = useState<Known>("loading");
@@ -48,8 +48,12 @@ export function useFollow(eventId: string, enabled: boolean, onToast: (message: 
     setFollowing(next);
     try {
       await apiRequest(next ? "POST /api/events/{id}/follow" : "DELETE /api/events/{id}/follow", { params: { id: eventId } });
-      onToast(t(next ? "followedToast" : "unfollowedToast"));
-      if (next && enablePush) {
+      // A device follow has no reminders yet (split 3), so it must not promise them.
+      const toastKey = signedIn
+        ? (next ? "followedToast" : "unfollowedToast")
+        : (next ? "followedDeviceToast" : "unfollowedDeviceToast");
+      onToast(t(toastKey));
+      if (next && signedIn) {
         // Subscribe this device to push: asks for permission and reports every failure mode.
         const { reason } = await enableDevicePush().catch(() => ({ reason: "error" as const }));
         const problem = { "needs-install": "notifyDeviceNeedsInstall", blocked: "notifyDeviceBlocked", unsupported: "notifyDeviceUnsupported", error: "notifyPushEnableFailed" } as const;
