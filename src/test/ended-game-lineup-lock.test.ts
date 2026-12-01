@@ -5,6 +5,7 @@ import { POST as randomize } from "~/pages/api/events/[id]/randomize";
 import { POST as resetPlayerOrder } from "~/pages/api/events/[id]/reset-player-order";
 import { PUT as reorderPlayers } from "~/pages/api/events/[id]/reorder-players";
 import { PUT as putTeams, PATCH as patchTeams } from "~/pages/api/events/[id]/teams";
+import { PATCH as patchPlayers, DELETE as deletePlayers } from "~/pages/api/events/[id]/players";
 
 /**
  * A Game that has ended is frozen at the lineup it was played with (#1787).
@@ -174,5 +175,28 @@ describe("teams writes on an ended Game", () => {
     expect(teams).toHaveLength(1);
     expect(teams[0].id).toBe(played.id);
     expect(teams[0].members.map((m) => m.name)).toEqual(["Alice"]);
+  });
+});
+
+describe("player writes on an ended Game", () => {
+  it("PATCH returns 409 to the owner and leaves the position untouched", async () => {
+    const event = await seedEvent(ownerId);
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice" } });
+
+    const res = await patchPlayers(ctx(event.id, { name: "Alice", position: "GK" }, ownerToken, "PATCH"));
+
+    expect(res.status).toBe(409);
+    const row = await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Alice" } });
+    expect(row?.position).toBeNull();
+  });
+
+  it("DELETE returns 409 to the owner and leaves the player on the roster", async () => {
+    const event = await seedEvent(ownerId);
+    const player = await prisma.player.create({ data: { eventId: event.id, name: "Alice", order: 0 } });
+
+    const res = await deletePlayers(ctx(event.id, { playerId: player.id }, ownerToken, "DELETE"));
+
+    expect(res.status).toBe(409);
+    expect((await prisma.player.findUnique({ where: { id: player.id } }))?.archivedAt).toBeNull();
   });
 });

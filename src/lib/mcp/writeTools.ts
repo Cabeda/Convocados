@@ -129,7 +129,10 @@ async function addPlayer(args: Record<string, unknown>, ctx: AuthContext) {
 async function removePlayer(args: Record<string, unknown>, ctx: AuthContext) {
   const eventId = args.eventId as string | undefined;
   if (!eventId) throw new McpError("eventId required", -32602, 400);
-  await requireEventAccess(ctx, eventId);
+  const event = await requireEventAccess(ctx, eventId);
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) throw new McpError(LINEUP_LOCKED_MESSAGE, -32001, 409);
 
   const byId = (args.playerId as string | undefined) ?? undefined;
   const byName = typeof args.name === "string" ? args.name.trim() : undefined;
