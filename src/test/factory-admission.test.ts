@@ -47,6 +47,18 @@ describe("factory admission", () => {
     expect(decision.run).toBe(true);
   });
 
+  it("lets the next issue run when the oldest already has a Change", () => {
+    // The oldest Issue is claimed, so it is not a candidate; the queue must not
+    // stall behind it (it would block every younger Issue forever).
+    const decision = decideAdmission({
+      ...base,
+      candidate: 11,
+      issues: [issue(10, day(1)), issue(11, day(2))],
+      openChanges: [change(90, "factory/10-fix-the-thing")],
+    });
+    expect(decision.run).toBe(true);
+  });
+
   it("skips an issue that already has an open Change", () => {
     const decision = decideAdmission({
       ...base,

@@ -100,8 +100,11 @@ describe("delivery runs after the work, with a fresh token", () => {
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
     const deliver = jobs().deliver;
     expect(deliver, "factory-issue.yml must have a deliver job").toBeDefined();
-    expect(deliver.needs).toBe("factory");
+    expect(deliver.needs).toEqual(["factory", "admit"]);
     expect(deliver.if).toContain("always()");
+    // An admission skip must be a no-op: without this gate, delivery found no
+    // handoff and labelled the Issue Blocked, taking it out of the queue.
+    expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
     expect(usesOf(deliver)).toContain("actions/create-github-app-token@v3");
   });
 });

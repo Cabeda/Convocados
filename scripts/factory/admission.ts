@@ -75,7 +75,11 @@ export function decideAdmission(input: AdmissionInput): Admission {
   if (already) return { run: false, reason: `already has Change #${already.number}` };
 
   if (!input.force) {
-    const ready = input.issues.filter((i) => !i.labels.some((l) => WAITING_ON_HUMAN.has(l)));
+    // An Issue that already has a Change is not a candidate: leaving it in the
+    // list makes it permanently "oldest" and blocks every younger Issue.
+    const ready = input.issues
+      .filter((i) => !i.labels.some((l) => WAITING_ON_HUMAN.has(l)))
+      .filter((i) => !changeForIssue(i.number, input.openChanges));
     const oldest = [...ready].sort(
       (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.number - b.number,
     )[0];

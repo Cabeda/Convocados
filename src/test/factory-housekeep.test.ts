@@ -3,6 +3,7 @@ import {
   behindBase,
   closableSweeperIssues,
   roundsSpent,
+  sweeperPr,
   type Change,
 } from "../../scripts/factory/housekeep.ts";
 
@@ -32,9 +33,21 @@ describe("housekeeping rules", () => {
     ]);
   });
 
-  it("treats an unknown pull request as resolved rather than leaving the Issue open", () => {
+  it("leaves an Issue open when the pull request lookup failed", () => {
+    // UNKNOWN is not resolution: a rate limit must not close live evidence.
     const issues = [{ number: 11, title: "[Sweeper] PR #404 stuck: gone" }];
-    expect(closableSweeperIssues(issues, [])).toHaveLength(1);
+    expect(closableSweeperIssues(issues, [{ number: 404, state: "UNKNOWN" }])).toEqual([]);
+  });
+
+  it("finds the pull request from the machine marker before the prose title", () => {
+    const issue = {
+      number: 11,
+      title: "Something the Sweeper worded differently",
+      body: "<!-- sweeper-pr: 90 -->\n\nEvidence…",
+    };
+    expect(sweeperPr(issue)).toBe(90);
+    expect(closableSweeperIssues([issue], [{ number: 90, state: "MERGED" }])).toHaveLength(1);
+    expect(sweeperPr({ number: 12, title: "no marker", body: "" })).toBeNull();
   });
 
   it("marks a Change needs-human only when the rounds are spent and it is refused", () => {
