@@ -124,6 +124,17 @@ describe("undo of a removal", () => {
     expect((await undo({ name: "bob", order: 0, userId: "u-bob" })).status).toBe(403);
   });
 
+  it("still lets a player undo their own leave after an organizer once removed and restored them", async () => {
+    const bob = await seedOnRoster("bob", "u-bob", 0);
+    actAs("u-owner", true);
+    const removed = await (await clickX(bob)).json();
+    expect((await undo(removed.undo)).status).toBe(200);
+
+    actAs("u-bob");
+    const left = await (await leave()).json();
+    expect((await undo(left.undo)).status).toBe(200);
+  });
+
   it("counts the minute on the server's clock, not the client's removedAt", async () => {
     const alice = await seedOnRoster("alice", "u-alice", 0);
     actAs("u-alice");
