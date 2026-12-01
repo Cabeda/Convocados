@@ -389,7 +389,6 @@
     <string name="games_you_played">Partite a cui hai giocato</string>
     <string name="no_archived_games">Nessuna partita archiviata</string>
     <string name="will_invite">Inviterà %1$s</string>
-    <string name="team_total_elo">ELO totale: %1$d</string>
     <string name="team_view_toggle_label">Vista squadre</string>
     <string name="team_view_list">Elenco</string>
     <string name="team_view_field">Campo</string>
@@ -590,8 +589,6 @@
     <string name="story_menu_group_you">Tu</string>
     <string name="story_menu_group_manage">Gestisci</string>
     <string name="story_menu_calendar">Aggiungi al calendario</string>
-    <string name="story_menu_calendar_apple_outlook">Apple o Outlook</string>
-    <string name="story_menu_calendar_google">Google</string>
     <string name="story_menu_history">Cronologia e risultati</string>
     <string name="story_menu_seasons">Stagioni e classifica</string>
     <string name="story_attendance">Presenze</string>
@@ -603,7 +600,6 @@
     <string name="story_menu_event_settings">Impostazioni della partita</string>
     <string name="story_follow_game">Segui partita</string>
     <string name="story_following_game">Seguendo</string>
-    <string name="story_sign_in_to_follow">Accedi per seguire</string>
     <string name="story_edit_date_time">Modifica data e ora</string>
     <string name="story_more_actions">Altro</string>
     <string name="story_close_menu">Chiudi</string>

@@ -138,6 +138,14 @@ fun waitingCounts(invited: Int, declined: Int) = WaitingCounts(invited, declined
  */
 fun offersUndo(undo: UndoData?): Boolean = undo != null
 
+/**
+ * Whether the "Next game" label shows: the recap above it says "Last game", so the next one is named too. While the
+ * recap's status is still on its way, an event that has a game to recap ([hasLastGame], from the event itself) already
+ * says so, so the label does not pop in and move the page when the recap arrives.
+ */
+fun nextGameLabelShown(recapVisible: Boolean, hasLastGame: Boolean, recapSettled: Boolean): Boolean =
+    recapVisible || (hasLastGame && !recapSettled)
+
 /** The length of the window in which the server takes an undo (`UNDO_WINDOW_MS`). */
 const val UNDO_WINDOW_MS: Long = 60_000L
 

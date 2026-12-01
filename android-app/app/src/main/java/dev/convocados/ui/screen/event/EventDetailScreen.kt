@@ -125,6 +125,7 @@ import dev.convocados.ui.screen.event.story.RemoveRule
 import dev.convocados.ui.screen.event.story.RosterRows
 import dev.convocados.ui.screen.event.story.UNDO_WINDOW_MS
 import dev.convocados.ui.screen.event.story.WaitingRow
+import dev.convocados.ui.screen.event.story.nextGameLabelShown
 import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.removeRule
 import dev.convocados.ui.screen.event.story.splitRoster
@@ -1676,7 +1677,7 @@ fun EventDetailScreen(
                                         ui = NextGameUi(
                                             phase = gamePhase, startMs = startMs, endMs = endMs,
                                             displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
-                                            timezone = ev.timezone, showLabel = recapVisible,
+                                            timezone = ev.timezone, showLabel = nextGameLabelShown(recapVisible, ev.hasLastGame, ds.postGame != null),
                                             repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
                                             priceEach = priceEach, priceTotal = priceTotal,
                                             askForPrice = canEdit && ds.costLoaded && share == null,
@@ -2158,21 +2159,6 @@ internal fun PulsingDot(color: Color) {
         )
         Box(Modifier.size(14.dp).semantics { contentDescription = description }.alpha(a).background(color, CircleShape))
     }
-}
-
-@Composable
-internal fun TeamTotalElo(
-    totalElo: Int,
-    color: Color = MaterialTheme.colorScheme.primary,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = stringResource(R.string.team_total_elo, totalElo),
-        color = color,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = modifier,
-    )
 }
 
 internal fun eventShareText(ev: EventDetail, url: String): String {

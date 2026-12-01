@@ -10,6 +10,7 @@ import dev.convocados.ui.screen.event.story.gameDateParts
 import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
+import dev.convocados.ui.screen.event.story.nextGameLabelShown
 import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.countdownOf
 import dev.convocados.ui.screen.event.story.foreignTimezoneLabel
@@ -173,6 +174,16 @@ class NextGameLogicTest {
     @Test fun `undo is offered whenever the server sent a token, and never without one`() {
         assertTrue(offersUndo(UndoData(name = "Ana", order = 2, userId = null, removedAt = 1L)))
         assertFalse(offersUndo(null))
+    }
+
+    @Test fun `the Next game label shows with the recap, and holds its place while the recap is on its way`() {
+        assertTrue(nextGameLabelShown(recapVisible = true, hasLastGame = false, recapSettled = true))
+        assertTrue(nextGameLabelShown(recapVisible = false, hasLastGame = true, recapSettled = false))
+    }
+
+    @Test fun `with nothing to recap, or a recap that is hidden, there is no label`() {
+        assertFalse(nextGameLabelShown(recapVisible = false, hasLastGame = false, recapSettled = false))
+        assertFalse(nextGameLabelShown(recapVisible = false, hasLastGame = true, recapSettled = true))
     }
 
     @Test fun `your own row is leaving`() {
