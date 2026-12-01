@@ -192,8 +192,6 @@ class WearGameRepository @Inject constructor(
      */
     suspend fun syncPendingStarts(): Int {
         var synced = 0
-        // No retry cap: the create is idempotent and the placeholder must not be
-        // abandoned locally; a non-transient answer removes the action below.
         for (action in pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME)) {
             // Stop auto-retrying at the cap; the stuck count surfaces it so the
             // organizer can discard a start that can never succeed.

@@ -171,8 +171,6 @@ class WearTeamRepository @Inject constructor(
         var synced = 0
         val adopted = mutableListOf<AdoptedAdd>()
         val touchedEvents = linkedSetOf<String>()
-        // No retry cap: the add carries a stable idempotency key, so replay is
-        // safe until a non-transient answer removes it.
         for (action in pendingActionDao.getByKind(PendingActionEntity.KIND_ADD_PLAYER)) {
             // A retryable error that never clears stops being auto-attempted at
             // the cap; the stuck count surfaces it so the organizer can discard.

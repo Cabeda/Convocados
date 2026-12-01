@@ -30,6 +30,14 @@ class GamesScreenStuckScreenshotTest {
     @Test
     fun afterStuckActions() = shot("round_games_stuck_after", 2)
 
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun squareAfterStuckActions() = shot("square_games_stuck_after", 2)
+
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun smallRoundAfterStuckActions() = shot("small_round_games_stuck_after", 2)
+
     private fun shot(name: String, stuck: Int) {
         val viewModel = mockk<GamesViewModel>(relaxed = true)
         every { viewModel.uiState } returns MutableStateFlow(
