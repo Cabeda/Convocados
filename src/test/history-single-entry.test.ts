@@ -4,7 +4,8 @@ import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: vi.fn(),
-  checkOwnership: vi.fn(),
+  checkOwnership: vi.fn().mockResolvedValue({ isOwner: false, isAdmin: false }),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
 }));
 
 import { getSession } from "~/lib/auth.helpers.server";

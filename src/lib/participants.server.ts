@@ -159,6 +159,8 @@ export interface SettledOccurrence {
   key: string;
   event: SettledGameParticipantContext["event"];
   latestHistory: SettledGameParticipantContext["latestHistory"];
+  /** The occurrence has no history row yet, so its first save also accepts the live roster. */
+  allowLiveRoster?: boolean;
 }
 
 /**
@@ -434,7 +436,9 @@ export async function settledGameEditorsByOccurrence(
     if (roster.gameId) {
       const onTeam = drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
         .some((p) => p.eventPlayer.userId === userId);
-      if (onTeam || roster.paymentUserIds.has(userId) || roster.payerUserIds.has(userId)) {
+      const onLiveRoster = !!o.allowLiveRoster &&
+        roster.participants.some((p) => p.eventPlayer.userId === userId);
+      if (onTeam || onLiveRoster || roster.paymentUserIds.has(userId) || roster.payerUserIds.has(userId)) {
         out.set(o.key, true);
       } else if (roster.durable) {
         out.set(o.key, false);

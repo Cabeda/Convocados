@@ -1,8 +1,8 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../../lib/db.server";
 import { parsePaginationParams, buildPaginatedResponse } from "../../../../../lib/pagination";
-import { checkOwnership, getSession } from "../../../../../lib/auth.helpers.server";
-import { authorizeEventMutation } from "../../../../../lib/eventAuthz.server";
+import { getSession } from "../../../../../lib/auth.helpers.server";
+import { authorizeEventMutation, hasEventPasswordAccess } from "../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { buildSettlementRows, chargedParticipants, resolveGameLineups, type PaymentMode } from "../../../../../lib/settlement.server";
@@ -18,12 +18,14 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
   const session = await getSession(request);
-  const ownership = event.ownerId || session?.user
-    ? await checkOwnership(request, event.ownerId, session, params.id)
-    : null;
-  const isOwner = ownership?.isOwner ?? false;
-  const isAdmin = ownership?.isAdmin ?? false;
-  const isPlayAdmin = isOwner || isAdmin;
+  // The same authorization and password seams the PATCH uses, so the read's
+  // viewerCanEdit is exactly the write's answer. The PATCH requires a session
+  // first, so an anonymous caller never gets the controls here either.
+  const authz = session?.user ? await authorizeEventMutation(request, event, session) : null;
+  const { isOwner, isAdmin } = authz ?? { isOwner: false, isAdmin: false };
+  const passwordHeld = !!session?.user && event.accessPassword
+    ? await hasEventPasswordAccess(request, event, session)
+    : false;
 
   // Determine if caller can see competitive data
   const hideCompetitive = !event.showCompetitiveData && event.ownerId
@@ -187,6 +189,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const dedupedLegacy = [...legacyByDate.values()];
   const legacyDateTimes = new Set(dedupedLegacy.map((h) => h.dateTime));
   const dedupedGames = gameMapped.filter((g) => !legacyDateTimes.has(g.dateTime));
+  // A bare played Game has no history row yet: its first save also accepts a
+  // linked player on the live roster, drawn into the teams or not.
+  const liveGameIds = new Set(dedupedGames.map((g) => g.id));
   const merged = [...dedupedLegacy, ...dedupedGames]
     .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
 
@@ -255,19 +260,21 @@ export const GET: APIRoute = async ({ params, request }) => {
   // server-side so a ledger name that differs from the account name is seen.
   const paginated = buildPaginatedResponse(withMatchEvents, limit);
   const viewer = session?.user ?? null;
-  const editorMap = viewer && !isPlayAdmin && !event.accessPassword
+  const allowedBySeam = !!viewer && (authz?.allowed ?? false);
+  const editorMap = viewer && !allowedBySeam && !passwordHeld && !event.accessPassword
     ? await settledGameEditorsByOccurrence(
         paginated.data.map((entry) => ({
           key: entry.id,
           event,
           latestHistory: { teamsSnapshot: entry.teamsSnapshot, dateTime: new Date(entry.dateTime) },
+          allowLiveRoster: liveGameIds.has(entry.id),
         })),
         viewer.id ?? "",
       )
     : null;
   const data = paginated.data.map((entry) => ({
     ...entry,
-    viewerCanEdit: isPlayAdmin || (editorMap?.get(entry.id) ?? false),
+    viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
   }));
 
   return Response.json({ ...paginated, data });

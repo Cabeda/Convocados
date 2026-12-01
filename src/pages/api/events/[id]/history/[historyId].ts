@@ -99,12 +99,15 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
   const session = await getSession(request);
-  const ownership = event.ownerId || session?.user
-    ? await checkOwnership(request, event.ownerId, session, eventId)
-    : null;
-  const isOwner = ownership?.isOwner ?? false;
-  const isAdmin = ownership?.isAdmin ?? false;
-  const isPlayAdmin = isOwner || isAdmin;
+  // The same authorization and password seams the PATCH uses, so the read's
+  // viewerCanEdit is exactly the write's answer. The PATCH requires a session
+  // first, so an anonymous caller never gets the controls here either.
+  const authz = session?.user ? await authorizeEventMutation(request, event, session) : null;
+  const { isOwner, isAdmin } = authz ?? { isOwner: false, isAdmin: false };
+  const passwordHeld = !!session?.user && event.accessPassword
+    ? await hasEventPasswordAccess(request, event, session)
+    : false;
+  const allowedBySeam = (authz?.allowed ?? false) || passwordHeld;
   const hideCompetitive = !event.showCompetitiveData && event.ownerId
     ? !isOwner && !isAdmin
     : false;
@@ -143,11 +146,12 @@ export const GET: APIRoute = async ({ params, request }) => {
           orderBy: [{ minute: "asc" }, { createdAt: "asc" }],
         });
 
-    const viewerCanEdit = isPlayAdmin || (!!session?.user && !event.accessPassword && await isSettledGameParticipant({
+    const isParticipant = !!session?.user && await isSettledGameParticipant({
       sessionUser: session.user,
       event,
       latestHistory: gh,
-    }));
+    });
+    const viewerCanEdit = allowedBySeam || (isParticipant && !event.accessPassword);
 
     return Response.json({
       id: gh.id,
@@ -186,11 +190,17 @@ export const GET: APIRoute = async ({ params, request }) => {
     // the stale eventCost snapshot.
     const paymentConfig = await getGameSettlement(eventId, game.id);
     const paymentsSnapshot = settlementPaymentsSnapshot(paymentConfig);
-    const viewerCanEdit = isPlayAdmin || (!!session?.user && !event.accessPassword && await isSettledGameParticipant({
-      sessionUser: session.user,
-      event,
-      latestHistory: { teamsSnapshot: snap.teamsSnapshot, dateTime: game.dateTime },
-    }));
+    // A played Game with no history row yet is the recap's first save: the
+    // PATCH also accepts a linked player on the live roster, drawn or not.
+    const isParticipant = !!session?.user && (
+      await isSettledGameParticipant({
+        sessionUser: session.user,
+        event,
+        latestHistory: { teamsSnapshot: snap.teamsSnapshot, dateTime: game.dateTime },
+      }) ||
+      await isLinkedOnLiveRoster(game.id, session.user.id)
+    );
+    const viewerCanEdit = allowedBySeam || (isParticipant && !event.accessPassword);
     return Response.json({
       id: game.id,
       eventId,
