@@ -12,7 +12,7 @@ vi.mock("~/lib/eventLog.server", () => ({ logEvent: vi.fn().mockResolvedValue(un
 
 import { getSession, checkOwnership } from "~/lib/auth.helpers.server";
 import { GET as getStatus } from "~/pages/api/events/[id]/post-game-status";
-import { PATCH as patchHistory } from "~/pages/api/events/[id]/history/[historyId]";
+import { GET as getHistoryEntry, PATCH as patchHistory } from "~/pages/api/events/[id]/history/[historyId]";
 import { POST as castVote } from "~/pages/api/events/[id]/history/[historyId]/mvp-vote";
 import { POST as logGoal } from "~/pages/api/events/[id]/history/[historyId]/match-events";
 import { DELETE as deleteGoal } from "~/pages/api/events/[id]/history/[historyId]/match-events/[matchEventId]";
@@ -121,6 +121,15 @@ describe("status and write endpoints agree on who the viewer is", () => {
     expect(score.status === 200).toBe(allowed);
     if (!allowed) expect(score.status).toBe(403);
 
+    // The History page shows score/teams/payment controls from the server's
+    // viewerCanEdit, so both reads must say exactly what the PATCH just accepted.
+    const list = await (await getHistoryList(ctx({ id: eventId }))).json();
+    const listed = list.data.find((entry: { id: string }) => entry.id === historyId);
+    expect(listed.viewerCanEdit).toBe(allowed);
+
+    const detail = await (await getHistoryEntry(ctx({ id: eventId, historyId }))).json();
+    expect(detail.viewerCanEdit).toBe(allowed);
+
     const vote = await castVote(ctx({ id: eventId, historyId }, "POST", { votedForName: "Dave" }));
     expect(vote.status === 200).toBe(allowed);
     if (!allowed) expect(vote.status).toBe(403);
@@ -134,6 +143,24 @@ describe("status and write endpoints agree on who the viewer is", () => {
     const removed = await deleteGoal(ctx({ id: eventId, historyId, matchEventId: made.id }, "DELETE"));
     expect(removed.status === 200).toBe(allowed);
     if (!allowed) expect(removed.status).toBe(403);
+  });
+
+  it("offers edit controls to a player linked only through the payment roll", async () => {
+    const { eventId, historyId } = await seedGame();
+    await seedUser("viewer", ACCOUNT);
+    const eventPlayer = await linkEventPlayer(eventId, "viewer");
+    const history = await prisma.gameHistory.findUniqueOrThrow({ where: { id: historyId } });
+    const game = await prisma.game.create({
+      data: { eventId, dateTime: history.dateTime, status: "played", teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: eventPlayer.id, playerName: LEDGER, amount: 5, status: "pending" },
+    });
+    signIn("viewer", ACCOUNT);
+
+    const list = await (await getHistoryList(ctx({ id: eventId }))).json();
+    expect(list.data.find((entry: { id: string }) => entry.id === historyId).viewerCanEdit).toBe(true);
+    expect((await patchHistory(ctx({ id: eventId, historyId }, "PATCH", { scoreOne: 2, scoreTwo: 1 }))).status).toBe(200);
   });
 });
 

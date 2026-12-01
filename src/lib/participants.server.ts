@@ -252,6 +252,10 @@ interface SettledOccurrenceRoster {
   durable: boolean;
   participants: Array<{ eventPlayer: { id: string; name: string; userId: string | null } }>;
   linked: Array<{ id: string; name: string; userId: string | null }>;
+  /** Accounts linked to a row on this Game's payment roll (`includePayments`). */
+  paymentUserIds: Set<string>;
+  /** The account linked to the Game's payer row, when there is one. */
+  payerUserIds: Set<string>;
 }
 
 /**
@@ -279,16 +283,15 @@ async function settledOccurrenceRosters(
     gameIds.length
       ? prisma.gamePayment.findMany({
           where: { gameId: { in: gameIds }, archivedAt: null },
-          select: { gameId: true },
-          distinct: ["gameId"],
+          select: { gameId: true, eventPlayer: { select: { userId: true } } },
         })
-      : Promise.resolve([] as Array<{ gameId: string }>),
+      : Promise.resolve([] as Array<{ gameId: string; eventPlayer: { userId: string | null } | null }>),
     gameIds.length
       ? prisma.game.findMany({
           where: { id: { in: gameIds }, payerEventPlayerId: { not: null } },
-          select: { id: true },
+          select: { id: true, payerEventPlayer: { select: { userId: true } } },
         })
-      : Promise.resolve([] as Array<{ id: string }>),
+      : Promise.resolve([] as Array<{ id: string; payerEventPlayer: { userId: string | null } | null }>),
     prisma.eventPlayer.findMany({
       where: { eventId: { in: eventIds }, userId: { not: null } },
       select: { eventId: true, id: true, name: true, userId: true },
@@ -316,6 +319,20 @@ async function settledOccurrenceRosters(
     list.push({ id: p.id, name: p.name, userId: p.userId });
     linkedByEvent.set(p.eventId, list);
   }
+  const paymentUserIdsByGame = new Map<string, Set<string>>();
+  for (const row of onRoll) {
+    if (!row.eventPlayer?.userId) continue;
+    const set = paymentUserIdsByGame.get(row.gameId) ?? new Set<string>();
+    set.add(row.eventPlayer.userId);
+    paymentUserIdsByGame.set(row.gameId, set);
+  }
+  const payerUserIdsByGame = new Map<string, Set<string>>();
+  for (const row of payers) {
+    if (!row.payerEventPlayer?.userId) continue;
+    const set = payerUserIdsByGame.get(row.id) ?? new Set<string>();
+    set.add(row.payerEventPlayer.userId);
+    payerUserIdsByGame.set(row.id, set);
+  }
 
   for (const o of occurrences) {
     const gameId = gameByKey.get(o.key) ?? null;
@@ -324,6 +341,8 @@ async function settledOccurrenceRosters(
       durable: !!gameId && durable.has(gameId),
       participants: gameId ? participantsByGame.get(gameId) ?? [] : [],
       linked: linkedByEvent.get(o.event.id) ?? [],
+      paymentUserIds: (gameId && paymentUserIdsByGame.get(gameId)) || new Set<string>(),
+      payerUserIds: (gameId && payerUserIdsByGame.get(gameId)) || new Set<string>(),
     });
   }
   return out;
@@ -385,6 +404,53 @@ export async function settledGamePlayersByOccurrence(
       out.set(
         o.key,
         linkedPlayerForRoster(
+          o.latestHistory?.teamsSnapshot,
+          roster.linked.filter((p) => p.userId === userId),
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * Batched `isSettledGameParticipant` (includePayments): whether a given account
+ * may edit each settled occurrence, so the History list offers the edit
+ * controls to exactly the accounts the PATCH endpoint accepts. Same durable-row
+ * and legacy-bridge rules as the single lookup, never the self-editable name.
+ */
+export async function settledGameEditorsByOccurrence(
+  occurrences: SettledOccurrence[],
+  userId: string,
+): Promise<Map<string, boolean>> {
+  const rosters = await settledOccurrenceRosters(occurrences);
+  const out = new Map<string, boolean>();
+  if (!userId) {
+    for (const o of occurrences) out.set(o.key, false);
+    return out;
+  }
+  for (const o of occurrences) {
+    const roster = rosters.get(o.key)!;
+    if (roster.gameId) {
+      const onTeam = drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
+        .some((p) => p.eventPlayer.userId === userId);
+      if (onTeam || roster.paymentUserIds.has(userId) || roster.payerUserIds.has(userId)) {
+        out.set(o.key, true);
+      } else if (roster.durable) {
+        out.set(o.key, false);
+      } else {
+        out.set(
+          o.key,
+          !!linkedPlayerForRoster(
+            o.latestHistory?.teamsSnapshot,
+            roster.linked.filter((p) => p.userId === userId),
+          ),
+        );
+      }
+    } else {
+      out.set(
+        o.key,
+        !!linkedPlayerForRoster(
           o.latestHistory?.teamsSnapshot,
           roster.linked.filter((p) => p.userId === userId),
         ),
