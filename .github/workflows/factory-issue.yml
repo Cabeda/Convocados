@@ -72,11 +72,54 @@ jobs:
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
         run: node scripts/factory/decline-notice.ts
 
+  # Admission control: the label used to start a run per Issue, so labelling
+  # ten Issues started ten agents at once and starved the runners. This job is
+  # cheap (no install, no model) and decides whether *this* Issue is the one to
+  # work now: the oldest ready Issue, without an open Change, while fewer than
+  # `FACTORY_MAX_IN_FLIGHT` actionable Changes are open. A skip is a decision,
+  # so the job stays green and the queue moves instead of stampeding.
+  admit:
+    # Only the label that queues work: `dex` and the other labels would each
+    # start a checkout to answer a question nobody asked.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && contains(github.event.label.name, 'ready-for-agent'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.admit.outputs.run }}
+      reason: ${{ steps.admit.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
+          FACTORY_ACTIVE_HOURS: ${{ vars.FACTORY_ACTIVE_HOURS }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+        run: |
+          args=(--issue "$ISSUE_NUMBER")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi
+          node scripts/factory/admission.ts "${args[@]}"
+          cat "$GITHUB_OUTPUT"
+
   # Work. Nothing here writes to the remote: the App token is minted in
   # `deliver` below, *after* this job. An App token lives 60 minutes and this
   # step may run 110 — minting it here is how #937 finished a green change and
   # lost it to `Bad credentials`, while the job still reported success.
   factory:
+    needs: admit
     # Read the repo and claim the Issue; this token has no push or PR scope, so
     # the split is enforced, not merely instructed (ADR 0046).
     permissions:
@@ -86,6 +129,7 @@ jobs:
     # means step 2 is not finished, and an unconfigured run is a red run that
     # teaches nobody anything. The wizard sets both, and that is the activation.
     if: >-
+      needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
@@ -233,9 +277,12 @@ jobs:
   # agent has finished, so it is valid for the few seconds this takes no matter
   # how long the work took. #937 and #1452 both ended here with a dead token.
   deliver:
-    needs: factory
+    # `admit` is here so a skip can never reach delivery: without it, an
+    # admission skip left no handoff, and deliver labelled the Issue Blocked.
+    needs: [factory, admit]
     if: >-
       always() &&
+      needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
