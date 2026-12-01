@@ -92,6 +92,9 @@ data class TeamsUi(
     val drawnEarly: Boolean,
     /** The name that just arrived in a team (a move that is in flight or just landed). */
     val arrived: String?,
+    /** The name the viewer is asked "That's you?" about (see [claimableRow]): its row gets a "That's me" button. */
+    val claimName: String? = null,
+    val claimBusy: Boolean = false,
 )
 
 /** How long the teams take to unfold when they appear while the page is open. */
@@ -119,6 +122,7 @@ fun TeamsSection(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onClaim: () -> Unit = {},
 ) {
     val hasTeams = ui.teams.size == 2
     // What the page showed when it was first drawn: teams already there are plain, teams that arrive unfold.
@@ -184,7 +188,7 @@ fun TeamsSection(
                         positions = ui.positions,
                     )
                 } else {
-                    TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp))
+                    TeamColumns(ui, onMove, onProfile, Modifier.padding(top = 8.dp), onClaim)
                 }
             }
         }
@@ -211,6 +215,7 @@ fun TeamColumns(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     onProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onClaim: () -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth().testTag("team-columns"), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         ui.teams.forEachIndexed { index, team ->
@@ -251,6 +256,8 @@ fun TeamColumns(
                             onMove = onMove,
                             userId = ui.userIds[member.name],
                             onProfile = onProfile,
+                            claim = onClaim.takeIf { ui.claimName != null && member.name == ui.claimName },
+                            claimBusy = ui.claimBusy,
                             toOtherIcon = if (index == 0) Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack,
                         )
                     }
@@ -279,6 +286,8 @@ private fun TeamPlayerRow(
     onMove: (playerId: String, playerName: String, toTeamOne: Boolean) -> Unit,
     userId: String?,
     onProfile: (String) -> Unit,
+    claim: (() -> Unit)?,
+    claimBusy: Boolean,
     toOtherIcon: androidx.compose.ui.graphics.vector.ImageVector,
 ) {
     val youTag = stringResource(R.string.story_ng_you_tag)
@@ -322,6 +331,11 @@ private fun TeamPlayerRow(
             )
             if (sub.isNotEmpty()) {
                 Text(sub, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (claim != null) {
+            TextButton(onClick = claim, enabled = !claimBusy, modifier = Modifier.heightIn(min = 44.dp).testTag("claim-mine")) {
+                Text(stringResource(R.string.story_ng_claim_mine), style = StoryTextRole.Label.style())
             }
         }
         if (playerId != null) {

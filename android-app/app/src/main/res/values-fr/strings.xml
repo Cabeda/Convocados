@@ -722,4 +722,7 @@
     <string name="story_pay_method_revolut_link">Lien Revolut</string>
     <string name="story_pay_method_cash">Espèces</string>
     <string name="story_pay_method_other">Autre</string>
+    <string name="story_ng_thats_you">C\'est vous ? Touchez votre nom pour le quitter ou le reprendre.</string>
+    <string name="story_ng_claim_mine">C\'est moi</string>
+    <string name="story_ng_claim_error">Impossible de lier %1$s à votre compte. Vérifiez la connexion et réessayez.</string>
 </resources>

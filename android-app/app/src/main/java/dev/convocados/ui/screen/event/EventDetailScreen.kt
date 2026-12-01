@@ -91,6 +91,7 @@ import dev.convocados.ui.screen.event.story.EventRecap
 import dev.convocados.ui.screen.event.story.LineupHeader
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
+import dev.convocados.ui.screen.event.story.claimableRow
 import dev.convocados.ui.screen.event.story.PlayAgain
 import dev.convocados.ui.screen.event.story.playAgainShown
 import dev.convocados.ui.screen.event.story.playAgainView
@@ -868,10 +869,12 @@ class EventDetailViewModel @Inject constructor(
         }
     }
 
-    fun claimPlayer(eventId: String, playerId: String) {
+    /** Link an unlinked row to the viewer's account ("That's me"). [onDone] says whether the server took it. */
+    fun claimPlayer(eventId: String, playerId: String, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             runCatching { api.claimPlayer(eventId, playerId) }
-                .onSuccess { repository.refreshEventDetail(eventId) }
+                .onSuccess { repository.refreshEventDetail(eventId); onDone(true) }
+                .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
         }
     }
 
@@ -1413,6 +1416,8 @@ fun EventDetailScreen(
                 // #1269: linked rows match on userId; an anonymous row added by the
                 // organizer matches on the normalized name (same rule as web).
                 val myPlayer = findSelfRosterRow(ev.players, effectiveUser)
+                // "That's you?": a row an organizer added under the viewer's name, with no account behind it.
+                val claimable = claimableRow(ev.players, effectiveUser)
                 val isOnBench = myPlayer != null && ev.players.indexOf(myPlayer) >= ev.maxPlayers
                 val currentNames = ev.players.map { it.name.lowercase() }.toSet()
                 val fillFraction = if (ev.maxPlayers > 0) active.size.toFloat() / ev.maxPlayers else 0f
@@ -1433,6 +1438,7 @@ fun EventDetailScreen(
                 var adding by remember { mutableStateOf(false) }
                 var manageOpen by remember { mutableStateOf(false) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
+                var claiming by remember { mutableStateOf(false) }
                 var playAgainBusy by remember { mutableStateOf(false) }
                 var playAgainError by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
@@ -1607,6 +1613,24 @@ fun EventDetailScreen(
                                     onLeave = { leaveOpen = true },
                                 )
                             }
+                            val claimFailed = claimable?.let { stringResource(R.string.story_ng_claim_error, it.name) }
+                            val onClaim: () -> Unit = {
+                                if (claimable != null && !claiming) {
+                                    claiming = true
+                                    viewModel.claimPlayer(eventId, claimable.id) { ok ->
+                                        claiming = false
+                                        if (!ok && claimFailed != null) scope.launch { snackbarHostState.showSnackbar(claimFailed, duration = SnackbarDuration.Short) }
+                                    }
+                                }
+                            }
+                            if (claimable != null) {
+                                Text(
+                                    stringResource(R.string.story_ng_thats_you),
+                                    style = StoryTextRole.Caption.style(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 4.dp).testTag("claim-hint"),
+                                )
+                            }
                             // One roster: a single typographic list of names. Once teams are drawn they replace it (the same
                             // people, grouped, never listed twice).
                             val split = splitRoster(ev.players, ev.maxPlayers)
@@ -1629,7 +1653,7 @@ fun EventDetailScreen(
                                     if (split.active.isEmpty()) {
                                         Text(stringResource(R.string.story_ng_lineup_empty), style = StoryTextRole.Caption.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     } else {
-                                        RosterRows(split.active, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                                        RosterRows(split.active, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, claimId = claimable?.id, claimBusy = claiming, onClaim = onClaim)
                                     }
                                 }
                             }
@@ -1651,11 +1675,14 @@ fun EventDetailScreen(
                                         userIds = ev.players.mapNotNull { p -> p.userId?.let { p.name to it } }.toMap(),
                                         drawnEarly = split.active.size < ev.maxPlayers,
                                         arrived = state.teamMoveAnimation?.playerName,
+                                        claimName = claimable?.name,
+                                        claimBusy = claiming,
                                     ),
                                     mode = state.teamViewMode,
                                     onMode = { viewModel.setTeamViewMode(it) },
                                     onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
                                     onProfile = onUserClick,
+                                    onClaim = onClaim,
                                 )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
@@ -1686,13 +1713,13 @@ fun EventDetailScreen(
                                         style = StoryTextRole.Section.style(),
                                         modifier = Modifier.heightIn(min = 44.dp).semantics { heading() },
                                     )
-                                    RosterRows(undrawn, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, numbered = false, tag = "undrawn-list")
+                                    RosterRows(undrawn, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, numbered = false, tag = "undrawn-list", claimId = claimable?.id, claimBusy = claiming, onClaim = onClaim)
                                 }
                             }
                             // Whoever the drawn teams already name is playing wherever the roster says they are: not "on the bench".
                             val waiting = if (teamsDrawn) benchWithoutDrawn(split.bench, teams, ::normalizeForMatch) else split.bench
                             if (waiting.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon && !playAgain) {
-                                BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                                BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, claimId = claimable?.id, claimBusy = claiming, onClaim = onClaim)
                             }
                             if (!playAgain) WaitingRow(waitingCounts(ev.invited.size, ev.declined.size)) {
                                 Column {

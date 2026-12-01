@@ -722,4 +722,7 @@
     <string name="story_pay_method_revolut_link">Revolut-Link</string>
     <string name="story_pay_method_cash">Bargeld</string>
     <string name="story_pay_method_other">Sonstiges</string>
+    <string name="story_ng_thats_you">Bist du das? Tippe auf deinen Namen, um auszutreten oder ihn zu übernehmen.</string>
+    <string name="story_ng_claim_mine">Das bin ich</string>
+    <string name="story_ng_claim_error">%1$s konnte nicht mit deinem Konto verknüpft werden. Prüfe die Verbindung und versuche es noch einmal.</string>
 </resources>
