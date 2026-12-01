@@ -372,7 +372,7 @@ export const ResponsiveLayout: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     if (!session?.user) { setIsAdminUser(false); return; }
-    apiRequest("GET /api/admin/check").then((d) => setIsAdminUser((d as { isAdmin: boolean }).isAdmin)).catch(() => {});
+    apiRequest("GET /api/admin/check").then((d) => setIsAdminUser(d.isAdmin)).catch(() => {});
   }, [session?.user]);
 
   const handleLangSelect = (code: Locale) => {
