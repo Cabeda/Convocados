@@ -106,4 +106,7 @@ overrides:
   # reached through @lhci/cli. Patched in 1.8.2; the dependent requests v1.
   compression@<1.8.2: '>=1.8.2'
   uuid@<11.1.1: '>=11.1.1'
-  ws@>=8.0.0 <8.20.1: '>=8.20.1'
+  # ws: memory exhaustion via unbounded automatic pong responses
+  # (GHSA-37g9-w4hg-h9qr), patched in 8.23.0. Dev-only: reached through
+  # @lhci/cli -> lighthouse -> puppeteer-core. The upper bound keeps the 8.x line.
+  ws@>=8.0.0 <8.23.0: '>=8.23.0'
