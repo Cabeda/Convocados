@@ -4,6 +4,11 @@ primary_region = "cdg"
 [build]
   dockerfile = "Dockerfile"
 
+# A stopped poll worker must return without a human: heartbeat staleness is
+# otherwise invisible to Fly, which would leave the machine stopped.
+[restart]
+  policy = "always"
+
 [env]
   APP_URL = "https://convocados.cabeda.dev"
   CONCURRENCY = "3"

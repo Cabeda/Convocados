@@ -575,4 +575,67 @@ describe("GET /api/health", () => {
       spy.mockRestore();
     }
   });
+
+  it("strict route returns 503 when the scheduler heartbeat is stale", async () => {
+    const oldNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    const staleAt = new Date(Date.now() - 10 * 60 * 1000);
+    await prisma.schedulerHeartbeat.upsert({
+      where: { id: "scheduler" },
+      create: { id: "scheduler", lastSeenAt: staleAt },
+      update: { lastSeenAt: staleAt },
+    });
+    // Keep replication healthy so the stale heartbeat is the only degraded
+    // cause; otherwise pgrep's failure on the runner returns 503 by itself.
+    vi.doMock("node:child_process", () => ({
+      execSync: vi.fn((cmd: string) => {
+        if (cmd.startsWith("pgrep")) return Buffer.from("1234");
+        return JSON.stringify({
+          databases: [{ path: "/data/db.sqlite", status: "replicating", last_sync_at: new Date().toISOString() }],
+        });
+      }),
+    }));
+    try {
+      vi.resetModules();
+      const { GET: getStrict } = await import("~/pages/api/health/strict");
+      const res = await getStrict(ctx());
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(body.degraded).toBe(true);
+      expect(body.scheduler).toEqual({ running: false, failedJobs: 0 });
+    } finally {
+      process.env.NODE_ENV = oldNodeEnv;
+      vi.doUnmock("node:child_process");
+    }
+  });
+
+  it("strict route returns 200 when the scheduler heartbeat is fresh", async () => {
+    const oldNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    await prisma.schedulerHeartbeat.upsert({
+      where: { id: "scheduler" },
+      create: { id: "scheduler", lastSeenAt: new Date() },
+      update: { lastSeenAt: new Date() },
+    });
+    vi.doMock("node:child_process", () => ({
+      execSync: vi.fn((cmd: string) => {
+        if (cmd.startsWith("pgrep")) return Buffer.from("1234");
+        return JSON.stringify({
+          databases: [{ path: "/data/db.sqlite", status: "replicating", last_sync_at: new Date().toISOString() }],
+        });
+      }),
+    }));
+    try {
+      vi.resetModules();
+      const { GET: getStrict } = await import("~/pages/api/health/strict");
+      const res = await getStrict(ctx());
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.degraded).toBeUndefined();
+      expect(body.scheduler).toEqual({ running: true, failedJobs: 0 });
+    } finally {
+      process.env.NODE_ENV = oldNodeEnv;
+      vi.doUnmock("node:child_process");
+    }
+  });
 });
