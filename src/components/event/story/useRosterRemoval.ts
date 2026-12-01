@@ -31,8 +31,8 @@ function clientId(): string {
 
 /**
  * Removing a player from the list, optimistic with a precise rollback, and the 60-second Undo.
- * Undo is offered only to someone the server will take it from: the removal route lets a player
- * take themselves off and anyone take off an anonymous row, but the undo route is organizer-only.
+ * Undo is offered here to organizers. The server also hands the token only to people undo-remove will accept (organizers,
+ * and a player taking their own place back); to anyone else it answers `undo: null`.
  */
 export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWrite, perms, notify }: Args) {
   const t = useT();
@@ -97,5 +97,8 @@ export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWri
     return () => clearTimeout(id);
   }, [undo]);
 
-  return { remove, undo, runUndo, dismissUndo, error, clearError: useCallback(() => setError(null), []), busy };
+  /** Show the Undo for a removal made elsewhere (the player leaving): the server only sent a token it will accept. */
+  const offerUndo = useCallback((token: UndoState | null | undefined) => setUndo(token ?? null), []);
+
+  return { remove, undo, offerUndo, runUndo, dismissUndo, error, clearError: useCallback(() => setError(null), []), busy };
 }
