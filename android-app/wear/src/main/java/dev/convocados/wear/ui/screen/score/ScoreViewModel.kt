@@ -95,11 +95,18 @@ class ScoreViewModel @Inject constructor(
 
             // Durable: a queued start blocked on an expired session still asks
             // for a sign-in after a process death or a screen re-entry.
-            val needsSignIn = repository.startNeedsSignIn(eventId)
             val game = repository.getGame(eventId)
             val scheduledKickoffMs = game?.dateTime?.let { parseInstant(it)?.toEpochMilli() }
             val durationMinutes = game?.let { sportDurationMinutes(it.sport) } ?: 60
             repository.refreshHistory(eventId)
+
+            // Observe the flag, not a one-shot read: a background sync that
+            // drains the queue must clear the sign-in message on its own.
+            viewModelScope.launch {
+                repository.observeStartNeedsSignIn(eventId).collect { needs ->
+                    _uiState.update { it.copy(signInRequired = needs) }
+                }
+            }
 
             combine(
                 repository.observeLatestHistoryForEvent(eventId),
@@ -155,7 +162,7 @@ class ScoreViewModel @Inject constructor(
                         nextAlarmFraction = nextAlarmFraction,
                         keepScreenOn = settings.keepScreenOn,
                         isLocalStart = history?.id?.startsWith(WearHistoryEntity.LOCAL_START_PREFIX) == true,
-                        signInRequired = needsSignIn || state.signInRequired,
+                        signInRequired = state.signInRequired,
                         isLoading = false,
                     )
                 }
