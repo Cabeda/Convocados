@@ -94,6 +94,18 @@ describe("pipeline config", () => {
       "pipeline.gatedPaths",
     ],
     ["an unknown submit value", edit("submit: review", "submit: comment-only"), "review.submit"],
+    [
+      "a quoted boolean",
+      edit("requireBodyMatchesDiff: true", 'requireBodyMatchesDiff: "false"'),
+      "review.requireBodyMatchesDiff",
+    ],
+    [
+      "a YAML-1.1 no",
+      edit("closeStaleSweeperIssues: true", "closeStaleSweeperIssues: no"),
+      "pipeline.reconcile.closeStaleSweeperIssues",
+    ],
+    ["an empty diff operand", edit('when: "diff:^(src/pages/|e2e/)"', 'when: "diff:"'), "pipeline.gates[3].when"],
+    ["an empty dir operand", edit('when: "diff:^(src/pages/|e2e/)"', 'when: "dir:"'), "pipeline.gates[3].when"],
   ])("rejects %s", (_label, text, path) => {
     expect(issuesOf(text).map((i) => i.path)).toContain(path);
   });

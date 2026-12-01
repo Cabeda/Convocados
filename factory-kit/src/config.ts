@@ -43,6 +43,15 @@ class Collector {
     this.add(at(path, key), `expected an integer >= ${min}`);
     return fallback;
   }
+  bool(obj: Obj, key: string, path: string, fallback: boolean): boolean {
+    const value = obj[key];
+    if (value === undefined) return fallback;
+    if (typeof value === "boolean") return value;
+    // `no`, `off` and a quoted "false" are strings: treating them as truthy
+    // would silently invert a setting the author disabled.
+    this.add(at(path, key), "expected true or false (a quoted or YAML-1.1 value is a string)");
+    return fallback;
+  }
   object(obj: Obj, key: string, path: string): Obj {
     const value = obj[key];
     if (isObj(value)) return value;
@@ -62,6 +71,10 @@ function condition(raw: unknown, path: string, c: Collector): GateCondition {
   if (raw === undefined || raw === "always") return { kind: "always" };
   if (typeof raw === "string" && raw.startsWith("diff:")) {
     const pattern = raw.slice(5);
+    if (!pattern) {
+      c.add(path, 'expected a regex after "diff:"');
+      return { kind: "always" };
+    }
     try {
       new RegExp(pattern);
       return { kind: "diff", pattern };
@@ -71,7 +84,12 @@ function condition(raw: unknown, path: string, c: Collector): GateCondition {
     }
   }
   if (typeof raw === "string" && raw.startsWith("dir:")) {
-    return { kind: "dir", prefix: raw.slice(4) };
+    const prefix = raw.slice(4);
+    if (!prefix) {
+      c.add(path, 'expected a path prefix after "dir:"');
+      return { kind: "always" };
+    }
+    return { kind: "dir", prefix };
   }
   c.add(path, `unknown condition ${JSON.stringify(raw)} (allowed: "always", "diff:<regex>", "dir:<prefix>")`);
   return { kind: "always" };
@@ -185,6 +203,7 @@ export function loadConfig(text: string): PipelineConfig {
   };
   const reconcileRaw = optionalObject(pipelineRaw, "reconcile", "pipeline", c);
   closed(reconcileRaw, ["closeStaleSweeperIssues"], "pipeline.reconcile", c);
+  const closeStaleSweeperIssues = c.bool(reconcileRaw, "closeStaleSweeperIssues", "pipeline.reconcile", true);
   const rebase = oneOf(
     c.string(pipelineRaw, "rebase", "pipeline", "auto"),
     ["auto", "off"] as const,
@@ -197,6 +216,7 @@ export function loadConfig(text: string): PipelineConfig {
   const reviewRaw = c.object(raw, "review", "");
   closed(reviewRaw, ["maxRounds", "requireBodyMatchesDiff", "approveAs", "submit", "onExhausted"], "review", c);
   const maxRounds = c.int(reviewRaw, "maxRounds", "review", 3);
+  const requireBodyMatchesDiff = c.bool(reviewRaw, "requireBodyMatchesDiff", "review", true);
   if (maxRounds > 10) c.add("review.maxRounds", "expected <= 10");
   const submit = oneOf(c.string(reviewRaw, "submit", "review", "review"), ["review", "comment"] as const, "review.submit", c);
   const onExhausted = oneOf(
@@ -232,13 +252,13 @@ export function loadConfig(text: string): PipelineConfig {
       scope,
       admission,
       rebase,
-      reconcile: { closeStaleSweeperIssues: reconcileRaw.closeStaleSweeperIssues !== false },
+      reconcile: { closeStaleSweeperIssues },
       gatedPaths,
       gates,
     },
     review: {
       maxRounds,
-      requireBodyMatchesDiff: reviewRaw.requireBodyMatchesDiff !== false,
+      requireBodyMatchesDiff,
       approveAs: "reviewer",
       submit,
       onExhausted,
