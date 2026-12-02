@@ -50,7 +50,7 @@ jobs:
     # Same activation as every role, plus the two event guards that matter:
     #  * a `pull_request` from a fork or from Dependabot gets a read-only token,
     #    so the dispatch would 403 — skipped, not failed, like the Reviewer;
-    #  * only the label that queues work wakes the Fixer; `dex` and the rest are
+    #  * only the label that queues work wakes the Fixer; every other label is
     #    noise and each would have started a run.
     if: >-
       vars.FACTORY_PAUSED != 'true' &&
@@ -64,6 +64,7 @@ jobs:
     permissions:
       actions: write
       issues: read
+      pull-requests: read
     timeout-minutes: 5
     # A burst of events coalesces into one run waiting behind the one running,
     # and never cancels a wake that is mid-dispatch.
@@ -76,6 +77,11 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/factory
+      # admission.ts is TypeScript run by node directly: the picker needs the
+      # same Node 24 the other jobs pin, not whatever the image ships.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Dispatch the roles that have work
         env:
           GH_TOKEN: ${{ github.token }}
@@ -161,6 +167,18 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: node scripts/factory/blocked-nudge.ts
+
+      # Mechanical queue hygiene, before the agent: an evidence Issue whose pull
+      # request merged, a Change whose review rounds are spent, a Change only
+      # behind main. Each is a deterministic rule, so it is a script rather than
+      # a paragraph in a prompt (and it runs even when the agent step fails).
+      - name: Reconcile queue state
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/factory/housekeep.ts
 
       - name: Housekeeping
         # The real budget. A step that times out exits non-zero, and this absorbs

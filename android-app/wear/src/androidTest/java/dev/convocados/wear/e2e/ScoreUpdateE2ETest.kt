@@ -158,10 +158,16 @@ class ScoreUpdateE2ETest {
         assumeTrue("No session cookie returned", sessionCookie.isNotBlank())
 
         // ── Step 2: Exchange session for OAuth token ─────────────────────
+        // Mint the PKCE verifier locally; only the S256 challenge is sent.
+        val verifier = dev.convocados.wear.data.auth.Pkce.generateVerifier()
+        val challenge = dev.convocados.wear.data.auth.Pkce.challenge(verifier)
+
         // GET mobile-callback to get a one-time code
         val callbackResponse = httpClient.get("$backendUrl/api/auth/mobile-callback") {
             header("Cookie", sessionCookie)
             parameter("redirect_uri", "convocados://auth")
+            parameter("code_challenge", challenge)
+            parameter("code_challenge_method", "S256")
         }
 
         // Should be a 302 redirect to convocados://auth?code=...
@@ -177,7 +183,7 @@ class ScoreUpdateE2ETest {
         // POST to exchange code for tokens
         val tokenResponse = httpClient.post("$backendUrl/api/auth/mobile-callback") {
             contentType(ContentType.Application.Json)
-            setBody("""{"code":"$code"}""")
+            setBody("""{"code":"$code","code_verifier":"$verifier"}""")
         }
         assumeTrue(
             "Token exchange failed (status=${tokenResponse.status})",

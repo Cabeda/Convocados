@@ -324,6 +324,46 @@ describe("manual save keeps the draw coherent", () => {
     expect([...mirroredSlots.values()].every((slot) => typeof slot === "number")).toBe(true);
   });
 
+  it("reconciles each team by its own identity when two teams share a label", async () => {
+    const { event } = await seedEvent();
+    await seedPlayers(event.id, 7);
+
+    // The rename route accepts identical labels, so two stored teams can share
+    // a name while holding different formations and splits. Keying the layout
+    // write-back by name collapses both onto the last match and stamps its
+    // formation/slots onto the first team as well.
+    const first = await prisma.teamResult.create({
+      data: {
+        name: "Ninjas",
+        eventId: event.id,
+        formation: CHOSEN_FORMATION,
+        members: {
+          create: ["Player 1", "Player 2", "Player 3", "Player 4"].map((name, i) => ({ name, order: i })),
+        },
+      },
+    });
+    const second = await prisma.teamResult.create({
+      data: {
+        name: "Ninjas",
+        eventId: event.id,
+        formation: DEFAULT_FORMATION,
+        members: {
+          create: ["Player 5", "Player 6", "Player 7"].map((name, i) => ({ name, order: i })),
+        },
+      },
+    });
+
+    await reconcileFormations(event.id, SPORT);
+
+    const teams = await loadTeams(event.id);
+    const byId = new Map(teams.map((team) => [team.id, team]));
+
+    expect(byId.get(first.id)!.formation).toBe(CHOSEN_FORMATION);
+    expect(byId.get(first.id)!.members.map((m) => m.slot)).toEqual([0, 1, 2, 3]);
+    expect(byId.get(second.id)!.formation).toBe(DEFAULT_FORMATION);
+    expect(byId.get(second.id)!.members.map((m) => m.slot)).toEqual([0, 1, 2]);
+  });
+
   it("writes the layout through the caller's transaction, so an aborted save leaves nothing behind", async () => {
     const { event } = await seedEvent();
     // A stored formation from another sport: it cannot label this draw, so the

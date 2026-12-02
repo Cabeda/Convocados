@@ -437,7 +437,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     // ── Share URL ─────────────────────────────────────────────────────────
     fun getShareUrl(eventId: String): String =
-        "${client.getLoginUrl("").substringBefore("/api")}/events/$eventId"
+        "${client.serverUrl}/events/$eventId"
 
     // ── MVP Voting ────────────────────────────────────────────────────────
     suspend fun castMvpVote(eventId: String, historyId: String, votedForPlayerId: String): MvpVoteResponse =

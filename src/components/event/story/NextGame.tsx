@@ -146,6 +146,8 @@ export function NextGame(p: NextGameProps) {
   const myRow = viewer ? event.players.find((x) => x.userId === viewer.id) ?? null : null;
   // A row an organizer added under the viewer's name before they signed in: theirs to leave or claim, never linked by guesswork (#1331).
   const nameRow = viewer && !myRow ? findSelfRosterRow(event.players, viewer) : null;
+  // The self-check the page shows: the viewer already has a place, linked or only named (#1269).
+  const selfRowId = myRow?.id ?? nameRow?.id ?? null;
   // The team is called what the teams block calls it: "Team 2" until a group renames it.
   const teamIndex = myRow ? event.teamResults.findIndex((tr) => tr.members.some((m) => m.name === myRow.name)) : -1;
   const myTeam = teamIndex >= 0 ? teamTitle(event.teamResults[teamIndex].name, teamIndex) : null;
@@ -228,20 +230,22 @@ export function NextGame(p: NextGameProps) {
   const decline = async () => { if (await roster.decline()) focusRow(); };
 
   // Deep links: ?action=join joins once the page is ready; ?action=pay opens the payment dialog.
+  // A join link obeys the page's self-check too: when the roster already names the viewer
+  // (linked or not), there is nothing to join and a POST would recreate the duplicate row (#1333).
   const handledRef = useRef({ join: false, pay: false });
   const canAct = phase === "open" || phase === "live";
   const hasViewer = !!viewer;
-  const autoJoin = useEffectEvent(() => { void join(); });
+  const autoJoin = useEffectEvent(() => { if (!selfRowId) void join(); });
   const autoPay = useEffectEvent(() => setNudgeOpen(true));
   useEffect(() => {
     if (!canAct || !hasViewer) return;
     if (p.deepLinkAction === "pay" && !handledRef.current.pay) { handledRef.current.pay = true; autoPay(); }
-    if (p.deepLinkAction === "join" && !handledRef.current.join && view.kind === "choose") {
+    if (p.deepLinkAction === "join" && !handledRef.current.join && view.kind === "choose" && !selfRowId) {
       handledRef.current.join = true;
       const timer = setTimeout(autoJoin, 500);
       return () => clearTimeout(timer);
     }
-  }, [canAct, hasViewer, view.kind, p.deepLinkAction]);
+  }, [canAct, hasViewer, view.kind, p.deepLinkAction, selfRowId]);
 
   if (phase === "none") {
     return (
