@@ -26,7 +26,7 @@ import dev.convocados.wear.data.local.entity.WearPlayerEntity
         PendingRosterChangeEntity::class,
         PendingActionEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class WearDatabase : RoomDatabase() {
@@ -38,6 +38,13 @@ abstract class WearDatabase : RoomDatabase() {
     abstract fun pendingActionDao(): PendingActionDao
 
     companion object {
+        /** v8 to v9: cache the Event's duration so the watch and Home agree on the game phase. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `wear_games` ADD COLUMN `durationMinutes` INTEGER NOT NULL DEFAULT 60")
+            }
+        }
+
         /** v7 to v8: queue create-shaped watch actions (start game, add player). */
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
