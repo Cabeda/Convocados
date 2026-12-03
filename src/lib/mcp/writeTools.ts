@@ -855,6 +855,12 @@ async function claimPlayer(args: Record<string, unknown>, ctx: AuthContext) {
     if (message === "Player not found.") {
       throw new McpError(message, -32001, 404);
     }
+    if (message === "Event access required.") {
+      throw new McpError(message, -32001, 403);
+    }
+    if (message.includes("archived") || message.includes("already played")) {
+      throw new McpError(message, -32001, 409);
+    }
     if (message.includes("already linked") || message.includes("already have") || message.includes("already claimed")) {
       throw new McpError(message, -32001, 409);
     }
@@ -1147,7 +1153,7 @@ export const WRITE_TOOLS: ToolDef[] = [
     name: "convocados_claim_player",
     title: "Claim player profile",
     description:
-      "Claim an anonymous player slot and link it to your account. Self-service; renames the player across teams, ratings, and history.",
+      "Claim an anonymous player slot and link it to your account; renames the player on the roster and teams. On a password-locked event only the owner or an admin may claim, because the MCP caller cannot present the event password or an invite token; an existing settled result is also refused.",
     inputSchema: {
       type: "object",
       properties: {

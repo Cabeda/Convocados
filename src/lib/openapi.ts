@@ -1343,7 +1343,21 @@ export const openApiSpec = {
         parameters: [eventIdParam],
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { playerId: { type: "string" } }, required: ["playerId"] } } },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  playerId: { type: "string" },
+                  inviteToken: {
+                    type: "string",
+                    description: "PlayerInvite token for this player; lets a locked Event's invitee claim their own settled history",
+                  },
+                },
+                required: ["playerId"],
+              },
+            },
+          },
         },
         responses: { "200": { description: "Player claimed" }, ...errorResponses },
       },
