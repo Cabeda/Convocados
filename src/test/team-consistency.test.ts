@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "../lib/db.server";
 import { resetApiRateLimitStore } from "../lib/apiRateLimit.server";
-import { validateTeams, removePlayerFromTeams, addPlayerToTeams } from "~/lib/teamFormation.server";
+import { validateTeams, removePlayerFromTeams, addPlayerToTeams, autoRandomizeIfFull } from "~/lib/teamFormation.server";
 import { PUT as saveTeamNames } from "~/pages/api/events/[id]/team-names";
 
 function putCtx(params: Record<string, string>, body: unknown) {
@@ -709,5 +709,62 @@ describe("Team Roster Mutations: Minimal Movements", () => {
     expect(all).toEqual(
       ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"].sort(),
     );
+  });
+});
+
+describe("Balanced draw keeps the teams the same where it can", () => {
+  beforeEach(async () => {
+    await prisma.teamMember.deleteMany();
+    await prisma.teamResult.deleteMany();
+    await prisma.gameHistory.deleteMany();
+    await prisma.playerRating.deleteMany();
+    await prisma.player.deleteMany();
+    await prisma.event.deleteMany();
+    await prisma.user.deleteMany();
+    await resetApiRateLimitStore();
+  });
+
+  async function seedRoster(eventId: string, ratings: number[]) {
+    for (const [i, rating] of ratings.entries()) {
+      await prisma.player.create({ data: { name: `P${i}`, eventId, order: i } });
+      await prisma.playerRating.create({ data: { eventId, name: `P${i}`, rating } });
+    }
+  }
+
+  const lineup = async (eventId: string) => {
+    const teams = await prisma.teamResult.findMany({ where: { eventId }, include: { members: true } });
+    const names = (team: string) => teams.find((t) => t.name === team)!.members.map((m) => m.name).sort();
+    return { ninjas: names("Ninjas"), gunas: names("Gunas") };
+  };
+
+  it("a leave with a bench promotion keeps every remaining player on their side when it stays even", async () => {
+    const event = await seedEvent({ balanced: true });
+    await seedRoster(event.id, Array.from({ length: 11 }, () => 1000));
+    await seedTeams(event.id, ["P0", "P1", "P2", "P3", "P4"], ["P5", "P6", "P7", "P8", "P9"]);
+
+    await removePlayerFromTeams(event.id, "P4", "P10");
+
+    const { ninjas, gunas } = await lineup(event.id);
+    expect(ninjas).toEqual(["P0", "P1", "P10", "P2", "P3"]); // P10 takes the leaver's side
+    expect(gunas).toEqual(["P5", "P6", "P7", "P8", "P9"]);
+  });
+
+  it("the first draw of a new week starts from last week's teams", async () => {
+    const event = await seedEvent({ balanced: true, maxPlayers: 4 });
+    await seedRoster(event.id, [1000, 1000, 1000, 1000]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(Date.now() - 7 * 86400_000), status: "played",
+        scoreOne: 1, scoreTwo: 0, teamOneName: "Ninjas", teamTwoName: "Gunas",
+        teamsSnapshot: JSON.stringify([
+          { team: "Ninjas", players: [{ name: "P0", order: 0 }, { name: "P3", order: 1 }] },
+          { team: "Gunas", players: [{ name: "P1", order: 0 }, { name: "P2", order: 1 }] },
+        ]),
+      },
+    });
+
+    await autoRandomizeIfFull(event.id, 4);
+
+    expect(await lineup(event.id)).toEqual({ ninjas: ["P0", "P3"], gunas: ["P1", "P2"] });
   });
 });

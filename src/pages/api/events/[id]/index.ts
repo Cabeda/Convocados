@@ -7,6 +7,7 @@ import { computePostGameStatus } from "../../../../lib/postgame.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
+import { teamBalanceView } from "../../../../lib/teamBalance";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({
@@ -294,6 +295,15 @@ export const GET: APIRoute = async ({ params, request }) => {
     }))
     .filter((tr) => tr.members.length > 0);
 
+  // How even the drawn teams are, as each side's win chance. Shown to everyone:
+  // it reveals no single player's rating. Only where ratings are tracked.
+  let teamBalance = null;
+  if (event.eloEnabled && filteredTeamResults.length === 2) {
+    const names = filteredTeamResults.flatMap((tr) => tr.members.map((m) => m.name));
+    const rows = await prisma.playerRating.findMany({ where: { eventId: event.id, name: { in: names } }, select: { name: true, rating: true } });
+    teamBalance = teamBalanceView(filteredTeamResults, new Map(rows.map((r) => [r.name, r.rating])));
+  }
+
   // Post-game wrap-up status rides the initial payload so the UI can decide
   // whether to render the post-game banner without flashing it and hiding it
   // after a client-side fetch resolves. Only computed for authenticated
@@ -316,6 +326,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     hasLastGame: hasRecappableGame(latestHistory),
     postGameStatus,
     teamResults: filteredTeamResults,
+    teamBalance,
     gameId: event.currentGameId ?? null,
     gameStatus,
     gameScoreOne,

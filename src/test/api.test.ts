@@ -1570,3 +1570,31 @@ describe("GET /api/events/public", () => {
     expect(body.data.map((e: { title: string }) => e.title)).toEqual(["Sooner", "Later"]);
   });
 });
+
+describe("GET /api/events/[id] — team balance", () => {
+  async function seedDrawn(eloEnabled: boolean) {
+    const event = await prisma.event.create({
+      data: { title: "Drawn", location: "Pitch", dateTime: new Date(Date.now() + 86400_000), eloEnabled },
+    });
+    await prisma.player.createMany({ data: [{ name: "Strong", eventId: event.id, order: 0 }, { name: "Weak", eventId: event.id, order: 1 }] });
+    await prisma.playerRating.createMany({ data: [{ eventId: event.id, name: "Strong", rating: 1300 }, { eventId: event.id, name: "Weak", rating: 1000 }] });
+    await prisma.teamResult.create({ data: { name: "Ninjas", eventId: event.id, members: { create: [{ name: "Strong", order: 0 }] } } });
+    await prisma.teamResult.create({ data: { name: "Gunas", eventId: event.id, members: { create: [{ name: "Weak", order: 0 }] } } });
+    return event;
+  }
+
+  it("reports each side's win chance without exposing any player's rating", async () => {
+    const event = await seedDrawn(true);
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
+    expect(body.teamBalance.percent[0]).toBeGreaterThan(80); // 300-point gap
+    expect(body.teamBalance.balanced).toBe(false);
+    expect(JSON.stringify(body)).not.toContain("1300");
+  });
+
+  it("is null when ratings are not tracked for the event", async () => {
+    const event = await seedDrawn(false);
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).toBeNull();
+  });
+});
