@@ -432,6 +432,26 @@ describe("MCP write tools — remove_player", () => {
     const res = await POST(ctx(callTool("convocados_remove_player", { eventId: event.id, playerId: "nope" })));
     expect(res.status).toBe(404);
   });
+
+  it("refuses to remove a player once the Game has ended", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, {
+      dateTime: new Date(Date.now() - 3 * 3_600_000), durationMinutes: 60,
+    });
+    const player = await addActivePlayer(event.id, event.currentGameId!, "Alice");
+    const played = await prisma.teamResult.create({ data: { eventId: event.id, name: "Ninjas" } });
+    await prisma.teamMember.create({ data: { teamResultId: played.id, name: "Alice", order: 0 } });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["manage:players"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_remove_player", { eventId: event.id, playerId: player.id })));
+
+    expect(res.status).toBe(409);
+    expect((await prisma.player.findUnique({ where: { id: player.id } }))?.archivedAt).toBeNull();
+    const teams = await prisma.teamResult.findMany({ where: { eventId: event.id }, include: { members: true } });
+    expect(teams).toHaveLength(1);
+    expect(teams[0].id).toBe(played.id);
+    expect(teams[0].members.map((m) => m.name)).toEqual(["Alice"]);
+  });
 });
 
 describe("MCP write tools — randomize_teams", () => {
@@ -588,6 +608,58 @@ describe("MCP write tools — randomize_teams", () => {
     });
     expect(debits).toHaveLength(4);
     expect(debits.every((d) => d.amountCents === 1250)).toBe(true);
+  });
+
+  it("refuses to redraw the lineup once the Game has ended", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, {
+      maxPlayers: 4, dateTime: new Date(Date.now() - 3 * 3_600_000), durationMinutes: 60,
+    });
+    for (const [i, name] of ["Alice", "Bob", "Carol", "Dave"].entries()) {
+      await addActivePlayer(event.id, event.currentGameId!, name, i);
+    }
+    const played = await prisma.teamResult.create({ data: { eventId: event.id, name: "Ninjas" } });
+    await prisma.teamMember.create({ data: { teamResultId: played.id, name: "Alice", order: 0 } });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["manage:teams"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_randomize_teams", { eventId: event.id })));
+
+    expect(res.status).toBe(409);
+    const teams = await prisma.teamResult.findMany({ where: { eventId: event.id }, include: { members: true } });
+    expect(teams).toHaveLength(1);
+    expect(teams[0].id).toBe(played.id);
+    expect(teams[0].members.map((m) => m.name)).toEqual(["Alice"]);
+  });
+});
+
+describe("MCP write tools — set_teams", () => {
+  it("refuses to rewrite the lineup once the Game has ended", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, {
+      maxPlayers: 4, dateTime: new Date(Date.now() - 3 * 3_600_000), durationMinutes: 60,
+    });
+    for (const [i, name] of ["Alice", "Bob"].entries()) {
+      await addActivePlayer(event.id, event.currentGameId!, name, i);
+    }
+    const [alice, bob] = await prisma.eventPlayer.findMany({
+      where: { eventId: event.id },
+      orderBy: { name: "asc" },
+    });
+    const played = await prisma.teamResult.create({ data: { eventId: event.id, name: "Ninjas" } });
+    await prisma.teamMember.create({ data: { teamResultId: played.id, name: "Alice", order: 0 } });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["manage:teams"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_set_teams", {
+      eventId: event.id,
+      teamOnePlayerIds: [bob.id],
+      teamTwoPlayerIds: [alice.id],
+    })));
+
+    expect(res.status).toBe(409);
+    const teams = await prisma.teamResult.findMany({ where: { eventId: event.id }, include: { members: true } });
+    expect(teams).toHaveLength(1);
+    expect(teams[0].id).toBe(played.id);
+    expect(teams[0].members.map((m) => m.name)).toEqual(["Alice"]);
   });
 });
 

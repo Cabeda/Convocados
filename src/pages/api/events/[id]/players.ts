@@ -7,6 +7,7 @@ import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { activeRosterEventPlayerById } from "../../../../lib/rosterChange.server";
 import { applyRosterChange, resetInviteRateLimitStores } from "../../../../lib/applyRosterChange.server";
 import { readPosition } from "../../../../lib/positions";
+import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
 import {
   IDEMPOTENCY_HEADER,
   getCachedResponse,
@@ -97,7 +98,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   if (limited) return limited;
 
   const eventId = params.id ?? "";
-  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true } });
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, dateTime: true, durationMinutes: true } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
   const session = await getSession(request);
@@ -105,6 +106,9 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   if (!isOwner && !isAdmin) {
     return Response.json({ error: "Only the event owner can do this." }, { status: 403 });
   }
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) return lineupLockedResponse();
 
   const body = await request.json().catch(() => ({} as Record<string, unknown>));
   const name = String((body as Record<string, unknown>).name ?? "").trim();
@@ -147,7 +151,7 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   //
   // This only reads. Keeping resolution side-effect free is what guarantees the 403
   // below has not already changed anything.
-  const owner = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, isPublic: true, accessPassword: true } });
+  const owner = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, isPublic: true, accessPassword: true, dateTime: true, durationMinutes: true } });
   if (!owner) return Response.json({ error: "Not found." }, { status: 404 });
 
   const row = await prisma.player.findFirst({
@@ -181,6 +185,9 @@ export const DELETE: APIRoute = async ({ params, request }) => {
       return Response.json({ error: "This player is account-linked and can only be removed by themselves or the event owner." }, { status: 403 });
     }
   }
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(owner)) return lineupLockedResponse();
 
   // Soft-archive + notify + log + re-index, with the warn-the-rest push gated on (48h + bench-empty).
   // Self-removal (the player is removing themselves) uses actor.kind="self" so the auto-unfollow fires.

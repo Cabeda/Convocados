@@ -31,6 +31,7 @@ import { assignTeams, getActivePlayers } from "../teamAssignment.server";
 import { setEventCost } from "../eventCost.server";
 import { claimPlayer as claimPlayerFn } from "../claimPlayer.server";
 import { applyNoShowTransition } from "../priority.server";
+import { lineupLocked, LINEUP_LOCKED_MESSAGE } from "../lineupLock.server";
 
 /**
  * MCP write tools (V1.5). All mutations reuse the same server-side libs as
@@ -128,7 +129,10 @@ async function addPlayer(args: Record<string, unknown>, ctx: AuthContext) {
 async function removePlayer(args: Record<string, unknown>, ctx: AuthContext) {
   const eventId = args.eventId as string | undefined;
   if (!eventId) throw new McpError("eventId required", -32602, 400);
-  await requireEventAccess(ctx, eventId);
+  const event = await requireEventAccess(ctx, eventId);
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) throw new McpError(LINEUP_LOCKED_MESSAGE, -32001, 409);
 
   const byId = (args.playerId as string | undefined) ?? undefined;
   const byName = typeof args.name === "string" ? args.name.trim() : undefined;
@@ -161,6 +165,9 @@ async function randomizeTeams(args: Record<string, unknown>, ctx: AuthContext) {
   const eventId = args.eventId as string | undefined;
   if (!eventId) throw new McpError("eventId required", -32602, 400);
   const event = await requireEventAccess(ctx, eventId);
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) throw new McpError(LINEUP_LOCKED_MESSAGE, -32001, 409);
 
   // ADR 0016: same filtered Roster the REST /randomize route draws from, so an
   // agent-drawn write is built from the current Game's members and nobody else.
@@ -739,6 +746,9 @@ async function setTeams(args: Record<string, unknown>, ctx: AuthContext) {
   const eventId = args.eventId as string | undefined;
   if (!eventId) throw new McpError("eventId required", -32602, 400);
   const event = await requireEventAccess(ctx, eventId);
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) throw new McpError(LINEUP_LOCKED_MESSAGE, -32001, 409);
 
   const teamOnePlayerIds = args.teamOnePlayerIds;
   const teamTwoPlayerIds = args.teamTwoPlayerIds;
