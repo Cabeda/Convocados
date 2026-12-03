@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession, checkOwnership } from "../../../../lib/auth.helpers.server";
+import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { getScoringType } from "../../../../lib/scoring";
 type Side = "one" | "two";
@@ -20,9 +21,12 @@ async function liveGame(params: { id?: string }, request: Request) {
   if (!game || game.status === "cancelled" || game.status === "played") return fail(409, "This game is not in progress.");
   return { game };
 }
-/** Public read, mirroring the score the event payload serves to anonymous viewers. */
-export const GET: APIRoute = async ({ params }) => {
-  const event = await prisma.event.findUnique({ where: { id: params.id }, select: { currentGameId: true } }); if (!event) return fail(404, "Not found.");
+/** Read the live score under the same gate as the event page: unlocked events stay public, a locked one needs the password. */
+export const GET: APIRoute = async ({ params, request }) => {
+  const event = await prisma.event.findUnique({ where: { id: params.id }, select: { id: true, ownerId: true, accessPassword: true, currentGameId: true } });
+  if (!event) return fail(404, "Not found.");
+  const access = await resolveEventReadAccess(request, event, await getSession(request));
+  if (!access.granted) return fail(403, "This event is password protected.");
   const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true } }) : null;
   return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null });
 };

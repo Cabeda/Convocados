@@ -32,6 +32,16 @@ it("increments on the server for a player, so two taps at once both count", asyn
   asUser(null); const anon = await GET(getCtx);
   expect([anon.status, await anon.json()]).toEqual([200, { scoreOne: 3, scoreTwo: 2 }]);
 });
+it("refuses the public read on a password-locked event", async () => {
+  await seed();
+  await prisma.game.updateMany({ data: { scoreOne: 3, scoreTwo: 2 } });
+  await prisma.event.update({ where: { id: "e1" }, data: { accessPassword: "$2b$10$notarealhash" } });
+  asUser(null);
+  expect((await GET(getCtx)).status).toBe(403);
+  asUser("owner-1", true);
+  const ownerRes = await GET(getCtx);
+  expect([ownerRes.status, await ownerRes.json()]).toEqual([200, { scoreOne: 3, scoreTwo: 2 }]);
+});
 it("refuses unauthenticated and unknown callers, and rejects invalid input", async () => {
   await seed();
   mockGetSession.mockResolvedValueOnce(null);
