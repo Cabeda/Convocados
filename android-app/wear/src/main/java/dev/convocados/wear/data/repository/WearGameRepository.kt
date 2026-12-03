@@ -301,6 +301,7 @@ class WearGameRepository @Inject constructor(
         location = location,
         dateTime = dateTime,
         sport = sport,
+        durationMinutes = durationMinutes,
         maxPlayers = maxPlayers,
         playerCount = playerCount,
         teamOneName = teamOneName.ifBlank { "Team 1" },
