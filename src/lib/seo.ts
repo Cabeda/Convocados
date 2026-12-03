@@ -79,6 +79,29 @@ export function generateEventHead(event: EventHeadInput): EventHead {
   };
 }
 
+interface EventDescriptionInput {
+  location: string;
+  playerCount: number;
+  maxPlayers: number;
+  /** True when the event is password-locked; location and headcount are then withheld. */
+  locked: boolean;
+}
+
+/** The one description a locked Event may expose in its page head. */
+export const LOCKED_EVENT_DESCRIPTION = "Password required to view this event.";
+
+/**
+ * Page meta description for an Event. A password-locked Event withholds its
+ * location and headcount, matching the JSON API, JSON-LD and SSR summary, so a
+ * shared link cannot leak what the owner deliberately locked.
+ */
+export function buildEventDescription(event: EventDescriptionInput): string {
+  if (event.locked) return LOCKED_EVENT_DESCRIPTION;
+
+  const spotsLeft = Math.max(0, event.maxPlayers - event.playerCount);
+  return `${event.location || "Game"} · ${event.playerCount}/${event.maxPlayers} players · ${spotsLeft} spot(s) left`;
+}
+
 interface MetaTagInput {
   title: string;
   description: string;

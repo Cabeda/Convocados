@@ -3,7 +3,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import EventPageComponent from "../../components/EventPage";
 import { prisma } from "../../lib/db.server";
 import { activeParticipantsWhere } from "../../lib/activeParticipants.server";
-import { generateEventHead, generateEventMetaTags } from "../../lib/seo";
+import { buildEventDescription, generateEventHead, generateEventMetaTags } from "../../lib/seo";
 import { buildEventSummary, type EventSummary } from "../../lib/eventSummary";
 import { hasRecappableGame } from "../../lib/eventStory";
 import { nextGameHint as nextGameHintFor, type NextGameHint } from "../../lib/nextGame";
@@ -67,9 +67,14 @@ try {
       maxPlayers: event.maxPlayers, cancelled: currentGame?.status === "cancelled",
     }, Date.now());
     const playerCount = playerNames.length;
-    const spotsLeft = Math.max(0, event.maxPlayers - playerCount);
+    const locked = !!event.accessPassword;
     title = `${event.title} — Convocados`;
-    description = `${event.location || "Game"} · ${playerCount}/${event.maxPlayers} players · ${spotsLeft} spot(s) left`;
+    description = buildEventDescription({
+      location: event.location,
+      playerCount,
+      maxPlayers: event.maxPlayers,
+      locked,
+    });
 
     // ADR 0034: the page is a client-only shell, so the head is the only part
     // an agent that does not run JS can read. Emit structured data for every
@@ -101,7 +106,7 @@ try {
       teams: teamRows
         .map((t) => ({ name: t.name, members: t.members.map((m) => m.name).filter((n) => activeNames.has(n)) }))
         .filter((t) => t.members.length > 0),
-      locked: !!event.accessPassword,
+      locked,
     });
 
     metaTags = generateEventMetaTags({
