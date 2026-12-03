@@ -319,7 +319,45 @@ export const openApiSpec = {
         summary: "Get the Season Rank ladder for an event Season",
         tags: ["Seasons"],
         parameters: [eventIdParam, seasonIdParam],
-        responses: { "200": { description: "Season Rank ladder" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "Season Rank ladder",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["seasonId", "players", "edges", "anchor", "gamesCount", "enabled"],
+                  properties: {
+                    seasonId: { type: "string" },
+                    players: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["name", "hidden", "display", "tier", "games", "provisional"],
+                        properties: {
+                          name: { type: "string" },
+                          hidden: { type: "number" },
+                          display: { type: "number" },
+                          tier: { type: "number" },
+                          tierName: { type: ["string", "null"] },
+                          games: { type: "integer" },
+                          provisional: { type: "boolean" },
+                          seeded: { type: "boolean" },
+                        },
+                      },
+                    },
+                    edges: { type: "array", items: { type: "number" } },
+                    anchor: { type: "number" },
+                    gamesCount: { type: "integer" },
+                    enabled: { type: "boolean" },
+                    youName: { type: ["string", "null"] },
+                  },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
       },
     },
     "/api/events/{id}/seasons/{seasonId}": {
@@ -1587,7 +1625,16 @@ export const openApiSpec = {
         summary: "Get VAPID public key for push subscriptions",
         tags: ["Push"],
         security: anonymous,
-        responses: { "200": { description: "VAPID public key" } },
+        responses: {
+          "200": {
+            description: "VAPID public key",
+            content: { "application/json": { schema: {
+              type: "object",
+              required: ["publicKey"],
+              properties: { publicKey: { type: "string" } },
+            } } },
+          },
+        },
       },
     },
     "/api/push/test": {
@@ -1600,6 +1647,7 @@ export const openApiSpec = {
             description: "Test push sent",
             content: { "application/json": { schema: {
               type: "object",
+              required: ["ok", "delivered", "total"],
               properties: {
                 ok: { type: "boolean" },
                 delivered: { type: "integer", description: "Number of subscriptions that accepted the push" },
@@ -2343,7 +2391,17 @@ export const openApiSpec = {
       get: {
         summary: "Whether the caller is an admin",
         tags: ["Admin"],
-        responses: { "200": { description: "Admin flag" }, "401": { description: "Unauthorized" } },
+        responses: {
+          "200": {
+            description: "Admin flag",
+            content: { "application/json": { schema: {
+              type: "object",
+              required: ["isAdmin"],
+              properties: { isAdmin: { type: "boolean" } },
+            } } },
+          },
+          "401": { description: "Unauthorized" },
+        },
       },
     },
     "/api/admin/stats": {

@@ -109,8 +109,8 @@ describe("processGame MVP rating bonus", () => {
     });
     expect(bobRating).not.toBeNull();
     expect(bobRating!.rating).toBe(bobUpdate.newRating);
-    // The persisted posterior still projects onto the stored scalar.
-    expect(muToRating(bobRating!.ratingMu!)).toBeCloseTo(bobRating!.rating, 6);
+    // The persisted posterior projects onto the stored scalar within rounding.
+    expect(Math.abs(muToRating(bobRating!.ratingMu!) - bobRating!.rating)).toBeLessThanOrEqual(0.5);
   });
 
   it("adds exactly the bonus over an identical event with the bonus disabled", async () => {

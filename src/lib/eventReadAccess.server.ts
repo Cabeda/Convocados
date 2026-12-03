@@ -1,4 +1,5 @@
 import { checkEventAdmin } from "./auth.helpers.server";
+import type { SessionResult } from "./auth.helpers.server";
 import { authenticateRequest } from "./authenticate.server";
 import { prisma } from "./db.server";
 import { checkAccess } from "./eventAccess";
@@ -63,4 +64,54 @@ export async function canReadEventFinances(
   if (userId === event.ownerId) return true;
   if (await checkEventAdmin(event.id, userId)) return true;
   return isEventParticipant(event.id, userId);
+}
+
+export interface EventReadAccess {
+  /** Whether the caller may read the Event's read-only sub-resources. */
+  granted: boolean;
+  /**
+   * Whether the caller may see account-linked identities (userId, image and
+   * follower names). Narrower than `granted`: an `ev_access` cookie proves the
+   * password but is not a reason to expose account IDs.
+   */
+  privileged: boolean;
+  reason?: "password_required";
+}
+
+/**
+ * Gate for an Event's read-only sub-resources (known-player suggestions,
+ * attendance, guest RSVPs).
+ *
+ * ADR 0034: an unlocked Event keeps its anonymous read — the link is the
+ * capability. A password-locked Event takes the same gate as its page: owner,
+ * admin, invitee or a valid `ev_access` cookie. Account-linked identities are
+ * narrower still and only reach the owner, an admin or an invitee.
+ */
+export async function resolveEventReadAccess(
+  request: Request,
+  event: { id: string; ownerId: string | null; accessPassword: string | null },
+  session: SessionResult | null,
+): Promise<EventReadAccess> {
+  const userId = session?.user?.id ?? null;
+  const isOwner = !!(userId && event.ownerId && userId === event.ownerId);
+  const [isInvited, isAdmin] = userId
+    ? await Promise.all([
+        prisma.eventInvite.count({ where: { eventId: event.id, userId } }).then((count) => count > 0),
+        checkEventAdmin(event.id, userId),
+      ])
+    : [false, false];
+  const privileged = isOwner || isAdmin || isInvited;
+
+  if (!event.accessPassword) return { granted: true, privileged };
+
+  const access = checkAccess({
+    eventOwnerId: event.ownerId,
+    accessPassword: event.accessPassword,
+    requestUserId: userId,
+    cookieHeader: request.headers.get("cookie"),
+    eventId: event.id,
+    isInvited: isInvited || isAdmin,
+  });
+
+  return access.granted ? { granted: true, privileged } : { granted: false, privileged, reason: access.reason };
 }

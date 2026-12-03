@@ -190,6 +190,14 @@ class DateTimeUtilTest {
     }
 
     @Test
+    fun `gameListTimeState uses the Event duration over the sport default`() {
+        val kickoff = Instant.parse("2026-08-28T10:00:00Z")
+        // A 30-minute Event ends before the 60-minute football default; 120 is still live.
+        assertEquals(GameListTimeState.ENDED, gameListTimeState("2026-08-28T10:00:00Z", "football-5v5", kickoff.plus(31, ChronoUnit.MINUTES), 30))
+        assertEquals(GameListTimeState.LIVE, gameListTimeState("2026-08-28T10:00:00Z", "football-5v5", kickoff.plus(100, ChronoUnit.MINUTES), 120))
+    }
+
+    @Test
     fun `gameListTimeState returns unknown for an invalid date`() {
         assertEquals(
             GameListTimeState.UNKNOWN,

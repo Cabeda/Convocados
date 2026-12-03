@@ -49,6 +49,10 @@ describe("seasonRank — pure core", () => {
       expect(seedRank(1000, 879)).toBe(1210);
       expect(seedRank(800, 879)).toBe(0);
     });
+    it("rounds a fractional skill to whole Rank Points", () => {
+      expect(seedRank(1000.4, 879)).toBe(1214);
+      expect(seedRank(1000.6, 879)).toBe(1216);
+    });
   });
 
   describe("clampExpected", () => {
@@ -87,6 +91,11 @@ describe("seasonRank — pure core", () => {
   describe("applyGame + softReset", () => {
     it("adds the delta", () => {
       expect(applyGame(100, 12)).toBe(112);
+    });
+    it("keeps the hidden Rank a whole number", () => {
+      expect(applyGame(100.4, 12)).toBe(112);
+      expect(softReset(200, 100)).toBe(150);
+      expect(softReset(201, 100)).toBe(151);
     });
     it("pulls halfway to the seed", () => {
       expect(softReset(200, 100)).toBe(150);

@@ -2,7 +2,7 @@
 
 /**
  * Every operation in the API description, keyed "METHOD /path".
- * Response shapes are `unknown` until the description declares a schema.
+ * A response shape is present only when the description declares a JSON schema.
  */
 export interface ApiOperations {
   "GET /api/health": Record<string, never>;
@@ -174,6 +174,15 @@ export interface ApiOperations {
     params: {
       id: string;
       seasonId: string;
+    };
+    response: {
+      seasonId: string;
+      players: { name: string; hidden: number; display: number; tier: number; tierName?: string | null; games: number; provisional: boolean; seeded?: boolean }[];
+      edges: number[];
+      anchor: number;
+      gamesCount: number;
+      enabled: boolean;
+      youName?: string | null;
     };
   };
   "GET /api/events/{id}/seasons/{seasonId}": {
@@ -1081,8 +1090,18 @@ export interface ApiOperations {
       endpoint: string;
     };
   };
-  "GET /api/push/vapid-public-key": Record<string, never>;
-  "POST /api/push/test": Record<string, never>;
+  "GET /api/push/vapid-public-key": {
+    response: {
+      publicKey: string;
+    };
+  };
+  "POST /api/push/test": {
+    response: {
+      ok: boolean;
+      delivered: number;
+      total: number;
+    };
+  };
   "GET /api/events/{id}/webhooks": {
     params: {
       id: string;
@@ -1365,7 +1384,11 @@ export interface ApiOperations {
       userId?: string;
     };
   };
-  "GET /api/admin/check": Record<string, never>;
+  "GET /api/admin/check": {
+    response: {
+      isAdmin: boolean;
+    };
+  };
   "GET /api/admin/stats": Record<string, never>;
   "GET /api/admin/growth": {
     query: {

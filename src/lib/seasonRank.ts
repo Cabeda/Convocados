@@ -58,17 +58,17 @@ export function kRank(seasonGames: number, { seeded, provisionalWindow }: KRankO
 
 /** Seed hidden Rank from Skill Rating: `max(0, skill - anchor)` in Rank Points. */
 export function seedRank(skill: number, anchor: number): number {
-  return Math.max(0, skill - anchor) * RANK_POINT_SCALE;
+  return Math.round(Math.max(0, skill - anchor) * RANK_POINT_SCALE);
 }
 
-/** Apply a delta to the hidden Rank. */
+/** Apply a delta to the hidden Rank, keeping Rank Points whole. */
 export function applyGame(R: number, delta: number): number {
-  return R + delta;
+  return Math.round(R + delta);
 }
 
 /** Skill-anchored soft reset between Seasons: `R + 0.5 * (seed - R)`. */
 export function softReset(R: number, seed: number): number {
-  return R + 0.5 * (seed - R);
+  return Math.round(R + 0.5 * (seed - R));
 }
 
 /** Displayed Rank: rounded, floored at 0 (the hidden value may dip below). */

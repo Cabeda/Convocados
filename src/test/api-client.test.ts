@@ -67,6 +67,99 @@ describe("generated API client", () => {
     expect(output).toContain("position?: string | null;");
   });
 
+  it("types the response from a declared JSON schema", () => {
+    const output = renderApiClient({
+      paths: {
+        "/api/things/{id}": {
+          get: {
+            parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+            responses: {
+              "200": {
+                description: "A thing",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      required: ["id"],
+                      properties: { id: { type: "string" }, count: { type: "integer" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(output).toContain("response: {");
+    expect(output).toContain("id: string;");
+    expect(output).toContain("count?: number;");
+  });
+
+  it("keeps a nullable response a union with null", () => {
+    const output = renderApiClient({
+      paths: {
+        "/api/things/{id}": {
+          get: {
+            responses: {
+              "200": {
+                description: "A thing, or null",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: ["object", "null"],
+                      properties: { id: { type: "string" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(output).toContain("response: { id?: string } | null;");
+  });
+
+  it("selects the lowest declared 2xx JSON response and ignores non-JSON content", () => {
+    const output = renderApiClient({
+      paths: {
+        "/api/things": {
+          get: {
+            responses: {
+              "500": {
+                description: "Boom",
+                content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" } } } } },
+              },
+              "201": {
+                description: "Created",
+                content: { "application/json": { schema: { type: "object", properties: { id: { type: "string" } } } } },
+              },
+              "202": {
+                description: "Accepted",
+                content: { "text/plain": { schema: { type: "string" } } },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(output).toContain("response: {");
+    expect(output).toContain("id?: string;");
+    expect(output).not.toContain("error?: string;");
+  });
+
+  it("leaves the response out when no JSON schema is declared", () => {
+    const output = renderApiClient({
+      paths: {
+        "/api/things": {
+          get: { responses: { "204": { description: "No content" } } },
+        },
+      },
+    });
+    expect(output).not.toContain("response:");
+  });
+
   it("fails the check mode when the committed output is stale", () => {
     const fresh = renderApiClient(openApiSpec);
     expect(checkApiClient(fresh, openApiSpec)).toBeNull();
