@@ -2,11 +2,13 @@ package dev.convocados.ui.screen.rankings
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import dev.convocados.data.api.SeasonRankMovement
 import dev.convocados.data.api.SeasonRankStanding
 import dev.convocados.data.api.ViewerCrewStanding
@@ -194,6 +196,37 @@ class SeasonRankRevealTest {
         composeRule.onNodeWithText("#1 of 2", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("10 pts", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("+3 pts", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp")
+    fun `the crew delta chip stays on one line on a narrow fold cover screen`() {
+        val narrow = standing.copy(
+            crew = ViewerCrewStanding(
+                crewId = "c1",
+                name = "old bones",
+                place = 3,
+                placeCount = 3,
+                points = 10.25,
+                pointsDelta = 10.25,
+            ),
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(
+                    rank = rank,
+                    standing = narrow,
+                    onWhyClick = {},
+                    onViewSeason = {},
+                    onDismiss = {},
+                    animate = false,
+                )
+            }
+        }
+        composeRule.onNodeWithText("+10.25 pts", useUnmergedTree = true).assertIsDisplayed()
+        val chip = composeRule.onNodeWithTag("season_rank_crew_delta").getBoundsInRoot()
+        assertTrue("the delta chip was squeezed to ${chip.right - chip.left}", chip.right - chip.left >= 48.dp)
+        assertTrue("the delta chip wrapped to ${chip.bottom - chip.top}", chip.bottom - chip.top <= 40.dp)
     }
 
     @Test
