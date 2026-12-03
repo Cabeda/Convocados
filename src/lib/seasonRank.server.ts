@@ -17,18 +17,16 @@ import { seasonCompetitiveWindow } from "./seasonSetup.server";
 import { parseTeamsSnapshot, toLeaderboardGame } from "./gameSnapshot";
 import {
   computeSeasonRank,
+  PROVISIONAL_MIN,
   provisionalGames,
-  seedRank,
-  softReset,
-  tierEdges,
+  seasonTierEdges,
   tierOf,
   TIER_NAMES,
   type PlayerRank,
   type RankGame,
 } from "./seasonRank";
 
-/** Minimum season games before a Tier is shown. */
-export const PROVISIONAL_MIN = 3;
+export { PROVISIONAL_MIN };
 
 export interface SeasonRankPlayer {
   name: string;
@@ -48,6 +46,7 @@ export interface SeasonRankPayload {
   seasonId: string;
   players: SeasonRankPlayer[];
   edges: number[];
+  /** Retired: Seasons start at 0, so there is no skill anchor. Always 0; kept for API compatibility. */
   anchor: number;
   gamesCount: number;
   enabled: boolean;
@@ -63,49 +62,28 @@ interface SnapshotPlayer {
 
 interface SnapshotPayload {
   players: SnapshotPlayer[];
+  /** Tier edges at completion. Absent on snapshots frozen before edges became per-Season. */
+  edges?: number[];
   crews: unknown[];
   winner: string | null;
 }
 
 /**
- * Derive (once) and persist the Event's frozen Rank calibration: anchor = min
- * established Skill Rating, edges = percentile tiers. Re-derived only by an
- * audited admin action.
+ * Latest completed Season before `season`, keyed by player name. A completed
+ * Season that lost its snapshot is re-frozen here, so the next Season still
+ * knows who carried a Rank in.
  */
-export async function ensureRankCalibration(eventId: string): Promise<{ anchor: number; edges: number[] }> {
-  const event = await prisma.event.findUnique({
-    where: { id: eventId },
-    select: { rankAnchor: true, rankTierEdges: true },
-  });
-  if (typeof event?.rankAnchor === "number" && event.rankTierEdges) {
-    try {
-      return { anchor: event.rankAnchor, edges: JSON.parse(event.rankTierEdges) as number[] };
-    } catch {
-      /* fall through and re-derive */
-    }
-  }
-
-  const established = await prisma.playerRating.findMany({
-    where: { eventId, gamesPlayed: { gte: PROVISIONAL_MIN } },
-    select: { rating: true },
-  });
-  const anchor = established.length ? Math.min(...established.map((r) => r.rating)) : 1000;
-  const edges = tierEdges(established.map((r) => seedRank(r.rating, anchor)), TIER_NAMES.length);
-
-  await prisma.event.update({ where: { id: eventId }, data: { rankAnchor: anchor, rankTierEdges: JSON.stringify(edges) } });
-  return { anchor, edges };
-}
-
-/** Latest prior completion snapshot before `season`, keyed by player name. */
 async function loadPriorRank(eventId: string, beforeOpensAt: Date): Promise<Map<string, SnapshotPlayer>> {
-  const prior = await prisma.seasonRankSnapshot.findFirst({
-    where: { eventId, season: { registrationOpensAt: { lt: beforeOpensAt } } },
-    orderBy: { season: { registrationOpensAt: "desc" } },
-    select: { payload: true },
+  const priorSeason = await prisma.season.findFirst({
+    where: { eventId, status: "completed", registrationOpensAt: { lt: beforeOpensAt } },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, rankSnapshot: { select: { payload: true } } },
   });
-  if (!prior) return new Map();
+  if (!priorSeason) return new Map();
+  const payload = priorSeason.rankSnapshot?.payload ?? (await freezeMissingSnapshot(eventId, priorSeason.id));
+  if (!payload) return new Map();
   try {
-    const parsed = JSON.parse(prior.payload) as SnapshotPayload;
+    const parsed = JSON.parse(payload) as SnapshotPayload;
     return new Map(parsed.players.map((p) => [p.name, p]));
   } catch {
     return new Map();
@@ -121,7 +99,6 @@ export async function deriveSeasonRank(eventId: string, seasonId: string): Promi
   if (!season || season.eventId !== eventId) return null;
 
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { rankEnabled: true } });
-  const { anchor, edges } = await ensureRankCalibration(eventId);
 
   const { startsAt, endsAt } = seasonCompetitiveWindow(season);
   const history = await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } });
@@ -136,20 +113,14 @@ export async function deriveSeasonRank(eventId: string, seasonId: string): Promi
   const skill = await getLifetimeSkill(eventId, names);
   const prior = await loadPriorRank(eventId, season.registrationOpensAt);
 
-  const seeds: Record<string, number> = {};
+  // Everyone starts the Season at 0; lifetime skill only prices each game.
+  // `seeded` (a known player) keeps them off the provisional fast K.
   const seeded: Record<string, boolean> = {};
   const skillRecord: Record<string, number> = {};
   for (const n of names) {
     const s = skill.get(n) ?? { rating: 1000, gamesPlayed: 0 };
     skillRecord[n] = s.rating;
-    const p = prior.get(n);
-    if (p) {
-      seeds[n] = softReset(p.hidden, seedRank(s.rating, anchor));
-      seeded[n] = true;
-    } else {
-      seeds[n] = seedRank(s.rating, anchor);
-      seeded[n] = s.gamesPlayed > 0;
-    }
+    seeded[n] = prior.has(n) || s.gamesPlayed > 0;
   }
 
   const games: RankGame[] = qualifying.map((g) => ({
@@ -162,11 +133,10 @@ export async function deriveSeasonRank(eventId: string, seasonId: string): Promi
   const result = computeSeasonRank({
     games,
     skill: skillRecord,
-    seeds,
     seeded,
     provisionalWindow: provisionalGames(Math.max(qualifying.length, 1)),
-    edges,
   });
+  const edges = seasonTierEdges(result.values());
 
   const players: SeasonRankPlayer[] = season.memberships.map((m) => {
     const r = result.get(m.eventPlayer.name);
@@ -177,7 +147,7 @@ export async function deriveSeasonRank(eventId: string, seasonId: string): Promi
     seasonId,
     players,
     edges,
-    anchor,
+    anchor: 0,
     gamesCount: qualifying.length,
     enabled: event?.rankEnabled ?? true,
   };
@@ -200,13 +170,30 @@ function toPlayer(name: string, r: PlayerRank | undefined, seeded: boolean): Sea
   };
 }
 
-/** Snapshot if frozen, otherwise derive live. */
+/**
+ * Re-freeze a completed Season whose snapshot is missing (e.g. cleared by a
+ * re-denomination migration). Returns the new payload, or null if the Season
+ * is not completed.
+ */
+async function freezeMissingSnapshot(eventId: string, seasonId: string): Promise<string | null> {
+  const season = await prisma.season.findUnique({ where: { id: seasonId }, select: { status: true } });
+  if (season?.status !== "completed") return null;
+  await snapshotSeasonRank(eventId, seasonId);
+  const snap = await prisma.seasonRankSnapshot.findUnique({ where: { seasonId }, select: { payload: true } });
+  return snap?.payload ?? null;
+}
+
+/** Snapshot if frozen (re-freezing a completed Season that lost it), otherwise derive live. */
 export async function getSeasonRankPayload(eventId: string, seasonId: string): Promise<SeasonRankPayload | null> {
   const snapshot = await prisma.seasonRankSnapshot.findUnique({ where: { seasonId }, select: { payload: true } });
-  if (snapshot) {
+  const frozen = snapshot?.payload ?? (await freezeMissingSnapshot(eventId, seasonId));
+  if (frozen) {
     try {
-      const parsed = JSON.parse(snapshot.payload) as SnapshotPayload;
-      const event = await prisma.event.findUnique({ where: { id: eventId }, select: { rankAnchor: true, rankTierEdges: true } });
+      const parsed = JSON.parse(frozen) as SnapshotPayload;
+      // Legacy fallback only: snapshots frozen before edges became per-Season.
+      const event = parsed.edges
+        ? null
+        : await prisma.event.findUnique({ where: { id: eventId }, select: { rankTierEdges: true } });
       return {
         seasonId,
         players: parsed.players.map((p) => ({
@@ -219,8 +206,8 @@ export async function getSeasonRankPayload(eventId: string, seasonId: string): P
           provisional: p.games < PROVISIONAL_MIN,
           deltas: [],
         })),
-        edges: event?.rankTierEdges ? (JSON.parse(event.rankTierEdges) as number[]) : [],
-        anchor: event?.rankAnchor ?? 0,
+        edges: parsed.edges ?? (event?.rankTierEdges ? (JSON.parse(event.rankTierEdges) as number[]) : []),
+        anchor: 0, // retired (ADR 0056): same value as the live path
         gamesCount: parsed.players.reduce((max, p) => Math.max(max, p.games), 0),
         enabled: true,
       };
@@ -258,6 +245,7 @@ export async function snapshotSeasonRank(eventId: string, seasonId: string): Pro
 
   const payload: SnapshotPayload = {
     players: (rank?.players ?? []).map((p) => ({ name: p.name, hidden: p.hidden, display: p.display, tier: p.tier, games: p.games })),
+    edges: rank?.edges ?? [],
     crews: standings.crews,
     winner: standings.crews[0]?.name ?? null,
   };
