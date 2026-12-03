@@ -45,6 +45,7 @@ private const val UNLOCK_TOTAL = 3
  * Season page. Mirrors the web `SeasonRankReveal`. [inline] strips the card
  * chrome so it can share its parent's result card.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SeasonRankReveal(
     rank: SeasonRankMovement?,
@@ -234,57 +235,74 @@ fun SeasonRankReveal(
         }
 
         crew?.let { c ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // A fold cover screen is ~360dp wide: the crew line does not fit on
+            // one row once the name and the points-delta chip are both there, so
+            // let the place·points group wrap under the icon + "Crew" + name unit
+            // instead of crushing the chip into a column.
+            FlowRow(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().testTag("season_rank_crew"),
             ) {
-                Icon(Icons.Default.Groups, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    stringResource(R.string.post_game_rank_crew_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AssistChip(
-                    onClick = {},
-                    label = { Text(c.name, fontWeight = FontWeight.Bold) },
-                    modifier = Modifier.height(28.dp),
-                )
-                Text(
-                    stringResource(R.string.post_game_rank_crew_place, c.place, c.placeCount) +
-                        " · " +
-                        stringResource(R.string.post_game_rank_crew_points, jsNumber(c.points)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // Crews only ever earn points, so a payout chip means "up". Place
-                // is already shown as "#n of m" and rarely moves on its own.
-                val pointsDelta = c.pointsDelta
-                if (pointsDelta != null && pointsDelta > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.testTag("season_rank_crew_delta"),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("season_rank_crew_identity"),
+                ) {
+                    Icon(Icons.Default.Groups, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.post_game_rank_crew_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(c.name, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.height(28.dp),
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("season_rank_crew_place_points"),
+                ) {
+                    Text(
+                        stringResource(R.string.post_game_rank_crew_place, c.place, c.placeCount) +
+                            " · " +
+                            stringResource(R.string.post_game_rank_crew_points, jsNumber(c.points)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // Crews only ever earn points, so a payout chip means "up". Place
+                    // is already shown as "#n of m" and rarely moves on its own.
+                    val pointsDelta = c.pointsDelta
+                    if (pointsDelta != null && pointsDelta > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.testTag("season_rank_crew_delta"),
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.TrendingUp,
-                                null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                stringResource(R.string.post_game_rank_crew_points_delta, jsNumber(pointsDelta)),
-                                color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
+                            Row(
+                                Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.TrendingUp,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    stringResource(R.string.post_game_rank_crew_points_delta, jsNumber(pointsDelta)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
                         }
                     }
                 }
