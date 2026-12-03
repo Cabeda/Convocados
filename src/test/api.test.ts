@@ -1046,6 +1046,16 @@ describe("GET /api/events/[id]/known-players", () => {
     });
   }
 
+  // Account-linked identities (userId, image, followers) are visible only to the
+  // owner, an admin or an invitee, even on an unlocked Event.
+  async function asEventOwner(eventId: string) {
+    await prisma.user.create({
+      data: { id: "kp-owner", name: "kp-owner", email: "kp-owner@test.com", emailVerified: true },
+    });
+    await prisma.event.update({ where: { id: eventId }, data: { ownerId: "kp-owner" } });
+    mockGetSession.mockResolvedValue({ user: { id: "kp-owner", name: "" } } as any);
+  }
+
   it("returns 404 for unknown event", async () => {
     const res = await getKnownPlayers(ctx({ id: "nonexistent" }));
     expect(res.status).toBe(404);
@@ -1135,6 +1145,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("annotates suggestions with userId when name matches a registered user", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-goncalo", name: "Gonçalo", email: "g-base@t.com", emailVerified: true },
     });
@@ -1149,6 +1160,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("matches user accounts accent- and case-insensitively for userId annotation", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-g", name: "Gonçalo", email: "g-acc@t.com", emailVerified: true },
     });
@@ -1177,6 +1189,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("annotates suggestions with profile image for linked EventPlayers", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-kp", name: "Gonçalo", email: "kp-img@t.com", emailVerified: true, image: "https://example.com/goncalo.jpg" },
     });
@@ -1197,6 +1210,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("annotates suggestions with profile image for follower-derived names", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-fol", name: "Follower", email: "fol-img@t.com", emailVerified: true, image: "https://example.com/follower.jpg" },
     });

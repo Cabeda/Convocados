@@ -108,6 +108,7 @@ export function EventHeader({
     canEdit: canEditSettings, isOwnerless, isAuthenticated,
     ratingsOn: event.eloEnabled ?? true,
     calendarOpen: !cancelled && !gameEnded,
+    lineupOpen: !gameEnded,
     showAttendance: gameDate < new Date() || !!event.isRecurring,
     canWatch: isMobile && hasTeams,
     isCancelled: cancelled, canFollow,

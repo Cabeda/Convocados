@@ -12,6 +12,7 @@ import { getActivePlayers } from "../../../../lib/teamAssignment.server";
 import { applyFormationLayout } from "../../../../lib/teams";
 import { syncGamePayments } from "../../../../lib/settlement.server";
 import { syncGameFromTeamResults } from "../../../../lib/gameDualWrite.server";
+import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
 
 const log = createLogger("randomize");
 
@@ -30,6 +31,9 @@ export const POST: APIRoute = async ({ params, url, request }) => {
   if (!authz.allowed) {
     return Response.json({ error: "Only the event owner can do this." }, { status: 403 });
   }
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) return lineupLockedResponse();
 
   // ADR 0016: the current Game's GameParticipant rows are the authoritative Roster;
   // the legacy Player rows accumulate across an Event's Games. getActivePlayers

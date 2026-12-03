@@ -27,6 +27,9 @@ minimumReleaseAgeExclude:
   - playwright-core@1.62.0
   - playwright@1.62.0
 overrides:
+  # DoS in ws's permessage-deflate handling (GHSA-37g9-w4hg-h9qr, high),
+  # patched in 8.23.0. Transitive through the Lighthouse/puppeteer toolchain.
+  'ws@>=8.0.0 <8.23.0': '^8.23.0'
   # zod 4.x: memory exhaustion while validating oversized constrained
   # collections (GHSA-mrhx-c7xc-m3w5), patched in 4.6.6. Reached through astro
   # and @better-auth/core in the production graph. Pin the 4.x line to 4.6.7;
@@ -106,6 +109,3 @@ overrides:
   # reached through @lhci/cli. Patched in 1.8.2; the dependent requests v1.
   compression@<1.8.2: '>=1.8.2'
   uuid@<11.1.1: '>=11.1.1'
-  # ws 8.x: GHSA-37g9-w4hg-h9qr, patched in 8.23.0. Constrain the vulnerable
-  # 8.x line rather than ignore it; the graph resolves 8.23.1.
-  ws@>=8.0.0 <8.23.0: '>=8.23.1 <9'

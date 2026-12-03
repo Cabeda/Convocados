@@ -12,8 +12,8 @@ class EventHeaderLogicTest {
     private fun input(
         canEdit: Boolean = false, isOwnerless: Boolean = false, isAuthenticated: Boolean = false, ratingsOn: Boolean = true,
         calendarOpen: Boolean = true, showAttendance: Boolean = true, canWatch: Boolean = false, isCancelled: Boolean = false,
-        canFollow: Boolean = false, paymentsReachable: Boolean = true,
-    ) = MenuInput(canEdit, isOwnerless, isAuthenticated, ratingsOn, calendarOpen, showAttendance, canWatch, isCancelled, canFollow, paymentsReachable)
+        canFollow: Boolean = false, paymentsReachable: Boolean = true, lineupOpen: Boolean = true,
+    ) = MenuInput(canEdit, isOwnerless, isAuthenticated, ratingsOn, calendarOpen, showAttendance, canWatch, isCancelled, canFollow, paymentsReachable, lineupOpen)
 
     private fun ids(i: MenuInput) = menuGroups(i).map { it.id to it.items }
 
@@ -56,6 +56,11 @@ class EventHeaderLogicTest {
     @Test fun `a cancelled game cannot be cancelled again`() {
         val manage = menuGroups(input(canEdit = true, isCancelled = true)).first { it.id == MenuGroupId.Manage }
         assertFalse(MenuItemId.Cancel in manage.items)
+    }
+
+    @Test fun `lineup goes once the game has ended`() {
+        assertFalse(MenuItemId.Lineup in menuGroups(input(canEdit = true, lineupOpen = false)).flatMap { it.items })
+        assertTrue(MenuItemId.Lineup in menuGroups(input(canEdit = true, lineupOpen = true)).flatMap { it.items })
     }
 
     @Test fun `payments is left out where it would lead nowhere`() =
