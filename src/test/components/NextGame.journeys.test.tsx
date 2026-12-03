@@ -658,6 +658,22 @@ describe("Next game — the page around it", () => {
     release();
     await waitFor(() => expect(within(screen.getByTestId("lineup-list")).getAllByTestId("roster-row")).toHaveLength(2));
   });
+
+  it("keeps a polled score from undoing a goal", async () => {
+    const user = userEvent.setup();
+    mockSession.data = { user: { id: "owner-9", name: "Sam" } };
+    renderPage({ dateTime: new Date(Date.now() - 5 * 60_000).toISOString(), gameScoreOne: 0, gameScoreTwo: 0, players: rows(1) });
+    await screen.findByTestId("live-score");
+    const stale = JSON.parse(JSON.stringify(server.state.event));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    server.on("GET", "/api/events/evt-1", async () => { await gate; return stale; });
+    server.on("POST", "/live-score", () => { server.state.event.gameScoreOne = 1; return { scoreOne: 1, scoreTwo: 0 }; });
+    window.dispatchEvent(new Event("focus")); await user.click(screen.getByRole("button", { name: "Ninjas +1" }));
+    await waitFor(() => expect(screen.getByTestId("score-one")).toHaveTextContent("1"));
+    release(); await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId("score-one")).toHaveTextContent("1");
+  });
 });
 
 describe("Next game — the line-up needs no key to read it", () => {

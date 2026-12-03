@@ -167,6 +167,8 @@ export async function advanceDueRecurringEvent(
   // ADR 0055: one shared seed decides the payer/mode for a new Game — the
   // previous occurrence first, then the Event default.
   const oldGameId = event.currentGameId;
+  const oldGame = oldGameId ? await prisma.game.findUnique({ where: { id: oldGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } }) : null;
+  const liveScore = oldGame && (oldGame.scoreOne !== null || oldGame.scoreTwo !== null || oldGame.scoreSets !== null) ? { scoreOne: oldGame.scoreOne ?? 0, scoreTwo: oldGame.scoreTwo ?? 0, ...(oldGame.scoreSets ? { scoreSets: oldGame.scoreSets } : {}) } : null;
   const seed = await seedGamePayer(event, oldGameId);
   const newGame = await prisma.game.create({
     data: {
@@ -198,10 +200,17 @@ export async function advanceDueRecurringEvent(
   // a GameHistory on demand).
   const existingSnapshot = await prisma.gameHistory.findFirst({
     where: { eventId: event.id, dateTime: event.dateTime },
+    select: { id: true, scoreOne: true, scoreTwo: true, scoreSets: true },
   });
+  // Only fill a snapshot a first save left blank; never overwrite a result it already recorded.
+  const snapshotBlank = !!existingSnapshot && existingSnapshot.scoreOne === null && existingSnapshot.scoreTwo === null && existingSnapshot.scoreSets === null;
   await prisma.$transaction([
     ...(existingSnapshot
-      ? []
+      ? [
+          ...(liveScore && snapshotBlank
+            ? [prisma.gameHistory.update({ where: { id: existingSnapshot.id }, data: liveScore })]
+            : []),
+        ]
       : [
           prisma.gameHistory.create({
             data: {
@@ -211,6 +220,7 @@ export async function advanceDueRecurringEvent(
               teamTwoName: event.teamTwoName,
               teamsSnapshot,
               paymentsSnapshot,
+              ...(liveScore ?? {}),
             },
           }),
         ]),

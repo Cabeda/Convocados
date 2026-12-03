@@ -844,6 +844,21 @@ export interface ApiOperations {
       id: string;
     };
   };
+  "GET /api/events/{id}/live-score": {
+    params: {
+      id: string;
+    };
+  };
+  "POST /api/events/{id}/live-score": {
+    params: {
+      id: string;
+    };
+    body: {
+      side: "one" | "two";
+      delta?: number;
+      score?: number;
+    };
+  };
   "POST /api/events/{id}/players": {
     params: {
       id: string;

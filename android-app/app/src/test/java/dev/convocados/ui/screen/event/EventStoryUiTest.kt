@@ -19,6 +19,7 @@ import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
+import dev.convocados.ui.screen.event.story.LiveScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.NextGameUi
@@ -222,5 +223,13 @@ class EventStoryUiTest {
     @Test fun `a busy row cannot be answered twice`() {
         themed { RsvpRow(RsvpView.Choose(full = false), join, busy = true, onJoin = {}, onLeave = {}) }
         composeRule.onNode(hasText("Can't make it")).assertIsNotEnabled()
+    }
+
+    // ── live score ─────────────────────────────────────────────────────
+
+    @Test fun `a non-scorer sees the score but no controls`() {
+        themed { LiveScore("Foxes", "Lions", 0, 0, canScore = false, onIncrement = {}, onCorrect = { _, _ -> }) }
+        composeRule.onNodeWithTag("live-score-one").assertIsDisplayed()
+        composeRule.onNodeWithTag("live-score-add-one").assertDoesNotExist()
     }
 }

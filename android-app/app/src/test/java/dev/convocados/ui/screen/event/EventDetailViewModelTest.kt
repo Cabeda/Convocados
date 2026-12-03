@@ -1224,4 +1224,24 @@ class EventDetailViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+    @Test
+    fun `live score loads and a tap takes the server's new score`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returns LiveScore(1, 0)
+        coEvery { api.incrementLiveScore(eventId, "one") } returns LiveScore(2, 0)
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0), expectMostRecentItem().liveScore)
+            viewModel.incrementLiveScore(eventId, "one")
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 0), expectMostRecentItem().liveScore)
+            coVerify { api.incrementLiveScore(eventId, "one") }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
 }
