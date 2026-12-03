@@ -19,7 +19,7 @@ import { getDefaultDurationMinutes } from "../sports";
 import { scheduleEventReminders } from "../scheduler.server";
 import { syncOccurrenceTime } from "../advanceOccurrence.server";
 import { announceEventDetailsChange } from "../eventDetailsAnnouncement.server";
-import { fromDateTimeLocalValue } from "../timezones";
+import { fromDateTimeLocalValue, toDateTimeLocalValue } from "../timezones";
 import { cancelCurrentGame, CancelError } from "../cancelEvent.server";
 import { upsertRsvp, RsvpIdentityConflictError } from "../rsvp.server";
 import { enqueueRsvpAnswerNotification } from "../rsvp-notifications.server";
@@ -52,6 +52,33 @@ function bestEffort(work: Promise<unknown>): Promise<unknown> {
 
 const VALID_PAYMENT_STATUSES = ["pending", "sent", "paid"] as const;
 const VALID_RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
+
+/**
+ * A `datetime-local` wall-clock value: exactly `YYYY-MM-DDTHH:mm`. The
+ * converter reads only hours and minutes, so a value with seconds cannot be
+ * represented; it is rejected below rather than silently truncated.
+ * Anything else (`Z`, an offset, or a bare date) names its own instant and must
+ * not be re-interpreted in the event timezone.
+ */
+const WALL_CLOCK_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const LOCAL_WITH_SECONDS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)$/;
+
+function parseEventDateTime(raw: string, timezone: string): Date {
+  if (WALL_CLOCK_RE.test(raw) && timezone !== "UTC") {
+    const parsed = new Date(fromDateTimeLocalValue(raw, timezone));
+    // The converter normalises an impossible date (2099-02-30 -> 2099-03-02);
+    // rejecting the round-trip mismatch keeps the handler's error contract and
+    // cannot silently move a game.
+    if (toDateTimeLocalValue(parsed, timezone) !== raw) {
+      throw new McpError("Invalid dateTime", -32602, 400);
+    }
+    return parsed;
+  }
+  if (LOCAL_WITH_SECONDS_RE.test(raw) && timezone !== "UTC") {
+    throw new McpError("Invalid dateTime", -32602, 400);
+  }
+  return new Date(raw);
+}
 
 /** Fetch the event and verify the actor owns it or is an event admin. */
 async function requireEventAccess(ctx: AuthContext, eventId: string) {
@@ -345,13 +372,7 @@ async function createEvent(args: Record<string, unknown>, ctx: AuthContext) {
     // fall back to UTC silently
   }
 
-  let dateTime: Date;
-  const looksLikeUtc = /[Zz]$/.test(dateTimeRaw) || /[+-]\d{2}:\d{2}$/.test(dateTimeRaw);
-  if (!looksLikeUtc && timezone !== "UTC") {
-    dateTime = new Date(fromDateTimeLocalValue(dateTimeRaw, timezone));
-  } else {
-    dateTime = new Date(dateTimeRaw);
-  }
+  const dateTime = parseEventDateTime(dateTimeRaw, timezone);
   if (isNaN(dateTime.getTime())) throw new McpError("Invalid date/time.", -32602, 400);
   if (dateTime < new Date()) throw new McpError("Event must be in the future.", -32602, 400);
 
@@ -455,7 +476,11 @@ async function updateEvent(args: Record<string, unknown>, ctx: AuthContext) {
     data.timezone = timezone;
   }
   if (args.dateTime !== undefined) {
-    const dateTime = new Date(String(args.dateTime));
+    const dateTimeRaw = String(args.dateTime);
+    const timezone = data.timezone ?? event.timezone ?? "UTC";
+    // Mirror create_event: a wall-clock dateTime is in the event's timezone,
+    // while an explicit UTC/offset input already names its instant.
+    const dateTime = parseEventDateTime(dateTimeRaw, timezone);
     if (isNaN(dateTime.getTime())) throw new McpError("Invalid dateTime", -32602, 400);
     if (dateTime.getTime() <= Date.now()) throw new McpError("dateTime must be in the future", -32602, 400);
     data.dateTime = dateTime;

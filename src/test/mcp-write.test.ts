@@ -1090,6 +1090,9 @@ describe("MCP write tools — additional validation and auth gaps", () => {
     const body: any = await res.json();
     const data = JSON.parse(body.result.content[0].text);
     expect(data.id).toBeTruthy();
+    const event = await prisma.event.findUnique({ where: { id: data.id } });
+    // 18:00 wall-clock in Lisbon (UTC+1 in June) is 17:00Z.
+    expect(event?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
   });
 });
 describe("MCP write tools — update_event", () => {
@@ -1107,6 +1110,105 @@ describe("MCP write tools — update_event", () => {
     expect(updated?.location).toBe("Porto");
     expect(updated?.maxPlayers).toBe(8);
     expect(updated?.isPublic).toBe(true);
+  });
+
+  it("parses a wall-clock dateTime in the timezone, matching create_event", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00", timezone: "Europe/Lisbon",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // 18:00 wall-clock in Lisbon (UTC+1 in June) is 17:00Z, as create_event stores it.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+    expect(updated?.timezone).toBe("Europe/Lisbon");
+  });
+
+  it("keeps the instant of an absolute ISO dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00:00Z", timezone: "Europe/Lisbon",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T18:00:00.000Z");
+  });
+
+  it("uses the event's timezone when the reschedule omits one", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // No timezone argument: 18:00 wall-clock follows the Event's Lisbon zone.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T17:00:00.000Z");
+  });
+
+  it("keeps the instant of a basic-format offset dateTime", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00:00+0500",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    // +0500 names the instant: 18:00+05:00 is 13:00Z, not wall-clock in Lisbon.
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T13:00:00.000Z");
+  });
+
+  it("parses a date-only dateTime as an absolute date", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15",
+    })));
+    expect(res.status).toBe(200);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe("2099-06-15T00:00:00.000Z");
+  });
+
+  it("rejects a wall-clock dateTime with seconds instead of dropping them", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-06-15T18:00:30",
+    })));
+    expect(res.status).toBe(400);
+    const body: any = await res.json();
+    expect(body.error.code).toBe(-32602);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe(event.dateTime.toISOString());
+  });
+
+  it("rejects an impossible wall-clock date instead of normalising it", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2099-02-30T10:00",
+    })));
+    expect(res.status).toBe(400);
+    const body: any = await res.json();
+    expect(body.error.code).toBe(-32602);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe(event.dateTime.toISOString());
   });
 
   it("rejects a non-owner", async () => {
