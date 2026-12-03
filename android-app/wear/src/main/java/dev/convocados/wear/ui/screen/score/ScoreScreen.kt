@@ -589,8 +589,10 @@ internal fun ScoreEditor(
     ) {
         // The whole display is the control: left half scores team one, right
         // half team two. The progress ring, the hint pill and the clock draw
-        // over it, so nothing is reserved for them and every pixel is tappable.
-        // On a round display roundBezelClip cuts the pair into the circle.
+        // over it, so nothing is reserved for them. On a round display
+        // roundBezelClip cuts the pair into the circle; on square both halves
+        // fill the display, so every point in a half adds or removes a point.
+        val isRound = LocalConfiguration.current.isScreenRound
         Row(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -615,6 +617,9 @@ internal fun ScoreEditor(
                 onDecrement = decTwo,
                 enabled = true,
                 modifier = Modifier.weight(1f),
+                // Same sharp tile on square as team one; round keeps the theme's
+                // rounded second half it has always had.
+                shape = if (isRound) MaterialTheme.shapes.large else RectangleShape,
             )
         }
 
@@ -672,8 +677,9 @@ internal fun ScoreTimeOverlay(
             // hittable (#1361). The teams hint stays under it so the swipe
             // that opens the roster is still discoverable.
             Column(
-                // Clears the 12-o'clock progress marker on round screens.
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 20.dp),
+                // Clears the whole 12-o'clock progress band (stroke + next tick)
+                // rather than a magic number kept in sync by hand.
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = SCORE_HINT_TOP_INSET),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Button(onClick = onFinish) {
