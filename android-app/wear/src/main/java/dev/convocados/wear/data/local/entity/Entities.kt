@@ -19,6 +19,8 @@ data class WearGameEntity(
     val archivedAt: String? = null,
     val type: String, // "owned" | "admin" | "followed" | "archived_owned"
     val cachedAt: Long = System.currentTimeMillis(),
+    /** The Event's configured game length, so the watch and Home agree. */
+    val durationMinutes: Int = 60,
 )
 
 /** Pending score update queued for sync when online. */

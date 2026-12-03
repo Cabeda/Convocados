@@ -40,6 +40,7 @@ export type NotificationJobType =
   | "bench_promoted_capacity"
   | "payment_confirmed"
   | "payment_self_reported"
+  | "payment_payer_check_in"
   | "payer_assigned"
   | "payer_changed"
   | "payer_vacant"

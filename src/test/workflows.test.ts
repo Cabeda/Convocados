@@ -621,6 +621,33 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs?: Record<string, { steps?: Array<{ name?: string; "timeout-minutes"?: number }> }>;
     };
 
+  it("skips a review whose head a newer push superseded", () => {
+    const steps = reviewer().jobs?.reviewer?.steps ?? [];
+    const run = (name: string) => String((steps.find((s) => s.name === name) as { run?: string })?.run ?? "");
+
+    const guard = steps.find((s) => (s as { id?: string }).id === "current");
+    expect(guard, "the reviewer must check whether its head is still current").toBeDefined();
+    // The comparison, not merely the step: a guard that compares nothing passes
+    // an existence check while protecting nothing.
+    expect(run("Is this head still current?")).toContain("headRefOid");
+    expect(run("Is this head still current?")).toContain("set -euo pipefail");
+    const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
+    expect(review?.if ?? "").toContain("steps.current.outputs.current");
+
+    // The pre-run skip leaves no body, so the marker must be written by the
+    // guard itself — otherwise the signing step exits at its missing-body check
+    // before it ever sees a supersession, and the verdict step reddens.
+    expect(run("Is this head still current?")).toContain("superseded");
+    // A push during the agent step must drop the post rather than sign the
+    // newer head with a review of the older tree, and must not fail the check.
+    const sign = run("Sign and post the review");
+    expect(sign).toContain("superseded");
+    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -f "$body" ]'));
+    expect(sign).toContain("steps.current.outputs.expected");
+    expect(run("Record the verdict")).toContain("superseded");
+    expect(run("Record the verdict")).toContain("exit 0");
+  });
+
   it("caps the step and serialises rather than cancelling", () => {
     const doc = reviewer();
     // Serialised, not cancelled: the janitor dispatches review twice per tick,

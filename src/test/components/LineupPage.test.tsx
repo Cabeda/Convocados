@@ -287,3 +287,16 @@ describe("Manage lineup — remove, and Undo", () => {
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
   });
 });
+
+describe("Manage lineup — a game that has ended", () => {
+  it("closes the list and points at the history editor instead", async () => {
+    renderPage({ dateTime: new Date(Date.now() - 3 * 3_600_000).toISOString(), durationMinutes: 60 });
+
+    expect(await screen.findByText("This game has ended, so the list is closed.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "History and results" })).toHaveAttribute("href", "/events/evt-1/history");
+    expect(screen.queryByRole("button", { name: /Move .* up/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset order to sign-up order" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ana/)).not.toBeInTheDocument();
+  });
+});

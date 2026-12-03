@@ -1,15 +1,25 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
+import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, currentGameId: true },
+    select: { id: true, currentGameId: true, ownerId: true, accessPassword: true },
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  // A password-locked Event's roster is exactly what the password withholds
+  // (ADR 0034). Unlocked Events keep their anonymous read; account-linked
+  // identities stay with the owner, an admin or an invitee.
+  const session = await getSession(request).catch(() => null);
+  const access = await resolveEventReadAccess(request, event, session);
+  if (!access.granted) {
+    return Response.json({ error: "Access denied.", locked: true, reason: access.reason }, { status: 403 });
+  }
 
   // Current players in the active game (to exclude from suggestions)
   let currentNames = new Set<string>();
@@ -53,7 +63,6 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   // Include logged-in user's own name
   // ponytail: ensures self-join autocomplete works even if user has no history/follow
-  const session = await getSession(request).catch(() => null);
   if (session?.user?.name) {
     const name = session.user.name.trim();
     if (name && !nameCounts.has(name)) {
@@ -66,7 +75,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     .map(([name, data]) => ({
       name,
       gamesPlayed: data.gamesPlayed,
-      userId: data.userId,
+      userId: access.privileged ? data.userId : null,
     }))
     .sort((a, b) => b.gamesPlayed - a.gamesPlayed)
     .slice(0, 30);

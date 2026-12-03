@@ -282,6 +282,8 @@ const fr: TranslationKeys = {
   unfollowGame: "Ne plus suivre",
   followedToast: "Tu recevras des rappels pour ce match",
   unfollowedToast: "Retiré de Mes Matchs",
+  followedDeviceToast: "Enregistré sur cet appareil. Connecte-toi pour recevoir des rappels.",
+  unfollowedDeviceToast: "Retiré de cet appareil",
   followSettingsTitle: "Vous suivez ce match",
   followSettingsDesc: "Ce match apparaît dans votre tableau Mes Matchs. Configurez les notifications ci-dessous.",
   notifyUnsupported: "Notifications non supportées dans ce navigateur",

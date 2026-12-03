@@ -89,14 +89,16 @@ enum class GameListTimeState {
     UNKNOWN,
 }
 
-/** Classifies the games-list label using kickoff and the sport's expected duration. */
+/** Classifies the games-list label using kickoff and the Event's duration.
+ *  Falls back to the sport's expected duration when the Event sends none. */
 fun gameListTimeState(
     dateTime: String,
     sport: String,
     now: Instant = Instant.now(),
+    durationMinutes: Int = sportDurationMinutes(sport),
 ): GameListTimeState {
     val start = parseInstant(dateTime) ?: return GameListTimeState.UNKNOWN
-    val end = start.plus(sportDurationMinutes(sport).toLong(), ChronoUnit.MINUTES)
+    val end = start.plus(durationMinutes.toLong(), ChronoUnit.MINUTES)
 
     return when {
         now.isBefore(start) -> GameListTimeState.UPCOMING

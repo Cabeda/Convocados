@@ -41,7 +41,7 @@ export function RecapLinks({ eventId, status, showPayments }: { eventId: string;
     { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: rankingHref(eventId, status), sub: t("recapLinkRankingSub") },
   ];
   return (
-    <Box sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
+    <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
       {tiles.map((l) => (
         <Button
           key={l.key} component="a" href={l.href}

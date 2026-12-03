@@ -29,6 +29,8 @@ export interface MenuInput {
   /** Phone with teams drawn: the watch scorer can start. */
   canWatch: boolean;
   isCancelled: boolean;
+  /** The lineup can still be managed: false once the game has ended, when corrections move to the history editor. */
+  lineupOpen?: boolean;
   /** Follow is offered (not on a cancelled game). It is in the sheet as well as the title row, so a phone user finds it twice. */
   canFollow?: boolean;
   /**
@@ -52,7 +54,9 @@ export function menuGroups(i: MenuInput): MenuGroup[] {
   ];
   const you: MenuItemId[] = [...(i.canFollow ? (["follow"] as const) : []), ...(i.isAuthenticated ? (["notifications"] as const) : [])];
   // Cancel game is the destructive row: last, away from the calendar rows it used to sit beside.
-  const manage: MenuItemId[] = i.canEdit ? ["edit", "lineup", "settings", ...(i.isCancelled ? [] : (["cancel"] as const))] : [];
+  const manage: MenuItemId[] = i.canEdit
+    ? ["edit", ...(i.lineupOpen === false ? [] : (["lineup"] as const)), "settings", ...(i.isCancelled ? [] : (["cancel"] as const))]
+    : [];
   const groups: MenuGroup[] = [
     { id: "game", items: game }, { id: "back", items: back },
     { id: "you", items: you }, { id: "manage", items: manage },
