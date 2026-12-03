@@ -5,6 +5,7 @@ import {
   TextField, Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/Delete";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import { useT } from "~/lib/useT";
@@ -50,6 +51,15 @@ export function PaymentDetailsSection() {
   const addMethod = () => setMethods((prev) => [...prev, { type: "mbway", value: phone }]);
 
   const removeMethod = (index: number) => setMethods((prev) => prev.filter((_, i) => i !== index));
+
+  const copyValue = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setSnackbar(t("paymentMethodCopied"));
+    } catch {
+      // The value is in the field, where the owner can select it by hand.
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -117,6 +127,9 @@ export function PaymentDetailsSection() {
               onChange={(e) => updateMethod(idx, "value", e.target.value)}
               sx={{ flex: 1 }}
             />
+            <IconButton size="small" onClick={() => void copyValue(m.value)} aria-label={t("paymentMethodCopy")}>
+              <ContentCopyIcon fontSize="small" />
+            </IconButton>
             <IconButton size="small" onClick={() => removeMethod(idx)} aria-label={t("paymentsRemove")}>
               <DeleteIcon fontSize="small" />
             </IconButton>

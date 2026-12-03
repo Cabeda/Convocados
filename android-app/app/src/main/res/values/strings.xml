@@ -734,6 +734,7 @@
     <string name="story_pay_method_mbway">MB Way</string>
     <string name="story_pay_method_revolut_tag">Revolut</string>
     <string name="story_pay_method_revolut_link">Revolut Link</string>
+    <string name="story_pay_method_iban" translatable="false">IBAN</string>
     <string name="story_pay_method_cash">Cash</string>
     <string name="story_pay_method_other">Other</string>
     <string name="story_ng_thats_you">That\'s you? Tap your name to leave or claim it.</string>

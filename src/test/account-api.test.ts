@@ -141,6 +141,17 @@ describe("GET /api/me/export", () => {
     expect(body.calendarTokens).toHaveLength(1);
   });
 
+  it("exports the user's own payment details, including an IBAN", async () => {
+    const user = await seedUser({
+      paymentDetails: JSON.stringify([{ type: "iban", value: "PT50000201231234567890154" }]),
+    });
+    mockAuth(user.id);
+
+    const res = await exportData(getCtx());
+    const body = await res.json();
+    expect(body.user.paymentDetails).toContain("PT50000201231234567890154");
+  });
+
   it("returns empty arrays when user has no related data", async () => {
     const user = await seedUser();
     mockAuth(user.id);
