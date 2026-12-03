@@ -237,7 +237,8 @@ fun SeasonRankReveal(
         crew?.let { c ->
             // A fold cover screen is ~360dp wide: the crew line does not fit on
             // one row once the name and the points-delta chip are both there, so
-            // let the group wrap instead of crushing the chip into a column.
+            // let the place·points group wrap under the icon + "Crew" + name unit
+            // instead of crushing the chip into a column.
             FlowRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -254,12 +255,12 @@ fun SeasonRankReveal(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(c.name, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.height(28.dp),
+                    )
                 }
-                AssistChip(
-                    onClick = {},
-                    label = { Text(c.name, fontWeight = FontWeight.Bold) },
-                    modifier = Modifier.height(28.dp),
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

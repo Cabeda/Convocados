@@ -227,6 +227,15 @@ class SeasonRankRevealTest {
         val chip = composeRule.onNodeWithTag("season_rank_crew_delta").getBoundsInRoot()
         assertTrue("the delta chip was squeezed to ${chip.right - chip.left}", chip.right - chip.left >= 48.dp)
         assertTrue("the delta chip wrapped to ${chip.bottom - chip.top}", chip.bottom - chip.top <= 40.dp)
+
+        val label = composeRule.onNodeWithText("Crew", useUnmergedTree = true).getBoundsInRoot()
+        val name = composeRule.onNodeWithText("old bones", useUnmergedTree = true).getBoundsInRoot()
+        val labelCenter = (label.top.value + label.bottom.value) / 2f
+        val nameCenter = (name.top.value + name.bottom.value) / 2f
+        assertTrue(
+            "the crew label and name split across lines (label center $labelCenter, name center $nameCenter)",
+            kotlin.math.abs(labelCenter - nameCenter) <= 8f,
+        )
     }
 
     @Test
