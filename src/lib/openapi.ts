@@ -1459,7 +1459,7 @@ export const openApiSpec = {
         summary: "Get game history for an event",
         tags: ["History"],
         parameters: [eventIdParam, { name: "cursor", in: "query", required: false, schema: { type: "string" } }],
-        responses: { "200": { description: "Game history entries" } },
+        responses: { "200": { description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it" } },
       },
       post: {
         summary: "Add a historical (backfilled) game to an event",
@@ -1477,7 +1477,7 @@ export const openApiSpec = {
         summary: "Get a single history entry",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "History entry" }, ...errorResponses },
+        responses: { "200": { description: "History entry with viewerCanEdit, the viewer's right to edit it" }, ...errorResponses },
       },
       patch: {
         summary: "Update a history entry (score, status)",

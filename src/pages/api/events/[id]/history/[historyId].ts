@@ -98,11 +98,19 @@ export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
-  let hideCompetitive = false;
-  if (!event.showCompetitiveData && event.ownerId) {
-    const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, eventId);
-    hideCompetitive = !isOwner && !isAdmin;
-  }
+  const session = await getSession(request);
+  // The same authorization and password seams the PATCH uses, so the read's
+  // viewerCanEdit is exactly the write's answer. The PATCH requires a session
+  // first, so an anonymous caller never gets the controls here either.
+  const authz = session?.user ? await authorizeEventMutation(request, event, session) : null;
+  const { isOwner, isAdmin } = authz ?? { isOwner: false, isAdmin: false };
+  const passwordHeld = !!session?.user && event.accessPassword
+    ? await hasEventPasswordAccess(request, event, session)
+    : false;
+  const allowedBySeam = (authz?.allowed ?? false) || passwordHeld;
+  const hideCompetitive = !event.showCompetitiveData && event.ownerId
+    ? !isOwner && !isAdmin
+    : false;
 
   const gh = await prisma.gameHistory.findUnique({ where: { id: params.historyId } });
   if (gh) {
@@ -138,11 +146,19 @@ export const GET: APIRoute = async ({ params, request }) => {
           orderBy: [{ minute: "asc" }, { createdAt: "asc" }],
         });
 
+    const isParticipant = !!session?.user && await isSettledGameParticipant({
+      sessionUser: session.user,
+      event,
+      latestHistory: gh,
+    });
+    const viewerCanEdit = allowedBySeam || (isParticipant && !event.accessPassword);
+
     return Response.json({
       id: gh.id,
       eventId: gh.eventId,
       dateTime: gh.dateTime.toISOString(),
       status: gh.status,
+      viewerCanEdit,
       scoreOne: hideCompetitive ? null : gh.scoreOne,
       scoreTwo: hideCompetitive ? null : gh.scoreTwo,
       scoreSets: hideCompetitive ? null : parseScoreSets(gh.scoreSets),
@@ -174,11 +190,23 @@ export const GET: APIRoute = async ({ params, request }) => {
     // the stale eventCost snapshot.
     const paymentConfig = await getGameSettlement(eventId, game.id);
     const paymentsSnapshot = settlementPaymentsSnapshot(paymentConfig);
+    // A played Game with no history row yet is the recap's first save: the
+    // PATCH also accepts a linked player on the live roster, drawn or not.
+    const isParticipant = !!session?.user && (
+      await isSettledGameParticipant({
+        sessionUser: session.user,
+        event,
+        latestHistory: { teamsSnapshot: snap.teamsSnapshot, dateTime: game.dateTime },
+      }) ||
+      await isLinkedOnLiveRoster(game.id, session.user.id)
+    );
+    const viewerCanEdit = allowedBySeam || (isParticipant && !event.accessPassword);
     return Response.json({
       id: game.id,
       eventId,
       dateTime: game.dateTime.toISOString(),
       status: "played",
+      viewerCanEdit,
       scoreOne: hideCompetitive ? null : game.scoreOne,
       scoreTwo: hideCompetitive ? null : game.scoreTwo,
       scoreSets: hideCompetitive ? null : parseScoreSets(game.scoreSets),
@@ -352,6 +380,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       dateTime: updated.dateTime.toISOString(),
       createdAt: updated.createdAt.toISOString(),
       isFriendly: updated.isFriendly,
+      viewerCanEdit: true,
       eloUpdates: null,
     });
   }
@@ -498,6 +527,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       dateTime: refreshed!.dateTime.toISOString(),
       createdAt: refreshed!.createdAt.toISOString(),
       costUpdated: true,
+      viewerCanEdit: true,
       eloUpdates: null,
     });
   }
@@ -763,6 +793,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     scoringType: getScoringType(event.sport),
     dateTime: updated.dateTime.toISOString(),
     createdAt: updated.createdAt.toISOString(),
+    viewerCanEdit: true,
     eloUpdates,
   });
 };

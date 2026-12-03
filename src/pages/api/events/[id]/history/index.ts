@@ -1,12 +1,13 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../../lib/db.server";
 import { parsePaginationParams, buildPaginatedResponse } from "../../../../../lib/pagination";
-import { checkOwnership, getSession } from "../../../../../lib/auth.helpers.server";
-import { authorizeEventMutation } from "../../../../../lib/eventAuthz.server";
+import { getSession } from "../../../../../lib/auth.helpers.server";
+import { authorizeEventMutation, hasEventPasswordAccess } from "../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { buildSettlementRows, chargedParticipants, resolveGameLineups, type PaymentMode } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
+import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
 import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
@@ -16,12 +17,20 @@ export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: params.id } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
+  const session = await getSession(request);
+  // The same authorization and password seams the PATCH uses, so the read's
+  // viewerCanEdit is exactly the write's answer. The PATCH requires a session
+  // first, so an anonymous caller never gets the controls here either.
+  const authz = session?.user ? await authorizeEventMutation(request, event, session) : null;
+  const { isOwner, isAdmin } = authz ?? { isOwner: false, isAdmin: false };
+  const passwordHeld = !!session?.user && event.accessPassword
+    ? await hasEventPasswordAccess(request, event, session)
+    : false;
+
   // Determine if caller can see competitive data
-  let hideCompetitive = false;
-  if (!event.showCompetitiveData && event.ownerId) {
-    const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, params.id);
-    hideCompetitive = !isOwner && !isAdmin;
-  }
+  const hideCompetitive = !event.showCompetitiveData && event.ownerId
+    ? !isOwner && !isAdmin
+    : false;
 
   const url = new URL(request.url);
   const { limit, cursor } = parsePaginationParams(url);
@@ -180,6 +189,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const dedupedLegacy = [...legacyByDate.values()];
   const legacyDateTimes = new Set(dedupedLegacy.map((h) => h.dateTime));
   const dedupedGames = gameMapped.filter((g) => !legacyDateTimes.has(g.dateTime));
+  // A bare played Game has no history row yet: its first save also accepts a
+  // linked player on the live roster, drawn into the teams or not.
+  const liveGameIds = new Set(dedupedGames.map((g) => g.id));
   const merged = [...dedupedLegacy, ...dedupedGames]
     .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
 
@@ -213,7 +225,6 @@ export const GET: APIRoute = async ({ params, request }) => {
   // Ship each page entry's MVP summary with the list response. The card used to
   // fetch /history/[id]/mvp per card — an N+1 that scaled with the page size.
   const gameHistoryIds = new Set(allHistory.map((h) => h.id));
-  const session = await getSession(request);
   const mvpEntries = pageWithConfig.filter((entry) => gameHistoryIds.has(entry.id));
   const rosterByEntry = await occurrenceRosterNamesMap(
     event.id,
@@ -243,7 +254,30 @@ export const GET: APIRoute = async ({ params, request }) => {
     ? withMvp.map((entry) => ({ ...entry, matchEvents: [] }))
     : await attachMatchEvents(withMvp);
 
-  return Response.json(buildPaginatedResponse(withMatchEvents, limit));
+  // Anyone the PATCH endpoint will accept may edit: owner/admin, or a player
+  // linked to this occurrence's teams/payment roll. On a locked Event the
+  // participant allowance does not apply, matching the write's gate. Computed
+  // server-side so a ledger name that differs from the account name is seen.
+  const paginated = buildPaginatedResponse(withMatchEvents, limit);
+  const viewer = session?.user ?? null;
+  const allowedBySeam = !!viewer && (authz?.allowed ?? false);
+  const editorMap = viewer && !allowedBySeam && !passwordHeld && !event.accessPassword
+    ? await settledGameEditorsByOccurrence(
+        paginated.data.map((entry) => ({
+          key: entry.id,
+          event,
+          latestHistory: { teamsSnapshot: entry.teamsSnapshot, dateTime: new Date(entry.dateTime) },
+          allowLiveRoster: liveGameIds.has(entry.id),
+        })),
+        viewer.id ?? "",
+      )
+    : null;
+  const data = paginated.data.map((entry) => ({
+    ...entry,
+    viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
+  }));
+
+  return Response.json({ ...paginated, data });
 };
 
 /** Batch-attach each history entry's goal timeline to the list page. */
