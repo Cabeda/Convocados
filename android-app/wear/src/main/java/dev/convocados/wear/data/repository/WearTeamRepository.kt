@@ -106,7 +106,7 @@ class WearTeamRepository @Inject constructor(
 
     /** Durable: a queued action that cannot sync until the user signs in again. */
     fun observeSignInRequired(eventId: String): Flow<Boolean> =
-        pendingActionDao.observeNeedsSignIn(eventId)
+        pendingActionDao.observeNeedsSignIn(PendingActionEntity.KIND_ADD_PLAYER, eventId)
 
     /**
      * Add a player to the event roster. Offline-first (#1343): a transient
@@ -171,9 +171,10 @@ class WearTeamRepository @Inject constructor(
         var synced = 0
         val adopted = mutableListOf<AdoptedAdd>()
         val touchedEvents = linkedSetOf<String>()
-        // No retry cap: the add carries a stable idempotency key, so replay is
-        // safe until a non-transient answer removes it.
         for (action in pendingActionDao.getByKind(PendingActionEntity.KIND_ADD_PLAYER)) {
+            // Stop auto-retrying at the cap, unless an expired session is the
+            // reason it is failing — a sign-in can still drain it.
+            if (action.retryCount >= MAX_ATTEMPTS && !action.needsSignIn) continue
             val name = action.playerName
             val key = action.idempotencyKey
             if (name == null || key == null) {
@@ -228,7 +229,15 @@ class WearTeamRepository @Inject constructor(
         val players = playerDao.observePlayers(eventId).first()
         // shortcut: same-named players are ambiguous; the first unassigned match
         // wins. Fine for a friend group, revisit if duplicate names get common.
-        val adopted = players.firstOrNull { it.name == name && it.teamAssignment == "unassigned" } ?: return
+        val adopted = players.firstOrNull { it.name == name && it.teamAssignment == "unassigned" }
+        if (adopted == null) {
+            // Server wins: the adopted player is already placed (the phone
+            // assigned it in the same round-trip) or the server row is missing.
+            // Drop the stale pre-add change so its full-roster replay cannot
+            // remove the adopted player and undo the newer assignment.
+            pendingRosterChangeDao.deleteByEventId(eventId)
+            return
+        }
         // The newest queued change holds the organizer's full last intent,
         // including moves made while the add was still queued. Merging into it
         // (rather than rebuilding from the server roster) keeps those moves.
@@ -273,6 +282,16 @@ class WearTeamRepository @Inject constructor(
         pendingRosterChangeDao.getAll()
             .filter { it.retryCount >= MAX_ATTEMPTS }
             .forEach { pendingRosterChangeDao.deleteById(it.id) }
+    }
+
+    /** Discard stuck queued adds (user-initiated), including their offline echo. */
+    suspend fun discardStuckAdds() {
+        pendingActionDao.getAll()
+            .filter { it.kind == PendingActionEntity.KIND_ADD_PLAYER && it.retryCount >= MAX_ATTEMPTS }
+            .forEach { action ->
+                action.idempotencyKey?.let { playerDao.deleteById(WearPlayerEntity.LOCAL_PREFIX + it) }
+                pendingActionDao.deleteById(action.id)
+            }
     }
 
     companion object {

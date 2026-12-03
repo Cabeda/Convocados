@@ -532,6 +532,24 @@ describe("Next game — deep links", () => {
     expect(server.sent("POST", "/players")).toHaveLength(0);
   });
 
+  it("?action=join does not recreate a row an organizer already added under the viewer's name", async () => {
+    window.history.pushState({}, "", "/events/evt-1?action=join");
+    renderPage({ players: [{ id: "j", name: "Jose Silva", userId: null }] });
+    serverJoins();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(server.sent("POST", "/players")).toHaveLength(0);
+    expect(screen.getAllByTestId("roster-row")).toHaveLength(1);
+  });
+
+  it("?action=join finds an existing name row through the same normalisation the self-check uses", async () => {
+    window.history.pushState({}, "", "/events/evt-1?action=join");
+    renderPage({ players: [{ id: "j", name: "JOSÉ SILVA", userId: null }] });
+    serverJoins();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(server.sent("POST", "/players")).toHaveLength(0);
+    expect(screen.getAllByTestId("roster-row")).toHaveLength(1);
+  });
+
   it("?action=pay opens the payment dialog for the next game", async () => {
     window.history.pushState({}, "", "/events/evt-1?action=pay");
     renderPage();

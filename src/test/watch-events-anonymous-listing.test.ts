@@ -162,7 +162,7 @@ describe("GET /api/watch/events anonymous access (#1777)", () => {
       where: discoverableUpcomingWhere(FIXED_NOON),
       select: { id: true },
     });
-    expect(joinable.map((e) => e.id)).not.toContain(inProgress.id);
+    expect(joinable.map((e: { id: string }) => e.id)).not.toContain(inProgress.id);
 
     const res = await GET(ctx());
     expect(res.status).toBe(200);

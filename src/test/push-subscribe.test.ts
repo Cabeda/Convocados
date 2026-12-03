@@ -54,6 +54,7 @@ async function seedEvent(id = "evt-sub-1") {
 const userId = "user-push-test-1";
 
 beforeEach(async () => {
+  await testPrisma.deviceEventFollow.deleteMany();
   await testPrisma.eventFollow.deleteMany();
   await testPrisma.pushSubscription.deleteMany();
   await testPrisma.player.deleteMany();
@@ -221,11 +222,13 @@ describe("POST /api/events/[id]/follow", () => {
     expect(follow).not.toBeNull();
   });
 
-  it("returns 401 when not authenticated", async () => {
+  it("follows as a device when not authenticated, without touching EventFollow", async () => {
     mockGetSession.mockResolvedValue(null);
     const id = await seedEvent();
     const res = await followEvent(ctx({ id }));
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
+    expect(await testPrisma.deviceEventFollow.count({ where: { eventId: id } })).toBe(1);
+    expect(await testPrisma.eventFollow.count()).toBe(0);
   });
 
   it("returns 404 for nonexistent event", async () => {
@@ -246,10 +249,11 @@ describe("DELETE /api/events/[id]/follow", () => {
     expect(follow).toBeNull();
   });
 
-  it("returns 401 when not authenticated", async () => {
+  it("is idempotent for a signed-out caller who names no device", async () => {
     mockGetSession.mockResolvedValue(null);
     const res = await unfollowEvent(deleteCtx({ id: "x" }));
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
+    expect((await res.json()).following).toBe(false);
   });
 });
 

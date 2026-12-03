@@ -4,6 +4,7 @@ import app.cash.turbine.test
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.repository.WearGameRepository
 import dev.convocados.wear.data.repository.WearScoreRepository
+import dev.convocados.wear.data.repository.WearTeamRepository
 import androidx.work.WorkManager
 import io.mockk.*
 import kotlinx.coroutines.Dispatchers
@@ -25,12 +26,15 @@ class GamesViewModelTest {
 
     private val repository = mockk<WearGameRepository>(relaxed = true)
     private val scoreRepository = mockk<WearScoreRepository>(relaxed = true)
+    private val teamRepository = mockk<WearTeamRepository>(relaxed = true)
     private val workManager = mockk<WorkManager>(relaxed = true)
     private val testDispatcher = StandardTestDispatcher()
 
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        every { scoreRepository.observeStuckCount() } returns flowOf(0)
+        every { repository.observeStuckActionCount() } returns flowOf(0)
     }
 
     @After
@@ -39,7 +43,7 @@ class GamesViewModelTest {
     }
 
     private fun makeViewModel(): GamesViewModel {
-        return GamesViewModel(repository, scoreRepository, workManager)
+        return GamesViewModel(repository, scoreRepository, teamRepository, workManager)
     }
 
     @Test
@@ -317,6 +321,48 @@ class GamesViewModelTest {
         assertTrue(state.canScoreGameIds.contains("scorable"))
         val fields = state::class.java.declaredFields.map { it.name }
         assertFalse("auto-navigate state must be gone from the screen model", fields.contains("autoNavigateEventId"))
+    }
+
+    @Test
+    fun `stuck count combines score and action queues`() = runTest {
+        coEvery { repository.observeGames() } returns flowOf(emptyList())
+        coEvery { repository.observeArchivedGames() } returns flowOf(emptyList())
+        coEvery { scoreRepository.observePendingCount() } returns flowOf(0)
+        every { scoreRepository.observeStuckCount() } returns flowOf(2)
+        every { repository.observeStuckActionCount() } returns flowOf(3)
+        coEvery { repository.refreshGames() } returns Result.success(Unit)
+
+        val viewModel = makeViewModel()
+        advanceUntilIdle()
+
+        assertEquals(5, viewModel.uiState.value.stuckCount)
+    }
+
+    @Test
+    fun `discardStuck clears every stuck queue only after the organizer confirms`() = runTest {
+        coEvery { repository.observeGames() } returns flowOf(emptyList())
+        coEvery { repository.observeArchivedGames() } returns flowOf(emptyList())
+        coEvery { scoreRepository.observePendingCount() } returns flowOf(0)
+        coEvery { repository.refreshGames() } returns Result.success(Unit)
+
+        val viewModel = makeViewModel()
+        advanceUntilIdle()
+
+        viewModel.requestDiscardStuck()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.confirmingDiscard)
+        viewModel.cancelDiscardStuck()
+        assertFalse(viewModel.uiState.value.confirmingDiscard)
+        coVerify(exactly = 0) { scoreRepository.discardStuckScores() }
+
+        viewModel.requestDiscardStuck()
+        viewModel.discardStuck()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.confirmingDiscard)
+        coVerify { scoreRepository.discardStuckScores() }
+        coVerify { teamRepository.discardStuckAdds() }
+        coVerify { repository.discardStuckStarts() }
     }
 
     private fun makeGame(
