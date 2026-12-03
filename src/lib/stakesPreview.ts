@@ -9,7 +9,7 @@
  * Rank ladder and the Crew standings.
  */
 
-import { displayRank, rankDelta, tierOf } from "./seasonRank";
+import { applyGame, displayRank, rankDelta, tierOf } from "./seasonRank";
 
 export type MatchOutcome = "teamOne" | "draw" | "teamTwo";
 export type Side = "teamOne" | "teamTwo";
@@ -235,16 +235,19 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
 
   return OUTCOMES.map((outcome) => {
     const rows = lineup.flatMap(([side, names]) => {
+      const teamAvg = side === "teamOne" ? teamOneAvg : teamTwoAvg;
       const opponentAvg = side === "teamOne" ? teamTwoAvg : teamOneAvg;
       return names.flatMap((name) => {
         const p = byName.get(name);
         if (!p) return []; // lineup guest — not a Season participant
-        const rpDelta = rankDelta(p.skill, opponentAvg, sideOutcome(side, outcome), {
+        const payout = rankDelta(teamAvg, opponentAvg, sideOutcome(side, outcome), {
           seasonGames: p.gamesThisSeason,
           seeded: p.seeded,
           provisionalWindow: input.provisionalWindow,
         });
-        return [{ p, side, contribution: contributionFor(side, outcome), rpDelta, rankAfter: displayRank(p.hidden + rpDelta) }];
+        // Same floor as the replay, so the preview shows what the ladder would.
+        const next = applyGame(p.hidden, payout);
+        return [{ p, side, contribution: contributionFor(side, outcome), rpDelta: next - p.hidden, rankAfter: displayRank(next) }];
       });
     });
 

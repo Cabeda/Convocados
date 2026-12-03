@@ -3,6 +3,11 @@
 Companion to [ADR 0031](./adr/0031-seasonal-rank-ladder.md). Synthesises the wayfinder
 map for GH-939. This is the build plan: no open decisions remain.
 
+> **Superseded in part by [ADR 0056](./adr/0056-season-rank-is-earned-in-the-season.md).**
+> A game is priced team average against team average, every player starts a Season at 0
+> (no seed, no soft reset), the hidden Rank is floored at 0, and tier edges are derived
+> per Season. The rest of this spec stands.
+
 ## 1. Model
 
 Two layers per Event:

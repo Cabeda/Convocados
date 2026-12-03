@@ -56,39 +56,53 @@ export function kRank(seasonGames: number, { seeded, provisionalWindow }: KRankO
   return !seeded && seasonGames < provisionalWindow ? 64 : 32;
 }
 
-/** Seed hidden Rank from Skill Rating: `max(0, skill - anchor)` in Rank Points. */
+/** Minimum Season games before a Tier is shown (and before a Rank shapes the tier edges). */
+export const PROVISIONAL_MIN = 3;
+
+/**
+ * Narrowest tier band: one even-game win (`32 · 0.5 · SCALE`). Keeps a bunched
+ * ladder — early Season, everyone near 0 — from collapsing every edge to 0.
+ */
+export const MIN_TIER_STEP = 160;
+
+/**
+ * Legacy skill-above-anchor seed, kept only for the docs lesson that shows why
+ * it was dropped. Seasons now start every player at 0 (see computeSeasonRank).
+ */
 export function seedRank(skill: number, anchor: number): number {
   return Math.round(Math.max(0, skill - anchor) * RANK_POINT_SCALE);
 }
 
-/** Apply a delta to the hidden Rank, keeping Rank Points whole. */
+/**
+ * Apply a delta to the hidden Rank, whole and floored at 0. A Rank in hidden
+ * debt made a win or draw invisible (the display stayed at 0); with the floor
+ * every result that pays shows on the ladder.
+ */
 export function applyGame(R: number, delta: number): number {
-  return Math.round(R + delta);
+  return Math.max(0, Math.round(R + delta));
 }
 
-/** Skill-anchored soft reset between Seasons: `R + 0.5 * (seed - R)`. */
-export function softReset(R: number, seed: number): number {
-  return Math.round(R + 0.5 * (seed - R));
-}
-
-/** Displayed Rank: rounded, floored at 0 (the hidden value may dip below). */
+/** Displayed Rank: rounded, floored at 0. */
 export function displayRank(R: number): number {
   return Math.max(0, Math.round(R));
 }
 
 /**
- * Per-game Rank delta in Rank Points, against the opponents' average Skill
- * Rating (never Season Rank). `outcome` is 1 (win), 0.5 (draw), or 0 (loss).
- * Expected score is clamped so a win always pays at least `K·(1−cap)` RP.
+ * Per-game Rank delta in Rank Points: the player's TEAM average Skill Rating
+ * against the opponents' average (never Season Rank). Pricing a player's own
+ * skill against a team average told a strong player on a balanced side they
+ * were a heavy favourite, so a winning record could lose Rank. `outcome` is 1
+ * (win), 0.5 (draw), or 0 (loss). Expected score is clamped so a win always
+ * pays at least `K·(1−cap)` RP.
  */
 export function rankDelta(
-  playerSkill: number,
+  teamAvgSkill: number,
   opponentAvgSkill: number,
   outcome: number,
   options: KRankOptions & { seasonGames: number },
 ): number {
   const k = kRank(options.seasonGames, options);
-  const expected = clampExpected(expectedScore(playerSkill, opponentAvgSkill));
+  const expected = clampExpected(expectedScore(teamAvgSkill, opponentAvgSkill));
   return Math.round(k * (outcome - expected) * RANK_POINT_SCALE);
 }
 
@@ -117,16 +131,16 @@ export function tierProgress(
 }
 
 /**
- * Percentile-derived (equal-count) tier edges from the established seeded
- * Rank distribution. Returns `tiers` values, the first always 0.
+ * Percentile-derived (equal-count) tier edges from a Season's established
+ * Ranks. Returns `tiers` values, the first always 0, each at least
+ * `MIN_TIER_STEP` above the last.
  */
-export function tierEdges(seededRanks: number[], tiers = 6): number[] {
-  const sorted = [...seededRanks].sort((a, b) => a - b);
-  if (sorted.length === 0) return Array.from({ length: tiers }, () => 0);
+export function tierEdges(ranks: number[], tiers = 6): number[] {
+  const sorted = [...ranks].sort((a, b) => a - b);
   const q = (p: number) =>
-    sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
+    sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
   const edges = [0];
-  for (let i = 1; i < tiers; i++) edges.push(q(i / tiers));
+  for (let i = 1; i < tiers; i++) edges.push(Math.max(q(i / tiers), edges[i - 1] + MIN_TIER_STEP));
   return edges;
 }
 
@@ -139,7 +153,7 @@ export interface RankGame {
 
 export interface PlayerRank {
   name: string;
-  /** Hidden, signed Rank (may go below 0). */
+  /** Hidden Rank, floored at 0. */
   hidden: number;
   /** Displayed Rank: rounded, floored at 0. */
   display: number;
@@ -153,33 +167,32 @@ export interface SeasonRankInput {
   games: RankGame[];
   /** Lifetime Skill Rating per player (via getLifetimeSkill). */
   skill: Record<string, number>;
-  /** Starting hidden Rank per player. */
-  seeds: Record<string, number>;
   /** Whether each player has a prior Season (false -> provisional fast K). */
   seeded: Record<string, boolean>;
   provisionalWindow: number;
-  edges: number[];
+  /** Tier edges; derived from this Season's established Ranks when omitted. */
+  edges?: number[];
 }
 
 /**
- * Replay one Season: apply every game in order, accumulating each player's
- * hidden Rank, then resolve display Rank and tier. Pure and deterministic.
- * Participants missing from `skill`/`seeds` default to 1000 / 0.
+ * Replay one Season: every player starts at 0, every game in order adds its
+ * payout, then display Rank and tier are resolved. Lifetime skill only prices
+ * each game; it never pre-loads the ladder. Pure and deterministic.
+ * Participants missing from `skill` default to 1000.
  */
 export function computeSeasonRank(input: SeasonRankInput): Map<string, PlayerRank> {
-  const { games, skill, seeds, seeded, provisionalWindow, edges } = input;
+  const { games, skill, seeded, provisionalWindow } = input;
   const state = new Map<string, PlayerRank>();
 
   const ensure = (name: string): PlayerRank => {
     let s = state.get(name);
     if (!s) {
-      s = { name, hidden: seeds[name] ?? 0, display: 0, tier: 0, gamesThisSeason: 0, deltas: [] };
+      s = { name, hidden: 0, display: 0, tier: 0, gamesThisSeason: 0, deltas: [] };
       state.set(name, s);
     }
     return s;
   };
 
-  for (const name of Object.keys(seeds)) ensure(name);
   for (const name of Object.keys(skill)) ensure(name);
 
   const skillOf = (n: string) => skill[n] ?? 1000;
@@ -190,27 +203,34 @@ export function computeSeasonRank(input: SeasonRankInput): Map<string, PlayerRan
     const avgOne = avg(g.teamOne);
     const avgTwo = avg(g.teamTwo);
 
-    const apply = (names: string[], oppAvg: number, out: number) => {
+    const apply = (names: string[], teamAvg: number, oppAvg: number, out: number) => {
       for (const n of names) {
         const p = ensure(n);
-        const delta = rankDelta(skillOf(n), oppAvg, out, {
+        const payout = rankDelta(teamAvg, oppAvg, out, {
           seasonGames: p.gamesThisSeason,
           seeded: seeded[n] ?? false,
           provisionalWindow,
         });
-        p.hidden = applyGame(p.hidden, delta);
-        p.deltas.push(delta);
+        const next = applyGame(p.hidden, payout);
+        // Record what the ladder actually moved, so before + delta = after.
+        p.deltas.push(next - p.hidden);
+        p.hidden = next;
         p.gamesThisSeason += 1;
       }
     };
 
-    apply(g.teamOne, avgTwo, outcome);
-    apply(g.teamTwo, avgOne, 1 - outcome);
+    apply(g.teamOne, avgOne, avgTwo, outcome);
+    apply(g.teamTwo, avgTwo, avgOne, 1 - outcome);
   }
 
-  for (const s of state.values()) {
-    s.display = displayRank(s.hidden);
-    s.tier = tierOf(s.display, edges);
-  }
+  for (const s of state.values()) s.display = displayRank(s.hidden);
+  const edges = input.edges ?? seasonTierEdges(state.values());
+  for (const s of state.values()) s.tier = tierOf(s.display, edges);
   return state;
+}
+
+/** Tier edges for a replayed Season, from the players past the provisional window. */
+export function seasonTierEdges(players: Iterable<Pick<PlayerRank, "display" | "gamesThisSeason">>): number[] {
+  const established = [...players].filter((p) => p.gamesThisSeason >= PROVISIONAL_MIN).map((p) => p.display);
+  return tierEdges(established, TIER_NAMES.length);
 }

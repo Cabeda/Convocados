@@ -7,7 +7,6 @@ import {
   seedRank,
   rankDelta,
   applyGame,
-  softReset,
   displayRank,
   tierOf,
   tierEdges,
@@ -73,7 +72,7 @@ describe("seasonRank — pure core", () => {
   });
 
   describe("rankDelta", () => {
-    it("is round(K * (outcome - expected) * SCALE) against opponent skill", () => {
+    it("is round(K * (outcome - expected) * SCALE), team average against team average", () => {
       // expected(1100, 1000) ~= 0.6401 -> 32 * (1 - 0.6401) * 10 = 115.2 -> 115
       expect(rankDelta(1100, 1000, 1, { seasonGames: 9, seeded: true, provisionalWindow: 3 })).toBe(115);
       // loss symmetric: 32 * (0 - 0.3599) * 10 = -115.2 -> -115
@@ -88,18 +87,16 @@ describe("seasonRank — pure core", () => {
     });
   });
 
-  describe("applyGame + softReset", () => {
+  describe("applyGame", () => {
     it("adds the delta", () => {
       expect(applyGame(100, 12)).toBe(112);
     });
     it("keeps the hidden Rank a whole number", () => {
       expect(applyGame(100.4, 12)).toBe(112);
-      expect(softReset(200, 100)).toBe(150);
-      expect(softReset(201, 100)).toBe(151);
     });
-    it("pulls halfway to the seed", () => {
-      expect(softReset(200, 100)).toBe(150);
-      expect(softReset(0, 100)).toBe(50);
+    it("never goes below 0, so the next result always shows", () => {
+      expect(applyGame(50, -120)).toBe(0);
+      expect(applyGame(0, -80)).toBe(0);
     });
   });
 
@@ -114,75 +111,102 @@ describe("seasonRank — pure core", () => {
 
   describe("tierEdges", () => {
     it("returns equal-count percentile edges starting at 0", () => {
-      const ranks = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110];
+      const ranks = [0, 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2200];
       const edges = tierEdges(ranks, 6);
-      expect(edges.length).toBe(6);
-      expect(edges[0]).toBe(0);
-      // strictly non-decreasing
-      for (let i = 1; i < edges.length; i++) expect(edges[i]).toBeGreaterThanOrEqual(edges[i - 1]);
+      expect(edges).toEqual([0, 400, 800, 1200, 1400, 1800]);
+    });
+    it("keeps at least one even-game win between tiers, so a bunched ladder is not all Master", () => {
+      expect(tierEdges([0, 0, 0, 0], 6)).toEqual([0, 160, 320, 480, 640, 800]);
+      expect(tierEdges([], 6)).toEqual([0, 160, 320, 480, 640, 800]);
     });
   });
 
   describe("computeSeasonRank", () => {
-    it("replays games in order and assigns tiers", () => {
-      const games: RankGame[] = [
-        { teamOne: ["A"], teamTwo: ["B"], scoreOne: 1, scoreTwo: 0 },
-      ];
-      const RP_EDGES = [0, 500, 1000, 1500, 2000, 2500];
+    const base = { seeded: {}, provisionalWindow: 3 };
+
+    it("starts everyone at 0, so the Season is earned on the pitch", () => {
       const result = computeSeasonRank({
-        games,
-        skill: { A: 1100, B: 1000 },
-        seeds: { A: 2000, B: 1000 },
-        seeded: { A: true, B: true },
-        provisionalWindow: 3,
-        edges: RP_EDGES,
+        ...base,
+        games: [],
+        skill: { Pro: 1400, Rookie: 800 },
+        seeded: { Pro: true, Rookie: true },
+        edges: EDGES,
       });
-      const a = result.get("A")!;
-      const b = result.get("B")!;
-      expect(a.gamesThisSeason).toBe(1);
-      expect(b.gamesThisSeason).toBe(1);
-      expect(a.hidden).toBe(2115);
-      expect(b.hidden).toBe(885);
-      expect(a.display).toBe(2115);
-      expect(b.display).toBe(885);
-      expect(a.tier).toBe(4); // 2115 in [2000,2500) -> Diamond
-      expect(b.tier).toBe(1); // 885 in [500,1000) -> Silver
-      expect(a.deltas).toEqual([115]);
-      expect(b.deltas).toEqual([-115]);
+      expect(result.get("Pro")!.hidden).toBe(0);
+      expect(result.get("Rookie")!.hidden).toBe(0);
+    });
+
+    it("pays every member of the winning team, whatever their own skill", () => {
+      // Balanced 2v2: team averages are equal (1000 vs 1000), so a win is a coin flip.
+      const result = computeSeasonRank({
+        ...base,
+        games: [{ teamOne: ["Pro", "Rookie"], teamTwo: ["C", "D"], scoreOne: 1, scoreTwo: 0 }],
+        skill: { Pro: 1200, Rookie: 800, C: 1000, D: 1000 },
+        seeded: { Pro: true, Rookie: true, C: true, D: true },
+        edges: EDGES,
+      });
+      // 32 * (1 - 0.5) * 10 = 160 for both winners, regardless of personal skill.
+      expect(result.get("Pro")!.deltas).toEqual([160]);
+      expect(result.get("Rookie")!.deltas).toEqual([160]);
+      expect(result.get("C")!.deltas).toEqual([0]); // lost from 0: floored
+    });
+
+    it("shows a result for a player at 0: a loss costs nothing, the next win counts in full", () => {
+      // Regression: a player in hidden Rank debt won and still read 0.
+      const result = computeSeasonRank({
+        ...base,
+        games: [
+          { teamOne: ["L"], teamTwo: ["B"], scoreOne: 0, scoreTwo: 1 },
+          { teamOne: ["L"], teamTwo: ["B"], scoreOne: 0, scoreTwo: 1 },
+          { teamOne: ["L"], teamTwo: ["B"], scoreOne: 1, scoreTwo: 0 },
+        ],
+        skill: { L: 1000, B: 1000 },
+        seeded: { L: true, B: true },
+        edges: EDGES,
+      });
+      const l = result.get("L")!;
+      expect(l.deltas).toEqual([0, 0, 160]);
+      expect(l.display).toBe(160);
     });
 
     it("uses the fast K for unseeded players inside the window", () => {
-      const games: RankGame[] = [
-        { teamOne: ["A"], teamTwo: ["B"], scoreOne: 1, scoreTwo: 0 },
-      ];
       const result = computeSeasonRank({
-        games,
+        ...base,
+        games: [{ teamOne: ["A"], teamTwo: ["B"], scoreOne: 1, scoreTwo: 0 }],
         skill: { A: 1100, B: 1000 },
-        seeds: { A: 0, B: 0 },
         seeded: { A: false, B: false },
-        provisionalWindow: 3,
         edges: EDGES,
       });
-      // K=64 -> 64 * 0.3599 * 10 = 230.3 -> 230
+      // K=64 -> 64 * 0.3599 * 10 = 230.3 -> 230; B is floored at 0.
       expect(result.get("A")!.deltas).toEqual([230]);
-      expect(result.get("B")!.deltas).toEqual([-230]);
+      expect(result.get("B")!.deltas).toEqual([0]);
+    });
+
+    it("derives tier edges from this Season's established Ranks when none are given", () => {
+      const games: RankGame[] = Array.from({ length: 3 }, () => ({
+        teamOne: ["W"], teamTwo: ["L"], scoreOne: 1, scoreTwo: 0,
+      }));
+      const result = computeSeasonRank({
+        ...base,
+        games,
+        skill: { W: 1000, L: 1000, Idle: 1000 },
+        seeded: { W: true, L: true, Idle: true },
+      });
+      expect(result.get("W")!.display).toBeGreaterThan(0);
+      expect(result.get("W")!.tier).toBeGreaterThan(result.get("L")!.tier);
+      expect(result.get("Idle")!.tier).toBe(0);
     });
 
     it("is deterministic and leaves non-participants untouched", () => {
-      const games: RankGame[] = [
-        { teamOne: ["A"], teamTwo: ["B"], scoreOne: 2, scoreTwo: 2 },
-      ];
       const result = computeSeasonRank({
-        games,
+        ...base,
+        games: [{ teamOne: ["A"], teamTwo: ["B"], scoreOne: 2, scoreTwo: 2 }],
         skill: { A: 1000, B: 1000, C: 1000 },
-        seeds: { A: 100, B: 100, C: 100 },
         seeded: { A: true, B: true, C: true },
-        provisionalWindow: 3,
         edges: EDGES,
       });
-      expect(result.get("A")!.hidden).toBe(100); // draw, equal skill
-      expect(result.get("B")!.hidden).toBe(100);
-      expect(result.get("C")!.hidden).toBe(100);
+      expect(result.get("A")!.hidden).toBe(0); // draw, equal teams
+      expect(result.get("C")!.hidden).toBe(0);
       expect(result.get("C")!.gamesThisSeason).toBe(0);
     });
   });
