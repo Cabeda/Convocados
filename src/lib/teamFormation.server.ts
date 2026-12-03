@@ -52,20 +52,22 @@ export async function reconcileFormations(eventId: string, sport: string | null,
   if (teams.length === 0) return;
 
   const matches: Imatch[] = teams.map((team) => ({
+    id: team.id,
     team: team.name,
     formation: team.formation,
     players: team.members.map((m) => ({ name: m.name, order: m.order, slot: m.slot })),
   }));
   const laidOut = applyFormationLayout(matches, sport);
 
-  // Key the write-back by team name, not by array position: `matches` is built
-  // from `teams`, so the two agree today, but any future reordering of either
-  // side would silently stamp one team's layout onto another. `Imatch` carries
-  // no id, the name is the only identity it has.
-  const laidOutByTeam = new Map(laidOut.map((match) => [match.team, match]));
+  // Key the write-back by the row's id, not its label or its array position:
+  // two teams may legitimately share a name (the rename route accepts identical
+  // labels), and a name-keyed map would collapse them onto the last one and
+  // stamp its formation onto both. `applyFormationLayout` preserves each match
+  // object's id, so the layout stays paired with the row it came from.
+  const laidOutByTeam = new Map(laidOut.map((match) => [match.id, match]));
 
   const writes = teams.flatMap((team) => {
-    const match = laidOutByTeam.get(team.name);
+    const match = laidOutByTeam.get(team.id);
     if (!match) return [];
     const ops = [];
     if (team.formation !== match.formation) {

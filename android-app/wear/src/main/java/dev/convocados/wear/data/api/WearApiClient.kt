@@ -259,10 +259,17 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
      * OAuth access/refresh tokens for the mobile-app client.
      */
     private suspend fun exchangeSessionForTokens(cookies: String): OAuthTokenResponse {
+        // RFC 8252: mint the PKCE verifier on the watch; only the S256
+        // challenge is sent when requesting the code.
+        val verifier = dev.convocados.wear.data.auth.Pkce.generateVerifier()
+        val challenge = dev.convocados.wear.data.auth.Pkce.challenge(verifier)
+
         // GET mobile-callback to get a one-time code (redirect carries it)
         val callbackResponse = client.get("$baseUrl/api/auth/mobile-callback") {
             header("Cookie", cookies)
             parameter("redirect_uri", "convocados://auth")
+            parameter("code_challenge", challenge)
+            parameter("code_challenge_method", "S256")
         }
 
         val redirectLocation = callbackResponse.headers["Location"]
@@ -274,7 +281,7 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
         // Exchange the one-time code for OAuth tokens
         val tokenResponse = client.post("$baseUrl/api/auth/mobile-callback") {
             contentType(ContentType.Application.Json)
-            setBody(mapOf("code" to code))
+            setBody(mapOf("code" to code, "code_verifier" to verifier))
         }
         if (!tokenResponse.status.isSuccess()) {
             val errorBody = runCatching { tokenResponse.bodyAsText() }.getOrDefault("")

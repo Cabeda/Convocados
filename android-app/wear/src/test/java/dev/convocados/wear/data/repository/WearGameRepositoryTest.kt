@@ -24,6 +24,7 @@ import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -403,6 +404,47 @@ class WearGameRepositoryTest {
 
         assertTrue(result.isSuccess)
         coVerify { historyDao.refreshHistory("e1", match { it.isEmpty() }) }
+    }
+
+    @Test
+    fun `a capped start is skipped unless a sign-in can still drain it`() = runTest {
+        val capped = PendingActionEntity(id = 20L, kind = PendingActionEntity.KIND_START_GAME, eventId = "e1", retryCount = 8)
+        val blocked = capped.copy(id = 23L, eventId = "e2", needsSignIn = true)
+        coEvery { pendingActionDao.getByKind(PendingActionEntity.KIND_START_GAME) } returns listOf(capped, blocked)
+        coEvery { client.createWatchGameHistory("e2") } returns WatchGameResponse(id = "h2", created = true)
+        coEvery { historyDao.getByEvent("e2") } returns emptyList()
+        coEvery { client.get<PaginatedHistory>(any()) } returns PaginatedHistory(data = emptyList())
+        coEvery { pendingScoreDao.getAll() } returns emptyList()
+
+        assertEquals(1, repository.syncPendingStarts())
+
+        coVerify(exactly = 0) { client.createWatchGameHistory("e1") }
+        coVerify { client.createWatchGameHistory("e2") }
+        coVerify { pendingActionDao.deleteById(23L) }
+        coVerify(exactly = 0) { pendingActionDao.deleteById(20L) }
+    }
+
+    @Test
+    fun `discardStuckStarts removes a capped start with its local game and scores`() = runTest {
+        val stale = PendingActionEntity(id = 21L, kind = PendingActionEntity.KIND_START_GAME, eventId = "e1", retryCount = 8)
+        val fresh = stale.copy(id = 22L, eventId = "e2", retryCount = 3)
+        val local = WearHistoryEntity(WearGameRepository.LOCAL_START_PREFIX + "e1", "e1", "2025-01-01T10:00:00Z", 0, 0, "Red", "Blue", editable = true)
+        coEvery { pendingActionDao.getAll() } returns listOf(stale, fresh)
+        coEvery { historyDao.getByEvent("e1") } returns listOf(local)
+
+        repository.discardStuckStarts()
+
+        coVerify { pendingScoreDao.deleteByHistory("e1", WearGameRepository.LOCAL_START_PREFIX + "e1") }
+        coVerify { historyDao.deleteById(WearGameRepository.LOCAL_START_PREFIX + "e1") }
+        coVerify { pendingActionDao.deleteById(21L) }
+        coVerify(exactly = 0) { pendingActionDao.deleteById(22L) }
+    }
+
+    @Test
+    fun `observeStuckActionCount delegates to the queue`() = runTest {
+        coEvery { pendingActionDao.observeStuckCount(8) } returns flowOf(2)
+
+        assertEquals(2, repository.observeStuckActionCount().first())
     }
 
     private fun eventSummary(id: String) = EventSummary(

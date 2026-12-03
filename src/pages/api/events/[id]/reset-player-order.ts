@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { validateTeams } from "../../../../lib/teamFormation.server";
+import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
 
 /** POST — reset player order to original signup order (createdAt). Authorization is the shared event-mutation seam (ADR 0035). */
 export const POST: APIRoute = async ({ params, request }) => {
@@ -15,6 +16,9 @@ export const POST: APIRoute = async ({ params, request }) => {
 
   const authz = await authorizeEventMutation(request, event);
   if (!authz.allowed) return Response.json({ error: "Only the event owner can reset player order." }, { status: 403 });
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) return lineupLockedResponse();
 
   const players = await prisma.player.findMany({ where: { eventId }, orderBy: { createdAt: "asc" } });
 
