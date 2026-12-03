@@ -104,6 +104,19 @@ describe("seasonRank.server", () => {
     expect(JSON.parse(snap!.payload).edges).toEqual(payload!.edges);
   });
 
+  it("reports anchor 0 from a snapshot even when the Event kept a legacy calibration", async () => {
+    const { event, season } = await seed();
+    await prisma.event.update({ where: { id: event.id }, data: { rankAnchor: 902, rankTierEdges: "[0,610,820,1000,1130,1220]" } });
+    await prisma.season.update({ where: { id: season.id }, data: { status: "completed", completedAt: new Date("2026-02-01T00:00:00Z") } });
+
+    const frozen = await getSeasonRankPayload(event.id, season.id);
+    const live = await deriveSeasonRank(event.id, season.id);
+
+    expect(frozen!.anchor).toBe(0);
+    expect(frozen!.anchor).toBe(live!.anchor);
+    expect(frozen!.edges).toEqual(live!.edges); // new snapshots carry their own edges
+  });
+
   it("re-freezes the prior completed Season when deriving the next one", async () => {
     const { event, season } = await seed();
     await prisma.season.update({ where: { id: season.id }, data: { status: "completed", completedAt: new Date("2026-02-01T00:00:00Z") } });

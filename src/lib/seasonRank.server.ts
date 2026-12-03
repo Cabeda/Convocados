@@ -190,7 +190,10 @@ export async function getSeasonRankPayload(eventId: string, seasonId: string): P
   if (frozen) {
     try {
       const parsed = JSON.parse(frozen) as SnapshotPayload;
-      const event = await prisma.event.findUnique({ where: { id: eventId }, select: { rankAnchor: true, rankTierEdges: true } });
+      // Legacy fallback only: snapshots frozen before edges became per-Season.
+      const event = parsed.edges
+        ? null
+        : await prisma.event.findUnique({ where: { id: eventId }, select: { rankTierEdges: true } });
       return {
         seasonId,
         players: parsed.players.map((p) => ({
@@ -204,7 +207,7 @@ export async function getSeasonRankPayload(eventId: string, seasonId: string): P
           deltas: [],
         })),
         edges: parsed.edges ?? (event?.rankTierEdges ? (JSON.parse(event.rankTierEdges) as number[]) : []),
-        anchor: event?.rankAnchor ?? 0,
+        anchor: 0, // retired (ADR 0056): same value as the live path
         gamesCount: parsed.players.reduce((max, p) => Math.max(max, p.games), 0),
         enabled: true,
       };
