@@ -239,6 +239,30 @@ class SeasonRankRevealTest {
     }
 
     @Test
+    fun `the crew identity and place groups stay centred on the same line at default width`() {
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(
+                    rank = rank,
+                    standing = standing,
+                    onWhyClick = {},
+                    onViewSeason = {},
+                    onDismiss = {},
+                    animate = false,
+                )
+            }
+        }
+        val identity = composeRule.onNodeWithTag("season_rank_crew_identity", useUnmergedTree = true).getBoundsInRoot()
+        val placePoints = composeRule.onNodeWithTag("season_rank_crew_place_points", useUnmergedTree = true).getBoundsInRoot()
+        val identityCenter = (identity.top.value + identity.bottom.value) / 2f
+        val placePointsCenter = (placePoints.top.value + placePoints.bottom.value) / 2f
+        assertTrue(
+            "the crew identity and place groups are not centre-aligned (identity center $identityCenter, place center $placePointsCenter)",
+            kotlin.math.abs(identityCenter - placePointsCenter) <= 1.5f,
+        )
+    }
+
+    @Test
     fun `fires the view season callback`() {
         var viewed = false
         composeRule.setContent {

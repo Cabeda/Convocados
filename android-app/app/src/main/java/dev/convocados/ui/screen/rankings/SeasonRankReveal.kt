@@ -242,11 +242,13 @@ fun SeasonRankReveal(
             FlowRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().testTag("season_rank_crew"),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("season_rank_crew_identity"),
                 ) {
                     Icon(Icons.Default.Groups, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
@@ -264,6 +266,7 @@ fun SeasonRankReveal(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("season_rank_crew_place_points"),
                 ) {
                     Text(
                         stringResource(R.string.post_game_rank_crew_place, c.place, c.placeCount) +
