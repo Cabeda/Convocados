@@ -133,9 +133,7 @@ export async function enableDevicePush(): Promise<DevicePushResult> {
 
     const reg = await navigator.serviceWorker.register("/sw.js");
     await navigator.serviceWorker.ready;
-    const { publicKey } = (await apiRequest("GET /api/push/vapid-public-key")) as {
-      publicKey: string;
-    };
+    const { publicKey } = await apiRequest("GET /api/push/vapid-public-key");
     const sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: base64UrlToUint8Array(publicKey),

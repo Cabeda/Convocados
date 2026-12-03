@@ -10,6 +10,12 @@ type QueryOf<Op extends ApiOperation> =
 type BodyOf<Op extends ApiOperation> =
   ApiOperations[Op] extends { body: infer B } ? { body: B } : { body?: never };
 
+type ResponseOf<Op extends ApiOperation> =
+  ApiOperations[Op] extends { response: infer R } ? R : unknown;
+
+/** The parsed body type the description declares for an operation, or `unknown`. */
+export type ApiResponse<Op extends ApiOperation> = ResponseOf<Op>;
+
 export type ApiInput<Op extends ApiOperation> = InputOf<Op> & QueryOf<Op> & BodyOf<Op> & {
   /** The per-call request options that must survive the migration (abort, cookies, headers). */
   init?: Pick<RequestInit, "signal" | "credentials" | "keepalive" | "headers">;
@@ -118,6 +124,6 @@ export async function apiFetch<Op extends ApiOperation>(
 export async function apiRequest<Op extends ApiOperation>(
   operation: Op,
   input?: ApiInput<Op>,
-): Promise<unknown> {
-  return readPayload(await apiFetch(operation, input));
+): Promise<ApiResponse<Op>> {
+  return readPayload(await apiFetch(operation, input)) as ApiResponse<Op>;
 }
