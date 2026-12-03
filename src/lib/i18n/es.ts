@@ -282,6 +282,8 @@ const es: TranslationKeys = {
   unfollowGame: "Dejar de seguir",
   followedToast: "Recibirás avisos de este partido",
   unfollowedToast: "Eliminado de Mis Partidos",
+  followedDeviceToast: "Guardado en este dispositivo. Inicia sesión para recibir avisos.",
+  unfollowedDeviceToast: "Eliminado de este dispositivo",
   followSettingsTitle: "Siguiendo este partido",
   followSettingsDesc: "Este partido aparece en tu panel Mis Partidos. Configura las notificaciones abajo.",
   notifyUnsupported: "Notificaciones no soportadas en este navegador",

@@ -14,6 +14,7 @@ const mockCheckOwnership = vi.mocked(checkOwnership);
 
 import { GET, PATCH } from "~/pages/api/events/[id]/ratings/index";
 import { POST as recalculate } from "~/pages/api/events/[id]/ratings/recalculate";
+import * as eloServer from "~/lib/elo.server";
 
 function ctx(params: Record<string, string>, body?: unknown, method?: string) {
   const request = new Request("http://localhost/api/test", {
@@ -114,6 +115,41 @@ describe("Skill Rating access — owner/admin only", () => {
       expect(body.data[0].rating).toBe(1100);
     });
 
+    it("rounds a legacy fractional stored rating to a whole number", async () => {
+      const event = await seedEvent("owner1");
+      await prisma.playerRating.create({
+        data: { eventId: event.id, name: "Alice", rating: 1100.6, gamesPlayed: 1, wins: 1, draws: 0, losses: 0 },
+      });
+      asOwner();
+
+      const res = await GET(ctx({ id: event.id }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.data[0].rating).toBe(1101);
+    });
+
+    it("rounds a legacy fractional stored initial rating to a whole number", async () => {
+      const event = await seedEvent("owner1");
+      await prisma.playerRating.create({
+        data: {
+          eventId: event.id,
+          name: "Alice",
+          rating: 1100,
+          initialRating: 1100.6,
+          gamesPlayed: 1,
+          wins: 1,
+          draws: 0,
+          losses: 0,
+        },
+      });
+      asOwner();
+
+      const res = await GET(ctx({ id: event.id }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.data[0].initialRating).toBe(1101);
+    });
+
     it("returns 200 for an event admin", async () => {
       const event = await seedEvent("owner1");
       await prisma.playerRating.create({
@@ -159,6 +195,37 @@ describe("Skill Rating access — owner/admin only", () => {
 
       const res = await PATCH(ctx({ id: event.id }, { name: "Alice", initialRating: 1200 }));
       expect(res.status).toBe(200);
+    });
+
+    it("rounds a legacy fractional rating in the response when recalculation fails", async () => {
+      const event = await seedEvent("owner1", true);
+      await prisma.playerRating.create({
+        data: {
+          eventId: event.id,
+          name: "Alice",
+          rating: 1100.6,
+          initialRating: 1100.6,
+          gamesPlayed: 2,
+          wins: 1,
+          draws: 0,
+          losses: 1,
+        },
+      });
+      asOwner();
+      const recalcSpy = vi
+        .spyOn(eloServer, "recalculateAllRatings")
+        .mockRejectedValueOnce(new Error("recalculation failed"));
+
+      try {
+        const res = await PATCH(ctx({ id: event.id }, { name: "Alice", initialRating: 1300 }));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.recalculated).toBe(false);
+        expect(body.rating).toBe(1101);
+        expect(body.initialRating).toBe(1300);
+      } finally {
+        recalcSpy.mockRestore();
+      }
     });
   });
 

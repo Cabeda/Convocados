@@ -166,8 +166,10 @@ export function computeSkillUpdates(
     names.forEach((name, index) => {
       const old = seedRating(resolve(name));
       const progressed = next[index];
-      const oldRating = muToRating(old.mu);
-      const newRating = muToRating(progressed.mu);
+      // The scalar is a display/balance projection, so it is rounded to whole
+      // rating points; the posterior (mu, sigma) keeps the full precision.
+      const oldRating = Math.round(muToRating(old.mu));
+      const newRating = Math.round(muToRating(progressed.mu));
       updates.push({
         name,
         oldRating,

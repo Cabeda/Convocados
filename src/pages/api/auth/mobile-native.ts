@@ -272,6 +272,22 @@ async function handleMagicLink(body: Record<string, unknown>) {
     return Response.json({ error: "Email is required" }, { status: 400 });
   }
 
+  // The magic link lands on mobile-callback, which now requires PKCE. The app
+  // mints the verifier locally and sends only the S256 challenge here.
+  const codeChallenge = String(body.code_challenge ?? "").trim();
+  const codeChallengeMethod = String(body.code_challenge_method ?? "").trim();
+  if (codeChallengeMethod !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) {
+    return Response.json(
+      { error: "PKCE code_challenge with code_challenge_method=S256 is required" },
+      { status: 400 },
+    );
+  }
+
+  const callbackUrl =
+    `/api/auth/mobile-callback?redirect_uri=convocados://auth` +
+    `&code_challenge=${encodeURIComponent(codeChallenge)}` +
+    `&code_challenge_method=S256`;
+
   // Use better-auth's magic link endpoint
   const internalReq = new Request("http://localhost/api/auth/magic-link/send", {
     method: "POST",
@@ -279,7 +295,7 @@ async function handleMagicLink(body: Record<string, unknown>) {
     body: JSON.stringify({
       email,
       // The callback URL will go to our mobile-callback flow
-      callbackURL: "/api/auth/mobile-callback?redirect_uri=convocados://auth",
+      callbackURL: callbackUrl,
     }),
   });
 

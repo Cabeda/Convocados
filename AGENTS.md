@@ -426,12 +426,11 @@ Before submitting a PR:
 - [ ] Rate limiting applied to mutations
 - [ ] Error responses use appropriate status codes
 
-## Issue Tracker (dex)
+## Issue Tracker
 
-This project uses **[dex](https://dex.rip)** for issue tracking. Full reference (quick
-commands, rules, ledger/merge handling): [`docs/dex.md`](docs/dex.md). Run `dex --help`
-for the CLI. Storage: `.dex/tasks.jsonl` (committed); syncs to GitHub Issues. Reconcile
-duplicate ledger ids with `node scripts/dex-dedupe.mjs --check`.
+Issues live in **GitHub Issues**. `gh issue list` for the backlog, `gh issue create` to file
+one, `gh issue view <n>` for the detail. There is one tracker: the list a human edits and the
+list the Factory reads cannot drift apart, and no local ledger has to be reconciled.
 
 ## Session Completion
 
@@ -439,9 +438,10 @@ duplicate ledger ids with `node scripts/dex-dedupe.mjs --check`.
 
 **MANDATORY WORKFLOW:**
 
-1. **File issues for remaining work** - `dex create "..."` for anything that needs follow-up
+1. **File issues for remaining work** - `gh issue create` for anything that needs follow-up
 2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - `dex complete` finished work, `dex start` in-progress items
+3. **Update issue status** - the PR body's `Closes #<n>` closes the finished issue on merge;
+   `gh issue close <n>` for anything finished outside a PR
 4. **Create PR and push branch** - This is MANDATORY:
    ```bash
    # Create branch if on main

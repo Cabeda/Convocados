@@ -1582,6 +1582,7 @@ fun EventDetailScreen(
                             isCancelled = cancelled,
                             canFollow = effectiveUser != null && !cancelled,
                             paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                            lineupOpen = rosterOpen,
                         ),
                     ).without(ANDROID_HIDDEN_MENU_ITEMS)
                 }
@@ -1914,7 +1915,7 @@ fun EventDetailScreen(
                             }
                             // The organizer's draw control, with Manage lineup beside it. Drawing again lives here, with the teams.
                             val manageLineup: @Composable () -> Unit = {
-                                if (canEdit && split.active.isNotEmpty()) {
+                                if (canEdit && rosterOpen && split.active.isNotEmpty()) {
                                     TextButton(onClick = { manageOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                                         Text(stringResource(R.string.story_menu_manage_lineup), style = StoryTextRole.Label.style())
                                     }
@@ -1983,7 +1984,7 @@ fun EventDetailScreen(
                         dismissButton = { TextButton(onClick = { removeConfirm = null }) { Text(stringResource(R.string.story_leave_dialog_cancel)) } },
                     )
                 }
-                if (manageOpen) {
+                if (manageOpen && rosterOpen) {
                     ManageLineupSheet(
                         players = ev.players, maxPlayers = ev.maxPlayers, viewerId = effectiveUser?.id,
                         onMoveUp = { viewModel.movePlayerUp(eventId, it.id) },

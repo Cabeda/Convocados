@@ -34,7 +34,7 @@ describe("a well-formed offer proceeds", () => {
 
 describe("ordinary triage stays silent", () => {
   it("declines a non-offer label", () => {
-    expect(declineReason(facts({ labelName: "dex:pending" }))).toBe("not-an-offer");
+    expect(declineReason(facts({ labelName: "enhancement" }))).toBe("not-an-offer");
   });
 
   it("never notifies for a non-offer", () => {

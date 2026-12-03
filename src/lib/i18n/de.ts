@@ -282,6 +282,8 @@ const de: TranslationKeys = {
   unfollowGame: "Entfolgen",
   followedToast: "Du bekommst Erinnerungen für dieses Spiel",
   unfollowedToast: "Aus Meine Spiele entfernt",
+  followedDeviceToast: "Auf diesem Gerät gespeichert. Melde dich an, um Erinnerungen zu erhalten.",
+  unfollowedDeviceToast: "Von diesem Gerät entfernt",
   followSettingsTitle: "Du folgst diesem Spiel",
   followSettingsDesc: "Dieses Spiel erscheint in deinem Meine Spiele-Dashboard. Benachrichtigungen unten konfigurieren.",
   notifyUnsupported: "Benachrichtigungen werden in diesem Browser nicht unterstützt",

@@ -57,6 +57,8 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   const ratingsWithMvp = ratings.map((r) => ({
     ...r,
+    rating: Math.round(r.rating),
+    initialRating: r.initialRating === null ? null : Math.round(r.initialRating),
     mvpAwards: mvpCounts.get(r.name.toLowerCase()) ?? 0,
   }));
 
@@ -151,10 +153,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       ? await prisma.playerRating.findUnique({ where: { eventId_name: { eventId, name } } })
       : updated;
 
+    const finalInitial = final?.initialRating ?? updated.initialRating;
+
     return Response.json({
       ok: true,
-      rating: final?.rating ?? updated.rating,
-      initialRating: final?.initialRating ?? updated.initialRating,
+      rating: Math.round(final?.rating ?? updated.rating),
+      initialRating: finalInitial === null ? null : Math.round(finalInitial),
       needsRecalculate: false,
       recalculated,
     });

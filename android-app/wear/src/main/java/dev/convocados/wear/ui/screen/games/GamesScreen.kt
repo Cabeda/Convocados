@@ -309,6 +309,50 @@ fun GamesScreen(
                             }
                         }
 
+                        if (state.stuckCount > 0) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.stuck_actions, state.stuckCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    if (state.confirmingDiscard) {
+                                        Text(
+                                            text = stringResource(R.string.discard_stuck_confirm),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        TextButton(onClick = { viewModel.cancelDiscardStuck() }) {
+                                            Text(text = stringResource(R.string.cancel))
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (state.confirmingDiscard) viewModel.discardStuck()
+                                            else viewModel.requestDiscardStuck()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.filledTonalButtonColors(),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (state.confirmingDiscard) R.string.discard_stuck_confirm_action
+                                                else R.string.discard_stuck
+                                            ),
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (showOfflineBanner) {
                             item {
                                 Text(

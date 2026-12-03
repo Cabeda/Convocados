@@ -86,24 +86,27 @@ describe("EventHeader — the line-up of actions", () => {
     expect(screen.getByRole("button", { name: "Share with players" })).toBeInTheDocument();
   });
 
-  it("a signed-out header has Share, Follow and More, no Edit, and Follow asks to sign in", async () => {
+  it("a signed-out header has Share, Follow and More, no Edit, and Follow follows without a sign-in", async () => {
     const user = userEvent.setup();
     renderHeader({ isAuthenticated: false });
     expect(screen.getByRole("button", { name: "Share with players" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
-    const follow = screen.getByRole("button", { name: "Follow game" });
-    expect(follow).toHaveAttribute("aria-haspopup", "dialog");
+    const follow = await screen.findByRole("button", { name: "Follow game" });
+    await waitFor(() => expect(follow).toBeEnabled());
     await user.click(follow);
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/follow"), expect.anything());
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      "/api/events/evt-1/follow",
+      expect.objectContaining({ method: "POST" }),
+    ));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("offers Follow in the More sheet too: 'Sign in to follow' when signed out, 'Following' once followed", async () => {
+  it("offers Follow in the More sheet too, signed in or not", async () => {
     const user = userEvent.setup();
     renderHeader({ isAuthenticated: false });
     const sheet = await openSheet(user);
-    expect(within(sheet).getByRole("button", { name: "Sign in to follow" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Follow game" })).toBeInTheDocument();
   });
 
   it("puts every action in the title row — Edit, Share, Follow, More — and nothing under the venue", async () => {
