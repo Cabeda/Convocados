@@ -73,6 +73,13 @@ describe("teamBalanceView", () => {
     expect(view.balanced).toBe(true);
   });
 
+  it("says Balanced exactly when the shown percentages are within 45-55", () => {
+    // 1000 vs ~1038 rates ~44.5%: it shows as 45% · 55%, which must read as balanced.
+    const view = teamBalanceView([team("A"), team("B")], new Map([["A", 1000], ["B", 1038.3]]))!;
+    expect(view.percent).toEqual([45, 55]);
+    expect(view.balanced).toBe(true);
+  });
+
   it("flags a lopsided draw", () => {
     const ratings = new Map([["A", 1400], ["B", 800]]);
     expect(teamBalanceView([team("A"), team("B")], ratings)!.balanced).toBe(false);

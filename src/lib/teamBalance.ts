@@ -132,5 +132,6 @@ export function teamBalanceView(
   const of = (i: number) => teams[i].members.map((m) => ratings.get(m.name) ?? 1000);
   const chance = winChance(of(0), of(1));
   const one = Math.round(chance * 100);
-  return { percent: [one, 100 - one], balanced: Math.abs(chance - 0.5) <= BALANCE_BAND };
+  // Judge the percentages as shown, so "45% · 55%" never reads as unbalanced.
+  return { percent: [one, 100 - one], balanced: Math.abs(one - 50) <= BALANCE_BAND * 100 };
 }

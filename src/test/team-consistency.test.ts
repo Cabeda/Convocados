@@ -749,6 +749,20 @@ describe("Balanced draw keeps the teams the same where it can", () => {
     expect(gunas).toEqual(["P5", "P6", "P7", "P8", "P9"]);
   });
 
+  it("keeps each lineup in its own row when only one team was renamed", async () => {
+    const event = await seedEvent({ balanced: true });
+    await seedRoster(event.id, Array.from({ length: 11 }, () => 1000));
+    // Row one carries a stale label; row two already carries the Event's team-one name.
+    await prisma.teamResult.create({ data: { name: "Old Name", eventId: event.id, members: { create: ["P0", "P1", "P2", "P3", "P4"].map((name, order) => ({ name, order })) } } });
+    await prisma.teamResult.create({ data: { name: "Ninjas", eventId: event.id, members: { create: ["P5", "P6", "P7", "P8", "P9"].map((name, order) => ({ name, order })) } } });
+
+    await removePlayerFromTeams(event.id, "P4", "P10");
+
+    const rows = await prisma.teamResult.findMany({ where: { eventId: event.id }, include: { members: true }, orderBy: { id: "asc" } });
+    expect(rows[0].members.map((m) => m.name).sort()).toEqual(["P0", "P1", "P10", "P2", "P3"]);
+    expect(rows[1].members.map((m) => m.name).sort()).toEqual(["P5", "P6", "P7", "P8", "P9"]);
+  });
+
   it("the first draw of a new week starts from last week's teams", async () => {
     const event = await seedEvent({ balanced: true, maxPlayers: 4 });
     await seedRoster(event.id, [1000, 1000, 1000, 1000]);

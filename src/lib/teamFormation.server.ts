@@ -142,18 +142,20 @@ async function replaceTeamMembers(eventId: string, teams: { id: string; name: st
 }
 
 /**
- * Side index (0 = `teamNames[0]`) per player in a draw. A side is matched by
- * name, then by position, so a lineup never trades names with the other.
+ * Side index (0 = `teamNames[0]`) per player in a draw. Rows are matched to
+ * sides exactly as replaceTeamMembers writes them back — name first, then
+ * position, each row once — so a re-balance never swaps the lineups between rows.
  */
 function sidesOf(teams: { name: string; members: { name: string }[] }[], teamNames: [string, string]): Map<string, 0 | 1> {
   const sides = new Map<string, 0 | 1>();
-  const two = teams.slice(0, 2);
-  const byName = two.map((t) => teamNames.indexOf(t.name));
-  const named = byName[0] !== -1 && byName[1] !== -1 && byName[0] !== byName[1];
-  two.forEach((team, i) => {
-    const side = (named ? byName[i] : i) as 0 | 1;
-    for (const m of team.members) sides.set(m.name, side);
-  });
+  const claimed = new Set<number>();
+  for (const side of [0, 1] as const) {
+    const named = teams.findIndex((t, i) => t.name === teamNames[side] && !claimed.has(i));
+    const row = named !== -1 ? named : !claimed.has(side) && teams[side] ? side : teams.findIndex((_, i) => !claimed.has(i));
+    if (row === -1) continue;
+    claimed.add(row);
+    for (const m of teams[row].members) sides.set(m.name, side);
+  }
   return sides;
 }
 
