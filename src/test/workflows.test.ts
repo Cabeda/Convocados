@@ -727,7 +727,7 @@ describe("the Reviewer can approve or send a Change back", () => {
     expect(fix).not.toContain("FACTORY_PAT:");
     const deliver = readFileSync(join(process.cwd(), "scripts/factory/deliver.ts"), "utf8");
     expect(deliver).not.toContain("FACTORY_PAT");
-    expect(reviewer()).toContain("Factory Review");
+    expect(deliver).toContain('"pr", "create"');
   });
 });
 
