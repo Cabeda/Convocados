@@ -245,7 +245,7 @@ function factoryPr(overrides: Partial<FactoryFacts> = {}): FactoryFacts {
     mergeable: "MERGEABLE",
     commitsBehindBase: 0,
     labels: [],
-    checks: GREEN,
+    checks: [...GREEN, { name: "Factory Review", conclusion: "success" }],
     files: ["src/lib/roster.ts", "src/test/roster.test.ts"],
     reviews: [review()],
     verify,

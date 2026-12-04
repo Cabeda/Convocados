@@ -66,8 +66,9 @@ describe("pickReview", () => {
     expect(pickReview([newer, older])?.number).toBe(1801);
   });
 
-  it("never picks a human branch", () => {
-    expect(pickReview([pr({ headRefName: "fix/1788-monthly-clamp" })])).toBeNull();
+  it("reviews every non-draft branch that needs the required review check", () => {
+    expect(pickReview([pr({ headRefName: "fix/1788-monthly-clamp" })])?.number).toBe(1800);
+    expect(pickReview([pr({ isDraft: true })])).toBeNull();
   });
 
   it("skips a Change already reviewed at its head", () => {

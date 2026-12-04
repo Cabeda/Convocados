@@ -33,6 +33,7 @@ export interface ReviewCandidate {
   headRefOid: string;
   /** Comments and formal reviews, already normalised by `reviewEntries`. */
   entries: ReviewEntry[];
+  isDraft?: boolean;
 }
 
 /**
@@ -45,7 +46,7 @@ export function needsReview(pr: ReviewCandidate): boolean {
 
 export function pickReview(candidates: ReviewCandidate[]): ReviewCandidate | null {
   const next = candidates
-    .filter((pr) => pr.headRefName.startsWith("factory/"))
+    .filter((pr) => !pr.isDraft)
     .filter(needsReview)
     .sort((a, b) => a.number - b.number)[0];
   return next ?? null;
@@ -60,13 +61,14 @@ function gh<T>(args: string[]): T {
 function main(): number {
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
   const raw = gh<
-    Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[] }>
+    Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[]; isDraft: boolean }>
   >([
     "pr", "list", "--repo", repo, "--state", "open", "--limit", "100",
-    "--json", "number,headRefName,headRefOid,comments,reviews",
+    "--json", "number,headRefName,headRefOid,comments,reviews,isDraft",
   ]);
   const prs: ReviewCandidate[] = raw.map((pr) => ({
     number: pr.number,
+    isDraft: pr.isDraft,
     headRefName: pr.headRefName,
     headRefOid: pr.headRefOid,
     entries: reviewEntries(pr as never),
