@@ -722,11 +722,12 @@ describe("the Reviewer can approve or send a Change back", () => {
     expect(reviewer()).toContain('gh pr review "$PR"');
   });
 
-  it("opens the Change with a person's token so the App is not the author", () => {
+  it("opens the Change as the configured App and publishes a separate review check", () => {
     const fix = readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
-    expect(fix).toContain("FACTORY_PAT: ${{ secrets.FACTORY_PAT }}");
+    expect(fix).not.toContain("FACTORY_PAT:");
     const deliver = readFileSync(join(process.cwd(), "scripts/factory/deliver.ts"), "utf8");
-    expect(deliver).toContain("ghAsPerson([");
+    expect(deliver).not.toContain("FACTORY_PAT");
+    expect(reviewer()).toContain("Factory Review");
   });
 });
 

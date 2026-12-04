@@ -1,3 +1,4 @@
+import { roleLogin } from "../../scripts/factory/config.mjs";
 /**
  * The Fixer's schedule must answer the current review and stop, and it must not
  * spend a round on a Change that is already at its budget.
@@ -24,7 +25,7 @@ const reviewed = (sha: string, verdict = "refuse") =>
   `<!-- factory:verdict:${verdict} -->\n<!-- factory:reviewed:${sha}:${sign(sha, verdict)} -->`;
 const verdict = (v: string) => `<!-- factory:verdict:${v} -->`;
 
-function entry(body: string, createdAt = "2026-11-26T09:00:00Z", author = "convocarados-factory[bot]") {
+function entry(body: string, createdAt = "2026-11-26T09:00:00Z", author = roleLogin("reviewer")) {
   return { author, body, createdAt };
 }
 

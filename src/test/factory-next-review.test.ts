@@ -1,3 +1,4 @@
+import { roleLogin } from "../../scripts/factory/config.mjs";
 /**
  * A scheduled review must not re-read the same commit twice, and must re-read a
  * Change the moment it moves. Both rules live here so a wrong predicate cannot
@@ -22,7 +23,7 @@ beforeEach(() => {
 });
 
 function entry(body: string, createdAt = "2026-11-26T09:00:00Z") {
-  return { author: "convocarados-factory[bot]", body, createdAt };
+  return { author: roleLogin("reviewer"), body, createdAt };
 }
 
 function pr(overrides: Partial<ReviewCandidate> = {}): ReviewCandidate {

@@ -13,7 +13,6 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
   deliveryPlan,
-  envForPerson,
   isDeliverableBranch,
   parseStatus,
   readHandoff,
@@ -78,12 +77,12 @@ describe("the work job cannot outlive its credential", () => {
   it("holds no App token and no contents:write", () => {
     const factory = jobs().factory;
     expect(factory, "factory-issue.yml must have a factory job").toBeDefined();
-    expect(usesOf(factory)).not.toContain("actions/create-github-app-token@v3");
+    expect(usesOf(factory)).not.toContain("./.github/actions/factory-token");
     expect(JSON.stringify(factory.permissions ?? {})).not.toContain('"contents":"write"');
   });
 
   it("runs as the job's own read/claim token", () => {
-    const agent = jobs().factory.steps?.find((s) => s.uses?.startsWith("anomalyco/opencode"));
+    const agent = jobs().factory.steps?.find((s) => s.name === "Implement the ready issue");
     expect(JSON.stringify(agent?.env ?? {})).toContain("github.token");
   });
 
@@ -113,7 +112,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("actions/create-github-app-token@v3");
+    expect(usesOf(deliver)).toContain("./.github/actions/factory-token");
   });
 });
 
@@ -170,29 +169,29 @@ describe("the fixer keeps its branch and its token apart", () => {
 });
 
 
-describe("the Change is opened as a person, nothing else is", () => {
-  // GitHub refuses a review by the author, and the Reviewer is the App, so the
-  // Change is opened with FACTORY_PAT. Everything else — the push, the labels,
-  // the comments — stays on the App token, which is what the CLA sees.
-  it("uses the person token, byte for byte, when the secret is set", () => {
-    expect(envForPerson("ghp_example")).toEqual({ GH_TOKEN: "ghp_example" });
-  });
-
-  it("inherits instead of sending an empty token when the secret is absent", () => {
-    // An empty GH_TOKEN would fail every `gh` call and stop every Change from
-    // opening, so "no secret" has to mean "keep the App token", not "no token".
-    expect(envForPerson(undefined)).toBeUndefined();
-    expect(envForPerson("")).toBeUndefined();
-  });
-
-  it("spends the person token on exactly one call", () => {
-    const source = readFileSync(
-      path.join(process.cwd(), "scripts/factory/deliver.ts"),
-      "utf8",
-    );
-    // The `pr create` argument list. A second use would move labels or comments
-    // onto a human identity and change who the CLA sees on the Change.
-    expect([...source.matchAll(/ghAsPerson\(\[/g)]).toHaveLength(1);
-    expect(source).toContain('"pr", "create"');
+describe("App delivery identity", () => {
+  it("delivers PRs, pushes and comments with the installation token", async () => {
+    const { mkdirSync, rmSync } = await import("node:fs");
+    const { execFileSync } = await import("node:child_process");
+    const root = mkdtempSync(path.join(tmpdir(), "factory-delivery-"));
+    try {
+      mkdirSync(path.join(root, "bin"));
+      for (const [file, value] of Object.entries({ status: "review", branch: "factory/937-test", title: "fix: test delivery", "change.bundle": "bundle", "pr-body.md": "Fixes #937", "comment.md": "Verified" })) {
+        writeFileSync(path.join(root, file), value);
+      }
+      const trace = path.join(root, "calls");
+      const script = '#!/bin/sh\nprintf "%s|%s\\n" "$GH_TOKEN" "$1 $2 $3" >> "$TRACE"\ncase "$1 $2" in "pr create") echo "https://github.com/example/repo/pull/42";; esac\n';
+      for (const command of ["gh", "git"]) writeFileSync(path.join(root, "bin", command), script, { mode: 0o700 });
+      execFileSync(process.execPath, [path.join(process.cwd(), "scripts/factory/deliver.ts")], {
+        env: { ...process.env, PATH: `${path.join(root, "bin")}:${process.env.PATH}`, TRACE: trace,
+          GH_TOKEN: "installation-token", FACTORY_PAT: "unused-person-token", ISSUE: "937", HANDOFF_DIR: root },
+        stdio: "pipe",
+      });
+      const calls = readFileSync(trace, "utf8").trim().split("\n");
+      expect(calls.every((call) => call.startsWith("installation-token|"))).toBe(true);
+      expect(calls.some((call) => call.includes("|pr create "))).toBe(true);
+      expect(calls.some((call) => call.includes("|push origin factory/937-test"))).toBe(true);
+      expect(calls.some((call) => call.includes("|issue comment 937"))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
