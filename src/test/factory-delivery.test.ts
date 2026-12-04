@@ -154,7 +154,7 @@ describe("the fixer keeps its branch and its token apart", () => {
     expect(branch, "the branch must exist before the agent runs").toBeLessThan(agent);
   });
 
-  it("keeps the push out of the job that runs the agent, and sets TOKEN", () => {
+  it("keeps the repair credential read-only and publishes from a separate job", () => {
     // The action requires a write-capable token (it configures git, posts a
     // tracking comment and can push the dirty branch itself), so the round
     // cannot be read-only. What is structural: the round never pushes, and the
@@ -162,7 +162,8 @@ describe("the fixer keeps its branch and its token apart", () => {
     const jobs = workflow("factory-fix-loop.yml");
     const round = JSON.stringify(jobs.round ?? {});
     expect(round).not.toContain("git push");
-    expect(round).toContain('"TOKEN"');
+    expect(round).toContain('"GH_TOKEN"');
+    expect(round).toContain('\\"contents\\":\\"read\\"');
     expect(usesOf(jobs.push ?? {})).not.toContain("anomalyco/opencode/github@latest");
     expect(JSON.stringify(jobs.push?.permissions ?? {})).toBe("{}");
   });

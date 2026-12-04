@@ -77,3 +77,33 @@ describe("setup validation", () => {
   });
 });
 
+describe("repair integration workflow", () => {
+  it.each([["review", false], ["review", true], ["blocked", false]])("validates %s repair status with native diff %s", async (status, android) => {
+    const { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const { parse } = await import("yaml");
+    const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
+    const script = jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run;
+    const root = mkdtempSync(join(tmpdir(), "factory-gate-"));
+    try {
+      mkdirSync(join(root, ".factory-handoff"));
+      mkdirSync(join(root, "bin"));
+      writeFileSync(join(root, ".factory-handoff/status"), status);
+      writeFileSync(join(root, "bin/git"), `#!/bin/sh\ncase "$*" in *--quiet*) exit ${android ? 1 : 0};; esac\n`, { mode: 0o700 });
+      writeFileSync(join(root, "bin/bash"), '#!/bin/sh\nprintf "%s " "$@"\n', { mode: 0o700 });
+      const run = () => execFileSync("/bin/bash", ["-e", "-c", script], { cwd: root, env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8", stdio: "pipe" });
+      if (status === "blocked") expect(run).toThrow();
+      else expect(run()).toBe(`scripts/factory/gate.sh --base main ${android ? "" : "--skip-android "}`);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("retains merge history and stops failed validation before publication", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { parse } = await import("yaml");
+    const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
+    expect(jobs.round.steps.find((step: { uses?: string }) => step.uses === "actions/checkout@v7").with["fetch-depth"]).toBe(0);
+    expect(jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run).toContain("gate.sh --base main");
+    expect(jobs.push.steps.find((step: { name?: string }) => step.name === "Push the round and post its reply").run).toContain('[ "$ROUND_RESULT" != "success" ]');
+  });
+});

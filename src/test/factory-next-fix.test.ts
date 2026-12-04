@@ -151,3 +151,11 @@ describe("restrictTo: an event relay asks about one Change", () => {
     expect(pickFix(restrictTo([pr({ number: 1800 })], 9999))).toBeNull();
   });
 });
+
+
+describe("conflict integration", () => {
+  it("repairs a conflicted factory branch even with green CI and an approval", () => {
+    expect(needsFix(pr({ mergeable: "CONFLICTING", entries: [], failingChecks: [] }))).toBe(true);
+    expect(needsFix(pr({ mergeable: "CONFLICTING", headRefName: "feat/human", entries: [] }))).toBe(false);
+  });
+});

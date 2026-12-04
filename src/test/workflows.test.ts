@@ -525,7 +525,7 @@ describe("a refused Change gets its round from the tick", () => {
     // The reviewer signs a refuse and nothing happens until the loop runs; its
     // own cron is unreliable, so the tick must be able to start it.
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
-    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
+    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)}\"");
   });
 });
 
@@ -706,7 +706,7 @@ describe("the push job can post its reply", () => {
   it("grants the push job pull-requests: write", () => {
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
     const push = raw.slice(raw.indexOf("\n  push:"));
-    expect(push).toContain("permission-pull-requests: write");
+    expect(push).toContain('"pull_requests":"write"');
   });
 });
 
@@ -788,12 +788,12 @@ describe("a round is allowed to finish", () => {
   // read-only pull-requests token that is a 403 which kills the step after the
   // round has done its work — seven of nine rounds on 2026-11-28, 13 minutes
   // each, nothing pushed. The push still happens in its own job.
-  it("mints the round's token with pull-requests write so the action can finish", () => {
+  it("gives the CLI repair round read access to code and CI logs", () => {
     const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; with?: Record<string, unknown> }> }>;
     };
     const mint = (doc.jobs?.round?.steps ?? []).find((s) => s.name === "Mint a token for the round");
-    expect(mint?.with?.["permission-pull-requests"]).toBe("write");
+    expect(JSON.parse(String(mint?.with?.permissions))).toEqual({ contents: "read", pull_requests: "read", issues: "read", actions: "read" });
   });
 });
 
@@ -856,9 +856,9 @@ describe("a round's work lands on the Change's branch, and the action's own PR i
     const raw = loop();
     const push = raw.slice(raw.indexOf("\n  push:"));
     // Closing the PR needs pull-requests, deleting its branch needs contents.
-    expect(push).toContain("permission-contents: write");
-    expect(push).toContain("permission-pull-requests: write");
-    expect(push).toContain("permission-issues: write");
+    expect(push).toContain('"contents":"write"');
+    expect(push).toContain('"pull_requests":"write"');
+    expect(push).toContain('"issues":"write"');
     expect(push).not.toContain("permission-actions");
   });
 });
