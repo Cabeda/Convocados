@@ -1,0 +1,41 @@
+name: "factory: operations"
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: factory-operations
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: ./.github/actions/factory-token
+        id: app-token
+        with:
+          role: operator
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"issues":"write","actions":"read"}'
+      - name: Monitor and recover
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
+          FLY_DEPLOY_TOKEN: ${{ secrets.FLY_DEPLOY_TOKEN }}
+          FLY_SCHEDULER_TOKEN: ${{ secrets.FLY_SCHEDULER_TOKEN }}
+        run: node scripts/factory/operations.ts

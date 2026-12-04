@@ -8,6 +8,14 @@ The contract lives in [`AGENTS.md`](../../AGENTS.md) (Mission, Core Principles, 
 Authority, The Delivery Factory). The vocabulary lives in
 [`CONTEXT.md`](./CONTEXT.md). Decisions live in `docs/adr/0042`–`0048`.
 
+## Master identity rollout
+
+`factory.json` defines identities, role permission profiles, concurrency and autonomous scope.
+The [master bot setup guide](master-bot.md) covers GitHub App registration, required review
+checks, activation, recovery and migration to separate role identities. Daily expert artifacts
+are validated before issue publication. Delivery drains the ready queue and the integrator
+repairs conflicts under the same attempt budget. Owner decisions resume through `/factory resume`.
+
 ## The loop
 
 ```
@@ -21,7 +29,7 @@ factory:explored Issue (an Explorer or the daily review filed it)
   → Merge gate: green · Reviewer approved · **two-way door** → merged
   → CABEDA for a one-way door. Always Cabeda.
 
-ready-for-agent Issue (Cabeda's label)
+ready-for-agent Issue (owner or validated expert publisher)
   → Factory: the same Gate 1 and the same delivery, without the reproduction contract
   → Gate 2 (GitHub CI)         → red: a fix-loop round (the Fixer, repair mode), same branch
   → Reviewer: independent review against Mission + Core Principles
@@ -175,7 +183,7 @@ reads the truth from GitHub.
 
 | Label | Meaning |
 |---|---|
-| `ready-for-agent` | Queued. **Only Cabeda applies it.** |
+| `ready-for-agent` | Queued by Cabeda or the validated expert publisher. |
 | `factory:review` | Awaiting Cabeda. The Factory's only success state. |
 | `factory:blocked` | Budget spent or target unreachable. Waits for a human. |
 | `factory:explored` | Filed by an Explorer, and **queued for the Fixer**. `factory:blocked` takes it out again. |
@@ -225,8 +233,8 @@ Steps 2 and 3 are where the risk is, and they are deliberately cheap.
 ## What this deliberately does not do
 
 - No resident daemon. Every role is an event or a cron, and GitHub holds all the state.
-- No remediation. The Sentinel tells a human; it never scales, restarts, or rolls back.
-  ADR 0045.
+- The Sentinel reports signals. The operations controller executes the bounded recovery
+  runbook in `factory.json` and escalates after its attempt is spent.
 - No machine-written ledger entries: a machine files GitHub Issues only, so the queue it
   writes and the tracker a human reads are the same list. ADR 0043.
 - No metric work before a committed Baseline. ADR 0047.
