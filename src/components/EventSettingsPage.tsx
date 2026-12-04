@@ -35,7 +35,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { WebhookSettings } from "./event/WebhookSettings";
 import { EventReminderTimings } from "./event/EventReminderTimings";
-import { ApiError, apiRequest } from "~/lib/api/client";
+import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 import type { ApiOperation } from "~/lib/api/client";
 import type { ApiOperations } from "~/lib/api/generated";
 
@@ -268,9 +268,13 @@ export default function EventSettingsPage({ eventId }: Props) {
       // generic plumbing needs the cast, because TS cannot resolve the conditional here.
       await apiRequest(operation, { params: { id: eventId }, body } as never);
       await fetchEvent();
-      setMessage({ type: "success", text: t("prioritySettingsSaved") });
-    } catch {
-      setMessage({ type: "error", text: t("prioritySettingsError") });
+      setMessage({ type: "success", text: t("saved") });
+    } catch (err) {
+      // A rejected save (e.g. the Season lock's 409 on competition settings) must not
+      // leave the optimistic toggle looking saved, and the server's reason is the only
+      // useful message — "priority settings" was wrong for every other section here.
+      await fetchEvent();
+      setMessage({ type: "error", text: apiErrorMessage(err, t("somethingWentWrong")) });
     }
   };
 
