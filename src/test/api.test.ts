@@ -1572,9 +1572,9 @@ describe("GET /api/events/public", () => {
 });
 
 describe("GET /api/events/[id] — team balance", () => {
-  async function seedDrawn(eloEnabled: boolean) {
+  async function seedDrawn(eloEnabled: boolean, extra: { showCompetitiveData?: boolean; hideEloInTeams?: boolean; ownerId?: string } = {}) {
     const event = await prisma.event.create({
-      data: { title: "Drawn", location: "Pitch", dateTime: new Date(Date.now() + 86400_000), eloEnabled },
+      data: { title: "Drawn", location: "Pitch", dateTime: new Date(Date.now() + 86400_000), eloEnabled, ...extra },
     });
     await prisma.player.createMany({ data: [{ name: "Strong", eventId: event.id, order: 0 }, { name: "Weak", eventId: event.id, order: 1 }] });
     await prisma.playerRating.createMany({ data: [{ eventId: event.id, name: "Strong", rating: 1300 }, { eventId: event.id, name: "Weak", rating: 1000 }] });
@@ -1590,6 +1590,26 @@ describe("GET /api/events/[id] — team balance", () => {
     expect(body.teamBalance.percent[0]).toBeGreaterThan(80); // 300-point gap
     expect(body.teamBalance.balanced).toBe(false);
     expect(JSON.stringify(body)).not.toContain("1300");
+  });
+
+  it("still shows when per-player ratings are hidden in teams: it carries no single rating", async () => {
+    const event = await seedDrawn(true, { hideEloInTeams: true });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).not.toBeNull();
+  });
+
+  it("is hidden from players when the event hides competitive data", async () => {
+    const event = await seedDrawn(true, { showCompetitiveData: false });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).toBeNull();
+  });
+
+  it("is still shown to the organizer when competitive data is hidden", async () => {
+    const owner = await prisma.user.create({ data: { id: "u-balance-owner", name: "Org", email: "org-balance@test" } });
+    const event = await seedDrawn(true, { showCompetitiveData: false, ownerId: owner.id });
+    mockGetSession.mockResolvedValue({ user: { id: owner.id, name: "Org" } });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).not.toBeNull();
   });
 
   it("is null when ratings are not tracked for the event", async () => {

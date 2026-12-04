@@ -295,10 +295,15 @@ export const GET: APIRoute = async ({ params, request }) => {
     }))
     .filter((tr) => tr.members.length > 0);
 
-  // How even the drawn teams are, as each side's win chance. Shown to everyone:
-  // it reveals no single player's rating. Only where ratings are tracked.
+  const viewerSession = await getSession(request).catch(() => null);
+  // How even the drawn teams are, as each side's win chance. It carries no
+  // single player's rating, so `hideEloInTeams` (per-player numbers) does not
+  // apply; it is competitive data, so players see it only when the event shows
+  // competitive data. Organizers always see it. Gated here, not in the UI,
+  // because this payload is public.
+  const viewerManages = isAdmin || (!!event.ownerId && viewerSession?.user?.id === event.ownerId);
   let teamBalance = null;
-  if (event.eloEnabled && filteredTeamResults.length === 2) {
+  if (event.eloEnabled && filteredTeamResults.length === 2 && (event.showCompetitiveData || viewerManages)) {
     const names = filteredTeamResults.flatMap((tr) => tr.members.map((m) => m.name));
     const rows = await prisma.playerRating.findMany({ where: { eventId: event.id, name: { in: names } }, select: { name: true, rating: true } });
     teamBalance = teamBalanceView(filteredTeamResults, new Map(rows.map((r) => [r.name, r.rating])));
@@ -309,7 +314,6 @@ export const GET: APIRoute = async ({ params, request }) => {
   // after a client-side fetch resolves. Only computed for authenticated
   // viewers — anonymous visitors never see the banner (isParticipant=false),
   // so the extra queries would be wasted on every public/crawler request.
-  const viewerSession = await getSession(request).catch(() => null);
   const postGameStatus = viewerSession?.user
     ? await computePostGameStatus(params.id!, request)
     : null;
