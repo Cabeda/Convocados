@@ -1855,6 +1855,7 @@ fun EventDetailScreen(
                                         crews = crewNames,
                                         crewChips = stakesScenario?.let { crewChips(it, liveCrewScore) },
                                         hasStakes = stakesData != null,
+                                        balance = ev.teamBalance,
                                     ),
                                     mode = state.teamViewMode,
                                     onMode = { viewModel.setTeamViewMode(it) },

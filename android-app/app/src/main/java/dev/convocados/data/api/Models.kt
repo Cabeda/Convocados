@@ -60,6 +60,14 @@ data class TeamResult(
     val formation: String? = null,
 )
 
+/** How even the drawn teams are: each side's win chance in whole percent ([teamOne, teamTwo]). */
+@Serializable
+data class TeamBalance(
+    val percent: List<Int> = emptyList(),
+    /** Inside the balance band (each side 45–55%). */
+    val balanced: Boolean = false,
+)
+
 @Serializable
 data class EventDetail(
     val id: String,
@@ -101,6 +109,8 @@ data class EventDetail(
     val updatedAt: String = "",
     val players: List<Player> = emptyList(),
     val teamResults: List<TeamResult>? = null,
+    /** Null until two teams are drawn, or when ratings are not tracked. */
+    val teamBalance: TeamBalance? = null,
     val wasReset: Boolean = false,
     val locked: Boolean = false,
     // ADR 0025: pending-invited + declined roster entries (read-only, server-gated)

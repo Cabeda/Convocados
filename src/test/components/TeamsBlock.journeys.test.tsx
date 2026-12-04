@@ -93,6 +93,20 @@ describe("Teams — what the block says", () => {
     expect(screen.queryByRole("img", { name: /rating/ })).not.toBeInTheDocument();
   });
 
+  it("shows how even the teams are as each side's win chance, and says Balanced only inside the band", async () => {
+    renderPage(game({ teamBalance: { percent: [52, 48], balanced: true } }));
+    expect(await screen.findByTestId("team-balance")).toHaveTextContent("Team 1 52% · 48% Team 2 · Balanced");
+    cleanup();
+    renderPage(game({ teamBalance: { percent: [61, 39], balanced: false } }));
+    const line = await screen.findByTestId("team-balance");
+    expect(line).toHaveTextContent("Team 1 61% · 39% Team 2");
+    expect(line).not.toHaveTextContent("Balanced");
+    cleanup();
+    renderPage(game({ teamBalance: null }));
+    await screen.findByTestId("team-columns");
+    expect(screen.queryByTestId("team-balance")).not.toBeInTheDocument();
+  });
+
   it("shows a position only when positions are on", async () => {
     const withPos = four.map((p) => (p.name === "Rui Costa" ? { ...p, position: "GK" } : p));
     renderPage(game({ players: withPos, positionsEnabled: true }));

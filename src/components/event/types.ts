@@ -52,6 +52,8 @@ export interface EventData {
   ownerName: string | null;
   players: Player[];
   teamResults: TeamResult[];
+  /** Each side's win chance (whole %) and whether it is within the balance band; null without two drawn teams. */
+  teamBalance?: { percent: [number, number]; balanced: boolean } | null;
   wasReset?: boolean;
   /** A played game exists to recap (known for signed-out viewers too). */
   hasLastGame?: boolean;

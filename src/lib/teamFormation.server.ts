@@ -8,7 +8,8 @@ import { prisma } from "./db.server";
 import { syncGamePayments } from "./settlement.server";
 import type { Prisma } from "./db.server";
 import { getRosterCapacity } from "./roster.server";
-import { balanceTeams } from "./elo.server";
+import { stableBalance } from "./teamBalance";
+import { parseTeamsSnapshot } from "./gameSnapshot";
 import { Randomize } from "./random";
 import type { Imatch } from "./random";
 import { applyFormationLayout } from "./teams";
@@ -141,12 +142,49 @@ async function replaceTeamMembers(eventId: string, teams: { id: string; name: st
 }
 
 /**
- * Replace both teams' memberships with a balanced (ELO) draw of `playerNames`.
+ * Side index (0 = `teamNames[0]`) per player in a draw. Rows are matched to
+ * sides exactly as replaceTeamMembers writes them back — name first, then
+ * position, each row once — so a re-balance never swaps the lineups between rows.
  */
-async function rebalanceTeams(eventId: string, teams: { id: string; name: string }[], playerNames: string[], teamNames: [string, string], sport: string | null): Promise<void> {
+function sidesOf(teams: { name: string; members: { name: string }[] }[], teamNames: [string, string]): Map<string, 0 | 1> {
+  const sides = new Map<string, 0 | 1>();
+  const claimed = new Set<number>();
+  for (const side of [0, 1] as const) {
+    const named = teams.findIndex((t, i) => t.name === teamNames[side] && !claimed.has(i));
+    const row = named !== -1 ? named : !claimed.has(side) && teams[side] ? side : teams.findIndex((_, i) => !claimed.has(i));
+    if (row === -1) continue;
+    claimed.add(row);
+    for (const m of teams[row].members) sides.set(m.name, side);
+  }
+  return sides;
+}
+
+/**
+ * Re-balance `playerNames` after a join or leave, keeping everyone on the side
+ * they already had unless a swap is needed to stay within the balance band.
+ */
+async function rebalanceTeams(eventId: string, teams: { id: string; name: string; members: { name: string }[] }[], playerNames: string[], teamNames: [string, string], sport: string | null): Promise<void> {
   const ratingMap = await loadRatingMap(eventId);
-  const newMatches = balanceTeams(playerNames.map((name) => ({ name, rating: ratingMap.get(name) ?? 1000 })), teamNames);
+  const { teams: newMatches } = stableBalance(
+    playerNames.map((name) => ({ name, rating: ratingMap.get(name) ?? 1000 })),
+    sidesOf(teams, teamNames),
+    teamNames,
+  );
   await replaceTeamMembers(eventId, teams, newMatches, sport);
+}
+
+/**
+ * Sides from the last played lineup, for the first draw of a new occurrence:
+ * last week's teams are the starting point, not a blank sheet.
+ */
+async function lastLineupSides(eventId: string, teamNames: [string, string]): Promise<Map<string, 0 | 1>> {
+  const last = await prisma.gameHistory.findFirst({
+    where: { eventId, status: "played", teamsSnapshot: { not: null } },
+    orderBy: { dateTime: "desc" },
+    select: { teamsSnapshot: true },
+  });
+  const teams = parseTeamsSnapshot(last?.teamsSnapshot ?? null);
+  return teams ? sidesOf(teams.map((t) => ({ name: t.name, members: t.players.map((name) => ({ name })) })), teamNames) : new Map();
 }
 
 /**
@@ -214,13 +252,12 @@ export async function autoRandomizeIfFull(eventId: string, maxPlayers: number, c
   let matches: Imatch[];
 
   if (event.balanced) {
-    const ratings = await prisma.playerRating.findMany({ where: { eventId } });
-    const ratingMap = new Map(ratings.map((r) => [r.name, r.rating]));
-    const playersWithRatings = players.map((name) => ({
-      name,
-      rating: ratingMap.get(name) ?? 1000,
-    }));
-    matches = balanceTeams(playersWithRatings, [event.teamOneName, event.teamTwoName]);
+    const ratingMap = await loadRatingMap(eventId);
+    matches = stableBalance(
+      players.map((name) => ({ name, rating: ratingMap.get(name) ?? 1000 })),
+      await lastLineupSides(eventId, [event.teamOneName, event.teamTwoName]),
+      [event.teamOneName, event.teamTwoName],
+    ).teams;
   } else {
     matches = Randomize(players, [event.teamOneName, event.teamTwoName]);
   }
