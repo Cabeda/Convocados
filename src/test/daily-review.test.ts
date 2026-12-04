@@ -262,3 +262,19 @@ describe("daily-review digest", () => {
     expect(graphql).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("validated autonomous promotion", () => {
+  it("creates a ready issue only when its explicit reversibility evidence passes", () => {
+    const { run, calls } = fakeRun();
+    const result = fileFinding({ ...validFinding, autonomy: {
+      door: "two-way", rollback: "Revert the PR", effects: "none", decisions: [],
+    } }, { run, date: "2026-12-04" });
+    expect(result.status).toBe("filed");
+    expect(calls.find(([, args]) => args[0] === "issue" && args[1] === "create")?.[1]).toContain("ready-for-agent");
+    const unsafe = fakeRun();
+    fileFinding({ ...validFinding, files: ["factory.json"], autonomy: {
+      door: "two-way", rollback: "Revert", effects: "none", decisions: [],
+    } }, { run: unsafe.run, date: "2026-12-04" });
+    expect(unsafe.calls.find(([, args]) => args[1] === "create")?.[1]).not.toContain("ready-for-agent");
+  });
+});

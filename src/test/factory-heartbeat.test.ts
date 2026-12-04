@@ -88,15 +88,12 @@ function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; 
 }
 
 describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () => {
-  it("dispatches the reviewer, the loop, the merge gate, the next ready Issue and the lanes", () => {
+  it("dispatches the reviewer, the loop, the merge gate, the next ready Issue through the validated ready queue", () => {
     const { out, dispatched } = run({ queued: 1, readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]) });
     expect(out.status).toBe(0);
     expect(dispatched.sort()).toEqual(
       [
         "factory-fix-loop.yml",
-        "factory-fix.yml",
-        "factory-fix.yml",
-        "factory-fix.yml",
         "factory-issue.yml",
         "factory-merge.yml",
         "factory-reviewer.yml",
@@ -193,7 +190,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     const named = [...script.matchAll(/factory-[a-z-]+\.yml/g)].map((m) => m[0]);
     expect(new Set(named)).toEqual(
       new Set([
-        "factory-issue.yml", "factory-fix.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml",
+        "factory-issue.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml",
       ]),
     );
   });
@@ -320,7 +317,7 @@ describe("no workflow can start itself", () => {
     const pairs = edges.map((e) => `${e.from}>${e.to}`);
     expect(pairs).toContain("factory-fix-loop.yml>factory-fix-loop.yml");
     expect(pairs).toContain("factory-reviewer.yml>factory-reviewer.yml");
-    expect(pairs).toContain("factory-janitor.yml>factory-fix.yml");
+    expect(pairs).toContain("factory-janitor.yml>factory-issue.yml");
     expect(pairs).toContain("factory-janitor.yml>factory-merge.yml");
   });
 

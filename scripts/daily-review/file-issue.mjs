@@ -12,6 +12,8 @@
  *        [--comment-on-duplicate] [--force]
  *   (JSON on stdin: {"findings":[...]} or a single finding)
  */
+import { canPromote } from "../factory/promotion.ts";
+import { loadConfig } from "../factory/config.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -247,7 +249,7 @@ export function fileFinding(finding, options) {
     run,
     date,
     state = { filed: [] },
-    maxIssues = Number(process.env.DAILY_REVIEW_MAX_ISSUES ?? 6),
+    maxIssues = Number(process.env.DAILY_REVIEW_MAX_ISSUES ?? loadConfig().limits.issuesPerDay),
     maxPerRole = Number(process.env.DAILY_REVIEW_MAX_PER_ROLE ?? 2),
     commentOnDuplicate = false,
     force = false,
@@ -306,6 +308,7 @@ export function fileFinding(finding, options) {
     body,
     "--label",
     "factory:explored",
+    ...(loadConfig().autonomy.promoteIssues && canPromote(finding) ? ["--label", "ready-for-agent"] : []),
   ]);
   const url = output.trim().split(/\s+/).find((part) => part.startsWith("http")) ?? output.trim();
   const numberMatch = url.match(/\/issues\/(\d+)/);
@@ -356,6 +359,16 @@ function main(argv) {
 
   const file = stateFile(date);
   const state = readState(file);
+  // Hosted runners are ephemeral. Recover the daily cap from GitHub before publishing.
+  const published = JSON.parse(defaultRun("gh", ["issue", "list", "--state", "all",
+    "--label", "factory:explored", "--search", `created:${date}`,
+    "--limit", "100", "--json", "number,body,url"]));
+  for (const issue of published) {
+    const fingerprint = issue.body.match(/<!-- daily-review fingerprint: ([^ ]+) -->/)?.[1];
+    if (fingerprint && !state.filed.some((entry) => entry.number === issue.number)) {
+      state.filed.push({ number: issue.number, url: issue.url, fingerprint, role: fingerprint.split(":")[0] });
+    }
+  }
   const results = [];
   let invalid = false;
   let failed = false;

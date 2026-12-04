@@ -510,10 +510,10 @@ describe("three lanes work the backlog without racing", () => {
     expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
-  it("feeds every lane from the heartbeat, as workflow_dispatch", () => {
+  it("feeds the validated queue from the heartbeat, as workflow_dispatch", () => {
     const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
-    expect(wake).toContain("seq 0 $((lanes - 1))");
-    expect(wake).toContain('dispatch factory-fix.yml "$lanes" -f lane="$lane"');
+    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).not.toContain("dispatch factory-fix.yml");
     expect(wake).toContain("dispatch factory-reviewer.yml 1");
     expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
     expect(janitor()).toContain("scripts/factory/wake.sh");
