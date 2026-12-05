@@ -19,11 +19,12 @@ engaging**, **management-free**.
 
 ## Hard rules
 
-- **Read-only.** Never edit, write, commit, push, merge, rebase, reset, stash, deploy, migrate,
-  label, close, or change production. The only writes allowed are:
-  - `node scripts/daily-review/file-issue.mjs` (creates/comments on an issue after validation),
-  - `node scripts/daily-review/digest.mjs` (posts the digest),
-  - `gh pr comment` / `gh issue comment` when the orchestrator decides a human needs the evidence.
+- **Read-only discovery.** Lenses return JSON; they do not change code, labels or production.
+  The Actions orchestrator writes only `.factory-daily/findings.json` and
+  `.factory-daily/digest.md`. A separate trusted job runs the publisher scripts with
+  write credentials. The optional local runner may invoke `file-issue.mjs` and
+  `digest.mjs`, or comment evidence on an existing issue/Change; it never implements,
+  approves, merges, deploys or applies labels directly.
 - **The trusted publisher decides promotion.** Include explicit reversibility evidence.
   `scripts/factory/promotion.ts` validates automatic admission to `ready-for-agent`.
 - **Never merge or approve.** A comment is an argument, never a gate.
@@ -52,7 +53,7 @@ engaging**, **management-free**.
 
 | Severity | Meaning | Action |
 |---|---|---|
-| **P0** | Data loss, auth bypass, payment error, secret exposure, or production outage. | File immediately; comment the linked Change; mention `@Cabeda` in the digest. |
+| **P0** | Data loss, auth bypass, payment error, secret exposure, or production outage. | Prioritise evidence for publication; mention `@Cabeda` in the digest. Local runner: file/comment immediately through the allowed paths. |
 | **P1** | A core journey is blocked or unreliable, or a security weakness with a plausible exploit path. | File; this is tomorrow's work. |
 | **P2** | Measurable friction, waste, or maintenance risk with a clear fix. | File, but only if it survives the bar and the daily cap. |
 | **P3** | Polish, taste, or theoretical risk. | Do **not** file. Mention in the digest only. |
@@ -70,36 +71,43 @@ Confidence must be `high` or `medium`. `low` findings are dropped. Cost is `S`, 
 
 ## Finding schema
 
-Each subagent returns **only** this JSON object (no prose outside it):
+Each subagent returns **only** a JSON object with `findings` and optional `notes`.
+Use the fields in this example; it illustrates the format, not a finding to file:
 
 ```json
 {
   "findings": [
     {
-      "role": "ux|architecture|qa|security|sre|product",
-      "severity": "P0|P1|P2",
-      "confidence": "high|medium",
-      "cost": "S|M|L",
-      "pillar": "simple-to-run|fun-and-engaging|management-free",
-      "title": "Imperative, <= 90 chars, no trailing period",
-      "summary": "What is wrong and for whom. 40-600 chars.",
-      "whyNow": "Why this week, tied to a recent change or a live user cost. 20-400 chars.",
-      "evidence": ["src/path.ts:123 — the exact line and what it does", "command + observed output"],
-      "repro": ["Steps for ux/qa/security only"],
-      "research": ["For product only: links/notes that validate the idea"],
-      "prototype": ["For product only: the smallest prototype / flow sketch"],
-      "measurement": ["For sre only: the number, query or health reading"],
-      "acceptance": ["A checkable outcome", "One line each"],
-      "tradeoffs": "The strongest reason not to file, and why the finding still wins.",
-      "blastRadius": "What could break if the fix is wrong; the Hard Block category if any.",
-      "files": ["src/path.ts"],
-      "fingerprint": "role:path:symbol"
+      "role": "qa",
+      "severity": "P1",
+      "confidence": "high",
+      "cost": "S",
+      "pillar": "simple-to-run",
+      "title": "Keep the February game in month-end calendar subscriptions",
+      "summary": "A monthly series anchored on the 31st skips February in the calendar feed, so subscribers miss a game the app scheduled.",
+      "whyNow": "The month-end recurrence path now schedules the short-month game but the feed still skips it.",
+      "evidence": ["src/lib/calendar.ts:95 — monthly serialization must match the app's clamped recurrence"],
+      "repro": ["Subscribe to a January 31 monthly series and expand its feed through March; February is missing"],
+      "acceptance": ["A regression test expands January 31 to February 28 and March 31 in the event timezone"],
+      "tradeoffs": "Calendar client differences require care; a small serialization fix avoids asking players to correct dates manually.",
+      "blastRadius": "Calendar recurrence serialization; an incorrect rule could move subscribed games.",
+      "files": ["src/lib/calendar.ts"],
+      "autonomy": {
+        "door": "two-way",
+        "rollback": "Revert the serialization change; no persisted data or external operation needs undoing",
+        "effects": "none",
+        "decisions": []
+      },
+      "fingerprint": "qa:src/lib/calendar.ts:month-end-example"
     }
   ],
   "notes": "Optional: what you checked and deliberately did not file."
 }
 ```
 
+Use `role` from the six lens IDs, `severity` P0/P1/P2, `confidence` high/medium,
+`cost` S/M/L and `pillar` simple-to-run/fun-and-engaging/management-free.
+The validator in `scripts/daily-review/file-issue.mjs` owns field lengths and caps.
 The **fingerprint** is the dedupe key: `role:file:symbol`, stable across runs. Example:
 `qa:src/lib/applyRosterChange.server.ts:rejoin-notification`.
 
@@ -109,9 +117,28 @@ Role-specific requirements enforced by the validator:
 - `sre`: at least one `measurement`.
 - `product`: at least two `research` entries and one `prototype` entry.
 
+For **every lens**, include `repro` steps when proposing automatic implementation;
+architecture, SRE and product findings without them can be filed but cannot be queued.
+Keep the role-specific research, prototype and measurement evidence as well.
+
+Include `autonomy` for each finding. Set `door` to `two-way` only when undo is one
+revert; otherwise use `one-way`. Name the rollback and any persisted or external
+effects; `effects: "none"` means no separate data, payment, token or operational
+undo. Put every unresolved owner choice in `decisions`. If reversibility is unknown,
+use `one-way`, explain the uncertainty in rollback/effects, and record the decision
+needed. Missing evidence is a reason to leave a finding unqueued, not to invent it.
+
+The trusted publisher alone applies `ready-for-agent` when `factory.json` enables
+promotion and `scripts/factory/promotion.ts` accepts the evidence: high confidence,
+cost S, reproduction, safe relative file paths, two-way door, nonempty rollback,
+no separate effects and no unresolved decisions. Protected paths remain ineligible
+even when the model claims two-way. The model returns evidence, not a label command.
+
 ## Orchestrator flow
 
-1. **Preflight.** Confirm `git`, `gh`, and `opencode` work; `git fetch origin`; check the date.
+1. **Preflight.** In Actions, use the workflow's prepared checkout and job context;
+   the model reads the supplied context without fetching or probing unavailable tools.
+   For a local run, confirm `git`, `gh`, and `opencode` work, fetch origin and check the date.
 2. **Context.** Build one shared brief: merged commits in the last 36 hours, open Changes, open
    issues, and the files they touch. Pass the brief to every lens.
 3. **Dispatch.** Launch the six lenses in parallel where possible. Each gets the brief and its
@@ -120,19 +147,22 @@ Role-specific requirements enforced by the validator:
 4. **Synthesise.** Merge duplicate findings across lenses. A UX + SRE finding on the same screen
    is one issue with two evidence streams, not two issues. Apply the bar and the devil's advocate
    rule. Rank by impact, then by cost.
-5. **File.** For each surviving finding, pipe it to `file-issue.mjs`:
-   `node scripts/daily-review/file-issue.mjs` with the JSON on stdin. Use
-   `--comment-on-duplicate` only when the new evidence is genuinely new. The script handles
-   validation, caps, dedupe, `factory:explored`, and the title prefix. Do **not** call
-   `gh issue create` yourself.
-6. **Digest.** Write a short digest (what ran, what was filed, what was deferred, what was
-   duplicate, what failed) and pipe it to `digest.mjs`. The digest is the human's timeline.
+5. **Prepare publication.** In Actions, write the surviving `findings` array to
+   `.factory-daily/findings.json`; the separate publisher runs `file-issue.mjs`.
+   In the local runner, pipe the JSON to `node scripts/daily-review/file-issue.mjs`.
+   Use `--comment-on-duplicate` only for genuinely new evidence. The script owns validation,
+   caps, dedupe, labels and title prefixes. Direct `gh issue create` is outside this contract.
+6. **Digest.** In Actions, write `.factory-daily/digest.md` for the separate publisher.
+   In the local runner, pipe it to `digest.mjs`. Include lenses completed, proposed/filed
+   findings, deferred work, duplicates and failures. Artifact proposals are not yet filed
+   issues; claim publication only from publisher output. The digest is the human's timeline.
 7. **Stop.** No code changes. No merges. No labels beyond what the script applies.
 
 ## Interacting with Changes
 
-- Read `gh pr diff <n>` and the PR body. A finding that is *about that Change* may be commented on
-  the Change with file:line and severity. Never approve or request changes via a formal review.
+- Read `gh pr diff <n>` and the PR body. In Actions, record the linked Change,
+  file:line and severity in the finding/digest artifacts for publication. The local
+  runner may comment that evidence directly. Neither submits a formal review.
 - If a finding is already addressed by an open Change, do not file an issue; note it in the digest
   with the Change number.
 - If a finding contradicts an ADR, cite the ADR and the new evidence; do not file a "revert the
