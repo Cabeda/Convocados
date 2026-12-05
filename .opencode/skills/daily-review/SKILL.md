@@ -53,7 +53,7 @@ engaging**, **management-free**.
 
 | Severity | Meaning | Action |
 |---|---|---|
-| **P0** | Data loss, auth bypass, payment error, secret exposure, or production outage. | File immediately; comment the linked Change; mention `@Cabeda` in the digest. |
+| **P0** | Data loss, auth bypass, payment error, secret exposure, or production outage. | Prioritise evidence for publication; mention `@Cabeda` in the digest. Local runner: file/comment immediately through the allowed paths. |
 | **P1** | A core journey is blocked or unreliable, or a security weakness with a plausible exploit path. | File; this is tomorrow's work. |
 | **P2** | Measurable friction, waste, or maintenance risk with a clear fix. | File, but only if it survives the bar and the daily cap. |
 | **P3** | Polish, taste, or theoretical risk. | Do **not** file. Mention in the digest only. |
@@ -136,7 +136,9 @@ even when the model claims two-way. The model returns evidence, not a label comm
 
 ## Orchestrator flow
 
-1. **Preflight.** Confirm `git`, `gh`, and `opencode` work; `git fetch origin`; check the date.
+1. **Preflight.** In Actions, use the workflow's prepared checkout and job context;
+   the model reads the supplied context without fetching or probing unavailable tools.
+   For a local run, confirm `git`, `gh`, and `opencode` work, fetch origin and check the date.
 2. **Context.** Build one shared brief: merged commits in the last 36 hours, open Changes, open
    issues, and the files they touch. Pass the brief to every lens.
 3. **Dispatch.** Launch the six lenses in parallel where possible. Each gets the brief and its
@@ -158,8 +160,9 @@ even when the model claims two-way. The model returns evidence, not a label comm
 
 ## Interacting with Changes
 
-- Read `gh pr diff <n>` and the PR body. A finding that is *about that Change* may be commented on
-  the Change with file:line and severity. Never approve or request changes via a formal review.
+- Read `gh pr diff <n>` and the PR body. In Actions, record the linked Change,
+  file:line and severity in the finding/digest artifacts for publication. The local
+  runner may comment that evidence directly. Neither submits a formal review.
 - If a finding is already addressed by an open Change, do not file an issue; note it in the digest
   with the Change number.
 - If a finding contradicts an ADR, cite the ADR and the new evidence; do not file a "revert the

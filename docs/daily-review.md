@@ -121,8 +121,9 @@ and keeps 30 days of logs. The digest is the durable record.
 
 Severity:
 
-- **P0** — data loss, auth bypass, payment error, secret exposure, outage: file, comment the linked
-  Change, mention `@Cabeda` in the digest.
+- **P0** — data loss, auth bypass, payment error, secret exposure, outage: prioritise the
+  evidence for trusted publication and mention `@Cabeda` in the digest. The local runner
+  may file/comment immediately; the Actions model records evidence in artifacts.
 - **P1** — a core journey blocked/unreliable, or a plausible security exploit: file.
 - **P2** — measured friction, waste, or maintenance risk: file within the cap.
 - **P3** — polish/taste: digest only, no issue.
