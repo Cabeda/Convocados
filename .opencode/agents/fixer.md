@@ -22,6 +22,9 @@ permission:
     ".github/workflows/**": deny
     ".github/CODEOWNERS": deny
     "AGENTS.md": deny
+    "factory.json": deny
+    "scripts/factory/**": deny
+    ".opencode/**": deny
   bash:
     "*": allow
     # Merging is deploying. Only Cabeda merges, ever.
@@ -103,7 +106,8 @@ The prompt that started you says which mode you are in.
 ### Repair mode — a Change that has findings or a red Gate
 
 1. **Read the evidence first**: the review comment, or the failing job's log. Not the summary of
-   it. A theory formed before reading the log is a guess.
+   it. Read owner-authored decision comments with author metadata when resuming.
+   A theory formed before reading the log is a guess.
 2. **Check the budget**: `node scripts/factory/attempt.ts <pr> review`. If the rounds are spent,
    stop and say so; the workflow has already told the human.
 3. **Fix the cause on the Change's own branch**, which is already checked out. Commit; do not
@@ -112,10 +116,11 @@ The prompt that started you says which mode you are in.
 4. **Answer findings you disagree with** with a one-line argument, and leave the code alone. A
    silent non-fix reads as an oversight; a reasoned refusal is reviewable. You cannot comment:
    write the answer into `.factory-handoff/reply.md` and the workflow posts it.
-5. **Re-run the Gate you moved**, commit, then write `.factory-handoff/reply.md` as your last act —
+5. **Re-run the Gate you moved**, commit, then write `.factory-handoff/reply.md` and status `review` —
    even when you changed nothing. That file is how the workflow knows the round finished, and a
    round without it is treated as killed: its work is bundled, not pushed. Do not merge, approve,
-   or close.
+   or close. Set `.factory-handoff/status` to `blocked` and explain the required decision in
+   `reply.md` when owner input is needed. A blocked round is retained and escalated without a push.
 
 ## Reproduction is the deliverable
 
@@ -156,3 +161,11 @@ not a hint to wrap up.
 Blocked is a legitimate outcome and always better than a quiet shrug. Write `blocked` to
 `.factory-handoff/status`, put what you tried and its evidence in `.factory-handoff/comment.md`,
 and stop. Delivery labels the Issue `factory:blocked`; it waits for Cabeda and leaves the queue.
+
+## Integration mode
+
+When the workflow reports unmerged paths, resolve them from the issue acceptance
+criteria and both sides of the merge. Regenerate generated artifacts with their
+committed generator. Add regression coverage and run the gates before committing.
+If requirements conflict, write the owner decision in `.factory-handoff/reply.md`
+and leave the unresolved integration for the trusted workflow to report.

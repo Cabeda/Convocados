@@ -109,16 +109,6 @@ export function readHandoff(dir: string): Handoff {
   };
 }
 
-/**
- * The environment for a call made as a person rather than the App.
- *
- * `undefined` means "inherit", which keeps the App token: a missing secret must
- * never send an empty `GH_TOKEN`, because that stops every Change from opening.
- */
-export function envForPerson(pat: string | undefined): NodeJS.ProcessEnv | undefined {
-  return pat ? { GH_TOKEN: pat } : undefined;
-}
-
 function run(command: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync(command, args, {
     encoding: "utf8",
@@ -145,21 +135,6 @@ function main(): number {
   const agentOutcome = read(dir, "agent-outcome");
   const agentNote = describeAgentOutcome(agentOutcome);
   const gh = (args: string[]) => run("gh", args);
-
-  /**
-   * The Change is opened as a person, not as the App.
-   *
-   * GitHub refuses a review by the author, and the Reviewer *is* the App: a
-   * Change the App opened can only ever be commented on, never approved or sent
-   * back, so `required_approving_review_count` could never be satisfied and a
-   * `REQUEST_CHANGES` could never block. Opening the Change with a person's
-   * token makes the App a reviewer rather than the author.
-   *
-   * Only the `pr create` call uses it. The push, the labels and the comments
-   * stay on the App token, so the CLA allowlist is untouched — the commits are
-   * still the App's.
-   */
-  const ghAsPerson = (args: string[]) => run("gh", args, envForPerson(process.env.FACTORY_PAT));
 
   /** A terminal report the Issue can always receive, even when delivery fails. */
   const comment = (body: string) => {
@@ -217,7 +192,7 @@ function main(): number {
 
     const prUrl = existing
       ? gh(["pr", "view", existing, "--repo", repo, "--json", "url", "--jq", ".url"]).trim()
-      : ghAsPerson([
+      : gh([
           "pr", "create", "--repo", repo, "--base", "main", "--head", handoff.branch,
           "--title", titleFor(handoff.title, issue), "--body-file", bodyFile,
         ]).trim();

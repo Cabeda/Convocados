@@ -1,0 +1,93 @@
+{
+  "identity": "master",
+  "identities": {
+    "master": {
+      "login": "convocados-master[bot]"
+    }
+  },
+  "roles": {
+    "orchestrator": {
+      "permissions": {
+        "issues": "write",
+        "discussions": "write"
+      }
+    },
+    "implementer": {
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "issues": "write"
+      }
+    },
+    "repairer": {
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "issues": "write",
+        "actions": "read"
+      }
+    },
+    "integrator": {
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "issues": "write",
+        "actions": "read"
+      }
+    },
+    "reviewer": {
+      "permissions": {
+        "contents": "read",
+        "pull_requests": "write",
+        "issues": "read",
+        "checks": "write"
+      }
+    },
+    "merger": {
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "issues": "read"
+      }
+    },
+    "janitor": {
+      "permissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "issues": "write"
+      }
+    },
+    "operator": {
+      "permissions": {
+        "issues": "write",
+        "actions": "read"
+      }
+    },
+    "sweeper": {
+      "permissions": {
+        "contents": "read",
+        "pull_requests": "write",
+        "issues": "write"
+      }
+    }
+  },
+  "autonomy": {
+    "promoteIssues": true,
+    "mergeTwoWayDoors": true,
+    "resolveConflicts": true
+  },
+  "limits": {
+    "concurrentChanges": 1,
+    "attemptsPerTask": 3,
+    "issuesPerDay": 6
+  },
+  "operations": {
+    "url": "https://convocados.cabeda.dev/api/health",
+    "apps": [
+      "convocados",
+      "convocados-scheduler"
+    ],
+    "recovery": "restart-once"
+  },
+  "owner": "Cabeda"
+}
