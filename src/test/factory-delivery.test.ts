@@ -181,18 +181,24 @@ describe("App delivery identity", () => {
         writeFileSync(path.join(root, file), value);
       }
       const trace = path.join(root, "calls");
-      const script = '#!/bin/sh\nprintf "%s|%s\\n" "$GH_TOKEN" "$1 $2 $3" >> "$TRACE"\ncase "$1 $2" in "pr create") echo "https://github.com/example/repo/pull/42";; esac\n';
+      const script = `#!/usr/bin/env node
+require("node:fs").appendFileSync(process.env.TRACE,
+  JSON.stringify({ token: process.env.GH_TOKEN, args: process.argv.slice(2) }) + "\\n");
+if (process.argv[2] === "pr" && process.argv[3] === "create")
+  console.log("https://github.com/example/repo/pull/42");
+`;
       for (const command of ["gh", "git"]) writeFileSync(path.join(root, "bin", command), script, { mode: 0o700 });
       execFileSync(process.execPath, [path.join(process.cwd(), "scripts/factory/deliver.ts")], {
         env: { ...process.env, PATH: `${path.join(root, "bin")}:${process.env.PATH}`, TRACE: trace,
           GH_TOKEN: "installation-token", FACTORY_PAT: "unused-person-token", ISSUE: "937", HANDOFF_DIR: root },
         stdio: "pipe",
       });
-      const calls = readFileSync(trace, "utf8").trim().split("\n");
-      expect(calls.every((call) => call.startsWith("installation-token|"))).toBe(true);
-      expect(calls.some((call) => call.includes("|pr create "))).toBe(true);
-      expect(calls.some((call) => call.includes("|push origin factory/937-test"))).toBe(true);
-      expect(calls.some((call) => call.includes("|issue comment 937"))).toBe(true);
+      const calls = readFileSync(trace, "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line) as { token: string; args: string[] });
+      expect(calls.every((call) => call.token === "installation-token")).toBe(true);
+      expect(calls.some((call) => call.args.slice(0, 2).join(" ") === "pr create")).toBe(true);
+      expect(calls.some((call) => call.args.join(" ") === "push --porcelain origin factory/937-test")).toBe(true);
+      expect(calls.some((call) => call.args.slice(0, 3).join(" ") === "issue comment 937")).toBe(true);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
