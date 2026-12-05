@@ -151,8 +151,8 @@ export function decideAutomerge(pr: PullRequestFacts): Verdict {
     reasons.push("mergeability is UNKNOWN — GitHub has not finished computing it");
   }
 
-  if (pr.labels.includes(BLOCKED_LABEL)) {
-    reasons.push(`is labelled ${BLOCKED_LABEL}`);
+  for (const label of [BLOCKED_LABEL, "needs-human"]) {
+    if (pr.labels.includes(label)) reasons.push(`is labelled ${label}`);
   }
 
   if (pr.commitsBehindBase > 0) {
@@ -349,7 +349,9 @@ export function decideFactoryMerge(pr: FactoryFacts): Verdict {
   else if (pr.mergeable === "UNKNOWN") {
     reasons.push("mergeability is UNKNOWN — GitHub has not finished computing it");
   }
-  if (pr.labels.includes(BLOCKED_LABEL)) reasons.push(`is labelled ${BLOCKED_LABEL}`);
+  for (const label of [BLOCKED_LABEL, "needs-human"]) {
+    if (pr.labels.includes(label)) reasons.push(`is labelled ${label}`);
+  }
   if (pr.commitsBehindBase > 0) {
     reasons.push(`is ${pr.commitsBehindBase} commit(s) ${BEHIND_BASE} — its CI proved nothing about the base it lands on`);
   }
