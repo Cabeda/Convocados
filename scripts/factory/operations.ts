@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { activeAttempts } from "./decisions.ts";
-import { loadConfig } from "./config.mjs";
+import { loadConfig, resolveRole } from "./config.mjs";
 
 interface Operations { url: string; apps: string[]; recovery: string }
 interface Recovery {
@@ -11,6 +11,16 @@ interface Recovery {
   attempted: boolean;
   paused: boolean;
   deploying: boolean;
+}
+interface IncidentComment { body: string; author?: { login?: string; type?: string } }
+
+export function recoveryMarkers(comments: IncidentComment[], owner: string, operator: string) {
+  const trusted = activeAttempts(comments, owner).filter(comment =>
+    comment.author?.type === "Bot" && comment.author.login === operator);
+  return {
+    attempted: trusted.some(comment => comment.body.includes("<!-- factory:recovery-attempt -->")),
+    decisionPending: trusted.some(comment => comment.body.includes("<!-- factory:decision -->")),
+  };
 }
 
 export function deploymentInProgress(jobs: Array<{ name: string; status: string }>): boolean {
@@ -27,6 +37,26 @@ export async function inspectHealth(url: string, probe: typeof fetch = fetch): P
   }
 }
 
+async function waitForHealth(url: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (await inspectHealth(url)) return true;
+    if (attempt < 5) await setTimeout(10_000);
+  }
+  return false;
+}
+
+/** CLI failures can embed credentials in stderr; redact before logs or issue publication. */
+export function recoveryError(error: unknown): string {
+  const failure = error as { message?: string; stderr?: Buffer | string } | null;
+  let detail = [failure?.message ?? String(error), failure?.stderr?.toString()].filter(Boolean).join("\n");
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value && /TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|FACTORY_(APP|REVIEW)_KEY/i.test(name)) {
+      detail = detail.replaceAll(value, "[REDACTED]");
+    }
+  }
+  return detail.replace(/\bBearer\s+\S+|\b(?:gh[pousr]_|github_pat_)[\w]+/gi, "[REDACTED]").slice(0, 2000);
+}
+
 export async function runRecovery(config: Operations, io: Recovery): Promise<string> {
   if (await io.health()) return "healthy";
   if (io.paused || io.deploying || io.attempted || config.recovery !== "restart-once") return "blocked";
@@ -36,13 +66,22 @@ export async function runRecovery(config: Operations, io: Recovery): Promise<str
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const healthy = await inspectHealth(config.operations.url);
   if (process.argv.includes("--verify-only")) {
-    if (!healthy) throw new Error("Public production health verification failed");
+    if (!await waitForHealth(config.operations.url)) throw new Error("Public production health verification failed after six probes");
     return;
   }
+  const healthy = await waitForHealth(config.operations.url);
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
   const gh = (...args: string[]) => execFileSync("gh", [...args, "--repo", repo], { encoding: "utf8" }).trim();
+  if (!healthy) {
+    const activeReleases = execFileSync("gh", ["run", "list", "--repo", repo, "--workflow", "release.yml", "--status", "in_progress", "--json", "databaseId"], { encoding: "utf8" });
+    const deploying = (JSON.parse(activeReleases) as Array<{ databaseId: number }>).some((run) => {
+      const jobs = execFileSync("gh", ["api", `repos/${repo}/actions/runs/${run.databaseId}/jobs`, "-f", "per_page=100", "--method", "GET", "--jq", ".jobs"], { encoding: "utf8" });
+      // Each run has fewer than 100 jobs. API failures stop remediation.
+      return deploymentInProgress(JSON.parse(jobs));
+    });
+    if (deploying) { console.log("Deployment in progress; deferring outage notification and recovery."); return; }
+  }
   gh("label", "create", "factory:incident", "--color", "b60205", "--force");
   const incidents = JSON.parse(gh("issue", "list", "--label", "factory:incident", "--state", "open", "--json", "number")) as Array<{ number: number }>;
   if (healthy) {
@@ -59,43 +98,51 @@ async function main(): Promise<void> {
     number = Number(url.split("/").pop());
   }
   const marker = "<!-- factory:recovery-attempt -->";
-  const comments = JSON.parse(gh("issue", "view", String(number), "--json", "comments")).comments as Array<{ body: string; author?: { login?: string } }>;
-  const attempted = activeAttempts(comments, config.owner).some((comment) => comment.body.includes(marker));
-  const activeReleases = execFileSync("gh", ["run", "list", "--repo", repo, "--workflow", "release.yml", "--status", "in_progress", "--json", "databaseId"], { encoding: "utf8" });
-  const deploying = (JSON.parse(activeReleases) as Array<{ databaseId: number }>).some((run) => {
-    const jobs = execFileSync("gh", ["api", `repos/${repo}/actions/runs/${run.databaseId}/jobs`, "-f", "per_page=100", "--method", "GET", "--jq", ".jobs"], { encoding: "utf8" });
-    // Each run has fewer than 100 jobs. Request one array so API failures stop remediation.
-    return deploymentInProgress(JSON.parse(jobs));
-  });
+  // REST retains [bot] and account type; CLI display logins alone also match human handles.
+  const pages = JSON.parse(execFileSync("gh", ["api", `repos/${repo}/issues/${number}/comments?per_page=100`, "--paginate", "--slurp"], { encoding: "utf8" })) as Array<Array<{ body: string; user?: IncidentComment["author"] }>>;
+  const comments = pages.flat().map(comment => ({ body: comment.body, author: comment.user }));
+  const { attempted, decisionPending } = recoveryMarkers(comments, config.owner, resolveRole(config, "operator").login);
   const paused = process.env.FACTORY_PAUSED === "true";
-  if (deploying || paused) return; // A subsequent pass retries after the deployment or pause ends.
-  if (!attempted) gh("issue", "comment", String(number), "--body", `${marker}\nRestarting the configured services once. Persistent storage is retained.`);
+  if (paused) return; // Monitoring and genuine outage notifications continue while paused.
+  let reserved = attempted;
+  let failure: string | undefined;
   const outcome = await runRecovery(config.operations, {
-    attempted, deploying, paused,
-    health: async () => {
-      for (let attempt = 0; attempt < 6; attempt += 1) {
-        if (await inspectHealth(config.operations.url)) return true;
-        await setTimeout(10_000);
-      }
-      return false;
-    },
+    attempted: attempted || decisionPending, deploying: false, paused,
+    health: () => waitForHealth(config.operations.url),
     restart: async (app) => {
+      if (!reserved) {
+        // Check every credential and the executable before consuming the single attempt.
+        for (const target of config.operations.apps) {
+          const name = target === "convocados-scheduler" ? "FLY_SCHEDULER_TOKEN" : "FLY_DEPLOY_TOKEN";
+          if (!process.env[name]) throw new Error(`Missing ${name} recovery credentials for ${target}`);
+        }
+        execFileSync("flyctl", ["version"], { stdio: "pipe" });
+        // Reserve immediately before mutation: a crash must not permit a second restart.
+        gh("issue", "comment", String(number), "--body", `${marker}\nReserving the single recovery attempt and initiating service restarts. Persistent storage is retained; completion is reported separately.`);
+        reserved = true;
+      }
       const token = app === "convocados-scheduler" ? process.env.FLY_SCHEDULER_TOKEN : process.env.FLY_DEPLOY_TOKEN;
-      if (!token) throw new Error(`Missing recovery credentials for ${app}`);
       execFileSync("flyctl", ["apps", "restart", app], { env: { ...process.env, FLY_API_TOKEN: token }, stdio: "pipe" });
     },
-  }).catch(() => "blocked");
+  }).catch((error: unknown) => {
+    failure = recoveryError(error);
+    console.error(`Production recovery failed: ${failure}`);
+    return "blocked";
+  });
   if (outcome === "recovered" || outcome === "healthy") {
     gh("issue", "comment", String(number), "--body", "Production health is verified after recovery.");
     gh("issue", "close", String(number));
   } else {
+    process.exitCode = 1;
+    gh("label", "create", "needs-human", "--color", "d876e3", "--force");
     gh("issue", "edit", String(number), "--add-label", "needs-human");
-    if (!comments.some((comment) => comment.body.includes("<!-- factory:decision -->"))) {
-      gh("issue", "comment", String(number), "--body", `<!-- factory:decision -->\n@${config.owner} the restart recovery budget is spent and production is unhealthy. Decide whether to investigate infrastructure, approve a compatible image rollback, or change configuration. The controller retains the incident and will check health again.`);
+    if (!decisionPending) {
+      const state = reserved ? "The single restart attempt is reserved and production remains unhealthy." : "Automatic recovery could not start.";
+      gh("issue", "comment", String(number), "--body", `<!-- factory:decision -->\n@${config.owner} ${state}\n\n${failure ?? "Production health did not recover under the configured policy."}\n\nDecide whether to investigate infrastructure, approve a compatible image rollback, or change configuration. After resolving the blocker, comment /factory resume to renew the recovery budget. Health monitoring continues.`);
     }
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(() => { console.error("Operations controller failed. Inspect this run and the incident."); process.exitCode = 1; });
+  main().catch((error: unknown) => { console.error(`Operations controller failed: ${recoveryError(error)}`); process.exitCode = 1; });
 }

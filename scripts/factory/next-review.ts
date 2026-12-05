@@ -34,6 +34,7 @@ export interface ReviewCandidate {
   /** Comments and formal reviews, already normalised by `reviewEntries`. */
   entries: ReviewEntry[];
   isDraft?: boolean;
+  isCrossRepository?: boolean;
 }
 
 /**
@@ -46,7 +47,9 @@ export function needsReview(pr: ReviewCandidate): boolean {
 
 export function pickReview(candidates: ReviewCandidate[]): ReviewCandidate | null {
   const next = candidates
-    .filter((pr) => !pr.isDraft)
+    // The scheduled reviewer only accepts heads from this repository. Require
+    // explicit metadata so an unknown or fork head cannot monopolise the queue.
+    .filter((pr) => !pr.isDraft && pr.isCrossRepository === false)
     .filter(needsReview)
     .sort((a, b) => a.number - b.number)[0];
   return next ?? null;
@@ -61,14 +64,15 @@ function gh<T>(args: string[]): T {
 function main(): number {
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
   const raw = gh<
-    Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[]; isDraft: boolean }>
+    Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[]; isDraft: boolean; isCrossRepository: boolean }>
   >([
     "pr", "list", "--repo", repo, "--state", "open", "--limit", "100",
-    "--json", "number,headRefName,headRefOid,comments,reviews,isDraft",
+    "--json", "number,headRefName,headRefOid,comments,reviews,isDraft,isCrossRepository",
   ]);
   const prs: ReviewCandidate[] = raw.map((pr) => ({
     number: pr.number,
     isDraft: pr.isDraft,
+    isCrossRepository: pr.isCrossRepository,
     headRefName: pr.headRefName,
     headRefOid: pr.headRefOid,
     entries: reviewEntries(pr as never),
