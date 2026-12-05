@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { env } from "node:process";
+import { URL } from "node:url";
 
-export function loadConfig() {
-  return JSON.parse(readFileSync(new URL("../../factory.json", import.meta.url), "utf8"));
+export function loadConfig(file = env.FACTORY_CONFIG ?? new URL("../../factory.json", import.meta.url)) {
+  return JSON.parse(readFileSync(file, "utf8"));
 }
 
 export function resolveRole(config, role) {
