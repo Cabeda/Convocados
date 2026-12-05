@@ -404,9 +404,9 @@ jobs:
             });
 
       - name: Record the verdict
-        # This check IS the gate: `reviewer` is a required status check, so a
-        # refusal must fail it. Anything else makes "Verdict: refuse" a comment
-        # next to a green tick, which is a review nobody has to answer.
+        # Fail the publisher job on refusal, matching the source-bound Factory
+        # Review result published above. The owner makes that check required
+        # during cutover; a refused review must never leave a green result.
         #
         # A missing verdict fails too. Silence is not approval, and a Change
         # whose review never finished has not been read.
