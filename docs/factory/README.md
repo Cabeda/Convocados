@@ -6,7 +6,7 @@ green — and nothing else. See *Merging* below.
 
 The contract lives in [`AGENTS.md`](../../AGENTS.md) (Mission, Core Principles, Merge
 Authority, The Delivery Factory). The vocabulary lives in
-[`CONTEXT.md`](./CONTEXT.md). Decisions live in `docs/adr/0042`–`0048`.
+[`CONTEXT.md`](./CONTEXT.md). Decisions live in `docs/adr/`.
 
 ## Master identity rollout
 
@@ -15,6 +15,8 @@ The [master bot setup guide](master-bot.md) covers GitHub App registration, requ
 checks, activation, recovery and migration to separate role identities. Daily expert artifacts
 are validated before issue publication. Delivery drains the ready queue and the integrator
 repairs conflicts under the same attempt budget. Owner decisions resume through `/factory resume`.
+The owner-approved authority and the superseded manual-only policies are recorded in
+[ADR 0057](../adr/0057-owner-approved-bounded-factory-autonomy.md).
 
 Operations verifies health with up to six probes, ten seconds apart, including after deployment.
 It defers incident notifications during active deployment jobs; a genuine outage still opens an
@@ -79,13 +81,14 @@ Each role is a **primary agent** in `.opencode/agents/` — primary, because the
 
 | Agent | Trigger | May | May not |
 |---|---|---|---|
-| `fixer` | `schedule` / `workflow_dispatch`: the oldest `factory:explored` Issue with no open Change, no `factory:blocked` and no live Claim — or a Change whose latest review carries findings, or whose required check is red (a `kick` dispatches it the moment the review lands or the suite fails) | reproduce, edit, commit, gate, write the handoff; in repair mode push to that `factory/*` branch | push in Issue mode, open a Change, merge, label, touch a human branch or a second Issue |
+| `fixer` | Review findings or a red required check on an existing `factory/*` Change (`factory-fix-loop.yml`) | reproduce, edit, commit, gate and push to that branch within the repair budget | open a second Change, implement unpromoted findings, merge, label, touch a human branch |
 | `factory` | Issue labelled `ready-for-agent` | edit, commit, write the handoff artifact | push, open a Change, merge, release, label, touch a human branch (the `deliver` job pushes and opens the Change with a token minted after the run) |
 | `reviewer` | `pull_request` (a person's), `schedule`, `workflow_dispatch` (the `relay` job starts one when the App pushes a new head) | comment, mark findings for the Fixer, write its verdict | approve; push; edit anything but the verdict; review a Change it cannot reach |
 | `explorer-performance`, `explorer-bugs`, `explorer-security`, `explorer-design` | **No workflow runs them.** The agent files exist (`.opencode/agents/explorer-*.md`) and describe what they may do; nothing schedules them. The `factory:explored` Issues the Fixer drains come from `sweeper` and from the daily review (`.opencode/commands/daily-review.md`), which a person starts | read, file Issues | edit code, label Issues |
 | `sweeper` | `schedule` (`factory-sweep.yml`) | read the open Change list, file one evidenced Issue per stuck Change, comment once | edit code, push, adopt work, queue anything |
 | `janitor` | `schedule` (housekeeping) and the heartbeat (`wake`, no agent) | reclaim stale Claims, delete `factory/*` branches whose Change is gone, comment on stale `factory:review` Changes; `blocked-nudge.ts` asks once about a Blocked Issue after seven quiet days | edit code, merge, open Issues, touch a human branch |
-| `sentinel` | **No workflow.** `.opencode/agents/sentinel.md` and ADR 0045 describe the role; nothing runs it, and nothing watches production on the factory's behalf | read Fly + `/api/health`, file incident, page | **change anything in production** |
+| `sentinel` | **No agent workflow.** `.opencode/agents/sentinel.md` describes the advisory role; the separate operator controller monitors production | read Fly + `/api/health`, file incident, page | **change anything in production** |
+| `operator` | Five-minute operations schedule, completed Release or manual dispatch | verify health, defer during deployment, execute one preflighted restart batch, report redacted failures and ask Cabeda when blocked (ADR 0057) | repeat a reserved attempt without owner resume, remediate while paused, roll back, scale, migrate |
 
 There is no Repairer. A red Gate on a factory Change is answered by a round of the Fixer in repair
 mode (`factory-fix-loop.yml`, three rounds per Change): `next-fix.ts` counts a failing required
@@ -101,10 +104,9 @@ what `decideFactoryMerge` allows and nothing else.
 authority stops at an Issue. It runs on a schedule rather than a `pull_request` trigger on purpose —
 a run started by a Dependabot PR receives no repository secrets, so the App token could not be
 minted and the role would fail on precisely the machine-authored Changes it exists to notice. It
-labels what it finds `factory:explored` like any Explorer, so the Fixer reads those Issues too — but
-a stuck Change's remedy lives on the Change, so the Fixer reports Blocked and points there instead
-of opening a second Change for the same work. Promotion to `ready-for-agent` stays Cabeda's
-decision.
+labels what it finds `factory:explored` like any Explorer. A stuck Change's remedy stays on
+that Change. Findings remain evidence-only until Cabeda queues them or the trusted expert
+publisher validates promotion under `factory.json`; the implementing model cannot promote itself.
 
 ## Files
 

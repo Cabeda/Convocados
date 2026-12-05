@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { activeAttempts } from "./decisions.ts";
-import { loadConfig } from "./config.mjs";
+import { loadConfig, resolveRole } from "./config.mjs";
 
 interface Operations { url: string; apps: string[]; recovery: string }
 interface Recovery {
@@ -11,6 +11,16 @@ interface Recovery {
   attempted: boolean;
   paused: boolean;
   deploying: boolean;
+}
+interface IncidentComment { body: string; author?: { login?: string; type?: string } }
+
+export function recoveryMarkers(comments: IncidentComment[], owner: string, operator: string) {
+  const trusted = activeAttempts(comments, owner).filter(comment =>
+    comment.author?.type === "Bot" && comment.author.login === operator);
+  return {
+    attempted: trusted.some(comment => comment.body.includes("<!-- factory:recovery-attempt -->")),
+    decisionPending: trusted.some(comment => comment.body.includes("<!-- factory:decision -->")),
+  };
 }
 
 export function deploymentInProgress(jobs: Array<{ name: string; status: string }>): boolean {
@@ -88,10 +98,10 @@ async function main(): Promise<void> {
     number = Number(url.split("/").pop());
   }
   const marker = "<!-- factory:recovery-attempt -->";
-  const comments = JSON.parse(gh("issue", "view", String(number), "--json", "comments")).comments as Array<{ body: string; author?: { login?: string } }>;
-  const current = activeAttempts(comments, config.owner);
-  const attempted = current.some((comment) => comment.body.includes(marker));
-  const decisionPending = current.some((comment) => comment.body.includes("<!-- factory:decision -->"));
+  // REST retains [bot] and account type; CLI display logins alone also match human handles.
+  const pages = JSON.parse(execFileSync("gh", ["api", `repos/${repo}/issues/${number}/comments?per_page=100`, "--paginate", "--slurp"], { encoding: "utf8" })) as Array<Array<{ body: string; user?: IncidentComment["author"] }>>;
+  const comments = pages.flat().map(comment => ({ body: comment.body, author: comment.user }));
+  const { attempted, decisionPending } = recoveryMarkers(comments, config.owner, resolveRole(config, "operator").login);
   const paused = process.env.FACTORY_PAUSED === "true";
   if (paused) return; // Monitoring and genuine outage notifications continue while paused.
   let reserved = attempted;
