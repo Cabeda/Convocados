@@ -98,5 +98,13 @@
     ],
     "recovery": "restart-once"
   },
-  "owner": "Cabeda"
+  "owner": "Cabeda",
+  "runtime": {
+    "opencode": "2.4.5",
+    "browser": "0.45.0",
+    "compaction": {
+      "keepTokens": 16000,
+      "buffer": "15%"
+    }
+  }
 }
