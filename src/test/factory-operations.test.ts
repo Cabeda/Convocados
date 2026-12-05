@@ -11,6 +11,7 @@ describe("production recovery", () => {
   it("treats a successful HTTP response carrying an application error as unhealthy", async () => {
     expect(await inspectHealth(config.url, async () => new Response('{"status":"error"}'))).toBe(false);
     expect(await inspectHealth(config.url, async () => new Response('{"status":"ok"}'))).toBe(true);
+    expect(await inspectHealth(config.url, async () => new Response('{"status":"ok","degraded":true}'))).toBe(false);
     expect(await inspectHealth(config.url, async () => { throw new Error("offline"); })).toBe(false);
   });
   it("restarts each configured service once and verifies recovery", async () => {

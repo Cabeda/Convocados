@@ -16,6 +16,13 @@ checks, activation, recovery and migration to separate role identities. Daily ex
 are validated before issue publication. Delivery drains the ready queue and the integrator
 repairs conflicts under the same attempt budget. Owner decisions resume through `/factory resume`.
 
+Operations verifies health with up to six probes, ten seconds apart, including after deployment.
+It defers incident notifications during active deployment jobs; a genuine outage still opens an
+incident while paused. Before restarting, it checks both service credentials and `flyctl`, then
+reserves one attempt immediately before the first restart. A failed preflight consumes no restart
+attempt. Failures are recorded with credentials redacted and require an owner decision before
+retrying; an authenticated `/factory resume` renews the budget and notification.
+
 ## The loop
 
 ```
