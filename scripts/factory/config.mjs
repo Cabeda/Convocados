@@ -15,3 +15,14 @@ export function resolveRole(config, role) {
 export function roleLogin(role) {
   return resolveRole(loadConfig(), role).login;
 }
+
+/** Keep contributor administration aligned with the active role registry. */
+export function claAllowlist(config = loadConfig()) {
+  if (!/^[a-z\d][a-z\d-]{0,38}$/i.test(config.owner ?? "")) throw new Error("Invalid CLA owner");
+  const accounts = Object.keys(config.roles).map(role => resolveRole(config, role).login);
+  return [...new Set([
+    config.owner, "GitHub", "web-flow", "dependabot[bot]", "github-actions[bot]", "renovate[bot]",
+    // Historical commits still belong to the previous factory installation.
+    "convocarados-factory[bot]", ...accounts,
+  ])].join(",");
+}

@@ -8,6 +8,8 @@ gh variable set FACTORY_PAUSED --body true
 
 The Factory starts with one GitHub App. Logical roles use the default identity in
 `factory.json`. An individual role can select another identity later.
+The CLA workflow resolves active App accounts from that same registry. Changing
+a role's identity needs no separate CLA allowlist entry or signature by the bot.
 
 ## Register or reuse the App
 
