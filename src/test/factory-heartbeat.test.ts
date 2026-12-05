@@ -136,9 +136,9 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     expect(dispatch).toContain("issue=11");
   });
 
-  it("starts no Fixer lane when no Explorer has queued anything", () => {
-    const { dispatched } = run({ queued: 0 });
-    expect(dispatched).not.toContain("factory-fix.yml");
+  it("leaves unpromoted Explorer findings in the backlog while other roles continue", () => {
+    const { dispatched } = run({ queued: 1, readyJson: "[]" });
+    expect(dispatched.sort()).toEqual(["factory-fix-loop.yml", "factory-merge.yml", "factory-reviewer.yml"]);
   });
 
   it("dispatches nothing at all while a run of that workflow is already waiting", () => {

@@ -11,26 +11,23 @@ Authority, The Delivery Factory). The vocabulary lives in
 ## The loop
 
 ```
-factory:explored Issue (an Explorer or the daily review filed it)
-  → Fixer: queue, oldest first, one at a time; branch from origin/main
-  → reproduce: a test that fails for the reason the Issue describes
-  → Gate 1 (local) → commit + handoff → deliver job (fresh token): push factory/<issue>,
-                     open the Change with `Closes #<issue>`
-  → Reviewer: independent review against Mission + Core Principles
-  → findings → Fixer again on the same branch (≤3 rounds), then Cabeda decides
-  → Merge gate: green · Reviewer approved · **two-way door** → merged
-  → CABEDA for a one-way door. Always Cabeda.
-
-ready-for-agent Issue (Cabeda's label)
-  → Factory: the same Gate 1 and the same delivery, without the reproduction contract
-  → Gate 2 (GitHub CI)         → red: a fix-loop round (the Fixer, repair mode), same branch
-  → Reviewer: independent review against Mission + Core Principles
-  → Handoff: label factory:review, comment the summary and transcript
-  → the Merge gate for a two-way door; CABEDA for a one-way door.
+factory:explored Issue (evidence only; not queued)
+  → trusted publisher validates promotion, or Cabeda triages
+  → ready-for-agent Issue
+  → Factory: reproduce, implement, Gate 1, fresh delivery token, open Change
+  → Gate 2 (GitHub CI) and independent Reviewer
+  → findings or red CI: Fixer on the same branch (≤3 rounds), then owner decision
+  → Merge gate: green + exact-head approval + two-way door → merged
+  → Cabeda merges a one-way door
 ```
 
 Nothing above is "done". Every path ends at a human, at **Blocked**, or — for a two-way door that
 is green and approved — at the Merge gate, which is still a human's policy expressed as code.
+
+The legacy `factory-fix.yml` explored-Issue worker is retired from scheduling and the
+heartbeat. Its old definition remains disabled during rollout. A finding that fails promotion
+stays in the backlog; `factory:explored` alone starts no implementation. Review repairs still
+run through `factory-fix-loop.yml`. The separate authority update is [#2090](https://github.com/Cabeda/Convocados/pull/2090).
 
 ## Gates
 
@@ -178,7 +175,7 @@ reads the truth from GitHub.
 | `ready-for-agent` | Queued. **Only Cabeda applies it.** |
 | `factory:review` | Awaiting Cabeda. The Factory's only success state. |
 | `factory:blocked` | Budget spent or target unreachable. Waits for a human. |
-| `factory:explored` | Filed by an Explorer, and **queued for the Fixer**. `factory:blocked` takes it out again. |
+| `factory:explored` | Evidenced finding, awaiting triage or validated promotion; implementation requires `ready-for-agent`. |
 | `wayfinder:grilling` | Spec not yet implementable — needs a grilling session first. **Not** queued. |
 
 Queue order: oldest first. The `dex:priority-1` → `-2` → `-3` labels still sitting on older
@@ -236,7 +233,7 @@ Steps 2 and 3 are where the risk is, and they are deliberately cheap.
 
 | Role | Trigger | Does | Never |
 |---|---|---|---|
-| **Fixer** | `schedule` / `workflow_dispatch`: the queue, or a review with findings, or a red required check | Works the oldest Explorer-filed Issue into a Change; answers the Reviewer on the same `factory/*` branch, three rounds at most | Merge, label, promote an Issue, pull work no Explorer offered |
+| **Fixer** | Review findings or a red required check | Repairs the existing `factory/*` Change, three rounds at most | Merge, label, promote an Issue, implement unpromoted findings |
 | **Factory** | Issue labelled `ready-for-agent` | Implements, gates, opens the Change, iterates on red | Merge, release, self-label |
 | **Reviewer** | Any non-draft PR whose run can mint its App token (not Dependabot, not a fork) | Independent review; pushes fixes to `factory/*` | Approve, touch a human branch |
 | **Sweeper** | Schedule (30 min) | Files one evidenced Issue per stuck open Change; comments once | Edit code, push, adopt work, queue anything |
@@ -285,7 +282,7 @@ the installation does not grant it — and nothing else: no checkout, no secret,
 |---|---|---|
 | a Reviewer comment or review with `<!-- factory:findings -->` on a PR; a failed `check_suite` on a `factory/*` head | `factory-fix-loop.yml` → `kick` | `factory-fix-loop.yml -f pr=N -f kick=true` — a round only if the Change still needs one |
 | the App pushes a head to a same-repo, non-draft PR | `factory-reviewer.yml` → `relay` | `factory-reviewer.yml -f pr=N` |
-| a `CI` run completes; an Issue is labelled `factory:explored`; a same-repo Change closes | `factory-janitor.yml` → `wake` (`scripts/factory/wake.sh`) | the Fixer lanes (if work is queued), the Reviewer, the fix loop, the merge gate |
+| a `CI` run completes; an Issue is labelled `factory:explored`; a same-repo Change closes | `factory-janitor.yml` → `wake` (`scripts/factory/wake.sh`) | the next validated ready Issue, the Reviewer, the fix loop, the merge gate |
 | the clock (`schedule`) | each workflow's own cron | the same pick, as a backup |
 
 GitHub fires this repository's crons about three times a day (a `*/15` janitor ran 21 times in
@@ -308,14 +305,12 @@ branch.
 
 **Locks.** A run that is not a round or a kick takes a group of its own (`noise-<run id>`), so an
 unrelated comment or check suite can no longer take the single pending slot of a Change, and a
-unrelated label can no longer take an Issue's slot and cancel the `ready-for-agent` run waiting there. A
-Fixer lane's key is `lane-<n>` for every event, so a run with no inputs still lands in its lane.
-`factory-fix.yml` no longer listens for `issues: labeled` or `repository_dispatch`: the agent
-cannot run either for the App, and the janitor's heartbeat dispatches it on the same events.
+unrelated label can no longer take an Issue's slot and cancel the `ready-for-agent` run waiting there. The
+legacy explored-Issue worker has no automatic trigger and its queue is disabled.
+The heartbeat dispatches implementation only through `factory-issue.yml`.
 
-**A full queue is reported, not hidden.** At `MAX_OPEN_CHANGES` (8) the Fixer starts nothing. Its
-run now says so — a `queue is full: N open Changes awaiting Cabeda` annotation and a line in the
-run summary — instead of looking like an empty queue. It posts no comment; the cap is unchanged.
+**A full queue waits.** `admission.ts` enforces the configured concurrent-Change cap and
+reports why a ready Issue waits. Unpromoted findings never enter this queue.
 
 **A Blocked comment says how the agent step ended** (`failure`, `cancelled`, `skipped`, or "finished
 but left no handoff"), read from the step's own `outcome` because `continue-on-error` rewrites its
