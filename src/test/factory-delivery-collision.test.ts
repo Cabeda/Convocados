@@ -6,16 +6,23 @@ import { describe, expect, it } from "vitest";
 
 const publisher = path.join(process.cwd(), "scripts/factory/deliver.ts");
 
-function fixture(options: { openPr?: boolean; rejectPush?: boolean; runId?: string } = {}) {
+function fixture(options: { openPr?: boolean; rejectPush?: boolean; runId?: string; hookEnv?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "factory-collision-"));
   const remote = path.join(root, "remote.git");
   const producer = path.join(root, "producer");
   const delivery = path.join(root, "delivery");
   const handoff = path.join(root, "handoff");
   const branch = "factory/1796-month-end";
+  // Git hooks export GIT_DIR (and sometimes GIT_WORK_TREE). Letting those
+  // reach `git init --bare` would reconfigure the caller's repository.
+  const inherited = { ...process.env, ...(options.hookEnv ? {
+    GIT_DIR: path.join(root, "hook.git"), GIT_WORK_TREE: path.join(root, "hook-worktree"),
+  } : {}) };
+  const isolatedEnv = Object.fromEntries(Object.entries(inherited)
+    .filter(([key]) => !key.startsWith("GIT_")));
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+    env: { ...isolatedEnv, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
       GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" },
   }).trim();
   mkdirSync(producer);
@@ -59,7 +66,7 @@ exit 0
   return {
     branch, historical, rebuilt,
     run: () => execFileSync(process.execPath, [publisher], { cwd: delivery, encoding: "utf8", stdio: "pipe",
-      env: { ...process.env, PATH: `${path.join(root, "bin")}:${process.env.PATH}`, TRACE: trace,
+      env: { ...isolatedEnv, PATH: `${path.join(root, "bin")}:${process.env.PATH}`, TRACE: trace,
         OPEN_PR: String(options.openPr ?? false), GITHUB_RUN_ID: options.runId ?? "47552308664",
         ISSUE: "1796", HANDOFF_DIR: handoff } }),
     ref: (name: string) => git(remote, "rev-parse", "--verify", `refs/heads/${name}`),
@@ -69,8 +76,8 @@ exit 0
 }
 
 describe("delivery of rebuilt historical branches", () => {
-  it("preserves the historical branch and opens the rebuilt commit on a run-specific branch", () => {
-    const f = fixture();
+  it.each([false, true])("preserves historical work and publishes the rebuilt commit (hook environment: %s)", (hookEnv) => {
+    const f = fixture({ hookEnv });
     try {
       f.run();
       expect(f.ref(f.branch)).toBe(f.historical);
