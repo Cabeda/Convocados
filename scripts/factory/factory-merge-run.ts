@@ -83,7 +83,9 @@ function checksFor(pr: RawPr): Check[] {
   }>(["pr", "view", String(pr.number), "--repo", REPO, "--json", "statusCheckRollup"]);
   return (statusCheckRollup ?? []).map((c) => ({
     name: c.name ?? c.context ?? "check",
-    conclusion: c.conclusion ?? c.state ?? null,
+    // GraphQL CheckRun/StatusContext enums are uppercase; the gate consumes
+    // the same lowercase conclusions as REST. Unknown values still fail shut.
+    conclusion: (c.conclusion ?? c.state)?.toLowerCase() ?? null,
     completedAt: c.completedAt ?? null,
   }));
 }
@@ -140,8 +142,13 @@ function main(): number {
       // leave the branch stale forever — it clears once the update lands.
       const actionable = verdict.reasons.filter((r) => !r.includes("UNKNOWN"));
       if (actionable.length > 0 && actionable.every((r) => r.includes(BEHIND_BASE))) {
+        if (DRY_RUN) {
+          console.log(`would update #${pr.number} onto ${pr.baseRefName}`);
+          continue;
+        }
         try {
-          gh(["pr", "update-branch", String(pr.number), "--repo", REPO]);
+          gh(["api", "--method", "PUT", `repos/${REPO}/pulls/${pr.number}/update-branch`,
+            "--raw-field", `expected_head_sha=${pr.headRefOid}`]);
           console.log(`updated #${pr.number} onto ${pr.baseRefName}`);
         } catch (error) {
           console.log(`could not update #${pr.number}: ${error}`);
