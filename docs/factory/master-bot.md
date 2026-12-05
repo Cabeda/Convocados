@@ -75,6 +75,25 @@ The runtime opens PRs as the App. Once the cutover succeeds, remove `FACTORY_PAT
 GitHub mobile mention notifications deliver decision requests to the configured owner.
 Enable them in GitHub and on the phone, then verify delivery with a test incident.
 
+## Trusted pull request events
+
+GitHub's [public-repository event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
+blocks `pull_request_target` unless an applicable event policy allows it. From a
+reviewed checkout of `main`, use the owner's administrative `gh` session:
+
+```sh
+node scripts/factory/actions-policy.mjs
+node scripts/factory/actions-policy.mjs --apply
+```
+
+The first command only plans. The second creates or updates the named repository
+policy and verifies its read-back. The declared configuration is
+`.github/factory-actions-policy.json`; it targets only CLA and owner decisions,
+retaining their comment, issue, schedule and manual events. Additional restrictions
+or inherited policies require manual review. Keep Administration off the App.
+Adding a role bot needs no event-policy entry. Preview cleanup needs its own review
+and scoped policy; this setup does not enable privileged events repository-wide.
+
 ## Role permissions
 
 The master installation grants the union below. Each job receives its role's subset.
