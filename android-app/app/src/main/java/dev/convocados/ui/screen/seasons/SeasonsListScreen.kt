@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ import dev.convocados.data.api.SeasonSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
@@ -130,7 +132,7 @@ fun SeasonsListScreen(
                 if (canManage) {
                     Button(
                         onClick = { viewModel.clearCreateError(); showCreate = true },
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).testTag("start-new-season"),
                     ) { Text(stringResource(R.string.start_new_season)) }
                 }
                 if (seasons.isEmpty()) {
@@ -157,6 +159,20 @@ fun SeasonsListScreen(
 }
 
 /**
+ * The server parses dates with `new Date(...)`, which reads slash-delimited or
+ * unpadded input as a different day (or rejects it). Accept only strict ISO
+ * calendar days so what the dialog shows is what the Season stores.
+ */
+private val IsoDay = Regex("""\d{4}-\d{2}-\d{2}""")
+
+internal fun isValidSeasonPeriod(opensAt: String, closesAt: String): Boolean {
+    if (!IsoDay.matches(opensAt) || !IsoDay.matches(closesAt)) return false
+    val opens = runCatching { LocalDate.parse(opensAt) }.getOrNull() ?: return false
+    val closes = runCatching { LocalDate.parse(closesAt) }.getOrNull() ?: return false
+    return closes.isAfter(opens)
+}
+
+/**
  * The organizer's "start a season" form — the Android entry point to the Season
  * setup that web has had since GH #923. Registration dates are plain ISO days,
  * the same shape the Season edit form already sends.
@@ -171,7 +187,7 @@ private fun CreateSeasonDialog(
     var name by remember { mutableStateOf("") }
     var opensAt by remember { mutableStateOf("") }
     var closesAt by remember { mutableStateOf("") }
-    val canSubmit = name.isNotBlank() && opensAt.isNotBlank() && closesAt.isNotBlank() && closesAt > opensAt
+    val canSubmit = name.isNotBlank() && isValidSeasonPeriod(opensAt, closesAt)
 
     AlertDialog(
         onDismissRequest = { if (!creating) onDismiss() },

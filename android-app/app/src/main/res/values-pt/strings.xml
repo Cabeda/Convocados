@@ -416,7 +416,7 @@
     <string name="create_season">Criar época</string>
     <string name="creating">A criar…</string>
     <string name="season_name_label">Nome da época</string>
-    <string name="season_period_hint">Escolhe o período de inscrição. Não pode sobrepor-se ao período de outra época.</string>
+    <string name="season_period_hint">Escolhe o período de inscrição (formato YYYY-MM-DD). Não pode sobrepor-se ao período de outra época.</string>
     <string name="registration_opens_at">Inscrições abrem</string>
     <string name="registration_closes_at">Inscrições fecham</string>
     <string name="past_seasons">Épocas anteriores</string>

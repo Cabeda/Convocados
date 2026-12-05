@@ -51,6 +51,7 @@ class SeasonsListViewModelTest {
 
         coVerify { api.createSeason("e1", "Spring", "2026-01-01", "2026-02-01") }
         coVerify(atLeast = 2) { api.fetchSeasons("e1") }
+        assertTrue(vm.created.value)
         assertFalse(vm.creating.value)
         assertNull(vm.createError.value)
         assertEquals(1, vm.seasons.value.size)
@@ -72,6 +73,7 @@ class SeasonsListViewModelTest {
 
         coVerify(exactly = 1) { api.fetchSeasons("e1") }
         assertEquals("This event already has an open Season", vm.createError.value)
+        assertFalse(vm.created.value)
         assertFalse(vm.creating.value)
     }
 

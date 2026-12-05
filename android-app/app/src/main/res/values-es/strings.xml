@@ -522,7 +522,7 @@
     <string name="create_season">Crear temporada</string>
     <string name="creating">Creando…</string>
     <string name="season_name_label">Nombre de la temporada</string>
-    <string name="season_period_hint">Elige el periodo de inscripción. No puede solaparse con el periodo de otra temporada.</string>
+    <string name="season_period_hint">Elige el periodo de inscripción (formato YYYY-MM-DD). No puede solaparse con el periodo de otra temporada.</string>
     <string name="registration_opens_at">Inscripciones abren</string>
     <string name="registration_closes_at">Inscripciones cierran</string>
     <string name="past_seasons">Temporadas anteriores</string>

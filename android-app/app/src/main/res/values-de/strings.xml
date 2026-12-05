@@ -522,7 +522,7 @@
     <string name="create_season">Saison erstellen</string>
     <string name="creating">Wird erstellt…</string>
     <string name="season_name_label">Name der Saison</string>
-    <string name="season_period_hint">Wähle den Anmeldezeitraum. Er darf sich nicht mit dem Zeitraum einer anderen Saison überschneiden.</string>
+    <string name="season_period_hint">Wähle den Anmeldezeitraum (Format YYYY-MM-DD). Er darf sich nicht mit dem Zeitraum einer anderen Saison überschneiden.</string>
     <string name="registration_opens_at">Anmeldung beginnt</string>
     <string name="registration_closes_at">Anmeldung endet</string>
     <string name="past_seasons">Vergangene Saisons</string>

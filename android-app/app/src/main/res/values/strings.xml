@@ -459,7 +459,7 @@
     <string name="create_season">Create season</string>
     <string name="creating">Creating…</string>
     <string name="season_name_label">Season name</string>
-    <string name="season_period_hint">Pick the registration window. It cannot overlap another season\'s period.</string>
+    <string name="season_period_hint">Pick the registration window (dates as YYYY-MM-DD). It cannot overlap another season\'s period.</string>
     <string name="registration_opens_at">Registration opens</string>
     <string name="registration_closes_at">Registration closes</string>
     <string name="past_seasons">Past seasons</string>
