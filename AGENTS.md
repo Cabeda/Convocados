@@ -216,14 +216,18 @@ signing/publication jobs are separate. The required check is bound to the Review
 implementer cannot publish its own verdict. Setup and the staged rule cutover are documented in
 [`docs/factory/master-bot.md`](docs/factory/master-bot.md).
 
-**A green PR merges on its own.** Three rulesets guard `main`, and each one speaks to a
-different failure:
+**Two active rulesets protect `main`.** The factory may merge an eligible two-way-door
+Change only after the required checks and signed review approve its exact head.
 
 | Ruleset | What it enforces |
 |---|---|
-| `main` (13717171) | `CI` and `Analyze (javascript-typescript)` green on the head, no deletion, no force-push, and **no open CodeQL security alert at high or higher** |
-| `main-2` (20842995) | the same `CI` check, not required to run on the latest `main` |
-| `main: only the owner and the release deploy key may write` (24234683) | only the owner and the release deploy key may write to `main` |
+| `main` (13717171) | `CI`, `Analyze (javascript-typescript)`, `PR Links Issue`, and source-bound `Factory Review` from App **6072992** green on the head; no deletion, no force-push, and **no open CodeQL security alert at high or higher** |
+| `main-2` (20842995) | `CI`, `PR Links Issue`, and source-bound `Factory Review` from App **6072992** green on the head |
+
+Both active rulesets allow the base branch to advance without requiring checks to rerun
+on the latest `main`. The historical `main: only the owner and the release deploy key may
+write` ruleset (24234683) is **disabled** and provides no enforcement. These settings were
+verified against GitHub on 2026-12-05.
 
 The `code_scanning` rule is the one that bites. It reads the **base branch's** open alerts, so
 a single high-severity alert left on `main` — from a file no PR touched — blocks every merge
