@@ -92,6 +92,12 @@ run_gate audit pnpm audit --audit-level high || exit 1
 # Playwright only when the diff can change a page: running it otherwise wastes
 # minutes and teaches nothing.
 if [ "$SKIP_E2E" -eq 0 ] && git diff --name-only "origin/$BASE" -- . | grep -qE '^(src/pages/|e2e/)'; then
+  # A fresh repair runner has neither CI's build artifact nor its browser
+  # installation. Build this source before starting Playwright's server.
+  run_gate build pnpm build || exit 1
+  if [ -z "${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-}" ]; then
+    run_gate playwright-install pnpm exec playwright install --with-deps chromium || exit 1
+  fi
   run_gate e2e pnpm test:e2e || exit 1
 else
   echo "── Gate 1 [skip] e2e: diff does not touch src/pages/** or e2e/**"
