@@ -41,31 +41,25 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: ./.github/actions/factory-token
         with:
-          client-id: ${{ vars.FACTORY_APP_ID }}
-          private-key: ${{ secrets.FACTORY_APP_KEY }}
-          # Merge needs contents:write on the merge endpoint; pull-requests:write
-          # reads the reviews the decision depends on. No workflows permission,
-          # so a merge cannot edit the workflows that run it.
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: read
-          # No `checks: read`: the installation does not grant it, and asking for
-          # a permission the App lacks makes the mint fail 422. The rollup is read
-          # through the pull request instead.
-
+          role: merger
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"contents":"write","pull_requests":"write","issues":"read"}'
       - name: Merge the eligible Changes
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           # Verifies the Reviewer's signature. The Fixer's job never has it, so
           # a prompt-injected Fixer cannot forge an approval.
-          FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
         run: node scripts/factory/factory-merge-run.ts

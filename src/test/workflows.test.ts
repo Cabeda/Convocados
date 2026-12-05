@@ -710,10 +710,9 @@ describe("the push job can post its reply", () => {
 });
 
 describe("the Reviewer can approve or send a Change back", () => {
-  // A comment is not a review: `required_approving_review_count` ignores it and
-  // a reviewer's objection cannot block. GitHub refuses a review by the author,
-  // which is why the Change is opened with FACTORY_PAT — the push and the
-  // commits stay the App's, so the CLA is unaffected.
+  // Formal reviews remain available for Changes authored by another identity.
+  // Shared-App operation relies on the dependent signed-review publisher and
+  // owner-approved rule cutover; delivery stays paused until that is installed.
   const reviewer = () => readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
 
   it("submits an approve and a request-changes, not only a comment", () => {
@@ -722,11 +721,12 @@ describe("the Reviewer can approve or send a Change back", () => {
     expect(reviewer()).toContain('gh pr review "$PR"');
   });
 
-  it("opens the Change with a person's token so the App is not the author", () => {
+  it("keeps PR creation on the delivery command path without a personal token", () => {
     const fix = readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
-    expect(fix).toContain("FACTORY_PAT: ${{ secrets.FACTORY_PAT }}");
+    expect(fix).not.toContain("FACTORY_PAT:");
     const deliver = readFileSync(join(process.cwd(), "scripts/factory/deliver.ts"), "utf8");
-    expect(deliver).toContain("ghAsPerson([");
+    expect(deliver).not.toContain("FACTORY_PAT");
+    expect(deliver).toContain('"pr", "create"');
   });
 });
 

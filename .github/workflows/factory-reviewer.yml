@@ -354,10 +354,9 @@ jobs:
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file .factory-review/post.md
           # Then the formal review, which is what `required_approving_review_count`
           # reads and what a `REQUEST_CHANGES` blocks on. GitHub refuses a review
-          # by the author, so this only lands on Changes opened by a person —
-          # `deliver.ts` opens new ones with `FACTORY_PAT` for exactly this.
-          # A refusal here is not a failure: the signed verdict and the check
-          # still decide, and older App-authored Changes keep the comment path.
+          # by the author. Shared-App delivery requires the dependent signed-review
+          # publisher and owner-approved check cutover before delivery is unpaused.
+          # A separate reviewer identity can submit formal reviews.
           case "$verdict" in
             approve) flag="--approve"; note="Approved — the review is in the comment above." ;;
             refuse)

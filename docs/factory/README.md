@@ -130,14 +130,16 @@ Three conditions, all required:
 The merge uses `--match-head-commit`, so a push between the decision and the merge cannot land
 untested code.
 
-**Open owner decision: the approval count.** `AGENTS.md` (Merge Authority) says the rulesets set
-`required_approving_review_count: 0`. The live rulesets `13717171` and `20842995` were changed on
-2026-11-28 01:25 +01:00 to require **one** approving review. The Reviewer is the App, and GitHub
-refuses a review by a Change's author, so its formal approval counts only on a Change opened with
-`FACTORY_PAT` (see `deliver.ts`); a Change the App itself opened cannot get its one approval from the Reviewer, only from a person.
-Which number is intended is Cabeda's call: it is a repository setting, and neither this
-document nor `AGENTS.md` is the place to settle it. Whichever is chosen, the other must be edited so
-they agree.
+**Single-App cutover requires owner setup.** Delivery creates Changes with the configured
+installation token. GitHub refuses a formal review by that same App. The dependent
+[review publisher PR #2086](https://github.com/Cabeda/Convocados/pull/2086) supplies the signed,
+source-bound `Factory Review` check. Keep delivery paused until that publisher is installed
+and the owner completes the rule cutover, preserving CI and security checks while disabling
+native self-approval requirements for shared-App operation.
+
+The corresponding `AGENTS.md` authority update ships separately in
+[PR #2090](https://github.com/Cabeda/Convocados/pull/2090). The setup guide is supplied by
+[PR #2089](https://github.com/Cabeda/Convocados/pull/2089).
 
 ## Enforcement
 

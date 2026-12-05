@@ -4,6 +4,7 @@
  * These are the conditions under which a machine merges a PR into a repo where
  * merging deploys. Each block is a way the answer went wrong before.
  */
+import { roleLogin } from "../../scripts/factory/config.mjs";
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -226,7 +227,7 @@ const verify = (_head: string, _verdict: string, signature: string) => signature
 
 function review(overrides: Partial<ReviewEntry> = {}): ReviewEntry {
   return {
-    author: "convocarados-factory[bot]",
+    author: roleLogin("reviewer"),
     body: `No findings.\n<!-- factory:verdict:approve -->\n${signed()}`,
     createdAt: "2026-11-26T09:00:00Z",
     ...overrides,
@@ -236,7 +237,7 @@ function review(overrides: Partial<ReviewEntry> = {}): ReviewEntry {
 function factoryPr(overrides: Partial<FactoryFacts> = {}): FactoryFacts {
   return {
     number: 1800,
-    author: "app/convocarados-factory",
+    author: roleLogin("implementer"),
     baseRefName: "main",
     headRefName: "factory/1708-work",
     headRefOid: HEAD,
@@ -359,6 +360,10 @@ describe("the review a merge reads", () => {
 });
 
 describe("decideFactoryMerge", () => {
+  it("rejects the retired App even when its review signature is valid", () => {
+    expect(latestReview([review({ author: "convocarados-factory[bot]" })], verify)).toBeNull();
+    expect(decideFactoryMerge(factoryPr({ author: "convocarados-factory[bot]" })).eligible).toBe(false);
+  });
   it("merges a green, approved, two-way factory Change", () => {
     expect(decideFactoryMerge(factoryPr())).toEqual({ eligible: true, reasons: [] });
   });
