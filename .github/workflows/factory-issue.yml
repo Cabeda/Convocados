@@ -1,7 +1,7 @@
 # The Factory: one Change per ready-for-agent Issue.
 #
-# The trigger is the label, and the label is Cabeda's alone — that is the whole
-# human gate in the queue. The agent may not label, so it cannot re-queue itself.
+# The owner or trusted expert publisher applies the validated ready label.
+# The implementer cannot label or admit its own work.
 name: "factory: issue"
 
 on:
