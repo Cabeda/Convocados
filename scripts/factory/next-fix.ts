@@ -11,6 +11,8 @@
  * the Reviewer; a round that changes nothing leaves the marker in place, so the
  * Attempt budget — not this predicate — is what stops that loop.
  */
+import { activeAttempts } from "./decisions.ts";
+import { loadConfig } from "./config.mjs";
 import { appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -27,7 +29,7 @@ import {
 const verify: SignatureCheck = (head, verdict, signature) =>
   signedVerifier(process.env.FACTORY_APP_KEY ?? "")(head, verdict, signature);
 
-export const ROUND_BUDGET = 3;
+export const ROUND_BUDGET = loadConfig().limits.attemptsPerTask;
 const ATTEMPT = "factory: attempt <review>";
 
 export interface FixCandidate {
@@ -38,15 +40,19 @@ export interface FixCandidate {
   entries: ReviewEntry[];
   /** Required checks that did not pass. A red one is always worth a round. */
   failingChecks: string[];
+  mergeable?: string;
+  labels?: string[];
 }
 
 export function needsFix(pr: FixCandidate): boolean {
   if (!pr.headRefName.startsWith("factory/")) return false;
 
+  if (pr.labels?.some((label) => ["needs-human", "factory:blocked"].includes(label))) return false;
   const entries = pr.entries ?? [];
-  const rounds = entries.filter((c) => (c.body ?? "").includes(ATTEMPT)).length;
+  const rounds = activeAttempts(entries.map((entry) => ({ ...entry, author: { login: entry.author } })), loadConfig().owner).filter((c) => (c.body ?? "").includes(ATTEMPT)).length;
   if (rounds >= ROUND_BUDGET) return false;
 
+  if (pr.mergeable === "CONFLICTING" && loadConfig().autonomy.resolveConflicts) return true;
   if ((pr.failingChecks ?? []).length > 0) return true;
 
   // `latestReview` is author-scoped and time-ordered, so a forged or older
@@ -84,14 +90,16 @@ function gh<T>(args: string[]): T {
 function main(): number {
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
   const raw = gh<
-    Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[] }>
+    Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[]; mergeable: string; labels: Array<{ name: string }> }>
   >([
     "pr", "list", "--repo", repo, "--state", "open", "--limit", "100",
-    "--json", "number,headRefName,headRefOid,comments,reviews,statusCheckRollup",
+    "--json", "number,headRefName,headRefOid,comments,reviews,statusCheckRollup,mergeable,labels",
   ]);
 
   const prs: FixCandidate[] = raw.map((pr) => ({
     number: pr.number,
+    mergeable: pr.mergeable,
+    labels: pr.labels.map((label) => label.name),
     headRefName: pr.headRefName,
     headRefOid: pr.headRefOid,
     entries: reviewEntries(pr as never),

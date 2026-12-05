@@ -16,6 +16,7 @@
  * Prints `run` or `skip: <reason>`; with GITHUB_OUTPUT set, writes `run=` too.
  * Exit 0 either way: a skip is a decision, not a failure.
  */
+import { loadConfig } from "./config.mjs";
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
@@ -146,7 +147,7 @@ function fetchQueue(readyLabel: string): { issues: IssueRef[]; openChanges: Open
 function main(args: string[]): number {
   const positive = (value: string | undefined, fallback: number) =>
     value && Number(value) > 0 ? Number(value) : fallback;
-  const maxInFlight = positive(flag(args, "--max") ?? process.env.FACTORY_MAX_IN_FLIGHT, 4);
+  const maxInFlight = positive(flag(args, "--max") ?? process.env.FACTORY_MAX_IN_FLIGHT, loadConfig().limits.concurrentChanges);
   const activeHours = positive(flag(args, "--active-hours") ?? process.env.FACTORY_ACTIVE_HOURS, 2);
   const readyLabel = process.env.FACTORY_READY_LABEL || DEFAULT_READY_LABEL;
   const blockedLabel = process.env.FACTORY_BLOCKED_LABEL || "factory:blocked";
