@@ -8,12 +8,13 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "fs";
 import { resolve } from "path";
 import { parse as parseYaml } from "yaml";
+import { claAllowlist } from "../../scripts/factory/config.mjs";
 
 const root = resolve(__dirname, "../..");
 const read = (rel: string) => readFileSync(resolve(root, rel), "utf8");
 
 const CLA_ACTION = "contributor-assistant/github-action";
-const CLA_ACTION_REF = `${CLA_ACTION}@v2.6.1`;
+const CLA_ACTION_REF = `${CLA_ACTION}@ca4a40a7d1004f18d9960b404b97e5f30a505a08`; // v2.6.1
 
 /**
  * Inputs declared by contributor-assistant/github-action@v2.6.1 (its
@@ -73,7 +74,8 @@ describe("repository governance (GH-1088)", () => {
     expect(keys.filter((k) => !CLA_ACTION_INPUTS.has(k))).toEqual([]);
 
     // The exemption never applied because the key name was wrong (allow-list).
-    expect(String(withBlock.allowlist)).toContain("Cabeda");
+    expect(String(withBlock.allowlist)).toBe("${{ steps.cla-allowlist.outputs.allowlist }}");
+    expect(claAllowlist().split(",")).toContain("Cabeda");
     // Signatures are stored as JSON; a .txt path is the wrong store format.
     expect(String(withBlock["path-to-signatures"])).toMatch(/\.json$/);
     expect(withBlock["allow-list"]).toBeUndefined();
