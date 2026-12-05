@@ -354,7 +354,7 @@ export function decideFactoryMerge(pr: FactoryFacts): Verdict {
     reasons.push(`is ${pr.commitsBehindBase} commit(s) ${BEHIND_BASE} — its CI proved nothing about the base it lands on`);
   }
 
-  for (const required of REQUIRED_CHECKS) {
+  for (const required of [...REQUIRED_CHECKS, "Factory Review"]) {
     const check = latestCheck(pr.checks, required);
     if (!check) reasons.push(`required check "${required}" never ran`);
     else if (check.conclusion === null) reasons.push(`required check "${required}" has not completed`);

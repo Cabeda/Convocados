@@ -8,6 +8,10 @@ import { roleLogin } from "../../scripts/factory/config.mjs";
  * a picker that read `comments` only would re-review the same head forever.
  */
 import { createHmac } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type ReviewCandidate, needsReview, pickReview } from "../../scripts/factory/next-review";
 
@@ -32,6 +36,7 @@ function pr(overrides: Partial<ReviewCandidate> = {}): ReviewCandidate {
     headRefName: "factory/1708-work",
     headRefOid: HEAD,
     entries: [],
+    isCrossRepository: false,
     ...overrides,
   };
 }
@@ -66,8 +71,45 @@ describe("pickReview", () => {
     expect(pickReview([newer, older])?.number).toBe(1801);
   });
 
-  it("never picks a human branch", () => {
-    expect(pickReview([pr({ headRefName: "fix/1788-monthly-clamp" })])).toBeNull();
+  it("reviews non-draft branches in this repository that need review", () => {
+    expect(pickReview([pr({ headRefName: "fix/1788-monthly-clamp" })])?.number).toBe(1800);
+    expect(pickReview([pr({ isDraft: true })])).toBeNull();
+  });
+
+  it("skips an older fork so it cannot starve repository Changes", () => {
+    const fork = pr({ number: 1700, isCrossRepository: true });
+    const local = pr({ number: 1800 });
+    expect(pickReview([fork, local])?.number).toBe(1800);
+    expect(pickReview([fork])).toBeNull();
+  });
+
+  it("requires evidence that the head belongs to this repository", () => {
+    expect(pickReview([pr({ isCrossRepository: undefined })])).toBeNull();
+  });
+
+  it("requests and preserves repository metadata through the CLI", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "factory-review-picker-"));
+    try {
+      const bin = path.join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const fields = args[args.indexOf('--json') + 1].split(',');
+const candidates = [
+  { number: 1700, headRefName: 'fork-fix', headRefOid: 'fork-head', isDraft: false, isCrossRepository: true, comments: [], reviews: [] },
+  { number: 1800, headRefName: 'local-fix', headRefOid: 'local-head', isDraft: false, isCrossRepository: false, comments: [], reviews: [] }
+];
+console.log(JSON.stringify(candidates.map(pr => Object.fromEntries(fields.map(field => [field, pr[field]])))));
+`, { mode: 0o700 });
+      const output = path.join(root, "output");
+      execFileSync(process.execPath, [path.join(process.cwd(), "scripts/factory/next-review.ts")], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output },
+        stdio: "pipe",
+      });
+      expect(readFileSync(output, "utf8")).toBe("pr=1800\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("skips a Change already reviewed at its head", () => {

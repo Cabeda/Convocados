@@ -299,7 +299,7 @@ describe("the reviewer check is the gate, not a comment", () => {
     const doc = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; run?: string }> }>;
     };
-    return (doc.jobs?.reviewer?.steps ?? []).find((s) => s.name === "Record the verdict")?.run ?? "";
+    return (doc.jobs?.publish?.steps ?? []).find((s) => s.name === "Record the verdict")?.run ?? "";
   };
 
   it("fails the check on refuse and on a missing verdict", () => {
@@ -640,12 +640,13 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(run("Is this head still current?")).toContain("superseded");
     // A push during the agent step must drop the post rather than sign the
     // newer head with a review of the older tree, and must not fail the check.
-    const sign = run("Sign and post the review");
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
     expect(sign).toContain("superseded");
-    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -f "$body" ]'));
-    expect(sign).toContain("steps.current.outputs.expected");
-    expect(run("Record the verdict")).toContain("superseded");
-    expect(run("Record the verdict")).toContain("exit 0");
+    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -s "$body" ]'));
+    expect(sign).toContain("needs.reviewer.outputs.expected");
+    expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("superseded");
+    expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
   });
 
   it("caps the step and serialises rather than cancelling", () => {

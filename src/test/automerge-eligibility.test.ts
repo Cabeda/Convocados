@@ -245,7 +245,7 @@ function factoryPr(overrides: Partial<FactoryFacts> = {}): FactoryFacts {
     mergeable: "MERGEABLE",
     commitsBehindBase: 0,
     labels: [],
-    checks: GREEN,
+    checks: [...GREEN, { name: "Factory Review", conclusion: "success" }],
     files: ["src/lib/roster.ts", "src/test/roster.test.ts"],
     reviews: [review()],
     verify,
@@ -417,6 +417,29 @@ describe("decideFactoryMerge", () => {
       "not the factory App",
     );
   });
+
+  it("requires Factory Review even when every other check and the signed review pass", () => {
+    const checks = factoryPr().checks.filter((check) => check.name !== "Factory Review");
+    expect(decideFactoryMerge(factoryPr({ checks }))).toEqual({
+      eligible: false,
+      reasons: ['required check "Factory Review" never ran'],
+    });
+  });
+
+  it.each([null, "failure", "cancelled", "skipped", "neutral"])(
+    "rejects Factory Review with conclusion %s even with a signed approval",
+    (conclusion) => {
+      const checks = factoryPr().checks.map((check) =>
+        check.name === "Factory Review" ? { ...check, conclusion } : check,
+      );
+      expect(decideFactoryMerge(factoryPr({ checks }))).toEqual({
+        eligible: false,
+        reasons: [conclusion === null
+          ? 'required check "Factory Review" has not completed'
+          : `required check "Factory Review" concluded ${conclusion}`],
+      });
+    },
+  );
 
   it("requires PR Links Issue, which both rulesets do", () => {
     const checks = GREEN.filter((c) => c.name !== "PR Links Issue");

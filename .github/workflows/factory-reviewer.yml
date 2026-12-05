@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -67,7 +68,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The picker verifies the Reviewer's signature, so a forged marker
           # cannot make it skip a Change it should read.
-          FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           DISPATCH_PR: ${{ inputs.pr }}
@@ -114,6 +115,8 @@ jobs:
         run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f pr="$PR"
 
   reviewer:
+    outputs:
+      expected: ${{ steps.current.outputs.expected }}
     needs: pick
     # The factory is inert until its identity exists: no App id and no model
     # means step 2 is not finished, and an unconfigured run is a red run that
@@ -166,6 +169,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Set the committer identity
         # The action commits whatever the agent leaves in the tree — now
@@ -191,21 +195,13 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: ./.github/actions/factory-token
         with:
-          # `app-id` is deprecated in v3; GitHub accepts the App ID as the JWT
-          # issuer under the new name, so no new variable is needed.
-          client-id: ${{ vars.FACTORY_APP_ID }}
-          private-key: ${{ secrets.FACTORY_APP_KEY }}
-          # The action refuses to start on a token without contents write, and
-          # a factory PR's actor is the App, whose repo permission is `none` —
-          # so this role is only reachable with a write token plus TOKEN. The
-          # review itself still writes nothing: its permission block denies
-          # edits and every push. No workflows permission, so the factory cannot
-          # edit the workflows that run it.
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
+          role: reviewer
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"contents":"read","pull_requests":"read","issues":"read"}'
       # A queued run can start after a newer push has landed. Reviewing the
       # older tree and stamping the newer head SHA is how one Change collected
       # three refusals for code it no longer contained; the newer push has its
@@ -226,6 +222,7 @@ jobs:
           expected="${EXPECTED:-$latest}"
           mkdir -p .factory-review
           if [ "$latest" = "$expected" ]; then
+            git fetch --depth=1 origin "$expected"
             echo "expected=$expected" >> "$GITHUB_OUTPUT"
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
@@ -237,46 +234,29 @@ jobs:
           fi
       - name: Review the Change
         if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
-        # 20. The 12-minute cap was fitted to docs-only diffs (3-5 min) and killed
-        # real code reviews mid-exploration: run 46071914557 was still reading
-        # `cancelEvent.server.ts` at 11 minutes and wrote no verdict, which the
-        # gate reads as "no review has named its head". 20 leaves room for a code
-        # diff while still halving the old 25, and the prompt below keeps the
-        # exploration bounded.
-        # A step that times out exits non-zero, and `continue-on-error` absorbs
-        # it, so the job stays green and the verdict step reports the miss.
         timeout-minutes: 20
-        # Advisory, not a gate: see factory-issue.yml for why.
         continue-on-error: true
-        uses: anomalyco/opencode/github@latest
         env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          # The action asserts the *actor's* write permission and skips it only
-          # when TOKEN is set. A factory PR's actor is the App, whose repo
-          # permission is `none` (installation scopes do not change that), so
-          # without this the reviewer cannot run on a factory Change at all.
-          TOKEN: ${{ steps.app-token.outputs.token }}
-          # Provider credentials for vars.FACTORY_MODEL. The unset ones are empty
-          # strings, which is harmless: opencode picks the one the model needs.
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        with:
-          model: ${{ vars.FACTORY_MODEL }}
-          agent: reviewer
-          share: "false"
-          use_github_token: true
-          prompt: |
+          REVIEW_PROMPT: |
             Review pull request #${{ needs.pick.outputs.pr }} as the Delivery Factory's
             Reviewer, following `.opencode/agents/reviewer.md`.
 
             Start with the mission question in your comment: does this let people play more, with
             less administration? Then review against the Mission and Core Principles — not against
             the Gates, which already passed. Report findings with `path:line` and the concrete
-            failure each one causes. Treat migrations, auth and tokens, the scheduler, workflows
-            and deploy config, and coverage-threshold edits as Hard Block: report, do not judge.
+            failure each one causes. Review one-way changes for correctness and identify the
+            owner-controlled merge decision. Refuse concrete defects or unresolved owner decisions;
+            a one-way classification alone is not a defect. The merge controller enforces that boundary.
+            Read the PR body and owner-authored decision comments with their author metadata.
 
-            Start from `gh pr diff <number>` and open only the files the diff names, one read
+            Read candidate files with `git show ${{ steps.current.outputs.expected }}:<path>`.
+            This checkout holds trusted main instructions. The fetched commit is the review target.
+            Start from `gh pr diff <number>` and inspect only the files the diff names, one read
             each. At most six reads in total, and every read must answer a question the diff
             raised. Do not survey the repository: the Change is the subject, and exploring past it
             spends the review's minutes without changing the verdict.
@@ -296,15 +276,51 @@ jobs:
             and your verdict with a key your job never sees, appends both markers, and posts. Write
             the verdict first: a run that dies while writing the body then leaves nothing to post,
             and the check fails — the honest reading of a timeout.
+        run: npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent reviewer --model "$FACTORY_MODEL" "$REVIEW_PROMPT"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: factory-review
+          path: .factory-review/
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  publish:
+    needs: [pick, reviewer]
+    if: always() && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: factory-review
+          path: .factory-review
+      - name: Mint review publishing token
+        id: publisher
+        uses: ./.github/actions/factory-token
+        with:
+          role: reviewer
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"pull_requests":"write","checks":"write"}'
 
       - name: Sign and post the review
+        id: signed
         # The agent writes the body; this step signs the head with the App key,
         # appends both markers, and posts. The Fixer's job never holds the key,
         # so a prompt-injected Fixer cannot write an approval the gate accepts.
         if: always()
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           PR: ${{ needs.pick.outputs.pr }}
         run: |
           set -euo pipefail
@@ -317,7 +333,7 @@ jobs:
           fi
           body=.factory-review/review.md
           verdict="$(cat .factory-review/verdict 2>/dev/null || echo "")"
-          if [ ! -f "$body" ]; then
+          if [ ! -s "$body" ] || ! LC_ALL=C grep -q '[^[:space:]]' "$body"; then
             # Nothing to post. This is not a merge decision: the gate reads the
             # signed verdict marker, and a review that wrote none is `no review
             # has named its head` — a refusal it reaches on its own. Failing the
@@ -334,7 +350,7 @@ jobs:
           # The agent spends 3-20 minutes; a push can land while it reads. Signing
           # that newer head with a review of the older tree is the defect this
           # guard exists to stop, so drop the post when the head has moved.
-          expected="${{ steps.current.outputs.expected }}"
+          expected="${{ needs.reviewer.outputs.expected }}"
           if [ -n "$expected" ] && [ "$head" != "$expected" ]; then
             mkdir -p .factory-review
             echo "superseded" > .factory-review/superseded
@@ -354,9 +370,8 @@ jobs:
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file .factory-review/post.md
           # Then the formal review, which is what `required_approving_review_count`
           # reads and what a `REQUEST_CHANGES` blocks on. GitHub refuses a review
-          # by the author. Shared-App delivery requires the dependent signed-review
-          # publisher and owner-approved check cutover before delivery is unpaused.
-          # A separate reviewer identity can submit formal reviews.
+          # by the author. A separate reviewer identity can submit formal reviews;
+          # a shared App uses the signed verdict and source-bound Factory Review check.
           case "$verdict" in
             approve) flag="--approve"; note="Approved — the review is in the comment above." ;;
             refuse)
@@ -370,10 +385,28 @@ jobs:
               || echo "::warning title=Reviewer::GitHub refused the formal review (App-authored Change)"
           fi
 
+      - name: Publish current-head review check
+        if: always() && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''
+        uses: actions/github-script@v8
+        env:
+          EXPECTED_HEAD: ${{ needs.reviewer.outputs.expected }}
+          SIGN_RESULT: ${{ steps.signed.outcome }}
+        with:
+          github-token: ${{ steps.publisher.outputs.token }}
+          script: |
+            const fs = require('node:fs');
+            const verdict = fs.existsSync('.factory-review/verdict') ? fs.readFileSync('.factory-review/verdict', 'utf8').trim() : '';
+            await github.rest.checks.create({ ...context.repo, name: 'Factory Review',
+              head_sha: process.env.EXPECTED_HEAD, status: 'completed',
+              conclusion: verdict === 'approve' && process.env.SIGN_RESULT === 'success' &&
+                fs.existsSync('.factory-review/review.md') && fs.readFileSync('.factory-review/review.md', 'utf8').trim() !== '' && !fs.existsSync('.factory-review/superseded') ? 'success' : 'failure',
+              output: { title: verdict || 'Review incomplete', summary: 'Independent review of this commit. See the factory review run and PR discussion.' }
+            });
+
       - name: Record the verdict
-        # This check IS the gate: `reviewer` is a required status check, so a
-        # refusal must fail it. Anything else makes "Verdict: refuse" a comment
-        # next to a green tick, which is a review nobody has to answer.
+        # Fail the publisher job on refusal, matching the source-bound Factory
+        # Review result published above. The owner makes that check required
+        # during cutover; a refused review must never leave a green result.
         #
         # A missing verdict fails too. Silence is not approval, and a Change
         # whose review never finished has not been read.
