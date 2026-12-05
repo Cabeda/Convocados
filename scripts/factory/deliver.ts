@@ -162,43 +162,63 @@ function main(): number {
     );
   }
 
+  let branch = handoff.branch;
+  let deliveryNote = "";
+  const openChange = (head: string) => gh([
+    "pr", "list", "--repo", repo, "--head", head, "--state", "open",
+    "--json", "number", "--jq", ".[0].number",
+  ]).trim();
+
   try {
     // `gh` holds the App token; this teaches git to borrow it without writing
     // the token into .git/config or onto a command line.
     gh(["auth", "setup-git"]);
     // The bundle records the local branch name, not HEAD.
     run("git", ["fetch", bundle, `+refs/heads/${handoff.branch}:refs/heads/${handoff.branch}`]);
-    run("git", ["push", "origin", handoff.branch]);
+    try {
+      run("git", ["push", "--porcelain", "origin", branch]);
+    } catch (error) {
+      // Rebuilt work starts on main, so a preserved historical branch can
+      // diverge. Never overwrite it or fork an existing open Change. Other
+      // failures (credentials, hooks, network) are not branch collisions.
+      const output = error && typeof error === "object" && "stdout" in error
+        ? String(error.stdout) : "";
+      const runId = process.env.GITHUB_RUN_ID ?? "";
+      if (!/^!\t[^\n]*\t\[rejected\] \((non-fast-forward|fetch first)\)$/m.test(output)
+        || !/^\d+$/.test(runId) || openChange(branch)) throw error;
+      const preserved = branch;
+      branch = `${branch}-delivery-${runId}`;
+      run("git", ["branch", branch, preserved]);
+      run("git", ["push", "origin", branch]);
+      deliveryNote = `Historical branch \`${preserved}\` preserved; delivered on \`${branch}\`.`;
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return blocked(`**Delivery failed.** ${message}`);
   }
 
   if (!plan.openChange) {
-    return blocked(preservedNote(handoff.branch, agentOutcome));
+    return blocked(preservedNote(branch, agentOutcome));
   }
   if (!existsSync(bodyFile)) {
     return blocked(
-      `**Blocked.** The handoff had no Change body, so there is no Change to open. Work is on \`${handoff.branch}\`.`,
+      `**Blocked.** The handoff had no Change body, so there is no Change to open. Work is on \`${branch}\`.`,
     );
   }
 
   try {
 
-    const existing = gh([
-      "pr", "list", "--repo", repo, "--head", handoff.branch, "--state", "open",
-      "--json", "number", "--jq", ".[0].number",
-    ]).trim();
+    const existing = openChange(branch);
 
     const prUrl = existing
       ? gh(["pr", "view", existing, "--repo", repo, "--json", "url", "--jq", ".url"]).trim()
       : gh([
-          "pr", "create", "--repo", repo, "--base", "main", "--head", handoff.branch,
+          "pr", "create", "--repo", repo, "--base", "main", "--head", branch,
           "--title", titleFor(handoff.title, issue), "--body-file", bodyFile,
         ]).trim();
 
     gh(["pr", "edit", prUrl, "--repo", repo, "--add-label", "factory:review"]);
-    comment([summary, `Change: ${prUrl}`, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
+    comment([summary, deliveryNote, `Change: ${prUrl}`, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
