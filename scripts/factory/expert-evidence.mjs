@@ -9,7 +9,7 @@ import { loadConfig } from "./config.mjs";
 /** Narrow read-only operations exposed to models instead of a general shell. */
 export function evidenceCommand(args, config = loadConfig(), root = cwd(), repository = env.GITHUB_REPOSITORY) {
   if (args[0] === "search" && args.length === 2 && args[1].length > 0 && args[1].length <= 200) {
-    return ["rg", ["--line-number", "--fixed-strings", "--glob", "!*.env", "--glob", "!*.env.*", "--glob", "!*.pem", "--", args[1], "."]];
+    return ["git", ["grep", "--no-index", "--exclude-standard", "--no-textconv", "--no-color", "--line-number", "--fixed-strings", "-I", "-e", args[1], "--", ".", ":(exclude)*.env", ":(exclude)*.env.*", ":(exclude)*.pem"]];
   }
   if (args[0] === "git" && args.length === 2) {
     const reads = { log: ["log", "--oneline", "-20"], diff: ["diff", "HEAD"], show: ["show", "HEAD"], status: ["status", "--short"] };
@@ -43,5 +43,5 @@ if (argv[1] && import.meta.url === pathToFileURL(argv[1]).href) {
   const [command, args] = evidenceCommand(argv.slice(2));
   mkdirSync(".factory-daily/evidence", { recursive: true });
   try { execFileSync(command, args, { stdio: "inherit" }); }
-  catch (error) { if (command !== "rg" || error.status !== 1) throw error; }
+  catch (error) { if ((command !== "git" || args[0] !== "grep") || error.status !== 1) throw error; }
 }

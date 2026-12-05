@@ -32,13 +32,16 @@ job selects its package before checking out a Change, so old branches need no ne
 launcher file and cannot choose the package used to start their repair.
 The V2 distribution is `@opencode/cli`; `opencode-ai` is the separate V1 line.
 The launcher rejects V1 and mutable tags. Each invocation uses `--standalone`.
+Land the shared launcher in a small prerequisite PR reviewed by the existing
+trusted-main workflow before changing that workflow to invoke it. A PR reviewer
+cannot load a new launcher from a trusted checkout that does not contain it yet.
 
 `experts` selects lenses and the consumer's orchestration prompt. The generated
 native V2 permission list is checked against the effective runtime configuration before model
 calls. Temporary/cache/state files stay in `.factory-daily/`; only named publication
 files, preflight results and PNG evidence are uploaded. The read-only evidence adapter
 confines API reads to the current repository and browser navigation to the configured
-app origin. Native fetch/grep are denied; bounded source search excludes env/PEM files. Complete/degraded lens reporting and retries are the next part of #2117;
+app origin. Native fetch/grep are denied; bounded Git source search respects ignore rules and excludes env/PEM files without requiring ripgrep on runners. Complete/degraded lens reporting and retries are the next part of #2117;
 passing this policy preflight alone does not establish that six lenses completed.
 The older Sweeper and Janitor still use the GitHub action; their migration and
 removal of the dormant legacy Fixer action are tracked in #2135.

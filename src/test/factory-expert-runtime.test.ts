@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -47,10 +47,16 @@ describe("expert runtime policy", () => {
 
 describe("read-only evidence adapter", () => {
   it("searches source without exposing denied secret files", () => {
-    for (const file of ["public.ts", ".env", ".env.local", "private.env", "private.env.local", "private.pem"]) writeFileSync(join(root, file), "sample evidence");
+    mkdirSync(join(root, "nested"));
+    for (const file of ["public.ts", ".env", ".env.local", "private.env", "private.env.local", "private.pem", "nested/private.env", "nested/private.pem", "ignored.ts"]) writeFileSync(join(root, file), "sample evidence");
+    writeFileSync(join(root, ".gitignore"), "ignored.ts\n");
     const [command, args] = evidenceCommand(["search", "sample evidence"], config, root);
-    expect(execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim()).toBe("./public.ts:1:sample evidence");
+    expect(execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim()).toBe("public.ts:1:sample evidence");
     expect(() => evidenceCommand(["search", "sample", ".env"], config, root)).toThrow();
+    const policy = join(root, "factory.json"); writeFileSync(policy, JSON.stringify(config));
+    expect(execFileSync(process.execPath, [resolve("scripts/factory/expert-evidence.mjs"), "search", "no matching text"], {
+      cwd: root, env: { ...process.env, FACTORY_CONFIG: policy }, encoding: "utf8",
+    })).toBe("");
   });
   it("keeps git evidence read-only without arbitrary git flags", () => {
     expect(evidenceCommand(["git", "log"], config, root)).toEqual(["git", ["log", "--oneline", "-20"]]);
