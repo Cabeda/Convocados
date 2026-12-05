@@ -93,9 +93,9 @@ test, a weakened assertion, a body that describes a different change, an unhandl
 Issue named.
 
 A Hard Block category (migrations, auth, tokens, scheduler, workflows, deploy, coverage
-thresholds) is not a finding. Since `Factory Review` became a required status check, `refuse` blocks
-the Change — so refusing a clean one-way door would block the very Changes a human has to merge
-by hand, and force an override every time.
+thresholds) is not a finding. Once the owner configures the source-bound `Factory Review`
+check as required, `refuse` blocks the Change — so refusing a clean one-way door would block
+the very Changes a human has to merge by hand, and force an override every time.
 
 So: `refuse` only when something must change. A one-way door you find nothing wrong with is
 `approve`, with a line in the body that a human still merges it. Nothing is lost by that — the
