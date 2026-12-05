@@ -142,8 +142,13 @@ mentions the owner and applies `needs-human`. Check incident links and workflow
 logs for the failure, then supply the decision. Automatic image rollback requires
 a separately approved compatibility-aware runbook.
 
-The janitor mentions the owner when an Issue or PR becomes blocked. Record the
+The owner-decision workflow mentions the owner when an Issue or PR becomes blocked. Record the
 needed decision and comment `/factory resume` from the account in `owner`.
-The janitor clears the blocking labels and the dispatcher resumes the work.
+This deterministic controller runs independently of advisory housekeeping. Event
+and scheduled passes share a lock per Issue or PR, recheck its current hold,
+clear the blocking labels, and wake the dispatcher only after a valid resume.
+The `factory:resume-pending` handoff remains until dispatch succeeds, so a failed
+acknowledgement or wake is retried by the backup sweep. Resume commands must be
+later than the latest block; if both timestamps share a second, send the command again.
 That exact owner command renews the bounded repair budget. Other commenters cannot
 renew it. The pause switch stops remediation while monitoring continues.

@@ -380,7 +380,7 @@ describe("no workflow can start itself", () => {
       );
     }
     expect(holders.sort()).toEqual(
-      ["factory-fix-loop.yml:kick", "factory-janitor.yml:wake", "factory-reviewer.yml:relay"].sort(),
+      ["factory-fix-loop.yml:kick", "factory-janitor.yml:wake", "factory-reviewer.yml:relay", "factory-decisions.yml:wake"].sort(),
     );
     const dispatchers = new Set(edges.map((e) => `${e.from}:${e.job}`));
     for (const holder of holders) expect(dispatchers.has(holder), `${holder} holds the scope but dispatches nothing`).toBe(true);

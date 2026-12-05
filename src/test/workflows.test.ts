@@ -209,6 +209,7 @@ describe("master-bot action references are immutable", () => {
   const files = [
     ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
     ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
+    ".github/workflows/factory-decisions.yml",
     ".github/actions/factory-token/action.yml",
   ];
   it.each(files)("%s requires full commit SHAs for every remote action", file => {
