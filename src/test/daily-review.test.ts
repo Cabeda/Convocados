@@ -1,8 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   fileFinding,
   findDuplicate,
   renderIssueBody,
+  recoverDailyState,
   titleFor,
   validateFinding,
 } from "../../scripts/daily-review/file-issue.mjs";
@@ -260,5 +265,89 @@ describe("daily-review digest", () => {
 
     expect(result.status).toBe("would-create");
     expect(graphql).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("validated autonomous promotion", () => {
+  it("creates a ready issue only when its explicit reversibility evidence passes", () => {
+    const { run, calls } = fakeRun();
+    const result = fileFinding({ ...validFinding, autonomy: {
+      door: "two-way", rollback: "Revert the PR", effects: "none", decisions: [],
+    } }, { run, date: "2026-12-04" });
+    expect(result.status).toBe("filed");
+    const create = calls.find(([, args]) => args[0] === "issue" && args[1] === "create")![1];
+    expect(create).toContain("ready-for-agent");
+    expect(create[create.indexOf("--body") + 1]).toContain("Queued: validated for automatic implementation");
+    expect(create[create.indexOf("--body") + 1]).not.toContain("Not queued");
+    const unsafe = fakeRun();
+    fileFinding({ ...validFinding, files: ["factory.json"], autonomy: {
+      door: "two-way", rollback: "Revert", effects: "none", decisions: [],
+    } }, { run: unsafe.run, date: "2026-12-04" });
+    const unpromoted = unsafe.calls.find(([, args]) => args[1] === "create")![1];
+    expect(unpromoted).not.toContain("ready-for-agent");
+    expect(unpromoted[unpromoted.indexOf("--body") + 1]).toContain("Not queued: awaiting triage or an owner decision");
+  });
+});
+
+
+describe("GitHub-backed daily caps", () => {
+  const published = (roles: string[]) => roles.map((role, index) => ({
+    number: index + 1, url: `https://github.com/Cabeda/Convocados/issues/${index + 1}`,
+    body: `<!-- daily-review fingerprint: ${role}:src/recovered${index}.ts:issue -->`,
+  }));
+
+  it("queries the UTC date across open and closed issues and merges without double counting", () => {
+    const issues = published(["qa", "sre"]);
+    const { run, calls } = fakeRun({ "gh issue list": JSON.stringify(issues) });
+    const cached = { filed: [{ number: 1, role: "qa", fingerprint: "qa:src/recovered0.ts:issue" }] };
+    const state = recoverDailyState("2026-12-05", cached, run);
+    expect(calls[0]).toEqual(["gh", ["issue", "list", "--state", "all", "--label", "factory:explored",
+      "--search", "created:2026-12-05", "--limit", "100", "--json", "number,body,url"]]);
+    expect(state.filed.map((entry: { role: string }) => entry.role)).toEqual(["qa", "sre"]);
+    expect(recoverDailyState("2026-12-05", state, run).filed).toEqual(state.filed);
+  });
+
+  it.each([
+    { roles: ["ux", "architecture", "qa", "security", "sre", "product"], reason: "daily cap of 6" },
+    { roles: ["qa", "qa"], reason: "role cap of 2 issues for qa" },
+  ])("enforces $reason after restarting with an empty local cache", ({ roles, reason }) => {
+    const { run, calls } = fakeRun({ "gh issue list": JSON.stringify(published(roles)) });
+    const state = recoverDailyState("2026-12-05", { filed: [] }, run);
+    const result = fileFinding(validFinding, { date: "2026-12-05", run, state });
+    expect(result.status).toBe("capped");
+    expect(result.reason).toContain(reason);
+    expect(calls.some(([, args]) => args[1] === "create")).toBe(false);
+  });
+
+  it("recovers the daily cap through the CLI on a fresh runner", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "daily-review-cap-"));
+    try {
+      const bin = path.join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[1] === 'create') console.log('https://github.com/Cabeda/Convocados/issues/77');
+else console.log(JSON.stringify(args.includes('created:2026-12-05') ? ${JSON.stringify(published(["ux", "architecture", "qa", "security", "sre", "product"]))} : []));
+`, { mode: 0o700 });
+      const output = execFileSync(process.execPath, [path.join(process.cwd(), "scripts/daily-review/file-issue.mjs"), "--date", "2026-12-05"], {
+        input: JSON.stringify({ findings: [validFinding] }), encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: root, DAILY_REVIEW_MAX_ISSUES: "6" },
+      });
+      expect(JSON.parse(output).results[0]).toMatchObject({ status: "capped", reason: "daily cap of 6 issues reached" });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("ignores non-review issues and malformed fingerprints", () => {
+    const { run } = fakeRun({ "gh issue list": JSON.stringify([
+      { number: 1, body: "legacy Explorer finding" }, { number: 2, body: null },
+      { number: 3, body: "<!-- daily-review fingerprint: unknown:src/a.ts:x -->" },
+      { number: 4, body: "<!-- daily-review fingerprint: qa:malformed -->" },
+    ]) });
+    expect(recoverDailyState("2026-12-05", { filed: [] }, run).filed).toEqual([]);
+  });
+
+  it("fails closed when GitHub cannot recover the cap", () => {
+    const run = vi.fn(() => { throw new Error("GitHub unavailable"); });
+    expect(() => recoverDailyState("2026-12-05", { filed: [] }, run)).toThrow("GitHub unavailable");
   });
 });

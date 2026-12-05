@@ -9,6 +9,7 @@
  *   node scripts/factory/factory-merge-run.ts             # merge what is eligible
  *   DRY_RUN=true node scripts/factory/factory-merge-run.ts # report only
  */
+import { loadConfig } from "./config.mjs";
 import { execFileSync } from "node:child_process";
 import {
   BEHIND_BASE,
@@ -115,6 +116,7 @@ function factsFor(pr: RawPr): { facts: FactoryFacts; verdict: Verdict } {
 }
 
 function main(): number {
+  if (!loadConfig().autonomy.mergeTwoWayDoors || process.env.FACTORY_PAUSED === "true") return 0;
   const open = ghJson<RawPr[]>([
     "pr", "list", "--repo", REPO, "--state", "open", "--limit", "50",
     "--json", "number,author,baseRefName,headRefName,headRefOid,isDraft,mergeable,labels",
@@ -165,6 +167,7 @@ function main(): number {
       ]);
       console.log(`merged #${pr.number}`);
       merged += 1;
+      break; // Let CI, release and the next integration settle before another merge.
     } catch (error) {
       console.log(`merge of #${pr.number} was rejected: ${error}`);
     }
