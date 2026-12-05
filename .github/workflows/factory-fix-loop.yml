@@ -54,8 +54,8 @@ on:
 # and the second loses silently, so the lock is keyed on the Change — one shared
 # group serialised every refused Change behind the previous one, which put nine
 # of them four hours apart. Different Changes are different branches, so they do
-# not contend. A run that has to pick (schedule, no PR named) keeps the shared
-# key, because two pickers would choose the same Change.
+# not contend. A run that has to pick keeps a separate selection lock and only
+# redispatches a canonical PR number; it never records an Attempt or repairs.
 #
 # An event that is not a round or a kick (any comment, any green or foreign
 # check_suite) gets a group of its own. Under the per-Change key it took the one
@@ -86,6 +86,35 @@ concurrency:
 permissions: {}
 
 jobs:
+  # Selection never spends an Attempt. Redispatch with an explicit PR so both
+  # picker and owner/event paths hold the same workflow lock through publication.
+  pick:
+    if: >-
+      vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != '' && inputs.pr == '' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    timeout-minutes: 5
+    outputs:
+      pr: ${{ steps.pick.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+        run: node scripts/factory/next-fix.ts
+
   # Event -> round. Turns the three events that carry a reason for a round into a
   # `workflow_dispatch` of this file, because the agent action can run on that
   # event whatever the actor is, and on these three it cannot (see `on:`).
@@ -100,12 +129,14 @@ jobs:
   # `check_suite` and nothing else, so the `workflow_dispatch` it starts runs
   # `ledger`, never `kick`; the Attempt ledger bounds the round that follows.
   kick:
+    needs: pick
     runs-on: ubuntu-latest
     if: >-
+      always() && !cancelled() &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
-      (
+      (needs.pick.outputs.pr != '' ||
         (github.event_name == 'pull_request_review' &&
          contains(github.event.review.body, '<!-- factory:findings -->')) ||
         (github.event_name == 'issue_comment' &&
@@ -123,7 +154,7 @@ jobs:
       - name: Start the round for this Change
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number }}
+          PR: ${{ needs.pick.outputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number }}
           REF: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
@@ -146,6 +177,7 @@ jobs:
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
+      inputs.pr != '' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
@@ -159,6 +191,7 @@ jobs:
       pr: ${{ steps.resolve.outputs.pr }}
       branch: ${{ steps.resolve.outputs.branch }}
       role: ${{ steps.resolve.outputs.role }}
+      state: ${{ steps.snapshot.outputs.state }}
       run: ${{ steps.budget.outputs.run }}
     timeout-minutes: 10
     steps:
@@ -181,23 +214,11 @@ jobs:
           KICKED: ${{ inputs.kick }}
         run: |
           set -euo pipefail
-          pr=""
-          case "$EVENT_NAME" in
-            # The picker prints one number when GITHUB_OUTPUT is unset.
-            schedule) pr="$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)" ;;
-            # A dispatch with no PR is the tick: pick the Change the Reviewer
-            # just refused, the same way the schedule does. Without this, a
-            # refusal waits on a cron GitHub has never fired on time here.
-            workflow_dispatch)
-              if [ "$KICKED" = "true" ] && [ -n "${DISPATCH_PR:-}" ]; then
-                # The event relay named this Change. Run only if it still needs
-                # a round: the picker, restricted to that one PR, says so.
-                pr="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)"
-              else
-                pr="${DISPATCH_PR:-$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)}"
-              fi
-              ;;
-          esac
+          pr="$DISPATCH_PR"
+          case "$pr" in ''|0*|*[!0-9]*) exit 1 ;; esac
+          if [ "$KICKED" = "true" ]; then
+            pr="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)"
+          fi
           if [ -z "$pr" ]; then
             echo "No Change is waiting for a round; nothing to repair."
             exit 0
@@ -216,6 +237,14 @@ jobs:
             echo "pr=$pr"
             echo "branch=$branch"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Capture the repair generation
+        id: snapshot
+        if: steps.resolve.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.resolve.outputs.pr }}
+        run: node scripts/factory/repair-state.ts capture
 
       - name: Check the round budget
         id: budget
@@ -442,12 +471,19 @@ jobs:
           BRANCH: ${{ needs.ledger.outputs.branch }}
           HANDOFF_DIR: .factory-handoff
           ROUND_RESULT: ${{ needs.round.result }}
+          REPAIR_STATE: ${{ needs.ledger.outputs.state }}
         run: |
           set -euo pipefail
+          set +e
+          node scripts/factory/repair-state.ts check
+          current=$?
+          set -e
+          case "$current" in 0) ;; 10) exit 0 ;; *) exit "$current" ;; esac
           if [ "$ROUND_RESULT" != "success" ]; then
+            mkdir -p "$HANDOFF_DIR"
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
             owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; console.log(loadConfig().owner)')"
-            printf '@%s integration or validation failed. Review this run and the retained artifacts, then comment /factory resume after resolving the decision.\n\n' "$owner" > "$HANDOFF_DIR/decision.md"
+            printf '@%s integration or validation failed. Run and retained artifacts: %s/%s/actions/runs/%s . After resolving the decision, comment /factory resume.\n\n' "$owner" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$HANDOFF_DIR/decision.md"
             if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
             exit 0

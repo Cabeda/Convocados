@@ -8,6 +8,9 @@ The contract lives in [`AGENTS.md`](../../AGENTS.md) (Mission, Core Principles, 
 Authority, The Delivery Factory). The vocabulary lives in
 [`CONTEXT.md`](./CONTEXT.md). Decisions live in `docs/adr/`.
 
+When adapting the factory to another codebase or preparing a shared runtime, read
+[the extraction interface](portability.md) for configuration and repository-specific adapters.
+
 ## Master identity rollout
 
 `factory.json` defines identities, role permission profiles, concurrency and autonomous scope.
