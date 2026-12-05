@@ -29,6 +29,7 @@ interface Workflow {
 }
 
 interface WorkflowJob {
+  uses?: string;
   permissions?: Record<string, unknown> | string;
   steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
 }
@@ -182,7 +183,7 @@ describe("workflow files are valid", () => {
   });
 });
 
-describe("workflow actions are pinned", () => {
+describe("workflow actions select explicit references", () => {
   const allSteps = workflowFiles.flatMap((file) => {
     const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
     return Object.entries(doc.jobs ?? {}).flatMap(([jobId, job]) =>
@@ -196,12 +197,30 @@ describe("workflow actions are pinned", () => {
     expect(allSteps.length).toBeGreaterThan(0);
   });
 
-  it.each(allSteps)("$file $jobId pins $uses to a version", ({ uses }) => {
-    // Local and docker refs carry no version. Everything from an action repo
-    // must, so a tag cannot be repointed under us.
+  it.each(allSteps)("$file $jobId selects a reference for $uses", ({ uses }) => {
+    // Repository actions require a reference; immutable factory pins are checked below.
     if (uses.startsWith("./") || uses.startsWith("docker://")) return;
     const version = uses.split("@")[1];
     expect(version, `"${uses}" must pin a version or SHA`).toBeTruthy();
+  });
+});
+
+describe("master-bot action references are immutable", () => {
+  const files = [
+    ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
+    ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
+    ".github/actions/factory-token/action.yml",
+  ];
+  it.each(files)("%s requires full commit SHAs for every remote action", file => {
+    const doc = parse(readFileSync(join(repoRoot, file), "utf8")) as Workflow & {
+      runs?: { steps?: Array<{ uses?: string }> };
+    };
+    const refs = [
+      ...Object.values(doc.jobs ?? {}).flatMap(job => [job.uses, ...(job.steps ?? []).map(step => step.uses)]),
+      ...(doc.runs?.steps ?? []).map(step => step.uses),
+    ].filter((ref): ref is string => typeof ref === "string" && !ref.startsWith("./"));
+    expect(refs.length, `${file} must contain remote references to validate`).toBeGreaterThan(0);
+    for (const ref of refs) expect(ref, `${file}: ${ref} must use a full commit SHA`).toMatch(/^[^@\s]+@[a-f0-9]{40}$/i);
   });
 });
 
