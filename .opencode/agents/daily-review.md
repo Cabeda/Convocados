@@ -309,7 +309,8 @@ Never merge, never approve, never deploy.
 ## Stop rules
 
 - Never write, edit, commit, push, label, close, merge, deploy or migrate.
-- Never apply `ready-for-agent`; only Cabeda does that.
+- Return promotion evidence using the shared finding contract; the trusted publisher
+  may apply `ready-for-agent` under policy. The model never applies labels itself.
 - Never ask a question; there is no human attached to the run.
 - Never invent a finding to look productive. "No finding cleared the bar" is the correct output of
   a quiet day.
