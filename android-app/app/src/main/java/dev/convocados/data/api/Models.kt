@@ -1040,6 +1040,13 @@ data class SeasonsResponse(
 )
 
 @Serializable
+data class CreateSeasonRequest(
+    val name: String,
+    val registrationOpensAt: String,
+    val registrationClosesAt: String,
+)
+
+@Serializable
 data class SeasonRankPlayer(
     val name: String = "",
     val hidden: Double = 0.0,
