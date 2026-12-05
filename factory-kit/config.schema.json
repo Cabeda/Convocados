@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Cabeda/agentic-pipeline/factory.schema.json",
+  "title": "Agentic pipeline config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "goal", "agents", "vcs", "pipeline", "review", "issues"],
+  "properties": {
+    "version": { "const": 1 },
+    "goal": { "type": "string", "minLength": 1, "description": "Repo file describing the goal, e.g. AGENTS.md" },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["implementer", "reviewer"],
+      "properties": {
+        "implementer": { "$ref": "#/$defs/agent" },
+        "reviewer": { "$ref": "#/$defs/agent" }
+      }
+    },
+    "vcs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "repo", "actors"],
+      "properties": {
+        "host": { "enum": ["github"] },
+        "repo": { "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$" },
+        "actors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["implementer", "reviewer"],
+          "properties": {
+            "implementer": { "$ref": "#/$defs/actor" },
+            "reviewer": { "$ref": "#/$defs/actor" }
+          }
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gates"],
+      "properties": {
+        "branchPrefix": { "type": "string", "minLength": 1 },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxLines": { "type": "integer", "minimum": 1 },
+            "maxFiles": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "gatedPaths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "admission": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxActive": { "type": "integer", "minimum": 1 },
+            "activeHours": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "rebase": { "enum": ["auto", "off"] },
+        "reconcile": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "closeStaleSweeperIssues": { "type": "boolean" } }
+        },
+        "gates": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/gate" } }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxRounds": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "requireBodyMatchesDiff": { "type": "boolean" },
+        "approveAs": { "const": "reviewer" },
+        "submit": { "enum": ["review", "comment"] },
+        "onExhausted": { "enum": ["needs-human", "stop"] }
+      }
+    },
+    "issues": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tracker", "labels"],
+      "properties": {
+        "tracker": { "enum": ["github"] },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ready", "blocked", "inReview"],
+          "properties": {
+            "ready": { "type": "string", "minLength": 1 },
+            "blocked": { "type": "string", "minLength": 1 },
+            "inReview": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harness", "provider", "model", "apiKeySecret"],
+      "properties": {
+        "harness": { "enum": ["opencode", "claude-code", "codex", "custom"] },
+        "harnessCommand": { "type": "string", "minLength": 1 },
+        "provider": { "enum": ["anthropic", "openai", "google", "openrouter", "local"] },
+        "model": { "type": "string", "minLength": 1 },
+        "apiKeySecret": { "type": "string", "minLength": 1 },
+        "maxSteps": { "type": "integer", "minimum": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "harness": { "const": "custom" } }, "required": ["harness"] },
+          "then": { "required": ["harnessCommand"] }
+        }
+      ]
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appIdSecret", "appKeySecret"],
+      "properties": {
+        "appIdSecret": { "type": "string", "minLength": 1 },
+        "appKeySecret": { "type": "string", "minLength": 1 }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "run"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "run": { "type": "string", "minLength": 1 },
+        "when": {
+          "type": "string",
+          "pattern": "^(always|diff:.+|dir:.+)$",
+          "default": "always"
+        }
+      }
+    }
+  }
+}
