@@ -1,7 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { deploymentInProgress, inspectHealth, runRecovery } from "../../scripts/factory/operations.ts";
+import { deploymentInProgress, inspectHealth, recoveryMarkers, runRecovery } from "../../scripts/factory/operations.ts";
 const config = { url: "https://example.test/health", apps: ["convocados"], recovery: "restart-once" };
 describe("production recovery", () => {
+  it("trusts only the configured operator Bot, including when roles use separate identities", () => {
+    const body = "<!-- factory:recovery-attempt --> <!-- factory:decision -->";
+    for (const author of [undefined, { login: "operator[bot]", type: "User" },
+      { login: "operator", type: "Bot" }, { login: "master[bot]", type: "Bot" }]) {
+      expect(recoveryMarkers([{ body, author }], "owner", "operator[bot]")).toEqual({ attempted: false, decisionPending: false });
+    }
+    const recorded = { body, author: { login: "operator[bot]", type: "Bot" } };
+    expect(recoveryMarkers([recorded], "owner", "operator[bot]")).toEqual({ attempted: true, decisionPending: true });
+    expect(recoveryMarkers([recorded, { body: "/factory resume", author: { login: "owner", type: "User" } }], "owner", "operator[bot]")).toEqual({ attempted: false, decisionPending: false });
+  });
   it("waits for deployment jobs while allowing recovery during store publication", () => {
     expect(deploymentInProgress([{ name: "Deploy", status: "in_progress" }])).toBe(true);
     expect(deploymentInProgress([{ name: "Deploy Scheduler Worker", status: "in_progress" }])).toBe(true);

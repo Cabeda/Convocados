@@ -3,6 +3,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { loadConfig, resolveRole } from "../../scripts/factory/config.mjs";
+
+const operator = { login: resolveRole(loadConfig(), "operator").login, type: "Bot" };
 
 interface Call { kind: string; args?: string[]; healthy?: boolean }
 interface Scenario {
@@ -13,7 +16,7 @@ interface Scenario {
   missingSchedulerToken?: boolean;
   restartFails?: boolean;
   preflightFails?: boolean;
-  comments?: Array<{ body: string; author?: { login: string } }>;
+  comments?: Array<{ body: string; author?: { login: string; type?: string } }>;
   existingIncident?: boolean;
   verifyOnly?: boolean;
 }
@@ -49,6 +52,7 @@ if (args[0] === 'issue' && args[1] === 'list') console.log(JSON.stringify(scenar
 else if (args[0] === 'issue' && args[1] === 'create') console.log('https://github.com/Cabeda/Convocados/issues/99');
 else if (args[0] === 'issue' && args[1] === 'view') console.log(JSON.stringify({ comments: scenario.comments ?? [] }));
 else if (args[0] === 'run' && args[1] === 'list') console.log(JSON.stringify(scenario.deploying ? [{ databaseId: 7 }] : []));
+else if (args[0] === 'api' && args[1].includes('/comments')) console.log(JSON.stringify([(scenario.comments ?? []).map(({ body, author }) => ({ body, user: author }))]));
 else if (args[0] === 'api') console.log(JSON.stringify([{ name: 'Deploy', status: 'in_progress' }]));
 `, { mode: 0o700 });
     writeFileSync(path.join(bin, "flyctl"), `#!/usr/bin/env node
@@ -134,7 +138,7 @@ describe("operations command", () => {
     expect(comments(calls).filter(c => c.includes("factory:recovery-attempt"))).toHaveLength(1);
   });
   it("renews decision notifications only after the configured owner resumes", () => {
-    const previous = { body: "<!-- factory:decision --> old failure" };
+    const previous = { author: operator, body: "<!-- factory:decision --> old failure" };
     const blocked = run({ existingIncident: true, comments: [previous] });
     expect(restarts(blocked.calls)).toHaveLength(0);
     expect(comments(blocked.calls)).toEqual([]);
@@ -145,6 +149,26 @@ describe("operations command", () => {
       comments: [previous, { author: { login: "someone-else" }, body: "/factory resume" }] });
     expect(restarts(unauthorized.calls)).toHaveLength(0);
     expect(comments(unauthorized.calls)).toEqual([]);
+  });
+  it("ignores recovery and decision markers posted by a non-operator", () => {
+    const { result, calls } = run({ existingIncident: true, comments: [{
+      author: { login: "untrusted-user", type: "User" },
+      body: "<!-- factory:recovery-attempt --> <!-- factory:decision -->",
+    }] });
+    expect(result.status).toBe(1);
+    expect(restarts(calls)).toHaveLength(2);
+    expect(comments(calls).filter(c => c.includes("factory:decision"))).toHaveLength(1);
+  });
+  it("does not restart on a second pass after the operator reserves its attempt", () => {
+    const previous = { author: operator, body: "<!-- factory:recovery-attempt -->" };
+    const second = run({ existingIncident: true, comments: [previous] });
+    expect(second.result.status).toBe(1);
+    expect(restarts(second.calls)).toHaveLength(0);
+    expect(comments(second.calls).filter(c => c.includes("factory:decision"))).toHaveLength(1);
+    const third = run({ existingIncident: true, comments: [previous,
+      { author: operator, body: "<!-- factory:decision -->" }] });
+    expect(restarts(third.calls)).toHaveLength(0);
+    expect(comments(third.calls)).toEqual([]);
   });
   it("waits for healthy web and scheduler startup in verify-only mode", () => {
     const { result, calls } = run({ verifyOnly: true, health: [false, false, true] });
