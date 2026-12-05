@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
+import { claAllowlist } from "../../scripts/factory/config.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const workflowsDir = resolve(repoRoot, ".github/workflows");
@@ -344,15 +345,12 @@ describe("a run never leaves the checkout", () => {
   }
 });
 
-describe("the CLA allowlist names the factory App exactly", () => {
-  // The App is `convocarados-factory` (its PRs are authored by
-  // `app/convocarados-factory`). A typo in the allowlist leaves that name
-  // unmatched and a PR authored by the App goes red with "Committers of Pull
-  // Request number N have to sign the CLA" — a signature the bot cannot give
-  // (GH #1464).
-  it("exempts the identity that signs the factory's commits", () => {
+describe("the CLA preserves historical factory identities", () => {
+  // Existing commits keep their original App identity after a role cutover.
+  it("exempts the exact legacy login on existing factory commits", () => {
     const raw = readFileSync(join(workflowsDir, "cla.yml"), "utf8");
-    const allowlist = /allowlist:\s*"([^"]+)"/.exec(raw)?.[1] ?? "";
+    expect(raw).toContain("allowlist: ${{ steps.cla-allowlist.outputs.allowlist }}");
+    const allowlist = claAllowlist();
     expect(
       allowlist.split(",").map((name) => name.trim()),
       "cla.yml must exempt the factory App by its exact login",
@@ -374,8 +372,7 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   );
 
   const allowlist = () => {
-    const raw = readFileSync(join(workflowsDir, "cla.yml"), "utf8");
-    return (/allowlist:\s*"([^"]+)"/.exec(raw)?.[1] ?? "")
+    return claAllowlist()
       .split(",")
       .map((name) => name.trim());
   };
