@@ -56,6 +56,16 @@ describe("current-head review result", () => {
   });
 });
 
+
+describe("daily expert evidence access", () => {
+  it("lets QA inspect CI runs and security inspect code-scanning alerts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { parse } = await import("yaml");
+    const { jobs } = parse(readFileSync(".github/workflows/factory-daily.yml", "utf8"));
+    expect(jobs.discover.permissions).toMatchObject({ actions: "read", "security-events": "read" });
+  });
+});
+
 describe("setup validation", () => {
   it("reports the single-bot approval deadlock before activating delivery", async () => {
     const { setupProblems } = await import("../../scripts/factory/doctor.mjs");

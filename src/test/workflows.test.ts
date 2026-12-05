@@ -473,7 +473,7 @@ describe("the merge gate and the Reviewer's verdict", () => {
   });
 });
 
-describe("three lanes work the backlog without racing", () => {
+describe("the retired explored-Issue worker cannot bypass ready admission", () => {
   const fix = () => readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
   const janitor = () => readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
 
@@ -489,12 +489,11 @@ describe("three lanes work the backlog without racing", () => {
     expect(doc.concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
-  it("starts only on a schedule or a dispatch, the two events the action runs for any actor", () => {
-    // `issues` makes the action assert the actor's repo permission, which is
-    // `none` for the App that labels Sweeper-filed Issues; the heartbeat covers
-    // the label event and dispatches instead.
+  it("has no automatic trigger for unpromoted Explorer findings", () => {
+    // Only the validated ready queue may start implementation. The legacy
+    // definition is dormant; keep historical manual dispatches recognisable.
     const doc = parse(fix()) as { on?: Record<string, unknown> };
-    expect(Object.keys(doc.on ?? {}).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(Object.keys(doc.on ?? {})).toEqual(["workflow_dispatch"]);
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {
@@ -510,10 +509,10 @@ describe("three lanes work the backlog without racing", () => {
     expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
-  it("feeds every lane from the heartbeat, as workflow_dispatch", () => {
+  it("feeds the validated queue from the heartbeat, as workflow_dispatch", () => {
     const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
-    expect(wake).toContain("seq 0 $((lanes - 1))");
-    expect(wake).toContain('dispatch factory-fix.yml "$lanes" -f lane="$lane"');
+    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).not.toContain("dispatch factory-fix.yml");
     expect(wake).toContain("dispatch factory-reviewer.yml 1");
     expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
     expect(janitor()).toContain("scripts/factory/wake.sh");
