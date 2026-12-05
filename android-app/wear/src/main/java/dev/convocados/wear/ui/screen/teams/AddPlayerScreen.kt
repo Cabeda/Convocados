@@ -17,6 +17,7 @@ import dev.convocados.wear.R
 import dev.convocados.wear.ui.RememberKeepScreenOn
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundBezelClip
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.theme.Warning
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
 
@@ -59,7 +60,7 @@ internal fun AddPlayerContent(
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(
                 state = columnState,
-                contentPadding = contentPadding,
+                contentPadding = roundListContentPadding(contentPadding),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item {

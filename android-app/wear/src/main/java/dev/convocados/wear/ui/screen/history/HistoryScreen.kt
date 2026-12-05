@@ -15,6 +15,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundBezelClip
+import dev.convocados.wear.ui.roundListContentPadding
 
 @Composable
 fun HistoryScreen(
@@ -33,7 +34,7 @@ fun HistoryScreen(
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(
                 state = columnState,
-                contentPadding = contentPadding,
+                contentPadding = roundListContentPadding(contentPadding),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item {

@@ -43,6 +43,7 @@ import dev.convocados.wear.ui.theme.expressiveTokens
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeWidth
 import dev.convocados.wear.ui.roundBezelClip
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.util.GameListTimeState
 import dev.convocados.wear.util.PullToRefreshProgress
 import dev.convocados.wear.util.formatRelativeTime
@@ -210,7 +211,7 @@ fun GamesScreen(
                 else -> {
                     TransformingLazyColumn(
                         state = columnState,
-                        contentPadding = contentPadding,
+                        contentPadding = roundListContentPadding(contentPadding),
                         modifier = Modifier.fillMaxSize().nestedScroll(pullToRefresh),
                     ) {
                         item {
