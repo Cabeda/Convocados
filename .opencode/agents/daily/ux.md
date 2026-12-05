@@ -140,10 +140,11 @@ Before you start:
 2. Read `.opencode/skills/daily-review/references/ux.md`.
 3. Read the shared context the orchestrator gave you (recent changes, open Changes, open issues).
 
-Then inspect the live app and/or the rendered components. Use the `agent-browser` skill to open the
-preview or production URL, at 390×844 and 1440×900, and walk the journeys named in the reference.
-For a visual finding, capture a screenshot to `~/.local/state/convocados/daily-review/` and describe
-the element, viewport and measurement in the finding. Never change data in production: do not
+Then inspect the live app and/or the rendered components. In factory Actions, use
+`node scripts/factory/expert-evidence.mjs browser open <app-url>`; `viewport 390 844`
+or `viewport 1440 900`, `snapshot`, and `screenshot <name>.png` provide read-only
+evidence. Screenshots stay in `.factory-daily/evidence/`; `close` ends the session.
+For a visual finding, describe the element, viewport and measurement. Never change data in production: do not
 create, cancel, pay, join or leave a real game.
 
 Look for the one thing that makes a player slower or an organizer do more work. Prefer one strong
@@ -152,4 +153,5 @@ cost.
 
 Return **only** the JSON object described in the skill (`{"findings":[…],"notes":"…"}`), maximum
 three findings. If nothing clears the bar, return an empty `findings` array and say what you
-checked in `notes`. Do not write files, commit, push, open or edit issues, label, deploy or merge.
+checked in `notes`. Save visual evidence only through the bounded helper. Do not edit
+product files, commit, push, open or edit issues, label, deploy or merge.

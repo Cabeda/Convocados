@@ -206,7 +206,7 @@ jobs:
 
             Do not merge, do not touch a human branch. If the Issue has no verifiable
             acceptance criterion, that is Blocked — say so in the handoff, do not improvise.
-        run: npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"
+        run: node scripts/factory/opencode.mjs run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"
 
       # `continue-on-error` hides how the agent step ended; `deliver` quotes the
       # real result in the Blocked comment (see factory-fix.yml).

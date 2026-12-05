@@ -25,3 +25,41 @@ a drop-in plugin. Extraction must also separate the application-specific gate
 (Prisma, web and Android), deployment/health adapter, one-way-door policy and agent
 mission from the shared orchestration. Consumers should pin a runtime version and
 keep credentials in their own repository; models must not acquire publication keys.
+
+`runtime.opencode` selects one exact stable OpenCode 2 release for implementation, repair, review and daily experts;
+`scripts/factory/opencode.mjs` resolves it from consumer configuration. The repair
+job selects its package before checking out a Change, so old branches need no new
+launcher file and cannot choose the package used to start their repair.
+The V2 distribution is `@opencode/cli`; `opencode-ai` is the separate V1 line.
+The launcher rejects V1 and mutable tags. Each invocation uses `--standalone`.
+
+`experts` selects lenses and the consumer's orchestration prompt. The generated
+native V2 permission list is checked against the effective runtime configuration before model
+calls. Temporary/cache/state files stay in `.factory-daily/`; only named publication
+files, preflight results and PNG evidence are uploaded. The read-only evidence adapter
+confines API reads to the current repository and browser navigation to the configured
+app origin. Native fetch/grep are denied; bounded source search excludes env/PEM files. Complete/degraded lens reporting and retries are the next part of #2117;
+passing this policy preflight alone does not establish that six lenses completed.
+The older Sweeper and Janitor still use the GitHub action; their migration and
+removal of the dormant legacy Fixer action are tracked in #2135.
+
+OpenCode 2 adoption is tracked by capability, with execution evidence per slice:
+
+| Capability | Factory use and status |
+| --- | --- |
+| Code Mode | Enabled for expert batching; nested tools retain their permissions. |
+| Native permissions and hard policies | Generated expert rules; effective profiles and loaded policy configuration verified before inference. |
+| Private CI servers | `--standalone` prevents attaching to another run's server. |
+| Context compaction | Shared launcher retains 16,000 recent tokens and reserves 15% for compaction. |
+| Background subagents | Prompt waits for completion; durable completion checks, failed-lens retries and degraded notifications remain #2117. |
+| Session events and continuation | Bound artifact/validation recovery remains #2116; no blind continuation across changed heads. |
+| Structured review decisions | Mandatory evidence and owner-decision handling remain #2110. |
+| V2 plugin API | Shared runtime/consumer adapter extraction remains #2132. |
+
+Provider-native compaction and warming require model/runner support and measured
+benefit before adoption. The desktop-attached native browser does not serve headless
+GitHub runners, so the pinned evidence browser remains the CI adapter. Existing
+workflow workspaces and PR locks retain ownership of checkout isolation.
+Sources: [tools](https://opencode.ai/docs/tools/),
+[policies](https://opencode.ai/docs/policies/),
+[compaction](https://opencode.ai/docs/compaction/).

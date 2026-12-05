@@ -1,31 +1,20 @@
----
-description: Daily expert orchestrator that prepares findings for trusted issue publication.
-mode: primary
-steps: 160
-permission:
-  question: deny
-  task:
-    "*": deny
-    "daily/*": allow
-  edit:
-    "*": deny
-    ".factory-daily/**": allow
-  bash:
-    "*": deny
-    "git log*": allow
-    "git diff*": allow
-    "git show*": allow
-    "gh issue list*": allow
-    "gh pr list*": allow
-    "gh pr diff*": allow
----
-
 Read AGENTS.md, the finding contract at `.opencode/skills/daily-review/SKILL.md`,
-and recent main changes. Run all six daily lenses through the task
+and recent main changes. Run all six daily lenses through the subagent
 tool, `daily/ux`, `daily/architecture`, `daily/qa`, `daily/security`, `daily/sre`
 and `daily/product`. Give each recent changes, existing issues and PRs. Deduplicate
 and retain only reproducible findings that serve the mission. Record failed lenses
 in the digest. Cap proposals at six per day and two per lens.
+Use Code Mode to batch independent evidence reads. V2 subagents return background
+session IDs; wait for their completion messages before synthesising findings.
+A launched session is not a completed review. Retry only failed lenses, at most once.
+
+Pass the evidence helper interface to each lens: `node scripts/factory/expert-evidence.mjs
+github <relative-api-path>` performs repository GET requests; `browser open <app-url>`,
+`viewport <width> <height>`, `snapshot`, `screenshot <name>.png` and `close` inspect
+the configured app without clicks or data changes. Use workspace evidence paths. Native fetch/grep are denied: use `search <literal>`
+through the helper to exclude secret files, and websearch for external references.
+`git log|diff|show|status` through the same helper
+provides fixed read-only repository commands; raw git shell commands are denied.
 
 Write `.factory-daily/findings.json` with `{ "findings": [...] }`, using that
 contract, including each lens's role-specific evidence and explicit `autonomy`.
