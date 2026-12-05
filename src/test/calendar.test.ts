@@ -57,6 +57,42 @@ describe("generateIcs", () => {
     expect(ics).not.toContain("BYDAY");
   });
 
+  it("clamps a month-end monthly series to the last day of shorter months", () => {
+    const ics = generateIcs({
+      ...event,
+      dateTime: new Date("2026-01-31T19:00:00Z"),
+      recurrence: { freq: "monthly", interval: 1, anchorDay: 31 },
+    });
+    expect(ics).toContain("DTSTART:20260131T190000Z");
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+  });
+
+  it("clamps the 30th to February's last day without moving 31-day months", () => {
+    const ics = generateIcs({
+      ...event,
+      recurrence: { freq: "monthly", interval: 2, anchorDay: 30 },
+    });
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=28,29,30;BYSETPOS=-1");
+  });
+
+  it("anchors a legacy monthly rule without anchorDay to DTSTART's day", () => {
+    const ics = generateIcs({
+      ...event,
+      dateTime: new Date("2026-01-31T19:00:00Z"),
+      recurrence: { freq: "monthly", interval: 1 },
+    });
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+  });
+
+  it("leaves mid-month monthly series unaffected", () => {
+    const ics = generateIcs({
+      ...event,
+      recurrence: { freq: "monthly", interval: 1, anchorDay: 15 },
+    });
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1");
+    expect(ics).not.toContain("BYMONTHDAY");
+  });
+
   it("omits RRULE when no recurrence", () => {
     const ics = generateIcs(event);
     expect(ics).not.toContain("RRULE");
