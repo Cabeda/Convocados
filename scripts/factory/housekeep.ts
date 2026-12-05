@@ -11,6 +11,9 @@
  * and a failed lookup is never treated as evidence that a pull request closed.
  * `--dry-run` prints what would change and touches nothing.
  */
+import { activeAttempts } from "./decisions.ts";
+import { loadConfig } from "./config.mjs";
+import { latestReview, reviewEntries, signedVerifier } from "./automerge-eligibility.ts";
 import { execFileSync } from "node:child_process";
 
 export const NEEDS_HUMAN = "needs-human";
@@ -150,16 +153,21 @@ function main(args: string[]): number {
         gh(["pr", "update-branch", String(change.number), "--repo", repo]);
       });
     }
-    if (change.reviewDecision !== "CHANGES_REQUESTED" || change.labels.includes(NEEDS_HUMAN)) continue;
+    if (!change.headRefName.startsWith("factory/") || change.labels.includes(NEEDS_HUMAN)) continue;
     try {
-      const comments = ghJson<{ comments: Array<{ body: string }> }>([
-        "pr", "view", String(change.number), "--repo", repo, "--json", "comments",
-      ]).comments;
-      change.attempts = comments.filter((c) => c.body.includes("factory: attempt")).length;
+      const detail = ghJson<{ headRefOid: string; comments: Array<{ body: string; author?: { login?: string } }>; reviews: Array<{ body: string; submittedAt: string; author?: { login?: string } }> }>([
+        "pr", "view", String(change.number), "--repo", repo, "--json", "headRefOid,comments,reviews",
+      ]);
+      const entries = activeAttempts(detail.comments, loadConfig().owner);
+      change.attempts = entries.filter((comment) => comment.body.includes("factory: attempt")).length;
+      const review = latestReview(reviewEntries(detail), signedVerifier(process.env.FACTORY_APP_KEY ?? ""));
+      if ((review?.head === detail.headRefOid && review.verdict === "refuse") || change.mergeStateStatus === "DIRTY") {
+        change.reviewDecision = "CHANGES_REQUESTED";
+      }
     } catch {
       continue;
     }
-    if (!roundsSpent(change)) continue;
+    if (!roundsSpent(change, loadConfig().limits.attemptsPerTask)) continue;
     attempt(`needs-human #${change.number}`, () => {
       console.log(`needs-human #${change.number}: ${change.attempts} review rounds spent`);
       gh(["pr", "edit", String(change.number), "--repo", repo, "--add-label", NEEDS_HUMAN]);

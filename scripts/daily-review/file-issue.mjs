@@ -12,6 +12,8 @@
  *        [--comment-on-duplicate] [--force]
  *   (JSON on stdin: {"findings":[...]} or a single finding)
  */
+import { canPromote } from "../factory/promotion.ts";
+import { loadConfig } from "../factory/config.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -126,10 +128,10 @@ export function titleFor(f) {
 }
 
 /** @param {Record<string, any>} f */
-export function renderIssueBody(f) {
+export function renderIssueBody(f, { promoted = false } = {}) {
   const sections = [
     `<!-- daily-review fingerprint: ${f.fingerprint} -->`,
-    `> Filed by the daily senior review (**${ROLE_TITLES[f.role]}**). Not queued: only Cabeda applies \`ready-for-agent\`.`,
+    `> Filed by the daily senior review (**${ROLE_TITLES[f.role]}**). ${promoted ? "Queued: validated for automatic implementation (ready-for-agent)." : "Not queued: awaiting triage or an owner decision."}`,
     "",
     `**Pillar:** ${PILLAR_TITLES[f.pillar]} · **Severity:** ${f.severity} · **Confidence:** ${f.confidence} · **Cost:** ${f.cost}`,
     "",
@@ -208,6 +210,24 @@ export function writeState(file, state) {
   writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
 }
 
+/** Recover persisted daily publication counters before filing any findings. */
+export function recoverDailyState(date, state, run) {
+  const published = JSON.parse(run("gh", ["issue", "list", "--state", "all",
+    "--label", "factory:explored", "--search", `created:${date}`,
+    "--limit", "100", "--json", "number,body,url"]));
+  const filed = [...state.filed];
+  for (const issue of published) {
+    const fingerprint = typeof issue.body === "string"
+      ? issue.body.match(/<!-- daily-review fingerprint: ([^ ]+) -->/)?.[1] : undefined;
+    const role = fingerprint?.split(":")[0];
+    if (fingerprint && FINGERPRINT.test(fingerprint) && ROLES.includes(role) &&
+      !filed.some((entry) => entry.number === issue.number)) {
+      filed.push({ number: issue.number, url: issue.url, fingerprint, role });
+    }
+  }
+  return { filed };
+}
+
 /**
  * @param {string} fingerprint
  * @param {(command: string, args: string[]) => string} run
@@ -247,7 +267,7 @@ export function fileFinding(finding, options) {
     run,
     date,
     state = { filed: [] },
-    maxIssues = Number(process.env.DAILY_REVIEW_MAX_ISSUES ?? 6),
+    maxIssues = Number(process.env.DAILY_REVIEW_MAX_ISSUES ?? loadConfig().limits.issuesPerDay),
     maxPerRole = Number(process.env.DAILY_REVIEW_MAX_PER_ROLE ?? 2),
     commentOnDuplicate = false,
     force = false,
@@ -294,7 +314,8 @@ export function fileFinding(finding, options) {
   }
 
   const title = titleFor(finding);
-  const body = renderIssueBody(finding);
+  const promoted = loadConfig().autonomy.promoteIssues && canPromote(finding);
+  const body = renderIssueBody(finding, { promoted });
   if (dryRun) return { status: "would-file", title, fingerprint };
 
   const output = run("gh", [
@@ -306,6 +327,7 @@ export function fileFinding(finding, options) {
     body,
     "--label",
     "factory:explored",
+    ...(promoted ? ["--label", "ready-for-agent"] : []),
   ]);
   const url = output.trim().split(/\s+/).find((part) => part.startsWith("http")) ?? output.trim();
   const numberMatch = url.match(/\/issues\/(\d+)/);
@@ -355,7 +377,8 @@ function main(argv) {
   }
 
   const file = stateFile(date);
-  const state = readState(file);
+  // Hosted runners are ephemeral; recover counters before any issue is created.
+  const state = recoverDailyState(date, readState(file), defaultRun);
   const results = [];
   let invalid = false;
   let failed = false;

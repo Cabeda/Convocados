@@ -1,0 +1,83 @@
+name: "factory: daily experts"
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: factory-daily
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: vars.FACTORY_PAUSED != 'true' && vars.FACTORY_MODEL != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      security-events: read
+      actions: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          fetch-depth: 100
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - name: Run six experts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ vars.FACTORY_MODEL }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir -p .factory-daily
+          npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent orchestrator --model "$MODEL" "Run the daily expert review and prepare both publication artifacts."
+          test -f .factory-daily/findings.json
+          test -f .factory-daily/digest.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: factory-daily
+          path: .factory-daily/
+          include-hidden-files: true
+          if-no-files-found: error
+  publish:
+    if: vars.FACTORY_PAUSED != 'true'
+    needs: discover
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: factory-daily
+          path: .factory-daily
+      - uses: ./.github/actions/factory-token
+        id: app-token
+        with:
+          role: orchestrator
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"issues":"write","discussions":"write"}'
+      - name: Validate, publish and promote
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          node scripts/daily-review/file-issue.mjs < .factory-daily/findings.json
+          node scripts/daily-review/digest.mjs < .factory-daily/digest.md

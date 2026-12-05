@@ -14,9 +14,11 @@
  * Exits 1 when the budget for that Gate is already spent, so a caller can gate
  * on it with `&&`.
  */
+import { activeAttempts } from "./decisions.ts";
+import { loadConfig } from "./config.mjs";
 import { execFileSync } from "node:child_process";
 
-const GATE_ATTEMPTS = 3;
+const GATE_ATTEMPTS = loadConfig().limits.attemptsPerTask;
 const ISSUE_ATTEMPTS = 6;
 const BLOCKED_LABEL = "factory:blocked";
 const ATTEMPT_MARKER = "factory: attempt";
@@ -52,7 +54,7 @@ function attemptsFor(ref: string, gate: string | undefined): number {
   const data = (() => {
     try {
       return JSON.parse(raw) as {
-        comments?: Array<{ body?: string }>;
+        comments?: Array<{ body?: string; author?: { login?: string } }>;
         labels?: Array<{ name?: string }>;
       };
     } catch {
@@ -65,7 +67,7 @@ function attemptsFor(ref: string, gate: string | undefined): number {
   })();
 
   const blocked = (data.labels ?? []).some((l) => l.name === BLOCKED_LABEL);
-  const comments = data.comments ?? [];
+  const comments = activeAttempts(data.comments ?? [], loadConfig().owner);
   const marker = gate ? `${ATTEMPT_MARKER} <${gate}>` : ATTEMPT_MARKER;
 
   return comments.filter((c) => (c.body ?? "").includes(marker)).length + (blocked ? 1 : 0);

@@ -299,7 +299,7 @@ describe("the reviewer check is the gate, not a comment", () => {
     const doc = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; run?: string }> }>;
     };
-    return (doc.jobs?.reviewer?.steps ?? []).find((s) => s.name === "Record the verdict")?.run ?? "";
+    return (doc.jobs?.publish?.steps ?? []).find((s) => s.name === "Record the verdict")?.run ?? "";
   };
 
   it("fails the check on refuse and on a missing verdict", () => {
@@ -473,7 +473,7 @@ describe("the merge gate and the Reviewer's verdict", () => {
   });
 });
 
-describe("three lanes work the backlog without racing", () => {
+describe("the retired explored-Issue worker cannot bypass ready admission", () => {
   const fix = () => readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
   const janitor = () => readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
 
@@ -489,12 +489,11 @@ describe("three lanes work the backlog without racing", () => {
     expect(doc.concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
-  it("starts only on a schedule or a dispatch, the two events the action runs for any actor", () => {
-    // `issues` makes the action assert the actor's repo permission, which is
-    // `none` for the App that labels Sweeper-filed Issues; the heartbeat covers
-    // the label event and dispatches instead.
+  it("has no automatic trigger for unpromoted Explorer findings", () => {
+    // Only the validated ready queue may start implementation. The legacy
+    // definition is dormant; keep historical manual dispatches recognisable.
     const doc = parse(fix()) as { on?: Record<string, unknown> };
-    expect(Object.keys(doc.on ?? {}).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(Object.keys(doc.on ?? {})).toEqual(["workflow_dispatch"]);
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {
@@ -510,10 +509,10 @@ describe("three lanes work the backlog without racing", () => {
     expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
-  it("feeds every lane from the heartbeat, as workflow_dispatch", () => {
+  it("feeds the validated queue from the heartbeat, as workflow_dispatch", () => {
     const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
-    expect(wake).toContain("seq 0 $((lanes - 1))");
-    expect(wake).toContain('dispatch factory-fix.yml "$lanes" -f lane="$lane"');
+    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).not.toContain("dispatch factory-fix.yml");
     expect(wake).toContain("dispatch factory-reviewer.yml 1");
     expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
     expect(janitor()).toContain("scripts/factory/wake.sh");
@@ -525,7 +524,7 @@ describe("a refused Change gets its round from the tick", () => {
     // The reviewer signs a refuse and nothing happens until the loop runs; its
     // own cron is unreliable, so the tick must be able to start it.
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
-    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
+    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)}\"");
   });
 });
 
@@ -640,12 +639,13 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(run("Is this head still current?")).toContain("superseded");
     // A push during the agent step must drop the post rather than sign the
     // newer head with a review of the older tree, and must not fail the check.
-    const sign = run("Sign and post the review");
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
     expect(sign).toContain("superseded");
-    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -f "$body" ]'));
-    expect(sign).toContain("steps.current.outputs.expected");
-    expect(run("Record the verdict")).toContain("superseded");
-    expect(run("Record the verdict")).toContain("exit 0");
+    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -s "$body" ]'));
+    expect(sign).toContain("needs.reviewer.outputs.expected");
+    expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("superseded");
+    expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
   });
 
   it("caps the step and serialises rather than cancelling", () => {
@@ -705,15 +705,14 @@ describe("the push job can post its reply", () => {
   it("grants the push job pull-requests: write", () => {
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
     const push = raw.slice(raw.indexOf("\n  push:"));
-    expect(push).toContain("permission-pull-requests: write");
+    expect(push).toContain('"pull_requests":"write"');
   });
 });
 
 describe("the Reviewer can approve or send a Change back", () => {
-  // A comment is not a review: `required_approving_review_count` ignores it and
-  // a reviewer's objection cannot block. GitHub refuses a review by the author,
-  // which is why the Change is opened with FACTORY_PAT — the push and the
-  // commits stay the App's, so the CLA is unaffected.
+  // Formal reviews remain available for Changes authored by another identity.
+  // Shared-App operation relies on the dependent signed-review publisher and
+  // owner-approved rule cutover; delivery stays paused until that is installed.
   const reviewer = () => readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
 
   it("submits an approve and a request-changes, not only a comment", () => {
@@ -722,11 +721,12 @@ describe("the Reviewer can approve or send a Change back", () => {
     expect(reviewer()).toContain('gh pr review "$PR"');
   });
 
-  it("opens the Change with a person's token so the App is not the author", () => {
+  it("keeps PR creation on the delivery command path without a personal token", () => {
     const fix = readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
-    expect(fix).toContain("FACTORY_PAT: ${{ secrets.FACTORY_PAT }}");
+    expect(fix).not.toContain("FACTORY_PAT:");
     const deliver = readFileSync(join(process.cwd(), "scripts/factory/deliver.ts"), "utf8");
-    expect(deliver).toContain("ghAsPerson([");
+    expect(deliver).not.toContain("FACTORY_PAT");
+    expect(deliver).toContain('"pr", "create"');
   });
 });
 
@@ -787,12 +787,12 @@ describe("a round is allowed to finish", () => {
   // read-only pull-requests token that is a 403 which kills the step after the
   // round has done its work — seven of nine rounds on 2026-11-28, 13 minutes
   // each, nothing pushed. The push still happens in its own job.
-  it("mints the round's token with pull-requests write so the action can finish", () => {
+  it("gives the CLI repair round read access to code and CI logs", () => {
     const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; with?: Record<string, unknown> }> }>;
     };
     const mint = (doc.jobs?.round?.steps ?? []).find((s) => s.name === "Mint a token for the round");
-    expect(mint?.with?.["permission-pull-requests"]).toBe("write");
+    expect(JSON.parse(String(mint?.with?.permissions))).toEqual({ contents: "read", pull_requests: "read", issues: "read", actions: "read" });
   });
 });
 
@@ -855,9 +855,9 @@ describe("a round's work lands on the Change's branch, and the action's own PR i
     const raw = loop();
     const push = raw.slice(raw.indexOf("\n  push:"));
     // Closing the PR needs pull-requests, deleting its branch needs contents.
-    expect(push).toContain("permission-contents: write");
-    expect(push).toContain("permission-pull-requests: write");
-    expect(push).toContain("permission-issues: write");
+    expect(push).toContain('"contents":"write"');
+    expect(push).toContain('"pull_requests":"write"');
+    expect(push).toContain('"issues":"write"');
     expect(push).not.toContain("permission-actions");
   });
 });

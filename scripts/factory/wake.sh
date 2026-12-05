@@ -73,17 +73,6 @@ else
   echo "- \`factory-issue.yml\`: no ready Issue — skipped" | tee -a "$summary"
 fi
 
-# The Fixer: only when an Explorer has queued something.
-queued_issues="$(gh issue list --repo "$repo" --state open --label factory:explored \
-  --limit 1 --json number --jq length)"
-if [ "$queued_issues" != "0" ]; then
-  for lane in $(seq 0 $((lanes - 1))); do
-    dispatch factory-fix.yml "$lanes" -f lane="$lane"
-  done
-else
-  echo "- \`factory-fix.yml\`: the queue is empty — skipped" | tee -a "$summary"
-fi
-
 # One of each, serialised, because their concurrency groups hold one pending run:
 # a second dispatch would replace the first, not double the throughput.
 dispatch factory-reviewer.yml 1
