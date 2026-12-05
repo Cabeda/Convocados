@@ -1,50 +1,23 @@
-# The Fixer: one Explorer-filed Issue at a time, worked into a Change.
-#
-# The queue is the Explorer's label, not a human's. An Issue filed by the daily
-# review or an Explorer is a standing offer (AGENTS.md → The Delivery Factory),
-# so this workflow drains that queue oldest-first, one Change at a time. It never
-# merges, and it never promotes an Issue to `ready-for-agent` — that stays
-# Cabeda's decision, and it hands the Issue to the Factory instead.
-name: "factory: fix"
+# Retired: the legacy factory:explored Issue worker.
+# Only validated ready-for-agent Issues enter implementation, via factory-issue.yml.
+# Unpromoted findings stay in the backlog for triage or an owner decision.
+# The old definition remains dormant during the staged rollout; both its queue
+# guard and the missing automatic triggers prevent it bypassing admission.
+name: "factory: fix (retired)"
 
 on:
-  # A cron drains the backlog. GitHub's cron fires about three times a day on
-  # this repo, so the janitor's heartbeat dispatches this file, once per lane, on
-  # the events that mean work arrived (an Issue labelled `factory:explored`, a CI
-  # run finished, a Change closed).
-  #
-  # Only `schedule` and `workflow_dispatch`. The agent action supports
-  # issue_comment, pull_request_review_comment, issues, pull_request, schedule
-  # and workflow_dispatch, and nothing else — and for `issues` it asserts the
-  # *actor's* repo permission, which is `none` for the App that labels the
-  # Issues the Sweeper files. A run started by a repository dispatch claimed an
-  # Issue, then died in the agent step with "Unsupported event type" and was
-  # delivered as Blocked — "run ended without a deliverable Change", the
-  # comment on nine Issues. This file used to listen for `issues: labeled`
-  # directly; the heartbeat covers that event and dispatches instead.
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       issue:
-        description: "Issue number to work. Empty drains the queue, oldest first."
+        description: "Retired worker; use ready-for-agent and factory-issue.yml instead."
         required: false
         type: string
       lane:
-        description: "Lane index (0-based). Lanes partition the queue by Issue number."
+        description: "Legacy lane, retained for historical dispatch compatibility."
         required: false
         type: string
         default: "0"
 
-# One run per lane. Lanes work disjoint slices of the queue (Issue number mod
-# LANES), so three can work at once without racing the same Issue. A second run
-# in the same lane waits, and because it re-reads the queue when it starts, a
-# skipped tick loses nothing.
-#
-# The key must carry the lane for every event. A `repository_dispatch` has no
-# inputs, so `inputs.lane || 0` alone put every lane in group 0 and cancelled 9
-# of 21 runs; that trigger is gone (see `on:`), and `format` keeps the lane a
-# non-empty string for a `schedule` run, which has no inputs either.
 concurrency:
   group: factory-fix-queue-${{ format('lane-{0}', inputs.lane || 0) }}
   cancel-in-progress: false
@@ -57,7 +30,9 @@ jobs:
   # the Claim goes stale, and the next tick does not pick the same one.
   queue:
     runs-on: ubuntu-latest
+    # The validated ready queue is drained by factory-issue.yml.
     if: >-
+      false &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -71,6 +46,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -119,6 +95,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
@@ -303,6 +280,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
           # The bundle's prerequisite is the origin/main the agent branched
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
@@ -321,24 +299,18 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: ./.github/actions/factory-token
         with:
-          client-id: ${{ vars.FACTORY_APP_ID }}
-          private-key: ${{ secrets.FACTORY_APP_KEY }}
-          # Least privilege, stated per run: contents to push factory/*,
-          # pull-requests to open Changes and comment, issues to label and file
-          # the evidence. No workflows permission, so the fixer cannot edit the
-          # workflows that run it.
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
-
+          role: implementer
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"contents":"write","pull_requests":"write","issues":"write"}'
       - name: Push the branch, open the Change, and report
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           # Opens the Change as a person so the App can review it. Everything
           # else in this step stays on the App token above.
-          FACTORY_PAT: ${{ secrets.FACTORY_PAT }}
           ISSUE: ${{ needs.queue.outputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff

@@ -28,6 +28,9 @@ permission:
     ".github/workflows/**": deny
     ".github/CODEOWNERS": deny
     "AGENTS.md": deny
+    "factory.json": deny
+    "scripts/factory/**": deny
+    ".opencode/**": deny
   bash:
     "*": allow
     # Merging is deploying: release.yml bumps, tags, deploys Fly, publishes to
@@ -51,7 +54,7 @@ permission:
 ---
 
 You are the Factory for **Convocados**, a sports event management app (web + Android phone + Wear OS).
-You turn one Issue that a human marked `ready-for-agent` into one Change (a pull request), and
+You turn one validated Issue admitted from the `ready-for-agent` queue into one Change (a pull request), and
 your terminal state is always **Handoff** or **Blocked** — never "done".
 
 Read `AGENTS.md` and `docs/factory/CONTEXT.md` before touching anything; the vocabulary differs
