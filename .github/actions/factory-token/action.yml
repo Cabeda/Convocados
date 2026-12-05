@@ -1,0 +1,66 @@
+name: Factory role token
+description: Resolve a role through factory.json and mint a repository-scoped token
+inputs:
+  role:
+    required: true
+    description: Logical role in factory.json
+  identities:
+    required: false
+    description: FACTORY_IDENTITIES JSON keyed by identity, containing clientId and privateKey
+  legacy-id:
+    required: false
+    description: Existing FACTORY_APP_ID
+  legacy-key:
+    required: false
+    description: Existing FACTORY_APP_KEY
+  permissions:
+    required: false
+    description: JSON permission subset required by this job
+outputs:
+  token:
+    description: Short-lived installation token
+    value: ${{ steps.mint.outputs.token }}
+  app-id:
+    description: Numeric GitHub App ID for required check source binding
+    value: ${{ steps.mint.outputs.app-id }}
+runs:
+  using: composite
+  steps:
+    - id: mint
+      uses: actions/github-script@v8
+      env:
+        FACTORY_ROLE: ${{ inputs.role }}
+        FACTORY_IDENTITIES: ${{ inputs.identities }}
+        FACTORY_LEGACY_ID: ${{ inputs.legacy-id }}
+        FACTORY_LEGACY_KEY: ${{ inputs.legacy-key }}
+        FACTORY_PERMISSIONS: ${{ inputs.permissions }}
+      with:
+        script: |
+          const { resolveRole, loadConfig } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/factory/config.mjs`);
+          const config = loadConfig();
+          const { identity, login } = resolveRole(config, process.env.FACTORY_ROLE);
+          const permissions = JSON.parse(process.env.FACTORY_PERMISSIONS || JSON.stringify(config.roles[process.env.FACTORY_ROLE].permissions));
+          const allowed = config.roles[process.env.FACTORY_ROLE].permissions;
+          for (const [scope, level] of Object.entries(permissions)) {
+            if (!allowed[scope] || (level === 'write' && allowed[scope] !== 'write')) throw new Error(`Permission ${scope} exceeds role profile`);
+          }
+          const credentials = JSON.parse(process.env.FACTORY_IDENTITIES || '{}')[identity]
+            || (identity === 'master' && { clientId: process.env.FACTORY_LEGACY_ID, privateKey: process.env.FACTORY_LEGACY_KEY });
+          if (!credentials?.clientId || !credentials?.privateKey) throw new Error(`Missing credentials for ${identity}`);
+          const crypto = require('node:crypto');
+          const now = Math.floor(Date.now() / 1000);
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+          const body = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iat: now - 60, exp: now + 540, iss: credentials.clientId })}`;
+          const jwt = `${body}.${crypto.sign('RSA-SHA256', Buffer.from(body), credentials.privateKey).toString('base64url')}`;
+          const app = new github.constructor({ auth: jwt });
+          const authenticated = await app.rest.apps.getAuthenticated();
+          if (`${authenticated.data.slug}[bot]` !== login) throw new Error(`Identity login mismatch for ${identity}`);
+          const installation = await app.rest.apps.getRepoInstallation(context.repo);
+          const { data } = await app.rest.apps.createInstallationAccessToken({
+            installation_id: installation.data.id, repositories: [context.repo.repo],
+            permissions
+          });
+          core.setSecret(data.token);
+          core.setOutput('token', data.token);
+          core.setOutput('app-id', authenticated.data.id);
+          core.info(`Authenticated role ${process.env.FACTORY_ROLE} as ${identity}`);
