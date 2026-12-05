@@ -60,7 +60,7 @@ internal fun RoundSafeReferenceRow() {
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(
                 state = columnState,
-                contentPadding = contentPadding,
+                contentPadding = roundListContentPadding(contentPadding),
                 modifier = Modifier.testTag(ROUND_SAFE_ANCHOR_LIST_TAG),
             ) {
                 item {
