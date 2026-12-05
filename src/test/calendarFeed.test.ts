@@ -1,5 +1,33 @@
 import { describe, it, expect } from "vitest";
 import { generateIcsFeed } from "../lib/calendar";
+import { nextOccurrence, type RecurrenceRule } from "../lib/recurrence";
+import { fromDateTimeLocalValue } from "../lib/timezones";
+
+/**
+ * Expand a TZID-anchored monthly clamp rule the way a calendar client does:
+ * select the last present BYMONTHDAY in each local month, starting from the
+ * DTSTART month. Returns local YYYY-MM-DD dates.
+ */
+function expandMonthlyLocalDays(ics: string, monthOffsets: number[]): string[] {
+  const dtstart = ics.match(/DTSTART;TZID=[^:]+:(\d{4})(\d{2})(\d{2})T\d{6}/);
+  const rrule = ics.match(/BYMONTHDAY=([\d,]+);BYSETPOS=(-?\d+)/);
+  expect(dtstart).not.toBeNull();
+  expect(rrule).not.toBeNull();
+  const startYear = Number(dtstart![1]);
+  const startMonth = Number(dtstart![2]); // 1-based
+  const candidateDays = rrule![1].split(",").map(Number);
+  const setPos = Number(rrule![2]);
+
+  return monthOffsets.map((offset) => {
+    const index = startMonth - 1 + offset;
+    const year = startYear + Math.floor(index / 12);
+    const month = ((index % 12) + 12) % 12; // 0-based
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const present = candidateDays.filter((day) => day <= daysInMonth);
+    const day = present[present.length + setPos];
+    return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  });
+}
 
 describe("generateIcsFeed", () => {
   const events = [
@@ -85,6 +113,56 @@ describe("generateIcsFeed", () => {
 
     expect(select(2)).toBe(28); // February clamps to its last day
     expect(select(3)).toBe(31); // March returns to the series' anchor
+  });
+
+  it("keeps local month-end dates for a negative-offset timezone (America/New_York)", () => {
+    // 31 Jan 2027, 19:00 EST is stored as 1 Feb 2027, 00:00 UTC. A UTC RRULE
+    // with BYMONTHDAY would clamp on the wrong calendar and move February to
+    // the 27th local; a TZID VEVENT clamps on the event's own calendar.
+    const base = new Date("2027-02-01T00:00:00Z");
+    const rule: RecurrenceRule = { freq: "monthly", interval: 1, anchorDay: 31 };
+    const ics = generateIcsFeed(
+      [{ id: "ny-month-end", title: "Month-end game", location: "", dateTime: base, timezone: "America/New_York", recurrence: rule }],
+      "Month-end",
+    );
+
+    expect(ics).toContain("DTSTART;TZID=America/New_York:20270131T190000");
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+    expect(expandMonthlyLocalDays(ics, [1, 2])).toEqual(["2027-02-28", "2027-03-31"]);
+
+    // The local February occurrence is the instant the app schedules.
+    const february = nextOccurrence(base, rule, base, "America/New_York");
+    expect(february.toISOString()).toBe(fromDateTimeLocalValue("2027-02-28T19:00", "America/New_York"));
+  });
+
+  it("keeps local month-end dates for a positive-offset timezone (Asia/Tokyo)", () => {
+    // 31 Jan 2027, 07:00 JST is stored as 30 Jan 2027, 22:00 UTC. The UTC day
+    // is 30, so without a TZID the clamp would pick 28 Feb UTC = 1 Mar local.
+    const base = new Date("2027-01-30T22:00:00Z");
+    const rule: RecurrenceRule = { freq: "monthly", interval: 1, anchorDay: 31 };
+    const ics = generateIcsFeed(
+      [{ id: "tokyo-month-end", title: "Month-end game", location: "", dateTime: base, timezone: "Asia/Tokyo", recurrence: rule }],
+      "Month-end",
+    );
+
+    expect(ics).toContain("DTSTART;TZID=Asia/Tokyo:20270131T070000");
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+    expect(expandMonthlyLocalDays(ics, [1, 2])).toEqual(["2027-02-28", "2027-03-31"]);
+
+    const february = nextOccurrence(base, rule, base, "Asia/Tokyo");
+    expect(february.toISOString()).toBe(fromDateTimeLocalValue("2027-02-28T07:00", "Asia/Tokyo"));
+  });
+
+  it("localizes each VEVENT to its own timezone", () => {
+    const mixed = [
+      { ...events[0], timezone: "America/New_York" },
+      { ...events[1], timezone: "Asia/Tokyo" },
+    ];
+    const ics = generateIcsFeed(mixed, "Mixed");
+    expect(ics).toContain("DTSTART;TZID=America/New_York:20260324T150000");
+    expect(ics).toContain("DTSTART;TZID=Asia/Tokyo:20260327T050000");
+    // No single event timezone describes the whole feed.
+    expect(ics).toContain("X-WR-TIMEZONE:UTC");
   });
 
   it("uses correct date format", () => {

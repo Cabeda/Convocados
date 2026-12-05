@@ -93,6 +93,40 @@ describe("generateIcs", () => {
     expect(ics).not.toContain("BYMONTHDAY");
   });
 
+  it("emits a TZID DTSTART for a zoned event", () => {
+    const zoned = {
+      ...event,
+      timezone: "America/New_York",
+      dateTime: new Date("2026-03-24T23:00:00Z"), // 19:00 EDT
+    };
+    const ics = generateIcs(zoned);
+    expect(ics).toContain("DTSTART;TZID=America/New_York:20260324T190000");
+    expect(ics).toContain("DTEND;TZID=America/New_York:20260324T203000");
+    expect(ics).not.toContain("DTSTART:20260324T230000Z");
+    // A second call for the same zone reuses the validation.
+    expect(generateIcs(zoned)).toContain("DTSTART;TZID=America/New_York:20260324T190000");
+  });
+
+  it("anchors a legacy monthly rule to the event's local day, not the UTC day", () => {
+    const ics = generateIcs({
+      ...event,
+      timezone: "Asia/Tokyo",
+      dateTime: new Date("2026-01-30T22:00:00Z"), // 31 Jan, 07:00 JST
+      recurrence: { freq: "monthly", interval: 1 },
+    });
+    expect(ics).toContain("DTSTART;TZID=Asia/Tokyo:20260131T070000");
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+  });
+
+  it("falls back to UTC output for an invalid timezone", () => {
+    const invalid = { ...event, timezone: "Not/AZone" };
+    const ics = generateIcs(invalid);
+    expect(ics).toContain("DTSTART:20260324T190000Z");
+    expect(ics).not.toContain("TZID=");
+    // The rejected zone is remembered, so a second call still falls back.
+    expect(generateIcs(invalid)).toContain("DTSTART:20260324T190000Z");
+  });
+
   it("omits RRULE when no recurrence", () => {
     const ics = generateIcs(event);
     expect(ics).not.toContain("RRULE");
