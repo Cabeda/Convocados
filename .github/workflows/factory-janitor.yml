@@ -155,11 +155,6 @@ jobs:
           legacy-id: ${{ vars.FACTORY_APP_ID }}
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","pull_requests":"write","issues":"write"}'
-      - name: Notify and resume owner decisions
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: node scripts/factory/decisions.ts
-
       - name: Nudge Blocked Issues that have waited seven days
         # Arithmetic, not judgement, so it is a script with a test and not a line
         # of the agent's prompt: the agent posted "no human in 7 days" after one.
