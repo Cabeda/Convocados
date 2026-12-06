@@ -35,22 +35,34 @@ export const GET: APIRoute = async ({ params, request }) => {
     take: 200,
   });
 
-  // Fetch upcoming events the user has joined. Membership is the ADR 0016
-  // identity — an EventPlayer linked to this account on a live GameParticipant
-  // — because accepting an invite writes that identity and no legacy Player
-  // row (#2147). The Player row stays as a second source for older joins, but
-  // only while un-archived: a leave soft-archives it, so filtering it is what
-  // drops a game the player left.
+  // Fetch upcoming events the user has joined. Membership is the signal My
+  // Games reads (#2147): the EventFollow every join path writes and a
+  // self-leave deletes. A GameParticipant alone cannot answer it — a recurring
+  // series advances to a Game with no roster while the played Game keeps its
+  // participants, so it would both keep a series the player left and drop one
+  // between occurrences.
   const joinedEvents = await prisma.event.findMany({
     where: {
       ...upcoming,
       OR: [
+        // Legacy event-level roster rows; older joins wrote only these. A leave
+        // soft-archives the row, so filtering it is what drops a left game.
         { players: { some: { userId, archivedAt: null } } },
+        { followers: { some: { userId } } },
+        // On the roster of a live Game but not following (unfollowing is a
+        // notification choice, not a leave). Archived rows are out, and the
+        // played Game of a recurring series is not a live membership.
         {
           eventPlayers: {
             some: {
               userId,
-              participations: { some: { archivedAt: null, status: "active" } },
+              participations: {
+                some: {
+                  archivedAt: null,
+                  status: "active",
+                  game: { status: { in: ["upcoming", "in_progress"] } },
+                },
+              },
             },
           },
         },
