@@ -178,6 +178,9 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
     suspend fun getTeams(eventId: String): TeamsResponse =
         get("/api/events/$eventId/teams")
 
+    suspend fun fetchStakesPreview(eventId: String, request: StakesPreviewRequest): StakesPreviewResponse =
+        postForResult("/api/events/$eventId/stakes-preview", request)
+
     /** Native app-open heartbeat (GH #1070) — idempotent per UTC day server-side. */
     suspend fun reportAppOpen() {
         authenticatedRequest(HttpMethod.Post, "/api/me/app-open", mapOf("platform" to "android", "appVersion" to BuildConfig.VERSION_NAME))
