@@ -90,6 +90,7 @@
     "browser": "0.45.0",
     "compaction": { "keepTokens": 16000, "buffer": "15%" }
   },
+  "workspace": { "generatedPaths": [".astro/types.d.ts"] },
   "operations": {
     "url": "https://convocados.cabeda.dev/api/health",
     "apps": [
