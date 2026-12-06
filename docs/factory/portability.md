@@ -73,6 +73,9 @@ Sources: [tools](https://opencode.ai/docs/tools/),
 A green, exact-head approved one-way Change is handed to the configured owner
 and labelled `needs-human`, so it releases the consumer's active admission slot.
 The merger reuses its other eligibility checks for this notification; it never
-merges through that classification. An exact-head marker makes notification/label
-retries idempotent. Dry-run writes neither. Existing PR-write permission covers
+merges through that classification. A receipt signed with the existing review key binds the repository, PR number,
+head, configured owner and authenticated resume generation. Trusted default-branch
+pick/decision jobs verify it; the dispatch-only wake job receives no signing key.
+This prevents the shared implementer identity forging or replaying a handoff,
+and makes notification/label retries idempotent. Dry-run writes neither. Existing PR-write permission covers
 PR comments and labels; no additional App scope is required.

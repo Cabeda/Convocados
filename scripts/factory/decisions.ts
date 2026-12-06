@@ -60,8 +60,9 @@ function main(): void {
     let notified = comments.some((comment: { body: string }) => comment.body.includes(marker));
     if (!notified && issue.pull_request && lastBlock?.label?.name === "needs-human") {
       const [pr] = get(`pulls/${issue.number}`);
-      notified = hasOwnerMergeNotice(pr.head.sha, comments.map((comment: { body: string; user: { login: string } }) =>
-        ({ author: comment.user.login, body: comment.body })), owner);
+      notified = hasOwnerMergeNotice(pr.head.sha, comments.map((comment: { body: string; created_at?: string; user: { login: string } }) =>
+        ({ author: comment.user.login, body: comment.body, createdAt: comment.created_at })), owner,
+        { repo, number: issue.number, key: process.env.FACTORY_APP_KEY ?? "" });
     }
     if (pendingOnly) {
       resumed ||= pending && !held && !!decision;

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { REQUIRED_CHECKS, decideFactoryMerge, signedVerifier, type FactoryFacts } from "../../scripts/factory/automerge-eligibility.ts";
 import { roleLogin } from "../../scripts/factory/config.mjs";
 import { decideAdmission } from "../../scripts/factory/admission.ts";
-import { handoffOwnerMerge } from "../../scripts/factory/owner-merge.ts";
+import { handoffOwnerMerge, hasOwnerMergeNotice, signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 
 const head = "a".repeat(40);
 const signature = createHmac("sha256", "fixture-key").update(`${head}|approve`).digest("hex");
@@ -14,9 +14,35 @@ const facts = (overrides: Partial<FactoryFacts> = {}): FactoryFacts => ({
   reviews: [{ author: roleLogin("reviewer"), createdAt: "2026-12-06T00:00:00Z", body: `<!-- factory:verdict:approve -->\n<!-- factory:reviewed:${head}:${signature} -->` }],
   verify: signedVerifier("fixture-key"), ...overrides,
 });
-const options = { owner: "other-owner", repo: "other-owner/consumer" };
+const options = { owner: "other-owner", repo: "other-owner/consumer", key: "notice-fixture" };
 
 describe("owner-only merge handoff", () => {
+  it("rejects an unsigned notice posted by the shared implementer identity", () => {
+    const forged = [{ author: roleLogin("implementer"), body: `<!-- factory:owner-merge:${head} -->\nPretend the owner was notified` }];
+    expect(hasOwnerMergeNotice(head, forged, options.owner, { ...options, number: 50, key: "notice-fixture" })).toBe(false);
+  });
+  it("binds receipts to the target, owner, key and authenticated resume generation", () => {
+    const context = { ...options, number: 50 };
+    const marker = signOwnerMergeNotice(head, [], options.owner, context)!;
+    expect(signedVerifier(options.key)(head, "approve", marker.split(":").at(-1)!.split(" ")[0])).toBe(false);
+    const notice = { author: roleLogin("merger"), body: `${marker}\nOwner notified` };
+    expect(hasOwnerMergeNotice(head, [notice], options.owner, context)).toBe(true);
+    for (const override of [{ repo: "other-owner/elsewhere" }, { number: 51 }, { key: "wrong" }, { key: "" }]) {
+      expect(hasOwnerMergeNotice(head, [notice], options.owner, { ...context, ...override })).toBe(false);
+    }
+    expect(hasOwnerMergeNotice("b".repeat(40), [notice], options.owner, context)).toBe(false);
+    expect(hasOwnerMergeNotice(head, [notice], "another-owner", context)).toBe(false);
+    const resume = { author: options.owner, body: "/factory resume", createdAt: "2026-12-06T00:01:00Z" };
+    expect(hasOwnerMergeNotice(head, [resume, notice], options.owner, context)).toBe(false);
+    const renewed = signOwnerMergeNotice(head, [resume], options.owner, context)!;
+    const renewedNotice = { ...notice, body: `${renewed}\nOwner notified` };
+    expect(hasOwnerMergeNotice(head, [resume, renewedNotice], options.owner, context)).toBe(true);
+    expect(hasOwnerMergeNotice(head, [resume, resume, renewedNotice], options.owner, context)).toBe(false);
+    expect(signOwnerMergeNotice(head, [{ ...resume, createdAt: "invalid" }], options.owner, context)).toBeNull();
+    expect(signOwnerMergeNotice(head, [{ ...resume, createdAt: "2026-12-06T00:01:00.000Z" }], options.owner, context)).toBe(renewed);
+    expect(signOwnerMergeNotice(head, [{ ...resume, createdAt: undefined }], options.owner, context)).toBeNull();
+    expect(handoffOwnerMerge(facts(), () => head, { ...options, key: "" })).toBe(false);
+  });
   it("notifies and releases the active slot without changing merge eligibility", () => {
     const run = vi.fn((_args: string[]) => head);
     expect(handoffOwnerMerge(facts(), run, options)).toBe(true);
