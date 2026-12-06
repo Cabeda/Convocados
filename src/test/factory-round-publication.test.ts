@@ -26,12 +26,12 @@ function checkout() {
   git("update-ref", "refs/remotes/origin/factory/7-fix", "HEAD");
   mkdirSync(path.join(dir, ".factory-handoff")); writeFileSync(path.join(dir, ".factory-handoff/pr-body.md"), body());
 }
-function packageRound() {
+function packageRound(outcome = "success") {
   const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
   const script = workflow.jobs.round.steps.find((step: { name?: string }) => step.name === "Package the round").run
     .replaceAll("${{ needs.ledger.outputs.branch }}", "factory/7-fix").replaceAll("${{ needs.ledger.outputs.pr }}", "11")
     .replaceAll("${{ steps.validation.outcome }}", "success");
-  execFileSync("bash", ["-euc", script], { cwd: dir, env: { ...env(), FACTORY_GENERATED_PATHS: '["cache/types.d.ts"]' }, stdio: "pipe" });
+  execFileSync("bash", ["-euc", script], { cwd: dir, env: { ...env(), AGENT_OUTCOME: outcome, FACTORY_GENERATED_PATHS: '["cache/types.d.ts"]' }, stdio: "pipe" });
 }
 
 describe("repair publication follows validated work", () => {
@@ -60,6 +60,10 @@ describe("repair publication follows validated work", () => {
     checkout(); const previous = git("rev-parse", "HEAD"); packageRound();
     expect(git("rev-parse", "factory/7-fix")).not.toBe(previous);
     expect(git("diff", "origin/main", "--name-only")).toBe("");
+  });
+  it.each(["success", "failure", "cancelled", "skipped"])("retains the actual agent outcome %s for trusted block reporting", outcome => {
+    checkout(); packageRound(outcome);
+    expect(readFileSync(path.join(dir, ".factory-handoff/agent-outcome"), "utf8")).toBe(`${outcome}\n`);
   });
   it.each([null, "cache/file", ["../app.ts"], ["/tmp/file"], [".git/config"], ["a\\b"], ["x\ny"]])("rejects unsafe configuration %j before invoking Git", paths => {
     const run = vi.fn(); expect(() => cleanGenerated(paths, "origin/main", run)).toThrow(); expect(run).not.toHaveBeenCalled();

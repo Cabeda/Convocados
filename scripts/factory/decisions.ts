@@ -2,7 +2,8 @@ import { hasOwnerMergeNotice } from "./owner-merge.ts";
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { loadConfig } from "./config.mjs";
+import { loadConfig, resolveRole } from "./config.mjs";
+import { blockNotice, reportedBlockKind } from "./block-report.ts";
 
 interface Comment { body?: string; author?: { login?: string } }
 /** An authenticated owner command explicitly renews the bounded repair budget. */
@@ -13,7 +14,10 @@ export function activeAttempts<T extends Comment>(comments: T[], owner: string):
 }
 
 function main(): void {
-  const { owner } = loadConfig();
+  const config = loadConfig();
+  const { owner } = config;
+  const publishers = [owner, "github-actions[bot]", "convocarados-factory[bot]",
+    ...Object.keys(config.roles).map(role => resolveRole(config, role).login)];
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
   const gh = (...args: string[]) => execFileSync("gh", args, { encoding: "utf8" }).trim();
   const get = (endpoint: string) => JSON.parse(gh("api", `repos/${repo}/${endpoint}`, "--paginate", "--slurp")).flat();
@@ -93,7 +97,9 @@ function main(): void {
     }
     if (pending) removeLabel(pendingLabel); // A newer block invalidated the old handoff.
     if (held && !notified) {
-      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n@${owner} this work needs your decision. Review the latest findings and failed run above. Record your decision here, then comment /factory resume to allow another bounded attempt.`);
+      const kind = reportedBlockKind(comments.map((comment: { body: string; created_at: string; user: { login: string } }) =>
+        ({ body: comment.body, author: comment.user.login, createdAt: comment.created_at })), since, publishers);
+      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n${blockNotice(kind, owner)}`);
     }
   }
   const output = pick ? `targets=${JSON.stringify(targets.sort((a, b) => a - b))}` : `resumed=${resumed}`;
