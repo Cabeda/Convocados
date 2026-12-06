@@ -1,3 +1,4 @@
+import { hasOwnerMergeNotice } from "./owner-merge.ts";
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -25,7 +26,7 @@ function main(): void {
   const heldLabels = ["factory:blocked", "needs-human"];
   const pendingLabel = "factory:resume-pending";
   const trackedLabels = [...heldLabels, pendingLabel];
-  const blocked = new Map<number, { number: number; state: string; labels: Array<{ name: string }> }>();
+  const blocked = new Map<number, { number: number; state: string; labels: Array<{ name: string }>; pull_request?: object }>();
   if (target) {
     const [issue] = get(`issues/${target}`);
     if (issue.state === "open" && issue.labels.some((label: { name: string }) => trackedLabels.includes(label.name))) {
@@ -56,7 +57,12 @@ function main(): void {
     const decision = comments.findLast((comment: { body: string; created_at: string; user: { login: string } }) =>
       comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at > since);
     const marker = `<!-- factory:decision:${lastBlock?.id ?? issue.number} -->`;
-    const notified = comments.some((comment: { body: string }) => comment.body.includes(marker));
+    let notified = comments.some((comment: { body: string }) => comment.body.includes(marker));
+    if (!notified && issue.pull_request && lastBlock?.label?.name === "needs-human") {
+      const [pr] = get(`pulls/${issue.number}`);
+      notified = hasOwnerMergeNotice(pr.head.sha, comments.map((comment: { body: string; user: { login: string } }) =>
+        ({ author: comment.user.login, body: comment.body })), owner);
+    }
     if (pendingOnly) {
       resumed ||= pending && !held && !!decision;
       continue;

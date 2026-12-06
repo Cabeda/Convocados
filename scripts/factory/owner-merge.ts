@@ -1,6 +1,15 @@
 import { BEHIND_BASE, decideFactoryMerge, isTwoWayDoor, type FactoryFacts } from "./automerge-eligibility.ts";
 import { roleLogin } from "./config.mjs";
 
+interface NoticeEntry { author: string; body: string }
+/** An authenticated resume starts a new decision generation, even on the same head. */
+export function hasOwnerMergeNotice(head: string, entries: NoticeEntry[], owner: string): boolean {
+  const resumed = entries.findLastIndex(entry => entry.author === owner && entry.body.trim() === "/factory resume");
+  const login = (value: string) => value.replace(/^app\//, "").replace(/\[bot\]$/, "");
+  return entries.slice(resumed + 1).some(entry => login(entry.author) === login(roleLogin("merger")) &&
+    entry.body.startsWith(`<!-- factory:owner-merge:${head} -->\n`));
+}
+
 /** A notification/queue handoff only. This never grants merge authority. */
 export function handoffOwnerMerge(
   facts: FactoryFacts,
@@ -10,8 +19,7 @@ export function handoffOwnerMerge(
   const door = isTwoWayDoor(facts.files);
   if (door.eligible) return false;
   const marker = `<!-- factory:owner-merge:${facts.headRefOid} -->`;
-  const login = (value: string) => value.replace(/^app\//, "").replace(/\[bot\]$/, "");
-  const notified = facts.reviews.some(entry => login(entry.author) === login(roleLogin("merger")) && entry.body.startsWith(`${marker}\n`));
+  const notified = hasOwnerMergeNotice(facts.headRefOid, facts.reviews, owner);
   // Reuse every non-door gate; never duplicate or relax the actual merge path.
   const gates = decideFactoryMerge({ ...facts, files: [], labels: facts.labels.filter(label => label !== "needs-human") });
   // An exact-head notice persists a pending label write across a base advance.
