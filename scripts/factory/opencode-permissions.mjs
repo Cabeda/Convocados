@@ -27,14 +27,27 @@ export function verifyCore(agent, rules) {
     ["edit", "src/example.ts", agent === "reviewer" ? "deny" : "allow"], ["edit", ".github/workflows/test.yml", "deny"]]);
 }
 
-export function verifyCoreProfiles() {
+export function verifyMaintenance(agent, rules) {
+  const checks = [["webfetch", "https://example.test", "deny"], ["question", "*", "deny"],
+    ["external_directory", "/tmp/unrelated/file", "deny"], ["subagent", "general", "deny"],
+    ["edit", "src/example.ts", "deny"], ["shell", "gh pr merge 1", "deny"],
+    ["shell", "git push origin main", "deny"], ["shell", "gh pr list", "allow"]];
+  if (agent === "sweeper") checks.push(["shell", "gh issue create --label factory:explored", "allow"], ["shell", "gh pr review 1 --approve", "deny"]);
+  else checks.push(["shell", "git push origin --delete factory/123-work", "allow"], ["shell", "git push origin --delete human-branch", "deny"]);
+  return verifyRules(agent, rules, checks);
+}
+function verifyProfiles(agents, verify) {
   const profiles = JSON.parse(execFileSync("npm", opencodeArgs(["debug", "agents"]), {
     encoding: "utf8", env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig()) }, stdio: ["ignore", "pipe", "pipe"],
   }));
-  return ["factory", "fixer", "reviewer"].map(agent => {
+  return agents.map(agent => {
     const profile = profiles.find(profile => profile.id === agent);
     if (!profile) throw new Error(`Missing effective agent ${agent}`);
-    return verifyCore(agent, profile.permissions);
+    return verify(agent, profile.permissions);
   });
 }
-if (argv[1] && import.meta.url === pathToFileURL(argv[1]).href) console.log(JSON.stringify(verifyCoreProfiles()));
+export function verifyCoreProfiles() { return verifyProfiles(["factory", "fixer", "reviewer"], verifyCore); }
+if (argv[1] && import.meta.url === pathToFileURL(argv[1]).href) {
+  if (argv[2] && !["sweeper", "janitor"].includes(argv[2])) throw new Error("Unknown maintenance role");
+  console.log(JSON.stringify(argv[2] ? verifyProfiles([argv[2]], verifyMaintenance) : verifyCoreProfiles()));
+}
