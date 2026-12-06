@@ -140,6 +140,38 @@ describe("personal calendar feed membership", () => {
     expect(body).toContain(`UID:${event.id}@convocados`);
   });
 
+  it("does not list a game the player has only been invited to", async () => {
+    const invitee = await seedUser("u-invitee", "Invitee");
+    const { event, gameId } = await seedEventWithGame("u-owner");
+
+    const invite = await createPlayerInvite({
+      eventId: event.id,
+      gameId,
+      inviteeUserId: invitee.id,
+      invitedByUserId: "u-owner",
+      origin: "https://convocados.test",
+      delivery: "link-only",
+    });
+
+    // The invite plants a pending GameParticipant on a live Game and no follow:
+    // only the `status: "active"` clause keeps it out of the invitee's calendar.
+    expect(await prisma.eventFollow.count({ where: { eventId: event.id, userId: invitee.id } })).toBe(0);
+    expect(await prisma.gameParticipant.count({ where: { gameId, status: "pending", archivedAt: null } })).toBe(1);
+    expect(await prisma.player.count({ where: { eventId: event.id, userId: invitee.id } })).toBe(0);
+
+    expect(await feedFor(invitee.id)).not.toContain(`UID:${event.id}@convocados`);
+
+    await acceptPlayerInvite({
+      token: invite.token,
+      userId: invitee.id,
+      eventId: event.id,
+      gameId,
+      maxPlayers: 5,
+    });
+
+    expect(await feedFor(invitee.id)).toContain(`UID:${event.id}@convocados`);
+  });
+
   it("drops a game the player left even though the legacy Player row remains", async () => {
     const alice = await seedUser("u-alice", "Alice");
     const { event, gameId } = await seedEventWithGame("u-owner");
