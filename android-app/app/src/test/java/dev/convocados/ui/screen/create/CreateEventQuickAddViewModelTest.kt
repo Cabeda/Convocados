@@ -149,4 +149,11 @@ class CreateEventQuickAddViewModelTest {
         coVerify { api.createEvent(capture(body)) }
         assertEquals(TimeZone.getDefault().id, body.captured.timezone)
     }
+
+    @Test
+    fun `grouped cost amounts are parsed instead of silently dropped`() {
+        assertEquals(1234.5, parseCostAmount("1.234,50")!!, 0.0)
+        assertEquals(1234.5, parseCostAmount("1,234.50")!!, 0.0)
+        assertNull(parseCostAmount("not a number"))
+    }
 }

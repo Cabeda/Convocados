@@ -64,6 +64,17 @@ val SPORT_PRESETS = listOf(
 /** #1171 quick-add cost currencies (mirrors the web quick-add list). */
 val QUICK_CURRENCIES: List<String> = listOf("EUR", "USD", "GBP", "BRL", "CHF")
 
+/** #1171: "1.234,50" / "1,234.50" parse as 1234.50 instead of silently dropping the cost. */
+internal fun parseCostAmount(raw: String): Double? {
+    val cleaned = raw.trim().filter { it.isDigit() || it == '.' || it == ',' }
+    if (cleaned.isEmpty()) return null
+    val decimal = maxOf(cleaned.lastIndexOf('.'), cleaned.lastIndexOf(','))
+    if (decimal < 0) return cleaned.toDoubleOrNull()
+    val fraction = cleaned.substring(decimal + 1)
+    if (fraction.isEmpty() || fraction.any { !it.isDigit() }) return null
+    return (cleaned.substring(0, decimal).filter(Char::isDigit) + "." + fraction).toDoubleOrNull()
+}
+
 /** #454 quick-adjust offsets for the date/time picker. 15/30-minute steps let the
  *  user set non-hour-aligned times (e.g. 18:30, 19:45) without going through
  *  the full TimePicker dialog. */
@@ -443,7 +454,7 @@ fun CreateEventScreen(
                         title.trim(), location.trim(), dateTime, sport, mp,
                         teamOneName.trim(), teamTwoName.trim(), isRecurring, recurrenceFreq,
                         quick = quick,
-                        costTotal = costTotal.replace(',', '.').toDoubleOrNull(),
+                        costTotal = parseCostAmount(costTotal),
                         costCurrency = costCurrency,
                         latitude = latitude, longitude = longitude,
                         onSuccess = onCreated,

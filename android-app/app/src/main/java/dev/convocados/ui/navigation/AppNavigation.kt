@@ -271,9 +271,9 @@ fun AppNavigation(
                         onCreated = { id ->
                             // #1166: a quick game is unlisted, so the next step is
                             // sharing its link — mirror web's ?created=1 nudge.
-                            val target = Route.EventDetail.create(id) + if (quick) "?action=share" else ""
-                            navController.navigate(target) {
-                                popUpTo(Route.CreateEvent.PATTERN) { inclusive = true }
+                            val target = postCreateTarget(id, quick)
+                            navController.navigate(target.route) {
+                                popUpTo(target.popUpTo) { inclusive = target.inclusive }
                             }
                         },
                         onBack = { navController.popBackStack() },

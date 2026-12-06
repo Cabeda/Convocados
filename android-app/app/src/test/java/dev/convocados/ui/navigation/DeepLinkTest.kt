@@ -238,4 +238,19 @@ class DeepLinkTest {
             DeepLink.nextDeepLink(null, "convocados://auth?code=abc"),
         )
     }
+
+    // ── post-create destination (#1171) ──────────────────────────────────────
+
+    @Test
+    fun `quick create opens the share sheet and full create opens the plain event`() {
+        val quick = postCreateTarget("evt-1", quick = true)
+        assertEquals("event/evt-1?action=share", quick.route)
+        assertEquals(Route.CreateEvent.PATTERN, quick.popUpTo)
+        assertTrue(quick.inclusive)
+
+        val full = postCreateTarget("evt-2", quick = false)
+        assertEquals("event/evt-2", full.route)
+        assertEquals(Route.CreateEvent.PATTERN, full.popUpTo)
+        assertTrue(full.inclusive)
+    }
 }
