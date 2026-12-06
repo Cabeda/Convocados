@@ -11,7 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import dev.convocados.wear.data.api.MvpParticipant
 import dev.convocados.wear.data.api.MvpResponse
 import dev.convocados.wear.ui.ROUND_SAFE_ANCHOR_LIST_TAG
-import dev.convocados.wear.ui.RoundSafeReferenceRow
+import dev.convocados.wear.ui.RoundListContentReferenceRow
 import dev.convocados.wear.ui.assertEllipsised
 import dev.convocados.wear.ui.assertFillsDisplay
 import dev.convocados.wear.ui.assertNotLineLimited
@@ -187,7 +187,7 @@ class MvpVotingScreenRoundSafeTest {
                             historyId = HISTORY_ID,
                         )
                     }
-                    Box(Modifier.weight(1f)) { RoundSafeReferenceRow() }
+                    Box(Modifier.weight(1f)) { RoundListContentReferenceRow() }
                 }
             }
         }

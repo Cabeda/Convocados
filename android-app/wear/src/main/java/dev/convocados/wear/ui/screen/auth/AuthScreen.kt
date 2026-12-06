@@ -26,6 +26,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.input.RemoteInputIntentHelper
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.R
 import dev.convocados.wear.ui.theme.TextMuted
@@ -65,7 +66,7 @@ fun AuthScreen(
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(
                 state = columnState,
-                contentPadding = contentPadding,
+                contentPadding = roundListContentPadding(contentPadding),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item {

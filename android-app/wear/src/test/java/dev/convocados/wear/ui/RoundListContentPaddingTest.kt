@@ -17,7 +17,14 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ScreenScaffold
+import dev.convocados.wear.data.api.MvpResponse
 import dev.convocados.wear.data.local.entity.WearGameEntity
+import dev.convocados.wear.ui.fixture.WearFixtures
+import dev.convocados.wear.ui.fixture.WearGamesFixtureContent
+import dev.convocados.wear.ui.fixture.WearHistoryFixtureContent
+import dev.convocados.wear.ui.screen.auth.AuthScreen
+import dev.convocados.wear.ui.screen.auth.AuthUiState
+import dev.convocados.wear.ui.screen.auth.AuthViewModel
 import dev.convocados.wear.ui.screen.games.GamesScreen
 import dev.convocados.wear.ui.screen.games.GamesUiState
 import dev.convocados.wear.ui.screen.games.GamesViewModel
@@ -25,6 +32,14 @@ import dev.convocados.wear.ui.screen.history.HistoryRow
 import dev.convocados.wear.ui.screen.history.HistoryScreen
 import dev.convocados.wear.ui.screen.history.HistoryUiState
 import dev.convocados.wear.ui.screen.history.HistoryViewModel
+import dev.convocados.wear.ui.screen.mvp.MvpVotingScreen
+import dev.convocados.wear.ui.screen.mvp.MvpVotingUiState
+import dev.convocados.wear.ui.screen.mvp.MvpVotingViewModel
+import dev.convocados.wear.ui.screen.settings.GameSettingsUiState
+import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
+import dev.convocados.wear.ui.screen.teams.TeamsScreen
+import dev.convocados.wear.ui.screen.teams.TeamsUiState
+import dev.convocados.wear.ui.screen.teams.TeamsViewModel
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
 import io.mockk.every
 import io.mockk.mockk
@@ -42,12 +57,13 @@ import org.robolectric.annotation.GraphicsMode
  * The ceiling for a screen that has been migrated to [roundListContentPadding].
  *
  * [RoundSafeReferenceRow] deliberately keeps the raw scaffold padding, because
- * the screens it measures — `TeamsScreen`, `MvpVotingScreen` — still pay it. A
- * migrated list produces rows wider than that band, so measuring it against the
- * raw reference would corner-check ordinary rows. Only a migrated screen that
- * needs a ceiling (`SaveQuickGameScreenRoundSafeTest`) renders this reference.
- * The tags are shared with [RoundSafeReferenceRow]; a composition renders one
- * reference or the other, never both.
+ * it is the control for a list that still pays it. A migrated list produces
+ * rows wider than that band, so measuring it against the raw reference would
+ * corner-check ordinary rows. The migrated screens that need a ceiling
+ * (`SaveQuickGameScreenRoundSafeTest`, `TeamsScreenRoundSafeTest`,
+ * `MvpVotingScreenRoundSafeTest`) render this reference instead. The tags are
+ * shared with [RoundSafeReferenceRow]; a composition renders one reference or
+ * the other, never both.
  */
 @Composable
 internal fun RoundListContentReferenceRow() {
@@ -208,6 +224,165 @@ class RoundListContentPaddingTest {
             .boundsInRoot
 
         assertStartsInsideBezel("history row", bounds)
+    }
+
+    /**
+     * The production Teams roster. Its team-name row fills the list width, so
+     * the row must start inside the bezel plus the list inset alone — the
+     * scaffold's horizontal term is the 12.25dp gap this test refuses to let
+     * back in. Reverting the `roundListContentPadding` call site keeps the
+     * existing round-safe suite green (those rows stay inside the bezel), so
+     * this call-site assertion is the one that fails.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun teamsListRowDoesNotPayTheScaffoldHorizontalPadding() {
+        val teamsViewModel = mockk<TeamsViewModel>(relaxed = true)
+        every { teamsViewModel.uiState } returns MutableStateFlow(
+            TeamsUiState(teamOneName = "Northside Futsal", isLoading = false),
+        )
+        val settingsViewModel = mockk<GameSettingsViewModel>(relaxed = true)
+        every { settingsViewModel.uiState } returns
+            MutableStateFlow(GameSettingsUiState(isLoading = false))
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                TeamsScreen(
+                    eventId = "e1",
+                    viewModel = teamsViewModel,
+                    settingsViewModel = settingsViewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Northside Futsal"))
+            .fetchSemanticsNode("teams row")
+            .boundsInRoot
+
+        assertStartsInsideBezel("teams row", row)
+    }
+
+    /**
+     * The production MVP voting list, same defect and same bargain as Teams.
+     * `Voting closed` is a full-width round-list row, so its left edge exposes
+     * the scaffold term if the call site regresses.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun mvpListRowDoesNotPayTheScaffoldHorizontalPadding() {
+        val viewModel = mockk<MvpVotingViewModel>(relaxed = true)
+        every { viewModel.uiState } returns MutableStateFlow(
+            MvpVotingUiState(
+                response = MvpResponse(isVotingOpen = false, hasVoted = true),
+                isLoading = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                MvpVotingScreen(viewModel = viewModel, eventId = "e1", historyId = "h1")
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Voting closed"))
+            .fetchSemanticsNode("mvp row")
+            .boundsInRoot
+
+        assertStartsInsideBezel("mvp row", row)
+    }
+
+    /**
+     * The production Auth list. Its Google sign-in button is a full-width row
+     * in the same scaffold as the other screens; without the scaffold-stripping
+     * it started ~5dp further in, which is what this call-site test pins.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun authListRowDoesNotPayTheScaffoldHorizontalPadding() {
+        val viewModel = mockk<AuthViewModel>(relaxed = true)
+        every { viewModel.isAuthenticated } returns MutableStateFlow(false)
+        every { viewModel.uiState } returns MutableStateFlow(AuthUiState())
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Sign in with Google").and(hasClickAction()))
+            .fetchSemanticsNode("auth row")
+            .boundsInRoot
+
+        // The Auth button's merged semantics span the list's content width, so
+        // once the scaffold's horizontal padding is stripped its left edge is
+        // the bezel itself — the raw scaffold term would add ~5dp here.
+        assertStartsAtBezel("auth row", row)
+    }
+
+    /**
+     * The Games store-listing/shape renderer feeds the Play screenshots, so it
+     * has to follow the production list it mirrors. Otherwise the store asset
+     * would keep showing the narrower, pre-fix row.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun gamesFixtureRowDoesNotPayTheScaffoldHorizontalPadding() {
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                WearGamesFixtureContent(games = WearFixtures.games, now = WearFixtures.now)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Friday Futsal").and(hasClickAction()))
+            .fetchSemanticsNode("games fixture row")
+            .boundsInRoot
+
+        assertStartsInsideBezel("games fixture row", row)
+    }
+
+    /** The history counterpart of the Games fixture renderer. */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun historyFixtureRowDoesNotPayTheScaffoldHorizontalPadding() {
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                WearHistoryFixtureContent(WearFixtures.history, now = WearFixtures.now)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Northside · Riverside").and(hasClickAction()))
+            .fetchSemanticsNode("history fixture row")
+            .boundsInRoot
+
+        assertStartsInsideBezel("history fixture row", row)
+    }
+
+    /**
+     * A full-width row whose merged semantics span the list's content width
+     * (the Auth button is one): with the scaffold term stripped its left edge
+     * is the bezel, so no list inset shows up in the measured bounds.
+     */
+    private fun assertStartsAtBezel(label: String, row: Rect) {
+        val density = composeRule.density
+        val bezelInset = with(density) { ROUND_BEZEL_INSET.toPx() }
+        val tolerance = with(density) { 2.dp.toPx() }
+
+        assertTrue(
+            ("the %s starts %.1fpx from the left, expected no more than %.1fpx (bezel %.1fpx) — " +
+                "the scaffold's horizontal padding is being paid on top of the list inset again")
+                .format(label, row.left, bezelInset + tolerance, bezelInset),
+            row.left <= bezelInset + tolerance,
+        )
     }
 
     private fun assertStartsInsideBezel(label: String, row: Rect) {
