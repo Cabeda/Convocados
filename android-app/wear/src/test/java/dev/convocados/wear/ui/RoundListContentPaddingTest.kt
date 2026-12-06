@@ -358,6 +358,52 @@ class RoundListContentPaddingTest {
     }
 
     /**
+     * Auth is the one migrated screen that already had its own square-era side
+     * padding: the email/password `Column` and the error `Text` carried
+     * `padding(horizontal = 10.dp)`. [roundListInset] is a no-op on square
+     * displays, so replacing that term with the inset alone widened both rows by
+     * 10dp a side on a square watch — Issue #2163 asks for the square layout to
+     * be preserved, not widened. [squareHorizontalPadding] keeps the term where
+     * the inset does nothing and defers to the inset on round.
+     *
+     * Measured against the "Sign In" button below, a plain list item with no
+     * horizontal padding on either shape: a row that keeps its 10dp side padding
+     * starts 10dp further in than it does.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun squareAuthEmailAndErrorRowsKeepTheirSidePadding() {
+        val viewModel = mockk<AuthViewModel>(relaxed = true)
+        every { viewModel.isAuthenticated } returns MutableStateFlow(false)
+        every { viewModel.uiState } returns MutableStateFlow(
+            AuthUiState(showEmailLogin = true, error = "Login failed: boom"),
+        )
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val reference = composeRule
+            .onNode(hasText("Sign In").and(hasClickAction()))
+            .fetchSemanticsNode("square auth sign-in button")
+            .boundsInRoot
+        val emailField = composeRule
+            .onNode(hasText("Email").and(hasClickAction()))
+            .fetchSemanticsNode("square auth email field")
+            .boundsInRoot
+        val errorText = composeRule
+            .onNode(hasText("Login failed: boom"))
+            .fetchSemanticsNode("square auth error")
+            .boundsInRoot
+
+        assertSquareSidePadding("square auth email field", reference, emailField)
+        assertSquareSidePadding("square auth error", reference, errorText)
+    }
+
+    /**
      * The Games store-listing/shape renderer feeds the Play screenshots, so it
      * has to follow the production list it mirrors. Otherwise the store asset
      * would keep showing the narrower, pre-fix row.
@@ -466,6 +512,25 @@ class RoundListContentPaddingTest {
                 "being paid on top of the list inset again")
                 .format(label, row.left, bezelInset + listInset + tolerance, bezelInset, listInset),
             row.left <= bezelInset + listInset + tolerance,
+        )
+    }
+
+    /**
+     * A row that keeps its 10dp square-era side padding starts 10dp further in
+     * than [reference], a list item with no horizontal padding on either shape.
+     */
+    private fun assertSquareSidePadding(label: String, reference: Rect, row: Rect) {
+        val density = composeRule.density
+        val expected = with(density) { 10.dp.toPx() }
+        val tolerance = with(density) { 2.dp.toPx() }
+
+        assertTrue(
+            ("the %s starts %.1fpx from the list edge, expected %.1fpx (10dp) — replacing " +
+                "`padding(horizontal = 10.dp)` with `roundListInset()` drops the side padding " +
+                "on square displays, where the inset is a no-op")
+                .format(label, row.left - reference.left, expected),
+            row.left - reference.left >= expected - tolerance &&
+                row.left - reference.left <= expected + tolerance,
         )
     }
 

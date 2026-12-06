@@ -142,6 +142,19 @@ fun Modifier.scoreEdgePadding(
     if (LocalConfiguration.current.isScreenRound) this else padding(padding)
 
 /**
+ * Horizontal padding for a control that also carries [roundListInset].
+ *
+ * On round displays [roundListInset] owns the horizontal budget, so this is a
+ * no-op there. Square displays keep the [horizontal] term the screen had before
+ * the list inset was introduced: [roundListInset] is a no-op on square, so
+ * dropping a square-era side padding in favour of the inset alone would widen
+ * the control by that much.
+ */
+@Composable
+fun Modifier.squareHorizontalPadding(horizontal: Dp): Modifier =
+    if (LocalConfiguration.current.isScreenRound) this else padding(horizontal = horizontal)
+
+/**
  * Horizontal inset for full-width rows on round displays. Applied to list
  * items (chips, buttons, switches) that would otherwise bleed past the
  * circular bezel. No-op on square displays.

@@ -26,6 +26,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.input.RemoteInputIntentHelper
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.squareHorizontalPadding
 import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.R
@@ -112,7 +113,12 @@ fun AuthScreen(
                             }
                         }
 
-                        Column(Modifier.fillMaxWidth().roundListInset()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .roundListInset()
+                                .squareHorizontalPadding(10.dp),
+                        ) {
                             // Email input button
                             Button(
                                 onClick = {
@@ -229,7 +235,10 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().roundListInset()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .roundListInset()
+                                .squareHorizontalPadding(10.dp)
                         )
                     }
                 }
