@@ -1609,12 +1609,14 @@ export const openApiSpec = {
     "/api/events/{id}/push": {
       post: {
         summary: "Subscribe to push notifications for an event",
+        description: "Registers a user-scoped subscription and follow when signed in, or a device-scoped one for a signed-out caller carrying the signed device cookie.",
         tags: ["Push"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Subscribed" }, ...errorResponses },
       },
       delete: {
         summary: "Unsubscribe from push notifications",
+        description: "Removes the caller's subscription; a signed-out caller is resolved by the signed device cookie.",
         tags: ["Push"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Unsubscribed" } },
@@ -1623,12 +1625,14 @@ export const openApiSpec = {
     "/api/push/subscribe": {
       post: {
         summary: "Register this browser's web push subscription for the caller",
+        description: "Signed in, the subscription is user-scoped. Signed out, it is scoped to the HMAC-signed device cookie, which is minted on first use.",
         tags: ["Push"],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["endpoint", "keys"], properties: { endpoint: { type: "string" }, keys: { type: "object", required: ["p256dh", "auth"], properties: { p256dh: { type: "string" }, auth: { type: "string" } } }, locale: { type: "string", description: "BCP-47 browser language" } } } } } },
         responses: { "200": { description: "Subscription recorded" }, ...errorResponses },
       },
       delete: {
         summary: "Unregister a web push subscription for the caller",
+        description: "Removes the signed-in user's or the signed device's subscription; a cleared cookie makes the call idempotent.",
         tags: ["Push"],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["endpoint"], properties: { endpoint: { type: "string" } } } } } },
         responses: { "200": { description: "Subscription removed" }, ...errorResponses },

@@ -12,6 +12,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h3>Response</h3>
   <pre><code>{`{ "publicKey": "BPx..." }`}</code></pre>
 
+  <div class="callout callout-info">
+    <strong>Signed-out visitors:</strong> both subscribe endpoints work without an account; the server issues an HMAC-signed <code>ev_device</code> cookie and scopes the subscription to it.
+  </div>
+
+  <p>New clients use <code>POST /api/push/subscribe</code> to register the browser endpoint and <code>DELETE /api/push/subscribe</code> to remove it. The owner is the signed-in user, or the signed device cookie for a visitor; at most ten endpoints are kept per owner.</p>
+
   <h2><span class="endpoint method-post">POST</span> /api/events/[id]/push</h2>
   <p>Subscribe to push notifications for an event.</p>
 
