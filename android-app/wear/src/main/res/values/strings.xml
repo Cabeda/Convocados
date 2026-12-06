@@ -117,6 +117,17 @@
     <string name="mvp_voting_closed">Voting closed</string>
     <string name="mvp_no_votes">No votes recorded</string>
     <string name="mvp_retry">Retry</string>
+    <!-- Stakes preview -->
+    <string name="stakes_title">What\'s at stake</string>
+    <string name="stakes_outcome_one">%1$s win</string>
+    <string name="stakes_outcome_two">%1$s win</string>
+    <string name="stakes_outcome_draw">Draw</string>
+    <string name="stakes_no_round">No round left · %1$d played</string>
+    <string name="stakes_pts">%1$d pts</string>
+    <string name="stakes_crew_line">%1$s %2$d pts · #%3$d%4$s</string>
+    <string name="stakes_you_rank">You %1$s RP · %2$d pts</string>
+    <string name="stakes_provisional">Provisional · %1$d pts</string>
+    <string name="stakes_player_line">%1$s · %2$s</string>
     <string name="ongoing_channel_name">Ongoing game</string>
     <string name="ongoing_score_title">Live score</string>
     <string name="ongoing_quick_title">Quick game</string>

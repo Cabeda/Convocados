@@ -100,7 +100,7 @@ teams:
     # from its heading. Not on Android: a mouse drag handle in the list (a thumb never gets one on the web either).
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/1910
     flat-teams-block: { web: true, android: true, wearos: false }
-    stakes-preview: { web: true, android: true, wearos: false }
+    stakes-preview: { web: true, android: true, wearos: true }
     crew-chips: { web: true, android: true, wearos: false }
     team-rename: { web: true, android: true, wearos: false }
     play-again-one-off: { web: true, android: true, wearos: false }

@@ -6,6 +6,8 @@ import dev.convocados.wear.data.api.TeamPlayer
 import dev.convocados.wear.data.api.TeamsResponse
 import dev.convocados.wear.data.api.UpdateTeamsRequest
 import dev.convocados.wear.data.api.SessionExpiredException
+import dev.convocados.wear.data.api.StakesPreview
+import dev.convocados.wear.data.api.StakesPreviewRequest
 import dev.convocados.wear.data.api.WearApiClient
 import dev.convocados.wear.data.api.isRetryableLater
 import dev.convocados.wear.data.local.dao.PendingActionDao
@@ -55,6 +57,19 @@ class WearTeamRepository @Inject constructor(
         Result.success(response)
     } catch (e: Exception) {
         Log.w("WearTeamRepo", "Failed to refresh teams for $eventId", e)
+        Result.failure(e)
+    }
+
+    suspend fun fetchStakesPreview(
+        eventId: String,
+        teamOne: List<String>,
+        teamTwo: List<String>,
+    ): Result<StakesPreview?> = try {
+        val response = client.fetchStakesPreview(eventId, StakesPreviewRequest(teamOne, teamTwo))
+        Result.success(if (response.active) response.preview else null)
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.w("WearTeamRepo", "Stakes preview failed for $eventId", e)
         Result.failure(e)
     }
 

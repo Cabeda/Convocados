@@ -98,7 +98,7 @@
 | Field View | ✅ | ✅ | ❌ |
 | Player Positions | ✅ | ✅ | ❌ |
 | Flat Teams Block | ✅ | ✅ | ❌ |
-| Stakes Preview | ✅ | ✅ | ❌ |
+| Stakes Preview | ✅ | ✅ | ✅ |
 | Crew Chips | ✅ | ✅ | ❌ |
 | Team Rename | ✅ | ✅ | ❌ |
 | Play Again One Off | ✅ | ✅ | ❌ |

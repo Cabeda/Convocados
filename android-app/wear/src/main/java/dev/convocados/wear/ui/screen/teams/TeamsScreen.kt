@@ -62,6 +62,12 @@ fun TeamsScreen(
     val columnState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
 
+    val teamOneNames = state.teamOnePlayers.map { it.name }
+    val teamTwoNames = state.teamTwoPlayers.map { it.name }
+    LaunchedEffect(eventId, teamOneNames, teamTwoNames) {
+        viewModel.loadStakes(eventId, teamOneNames, teamTwoNames)
+    }
+
     // Honor the per-event "Keep screen on" setting here too (roster editing),
     // mirroring the scoring screen — otherwise the watch sleeps while the
     // organizer is adding players.
@@ -235,6 +241,17 @@ fun TeamsScreen(
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        state.stakes?.let { data ->
+                            item {
+                                StakesSection(
+                                    data = data,
+                                    scenarioIndex = state.stakesScenario,
+                                    teamNames = state.teamOneName to state.teamTwoName,
+                                    onScenario = viewModel::setStakesScenario,
                                 )
                             }
                         }

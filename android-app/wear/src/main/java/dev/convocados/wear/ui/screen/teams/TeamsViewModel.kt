@@ -5,11 +5,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.convocados.wear.data.api.ApiException
+import dev.convocados.wear.data.api.StakesPreview
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.data.local.CheckInStore
 import dev.convocados.wear.data.repository.WearGameRepository
 import dev.convocados.wear.data.repository.WearTeamRepository
 import dev.convocados.wear.data.sync.ScoreSyncWorker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -30,6 +34,8 @@ data class TeamsUiState(
     val saved: Boolean = false,
     val isReadOnly: Boolean = false, // true when showing snapshot from active game
     val error: String? = null,
+    val stakes: StakesPreview? = null,
+    val stakesScenario: Int = 0,
 )
 
 @Serializable
@@ -197,6 +203,29 @@ class TeamsViewModel @Inject constructor(
     /** Toggle the local "arrived" flag for a player (wrist check-in). */
     fun toggleArrived(playerId: String) {
         checkInStore.toggle(playerId)
+    }
+
+    private var stakesJob: Job? = null
+
+    fun loadStakes(eventId: String, teamOne: List<String>, teamTwo: List<String>) {
+        stakesJob?.cancel()
+        if (teamOne.isEmpty() || teamTwo.isEmpty()) {
+            _uiState.update { it.copy(stakes = null, stakesScenario = 0) }
+            return
+        }
+        stakesJob = viewModelScope.launch {
+            delay(STAKES_DEBOUNCE_MS)
+            repository.fetchStakesPreview(eventId, teamOne, teamTwo)
+                .onSuccess { preview -> _uiState.update { it.copy(stakes = preview) } }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (e is ApiException) _uiState.update { it.copy(stakes = null) }
+                }
+        }
+    }
+
+    fun setStakesScenario(index: Int) {
+        _uiState.update { it.copy(stakesScenario = index) }
     }
 
     private fun syncRoster(teamOneIds: List<String>, teamTwoIds: List<String>) {
