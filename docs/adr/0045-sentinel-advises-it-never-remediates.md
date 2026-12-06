@@ -1,5 +1,10 @@
 # The Sentinel advises; it never remediates
 
+> **Superseded in part (2026-12-05):** [ADR 0057](0057-owner-approved-bounded-factory-autonomy.md)
+> authorises a separate deterministic operations controller to execute one bounded restart
+> runbook. The Sentinel remains advisory; the production-wide restart prohibition below is
+> historical. Other remediation still requires an owner decision.
+
 The Sentinel watches production and, on unhealthy signals, files the incident, drafts the
 postmortem, and pages a human. It holds no authority to change production: no scale, no
 restart, no rollback, no deploy, no migration. This was chosen explicitly over a bounded

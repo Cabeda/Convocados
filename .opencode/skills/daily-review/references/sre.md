@@ -16,9 +16,9 @@ and for the money and time the system spends without buying reliability.
   cache headers that force revalidation, N+1 queries on hot pages, oversized bundles.
 - Observability: what a 3am failure looks like in the logs, and what would page a human.
 
-Use `curl -s https://convocados.cabeda.dev/api/health`; `fly status`/`fly logs` only if the token is
-valid (the runner may have an expired token — say so, do not pretend). `scripts/prod-query.sh` is
-read-only by construction. Never deploy, scale, restart, migrate or change a secret.
+Read public health with the evidence helper's browser open/snapshot commands and inspect
+operations/release logs with `gh run view`. Production DB and Fly credentials are unavailable
+in discovery. Record evidence gaps; never deploy, scale, restart, migrate or change a secret.
 
 ## Questions a senior asks
 

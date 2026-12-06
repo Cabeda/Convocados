@@ -1,3 +1,4 @@
+import { roleLogin } from "../../scripts/factory/config.mjs";
 /**
  * The Fixer's schedule must answer the current review and stop, and it must not
  * spend a round on a Change that is already at its budget.
@@ -7,7 +8,7 @@
  */
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type FixCandidate, needsFix, pickFix, restrictTo } from "../../scripts/factory/next-fix";
+import { type FixCandidate, needsFix, pickFix, restrictTo, repairReason } from "../../scripts/factory/next-fix";
 
 const HEAD = "aaaa1111bbbb2222";
 const KEY = "test-key";
@@ -24,7 +25,7 @@ const reviewed = (sha: string, verdict = "refuse") =>
   `<!-- factory:verdict:${verdict} -->\n<!-- factory:reviewed:${sha}:${sign(sha, verdict)} -->`;
 const verdict = (v: string) => `<!-- factory:verdict:${v} -->`;
 
-function entry(body: string, createdAt = "2026-11-26T09:00:00Z", author = "convocarados-factory[bot]") {
+function entry(body: string, createdAt = "2026-11-26T09:00:00Z", author = roleLogin("reviewer")) {
   return { author, body, createdAt };
 }
 
@@ -81,6 +82,13 @@ describe("needsFix", () => {
 
   it("rounds on a red check even with no review", () => {
     expect(needsFix(pr({ entries: [], failingChecks: ["CI"] }))).toBe(true);
+  });
+
+  it("reports the captured-head reason for each automatic repair trigger", () => {
+    expect(repairReason(pr({ entries: [], failingChecks: ["CI: FAILURE https://github.com/o/r/actions/runs/7"] }))).toContain("CI: FAILURE");
+    expect(repairReason(pr())).toContain(`signed review refused ${HEAD}`);
+    expect(repairReason(pr({ entries: [], mergeable: "CONFLICTING" }))).toContain("conflicts");
+    expect(repairReason(pr({ entries: [] }))).toBeNull();
   });
 
   it("stops at the round budget, because a no-op round never clears the marker", () => {
@@ -148,5 +156,13 @@ describe("restrictTo: an event relay asks about one Change", () => {
 
   it("picks nothing for a Change that is not open", () => {
     expect(pickFix(restrictTo([pr({ number: 1800 })], 9999))).toBeNull();
+  });
+});
+
+
+describe("conflict integration", () => {
+  it("repairs a conflicted factory branch even with green CI and an approval", () => {
+    expect(needsFix(pr({ mergeable: "CONFLICTING", entries: [], failingChecks: [] }))).toBe(true);
+    expect(needsFix(pr({ mergeable: "CONFLICTING", headRefName: "feat/human", entries: [] }))).toBe(false);
   });
 });

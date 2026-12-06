@@ -521,6 +521,9 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_DEPLOY_TOKEN }}
 
+      - name: Verify public production health
+        run: node scripts/factory/operations.ts --verify-only
+
   publish-play-store:
     name: Publish to Play Store (Internal)
     needs: release

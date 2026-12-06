@@ -88,15 +88,12 @@ function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; 
 }
 
 describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () => {
-  it("dispatches the reviewer, the loop, the merge gate, the next ready Issue and the lanes", () => {
+  it("dispatches the reviewer, the loop, the merge gate, the next ready Issue through the validated ready queue", () => {
     const { out, dispatched } = run({ queued: 1, readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]) });
     expect(out.status).toBe(0);
     expect(dispatched.sort()).toEqual(
       [
         "factory-fix-loop.yml",
-        "factory-fix.yml",
-        "factory-fix.yml",
-        "factory-fix.yml",
         "factory-issue.yml",
         "factory-merge.yml",
         "factory-reviewer.yml",
@@ -139,9 +136,9 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     expect(dispatch).toContain("issue=11");
   });
 
-  it("starts no Fixer lane when no Explorer has queued anything", () => {
-    const { dispatched } = run({ queued: 0 });
-    expect(dispatched).not.toContain("factory-fix.yml");
+  it("leaves unpromoted Explorer findings in the backlog while other roles continue", () => {
+    const { dispatched } = run({ queued: 1, readyJson: "[]" });
+    expect(dispatched.sort()).toEqual(["factory-fix-loop.yml", "factory-merge.yml", "factory-reviewer.yml"]);
   });
 
   it("dispatches nothing at all while a run of that workflow is already waiting", () => {
@@ -193,7 +190,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     const named = [...script.matchAll(/factory-[a-z-]+\.yml/g)].map((m) => m[0]);
     expect(new Set(named)).toEqual(
       new Set([
-        "factory-issue.yml", "factory-fix.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml",
+        "factory-issue.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml",
       ]),
     );
   });
@@ -320,7 +317,7 @@ describe("no workflow can start itself", () => {
     const pairs = edges.map((e) => `${e.from}>${e.to}`);
     expect(pairs).toContain("factory-fix-loop.yml>factory-fix-loop.yml");
     expect(pairs).toContain("factory-reviewer.yml>factory-reviewer.yml");
-    expect(pairs).toContain("factory-janitor.yml>factory-fix.yml");
+    expect(pairs).toContain("factory-janitor.yml>factory-issue.yml");
     expect(pairs).toContain("factory-janitor.yml>factory-merge.yml");
   });
 
@@ -383,7 +380,7 @@ describe("no workflow can start itself", () => {
       );
     }
     expect(holders.sort()).toEqual(
-      ["factory-fix-loop.yml:kick", "factory-janitor.yml:wake", "factory-reviewer.yml:relay"].sort(),
+      ["factory-fix-loop.yml:kick", "factory-janitor.yml:wake", "factory-reviewer.yml:relay", "factory-decisions.yml:wake"].sort(),
     );
     const dispatchers = new Set(edges.map((e) => `${e.from}:${e.job}`));
     for (const holder of holders) expect(dispatchers.has(holder), `${holder} holds the scope but dispatches nothing`).toBe(true);

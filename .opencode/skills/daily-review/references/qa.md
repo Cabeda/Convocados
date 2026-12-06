@@ -15,8 +15,8 @@ path, the race that only happens on a slow phone, and the test that would have c
 - CI evidence: flaky or quarantined tests, skipped suites, coverage exclusions, a green run that
   did not execute the changed path.
 
-Run targeted tests (`pnpm vitest run <file>`) and read the failure. Do not run the whole suite
-unless the change is broad. A test that writes to the dev DB is fine; do not mutate product data.
+Read existing CI failures with `gh run view` and inspect the relevant test source.
+Discovery does not run tests or modify databases; record validation gaps explicitly.
 
 ## Questions a senior asks
 
