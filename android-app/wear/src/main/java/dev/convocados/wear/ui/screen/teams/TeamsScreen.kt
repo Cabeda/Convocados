@@ -32,6 +32,7 @@ import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.WearChoiceRow
 import dev.convocados.wear.ui.WearStepButton
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundSafeTextLines
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
@@ -96,7 +97,7 @@ fun TeamsScreen(
                 else -> {
                     TransformingLazyColumn(
                         state = columnState,
-                        contentPadding = contentPadding,
+                        contentPadding = roundListContentPadding(contentPadding),
                         modifier = Modifier.fillMaxSize().nestedScroll(edgeNav),
                     ) {
                         // ── Teams section ──────────────────────────────────
@@ -133,6 +134,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.no_players),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }
@@ -170,6 +173,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.no_players),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }
@@ -240,6 +245,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.saving),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }

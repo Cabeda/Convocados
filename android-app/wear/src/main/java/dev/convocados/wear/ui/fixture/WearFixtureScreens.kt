@@ -16,6 +16,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.screen.games.GameChip
 import dev.convocados.wear.util.formatRelativeTime
@@ -55,7 +56,7 @@ fun WearGamesFixtureContent(
                 }
             } else {
                 TransformingLazyColumn(modifier = Modifier.fillMaxSize(),
-                    state = columnState, contentPadding = contentPadding) {
+                    state = columnState, contentPadding = roundListContentPadding(contentPadding)) {
                     item {
                         ListHeader(
                             modifier = Modifier
@@ -135,7 +136,7 @@ fun WearHistoryFixtureContent(
     ) {
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(modifier = Modifier.fillMaxSize(),
-                    state = columnState, contentPadding = contentPadding) {
+                    state = columnState, contentPadding = roundListContentPadding(contentPadding)) {
                 item {
                     ListHeader(
                         modifier = Modifier
