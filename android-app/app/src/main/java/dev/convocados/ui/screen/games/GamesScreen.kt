@@ -244,7 +244,7 @@ fun GamesScreen(
     onEventClick: (String) -> Unit,
     onPayments: (String) -> Unit,
     onCreateClick: () -> Unit,
-    onQuickAdd: () -> Unit = onCreateClick,
+    onQuickAdd: () -> Unit,
     onPublicClick: () -> Unit,
     onOpenSettings: (String) -> Unit = {},
     viewModel: GamesViewModel = hiltViewModel(),
