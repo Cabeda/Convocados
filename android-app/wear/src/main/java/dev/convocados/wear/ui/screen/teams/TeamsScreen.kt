@@ -134,6 +134,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.no_players),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }
@@ -171,6 +173,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.no_players),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }
@@ -241,6 +245,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.saving),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }

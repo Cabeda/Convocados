@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ScreenScaffold
 import dev.convocados.wear.data.api.MvpResponse
 import dev.convocados.wear.data.local.entity.WearGameEntity
+import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.ui.fixture.WearFixtures
 import dev.convocados.wear.ui.fixture.WearGamesFixtureContent
 import dev.convocados.wear.ui.fixture.WearHistoryFixtureContent
@@ -233,13 +235,34 @@ class RoundListContentPaddingTest {
      * back in. Reverting the `roundListContentPadding` call site keeps the
      * existing round-safe suite green (those rows stay inside the bezel), so
      * this call-site assertion is the one that fails.
+     *
+     * The empty state is a plain `Text` with no clickable row of its own, so
+     * unlike the roster chips it was easy to leave un-inset when the scaffold
+     * term was stripped. It therefore also has to prove the inset is there, not
+     * merely that it is not wider than the circle allows.
      */
     @Test
     @Config(qualifiers = "w390dp-h390dp-round")
     fun teamsListRowDoesNotPayTheScaffoldHorizontalPadding() {
         val teamsViewModel = mockk<TeamsViewModel>(relaxed = true)
         every { teamsViewModel.uiState } returns MutableStateFlow(
-            TeamsUiState(teamOneName = "Northside Futsal", isLoading = false),
+            TeamsUiState(
+                teamOneName = "Northside Futsal",
+                teamTwoName = "Riverside",
+                // One player in team two leaves exactly one empty state to
+                // measure; with both teams empty the "No players" text appears
+                // twice and neither is addressable.
+                teamTwoPlayers = listOf(
+                    WearPlayerEntity(
+                        id = "p2",
+                        eventId = "e1",
+                        name = "Ana",
+                        order = 0,
+                        teamAssignment = "teamTwo",
+                    ),
+                ),
+                isLoading = false,
+            ),
         )
         val settingsViewModel = mockk<GameSettingsViewModel>(relaxed = true)
         every { settingsViewModel.uiState } returns
@@ -260,8 +283,14 @@ class RoundListContentPaddingTest {
             .onNode(hasText("Northside Futsal"))
             .fetchSemanticsNode("teams row")
             .boundsInRoot
+        val emptyState = composeRule
+            .onNode(hasText("No players"))
+            .fetchSemanticsNode("teams empty state")
+            .boundsInRoot
 
         assertStartsInsideBezel("teams row", row)
+        assertSpansInsetBand("teams empty state", emptyState)
+        assertStartsInsideBezel("teams empty state", emptyState)
     }
 
     /**
@@ -299,6 +328,12 @@ class RoundListContentPaddingTest {
      * The production Auth list. Its Google sign-in button is a full-width row
      * in the same scaffold as the other screens; without the scaffold-stripping
      * it started ~5dp further in, which is what this call-site test pins.
+     *
+     * Stripping the scaffold term only works if the row then carries the list
+     * inset: otherwise the button runs out to the bezel clip. The upper bound
+     * alone cannot tell the two layouts apart — both start no further left than
+     * the inset — so this test also requires the row to start *inside* the
+     * inset, not at the bezel.
      */
     @Test
     @Config(qualifiers = "w390dp-h390dp-round")
@@ -319,10 +354,7 @@ class RoundListContentPaddingTest {
             .fetchSemanticsNode("auth row")
             .boundsInRoot
 
-        // The Auth button's merged semantics span the list's content width, so
-        // once the scaffold's horizontal padding is stripped its left edge is
-        // the bezel itself — the raw scaffold term would add ~5dp here.
-        assertStartsAtBezel("auth row", row)
+        assertStartsAtListInset("auth row", row)
     }
 
     /**
@@ -368,20 +400,57 @@ class RoundListContentPaddingTest {
     }
 
     /**
-     * A full-width row whose merged semantics span the list's content width
-     * (the Auth button is one): with the scaffold term stripped its left edge
-     * is the bezel, so no list inset shows up in the measured bounds.
+     * The row has to occupy the bezel-plus-list-inset band, not merely stay
+     * narrower than the circle. [assertStartsInsideBezel] is an upper bound
+     * only, so it accepts a row with no inset at all (left edge at the bezel)
+     * and a narrow, content-centred row (left edge near the middle); both are
+     * the layouts this test has to refuse. A row missing
+     * `Modifier.fillMaxWidth().roundListInset()` fails on one side or the other.
+     *
+     * Only used for rows near the top of the list, where `roundListInset` is
+     * clamped to the flat [ROUND_LIST_INSET]; an equator row legitimately gets
+     * a smaller inset.
      */
-    private fun assertStartsAtBezel(label: String, row: Rect) {
+    private fun assertStartsAtListInset(label: String, row: Rect) {
         val density = composeRule.density
         val bezelInset = with(density) { ROUND_BEZEL_INSET.toPx() }
+        val listInset = with(density) { ROUND_LIST_INSET.toPx() }
         val tolerance = with(density) { 2.dp.toPx() }
+        val lowest = bezelInset + listInset - tolerance
+        val highest = bezelInset + listInset + tolerance
 
         assertTrue(
-            ("the %s starts %.1fpx from the left, expected no more than %.1fpx (bezel %.1fpx) — " +
-                "the scaffold's horizontal padding is being paid on top of the list inset again")
-                .format(label, row.left, bezelInset + tolerance, bezelInset),
-            row.left <= bezelInset + tolerance,
+            ("the %s starts %.1fpx from the left, expected between %.1fpx and %.1fpx " +
+                "(bezel %.1fpx + list inset %.1fpx) — a row without " +
+                "`Modifier.fillMaxWidth().roundListInset()` either runs to the bezel clip or " +
+                "centres its content instead of occupying the inset band")
+                .format(label, row.left, lowest, highest, bezelInset, listInset),
+            row.left >= lowest && row.left <= highest,
+        )
+    }
+
+    /**
+     * A full-width row with the list inset spans at least the width left by the
+     * flat [ROUND_LIST_INSET] (the inset is capped there near a pole and only
+     * gets smaller at the equator). A text that kept its content width and was
+     * merely centred by the lazy column does not, which is how a row that lost
+     * `Modifier.fillMaxWidth().roundListInset()` is caught without assuming a
+     * fixed inset for a position-aware row.
+     */
+    private fun assertSpansInsetBand(label: String, row: Rect) {
+        val density = composeRule.density
+        val bezelInset = with(density) { ROUND_BEZEL_INSET.toPx() }
+        val listInset = with(density) { ROUND_LIST_INSET.toPx() }
+        val tolerance = with(density) { 2.dp.toPx() }
+        val displayWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val minWidth = displayWidth - 2 * bezelInset - 2 * listInset - tolerance
+
+        assertTrue(
+            ("the %s spans %.1fpx, expected at least %.1fpx (the display less the bezel and " +
+                "the flat list inset) — a content-width row centred by the lazy column has not " +
+                "got `Modifier.fillMaxWidth().roundListInset()`")
+                .format(label, row.width, minWidth),
+            row.width >= minWidth,
         )
     }
 

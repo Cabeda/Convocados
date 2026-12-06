@@ -112,7 +112,7 @@ fun AuthScreen(
                             }
                         }
 
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                        Column(Modifier.fillMaxWidth().roundListInset()) {
                             // Email input button
                             Button(
                                 onClick = {
@@ -162,7 +162,7 @@ fun AuthScreen(
                     item {
                         Button(
                             onClick = { viewModel.loginWithEmail() },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().roundListInset().padding(top = 8.dp),
                             enabled = !uiState.isSigningIn
                         ) {
                             Text(stringResource(R.string.sign_in_email))
@@ -178,7 +178,7 @@ fun AuthScreen(
                                     viewModel.onPasswordChanged(devPassword)
                                     viewModel.loginWithEmail()
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().roundListInset(),
                                 colors = ButtonDefaults.filledTonalButtonColors(),
                             ) {
                                 Text(text = "Dev Login")
@@ -187,7 +187,10 @@ fun AuthScreen(
                     }
 
                     item {
-                        TextButton(onClick = { viewModel.toggleEmailLogin() }) {
+                        TextButton(
+                            onClick = { viewModel.toggleEmailLogin() },
+                            modifier = Modifier.fillMaxWidth().roundListInset(),
+                        ) {
                             Text("Back to Google", style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -202,7 +205,7 @@ fun AuthScreen(
                         } else {
                             Button(
                                 onClick = { activity?.let { viewModel.signInWithGoogle(it) } },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().roundListInset(),
                                 enabled = activity != null,
                                 label = { Text(stringResource(R.string.sign_in_google)) }
                             )
@@ -212,7 +215,7 @@ fun AuthScreen(
                     item {
                         TextButton(
                             onClick = { viewModel.toggleEmailLogin() },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().roundListInset()
                         ) {
                             Text("Use Email/Password", style = MaterialTheme.typography.labelSmall)
                         }
@@ -226,7 +229,7 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                            modifier = Modifier.fillMaxWidth().roundListInset()
                         )
                     }
                 }
