@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { buildDeviceCookie, newDeviceId, parseDeviceCookie } from "../../../../lib/deviceIdentity.server";
+import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 
 const MAX_SUBSCRIPTIONS = 10;
 
@@ -16,6 +17,9 @@ function localeOf(locale: unknown): "pt" | "en" {
  * device cookie, so their subscription and follow stay device-scoped.
  */
 export const POST: APIRoute = async ({ params, request }) => {
+  const limited = await rateLimitResponse(request, "write");
+  if (limited) return limited;
+
   const eventId = params.id ?? "";
   const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
@@ -78,6 +82,9 @@ export const POST: APIRoute = async ({ params, request }) => {
  * cleared has nothing left to remove, so the call stays idempotent.
  */
 export const DELETE: APIRoute = async ({ request }) => {
+  const limited = await rateLimitResponse(request, "write");
+  if (limited) return limited;
+
   const session = await getSession(request);
 
   const { endpoint } = await request.json();

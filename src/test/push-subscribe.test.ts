@@ -25,6 +25,7 @@ import { POST as subscribePush, DELETE as unsubscribePush } from "~/pages/api/pu
 import { POST as legacySubscribe, DELETE as legacyUnsubscribe } from "~/pages/api/events/[id]/push";
 import { GET as getFollow, POST as followEvent, PUT as putFollow, DELETE as unfollowEvent } from "~/pages/api/events/[id]/follow";
 import { buildDeviceCookie, DEVICE_COOKIE, newDeviceId, parseDeviceCookie } from "~/lib/deviceIdentity.server";
+import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
 function ctx(params: Record<string, string>, body?: unknown, method = "POST", cookie?: string) {
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -71,6 +72,7 @@ beforeEach(async () => {
   await testPrisma.account.deleteMany();
   await testPrisma.user.deleteMany();
   await testPrisma.user.create({ data: { id: userId, name: "Tester", email: "tester@test.com" } });
+  await resetApiRateLimitStore();
   mockGetSession.mockReset();
   mockGetSession.mockResolvedValue({ user: { id: userId, name: "Tester" } });
   mockAuthenticateRequest.mockReset();
