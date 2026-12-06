@@ -19,6 +19,7 @@ import type * as AuthHelpersServer from "~/lib/auth.helpers.server";
 import { prisma } from "~/lib/db.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { getOutstandingBalance, getEventBalanceSummary, getGateBalance } from "~/lib/balance.server";
+import { hashPassword } from "~/lib/eventAccess";
 import { GET as getBalance } from "~/pages/api/events/[id]/balance";
 import { PUT as updatePayment } from "~/pages/api/events/[id]/payments";
 import { POST as addPlayer } from "~/pages/api/events/[id]/players";
@@ -443,6 +444,53 @@ describe("GET /api/events/[id]/balance", () => {
     const res = await getBalance(getCtx(event.id));
     const body = await res.json();
     expect(body.balances.length).toBe(2);
+  });
+
+  it("signed-out link holder on an unlocked owned event gets no per-player balances even with showDebtorNames", async () => {
+    // Regression for the finance seam (ADR 0034): /payments and /cost answer 403
+    // to an anonymous caller on an owned event, so /balance must not hand out
+    // every debtor's name and amount through the showDebtorNames flag.
+    const { event, ec } = await seedOwnerAndEvent({ showDebtorNames: true });
+    await seedPayment(ec.id, "Alice", 10, "pending");
+    await seedPayment(ec.id, "Bob", 5, "pending");
+    mockSession = null;
+    mockCheckOwnership = () => ({ isOwner: false, isAdmin: false });
+
+    const res = await getBalance(getCtx(event.id));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.balances).toEqual([]);
+    expect(body.callerBalance).toBeNull();
+    // The aggregate social proof stays available to link holders.
+    expect(body.aggregate.totalCount).toBe(2);
+  });
+
+  it("linked participant still receives the per-player breakdown when showDebtorNames is on", async () => {
+    const { event, ec } = await seedOwnerAndEvent({ showDebtorNames: true });
+    const user = await prisma.user.create({ data: { id: "u7", name: "Alice", email: "u7@t.com" } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    await seedPayment(ec.id, "Alice", 10, "pending");
+    await seedPayment(ec.id, "Bob", 5, "pending");
+    mockSession = { user: { id: user.id, name: "Alice" } };
+    mockCheckOwnership = () => ({ isOwner: false, isAdmin: false });
+
+    const res = await getBalance(getCtx(event.id));
+    const body = await res.json();
+
+    expect(body.balances.length).toBe(2);
+    expect(body.balances.map((b: { playerName: string }) => b.playerName).sort()).toEqual(["Alice", "Bob"]);
+  });
+
+  it("password-locked event without the password still answers 403", async () => {
+    const { event } = await seedOwnerAndEvent({ showDebtorNames: true });
+    await prisma.event.update({ where: { id: event.id }, data: { accessPassword: hashPassword("secret") } });
+    mockSession = null;
+    mockCheckOwnership = () => ({ isOwner: false, isAdmin: false });
+
+    const res = await getBalance(getCtx(event.id));
+
+    expect(res.status).toBe(403);
   });
 });
 
