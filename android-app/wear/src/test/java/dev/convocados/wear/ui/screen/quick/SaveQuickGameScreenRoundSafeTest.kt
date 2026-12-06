@@ -11,7 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.convocados.wear.data.local.QuickGameState
 import dev.convocados.wear.data.local.entity.WearGameEntity
-import dev.convocados.wear.ui.RoundSafeReferenceRow
+import dev.convocados.wear.ui.RoundListContentReferenceRow
 import dev.convocados.wear.ui.assertEllipsised
 import dev.convocados.wear.ui.assertFillsDisplay
 import dev.convocados.wear.ui.assertNotLineLimited
@@ -134,7 +134,10 @@ class SaveQuickGameScreenRoundSafeTest {
                     Box(Modifier.weight(1f)) {
                         SaveQuickGameContent(state = state)
                     }
-                    Box(Modifier.weight(1f)) { RoundSafeReferenceRow() }
+                    // SaveQuickGame is migrated to `roundListContentPadding`, so
+                    // its ceiling is the wider one that skeleton produces — not
+                    // the raw scaffold band the unmigrated screens still use.
+                    Box(Modifier.weight(1f)) { RoundListContentReferenceRow() }
                 }
             }
         }
