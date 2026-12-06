@@ -755,4 +755,5 @@
     <string name="story_ng_stay_out">Rester en dehors</string>
     <string name="story_ng_rsvp_error">Impossible d\'enregistrer votre réponse. Vérifiez la connexion et réessayez.</string>
     <string name="story_ng_rsvp_no_toast">Marqué comme absent</string>
+    <string name="invalid_cost_amount">Saisissez un montant valide, par exemple 12,50 ou 12.50.</string>
 </resources>

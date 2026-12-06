@@ -755,4 +755,5 @@
     <string name="story_ng_stay_out">Nicht mitspielen</string>
     <string name="story_ng_rsvp_error">Deine Antwort konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es noch einmal.</string>
     <string name="story_ng_rsvp_no_toast">Als abwesend markiert</string>
+    <string name="invalid_cost_amount">Gib einen gültigen Betrag ein, zum Beispiel 12,50 oder 12.50.</string>
 </resources>
