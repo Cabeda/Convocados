@@ -99,7 +99,9 @@ if (flags.includes("--set")) {
   try {
     const run = process.env.GITHUB_RUN_ID;
     if (run && !/^[1-9]\d*$/.test(run)) throw new Error("Invalid workflow run ID");
-    const recorded = run ? `${body}\n<!-- factory:run:${run} -->` : body;
+    const reason = (process.env.FACTORY_ATTEMPT_REASON ?? "").replace(/[\r\n<>`]/g, " ").slice(0, 1500).trim();
+    const evidence = reason ? `${body}\nReason: ${reason}` : body;
+    const recorded = run ? `${evidence}\n<!-- factory:run:${run} -->` : evidence;
     execFileSync("gh", [kind, "comment", ref, "--body", recorded, "--repo", REPOSITORY], {
       stdio: ["ignore", "pipe", "pipe"],
     });

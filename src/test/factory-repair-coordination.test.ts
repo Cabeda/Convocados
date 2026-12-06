@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,23 @@ describe("repair routing before the PR lock", () => {
       env: { ...process.env, DISPATCH_PR: "077", KICKED: "false" }, encoding: "utf8",
     });
     expect(result.status).toBe(1);
+  });
+  it.each(["", "head aaaa: PR Links Issue [github-actions/PR Hygiene]: FAILURE https://github.com/o/r/actions/runs/7"])("revalidates and carries the current kick reason %j into the budget step", reason => {
+    const root = mkdtempSync(join(tmpdir(), "repair-reason-"));
+    try {
+      mkdirSync(join(root, "bin"));
+      writeFileSync(join(root, "bin/node"), '#!/bin/sh\nprintf "%s\\n" "$REASON"\n', { mode: 0o700 });
+      writeFileSync(join(root, "bin/gh"), '#!/bin/sh\ncase "$*" in *headRefName*) echo factory/77-repair;; *mergeable*) echo MERGEABLE;; *) exit 71;; esac\n', { mode: 0o700 });
+      const step = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "resolve");
+      const result = spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { ...process.env,
+        PATH: `${join(root, "bin")}:${process.env.PATH}`, DISPATCH_PR: "77", KICKED: "true", REASON: reason,
+        GITHUB_OUTPUT: join(root, "out"), GITHUB_REPOSITORY: "o/r" } });
+      expect(result.status).toBe(0);
+      if (reason) expect(readFileSync(join(root, "out"), "utf8")).toContain(`reason=${reason}\n`);
+      else expect(existsSync(join(root, "out"))).toBe(false);
+      const budget = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
+      expect(budget.env.FACTORY_ATTEMPT_REASON).toBe("${{ steps.resolve.outputs.reason }}");
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
 
