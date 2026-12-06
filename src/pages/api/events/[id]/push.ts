@@ -3,12 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { buildDeviceCookie, newDeviceId, parseDeviceCookie } from "../../../../lib/deviceIdentity.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
-
-const MAX_SUBSCRIPTIONS = 10;
-
-function localeOf(locale: unknown): "pt" | "en" {
-  return typeof locale === "string" && locale.toLowerCase().startsWith("pt") ? "pt" : "en";
-}
+import { MAX_SUBSCRIPTIONS, adoptDeviceSubscriptions, localeOf } from "../../../../lib/pushSubscription.server";
 
 /**
  * POST /api/events/[id]/push — legacy endpoint.
@@ -60,6 +55,11 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   const userId = session.user.id;
+  const existing = await prisma.pushSubscription.findFirst({ where: { userId, endpoint } });
+  const count = await prisma.pushSubscription.count({ where: { userId } });
+  if (!existing && count >= MAX_SUBSCRIPTIONS) {
+    return Response.json({ error: "Too many push subscriptions. Remove old devices first." }, { status: 429 });
+  }
 
   await prisma.pushSubscription.upsert({
     where: { userId_endpoint: { userId, endpoint } },
@@ -73,6 +73,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     update: {},
   });
 
+  await adoptDeviceSubscriptions(userId, request);
   return Response.json({ ok: true });
 };
 

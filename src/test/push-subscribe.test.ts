@@ -149,8 +149,12 @@ describe("POST /api/push/subscribe", () => {
 
   it("caps user subscriptions at ten but still refreshes an existing endpoint", async () => {
     for (let i = 0; i < 10; i++) await testPrisma.pushSubscription.create({ data: { userId, endpoint: `https://push.example.com/user-cap-${i}`, p256dh: "k", auth: "a" } });
-    const over = await subscribePush(ctx({}, { endpoint: "https://push.example.com/user-cap-over", keys: { p256dh: "k", auth: "a" } }));
+    const deviceId = newDeviceId();
+    for (let i = 0; i < 10; i++) await testPrisma.pushSubscription.create({ data: { deviceId, endpoint: `https://push.example.com/device-cap-${i}`, p256dh: "k", auth: "a" } });
+    const over = await subscribePush(ctx({}, { endpoint: "https://push.example.com/device-cap-0", keys: { p256dh: "k", auth: "a" } }, "POST", deviceCookie(deviceId)));
     expect(over.status).toBe(429);
+    expect(await testPrisma.pushSubscription.count({ where: { userId } })).toBe(10);
+    expect(await testPrisma.pushSubscription.count({ where: { deviceId } })).toBe(10);
     const refresh = await subscribePush(ctx({}, { endpoint: "https://push.example.com/user-cap-0", keys: { p256dh: "new", auth: "new" } }));
     expect(refresh.status).toBe(200);
   });
@@ -195,10 +199,13 @@ describe("anonymous push subscription adoption", () => {
 
 describe("DELETE /api/push/subscribe", () => {
   it("removes a subscription", async () => {
-    await testPrisma.pushSubscription.create({ data: { userId, endpoint: "https://push.example.com/del", p256dh: "k", auth: "a", locale: "en" } });
+    await testPrisma.pushSubscription.create({
+      data: { userId, endpoint: "https://push.example.com/del", p256dh: "k", auth: "a", locale: "en" },
+    });
     const res = await unsubscribePush(deleteCtx({}, { endpoint: "https://push.example.com/del" }));
     expect(res.status).toBe(200);
-    expect(await testPrisma.pushSubscription.findMany({ where: { userId } })).toHaveLength(0);
+    const subs = await testPrisma.pushSubscription.findMany({ where: { userId } });
+    expect(subs).toHaveLength(0);
   });
 
   it("removes a device subscription by its signed cookie without touching other devices", async () => {
@@ -228,12 +235,18 @@ describe("DELETE /api/push/subscribe", () => {
 // ─── POST /api/events/[id]/push (legacy) ────────────────────────────────────
 
 describe("POST /api/events/[id]/push (legacy)", () => {
-  it("subscribes and auto-follows event", async () => {
+  it("subscribes, auto-follows the event, and adopts the device subscription", async () => {
     const id = await seedEvent();
     const res = await legacySubscribe(ctx({ id }, { endpoint: "https://push.example.com/leg1", keys: { p256dh: "k", auth: "a" }, locale: "en" }));
     expect(res.status).toBe(200);
     const follow = await testPrisma.eventFollow.findUnique({ where: { eventId_userId: { eventId: id, userId } } });
     expect(follow).not.toBeNull();
+    const deviceId = newDeviceId();
+    await testPrisma.pushSubscription.create({ data: { deviceId, endpoint: "https://push.example.com/leg-adopt", p256dh: "d", auth: "d" } });
+    const adopted = await legacySubscribe(ctx({ id }, { endpoint: "https://push.example.com/leg-adopt", keys: { p256dh: "k", auth: "a" } }, "POST", deviceCookie(deviceId)));
+    expect(adopted.status).toBe(200);
+    expect(await testPrisma.pushSubscription.count({ where: { deviceId } })).toBe(0);
+    expect(await testPrisma.pushSubscription.count({ where: { userId } })).toBe(2);
   });
 
   it("returns 404 for unknown event", async () => {
@@ -265,8 +278,11 @@ describe("POST /api/events/[id]/push (legacy)", () => {
 
 describe("DELETE /api/events/[id]/push (legacy)", () => {
   it("removes subscription", async () => {
-    await testPrisma.pushSubscription.create({ data: { userId, endpoint: "https://push.example.com/leg-del", p256dh: "k", auth: "a", locale: "en" } });
-    expect((await legacyUnsubscribe(deleteCtx({}, { endpoint: "https://push.example.com/leg-del" }))).status).toBe(200);
+    await testPrisma.pushSubscription.create({
+      data: { userId, endpoint: "https://push.example.com/leg-del", p256dh: "k", auth: "a", locale: "en" },
+    });
+    const res = await legacyUnsubscribe(deleteCtx({}, { endpoint: "https://push.example.com/leg-del" }));
+    expect(res.status).toBe(200);
   });
 
   it("removes a device subscription named by the signed cookie", async () => {
