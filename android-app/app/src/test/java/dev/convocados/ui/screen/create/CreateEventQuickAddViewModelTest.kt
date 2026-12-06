@@ -150,12 +150,4 @@ class CreateEventQuickAddViewModelTest {
         assertEquals(TimeZone.getDefault().id, body.captured.timezone)
     }
 
-    @Test
-    fun `grouped cost amounts are parsed with the device locale`() {
-        assertEquals(1234.5, parseCostAmount("1.234,50", java.util.Locale.GERMANY)!!, 0.0)
-        assertEquals(1234.5, parseCostAmount("1,234.50", java.util.Locale.US)!!, 0.0)
-        assertEquals(1234.0, parseCostAmount("1.234", java.util.Locale.GERMANY)!!, 0.0)
-        assertEquals(1234.0, parseCostAmount("1,234", java.util.Locale.US)!!, 0.0)
-        listOf("not a number", "1.2.3").forEach { assertNull(parseCostAmount(it, java.util.Locale.US)) }
-    }
 }

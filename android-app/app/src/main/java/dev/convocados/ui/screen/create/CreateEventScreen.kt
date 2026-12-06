@@ -31,6 +31,7 @@ import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.CreateEventRequest
 import dev.convocados.data.api.PlaceSuggestion
 import dev.convocados.data.api.UsualLocation
+import dev.convocados.util.Money
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,14 +64,6 @@ val SPORT_PRESETS = listOf(
 
 /** #1171 quick-add cost currencies (mirrors the web quick-add list). */
 val QUICK_CURRENCIES: List<String> = listOf("EUR", "USD", "GBP", "BRL", "CHF")
-
-/** #1171: parse with the device locale so "1.234" is 1234 where dots group thousands. */
-internal fun parseCostAmount(raw: String, locale: java.util.Locale = java.util.Locale.getDefault()): Double? {
-    val cleaned = raw.trim().filter { it.isDigit() || it == '.' || it == ',' }.ifEmpty { return null }
-    val position = java.text.ParsePosition(0)
-    return java.text.NumberFormat.getNumberInstance(locale).parse(cleaned, position)
-        ?.toDouble()?.takeIf { position.index == cleaned.length }
-}
 
 /** #454 quick-adjust offsets for the date/time picker. 15/30-minute steps let the
  *  user set non-hour-aligned times (e.g. 18:30, 19:45) without going through
@@ -132,9 +125,7 @@ class CreateEventViewModel @Inject constructor(private val api: ConvocadosApi) :
                     latitude = latitude,
                     longitude = longitude,
                 ))
-                // #1171 same submit contract as web quick-add: the creator is the
-                // owner, so an optional total cost is seeded right after create.
-                // A cost failure is non-fatal — creation already succeeded.
+                // The game already exists; optional cost failure must not fail creation.
                 if (quick && costTotal != null && costTotal > 0) {
                     runCatching { api.setEventCost(created.id, costTotal, costCurrency) }
                 }
@@ -199,6 +190,8 @@ fun CreateEventScreen(
     // lightweight density rather than a later screen.
     var costTotal by remember { mutableStateOf("") }
     var costCurrency by remember { mutableStateOf("EUR") }
+    val parsedCost = Money.parseAmount(costTotal)
+    val invalidCost = quick && costTotal.isNotBlank() && parsedCost == null
 
     // Best-effort location bias for autocomplete, so "campo" offers the pitch
     // down the road before one in Brazil. Asking is deliberate: without it,
@@ -417,9 +410,11 @@ fun CreateEventScreen(
                     Label(stringResource(R.string.total_cost))
                     OutlinedTextField(
                         value = costTotal,
-                        onValueChange = { costTotal = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                        onValueChange = { costTotal = it },
                         modifier = Modifier.fillMaxWidth().testTag("quick_cost_total"),
                         singleLine = true,
+                        isError = invalidCost,
+                        supportingText = { if (invalidCost) Text(stringResource(R.string.invalid_cost_amount)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         colors = textFieldColors(),
                     )
@@ -451,13 +446,13 @@ fun CreateEventScreen(
                         title.trim(), location.trim(), dateTime, sport, mp,
                         teamOneName.trim(), teamTwoName.trim(), isRecurring, recurrenceFreq,
                         quick = quick,
-                        costTotal = parseCostAmount(costTotal),
+                        costTotal = parsedCost,
                         costCurrency = costCurrency,
                         latitude = latitude, longitude = longitude,
                         onSuccess = onCreated,
                     )
                 },
-                enabled = title.isNotBlank() && !creating,
+                enabled = title.isNotBlank() && !creating && !invalidCost,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 shape = MaterialTheme.shapes.medium,
