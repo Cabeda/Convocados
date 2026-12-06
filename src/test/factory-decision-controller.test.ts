@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
+import { blockNotice } from "../../scripts/factory/block-report.ts";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
@@ -138,10 +139,22 @@ describe("owner decision controller CLI", () => {
       expect(f.calls().some(args => args[0] === "issue")).toBe(false);
       expect(f.run("7")).toContain("resumed=false");
       expect(f.state().comments["7"].at(-1)?.body).toContain("<!-- factory:decision:501 -->");
+      expect(f.state().comments["7"].at(-1)?.body).not.toContain("needs your decision");
+      expect(f.state().comments["7"].at(-1)?.body).toContain("not been classified");
       const count = f.state().comments["7"].length;
       expect(f.run("7", true)).toContain("targets=[]");
       f.run("7");
       expect(f.state().comments["7"]).toHaveLength(count);
+    } finally { f.cleanup(); }
+  });
+
+  it.each(["technical", "decision"] as const)("reports a registered publisher's %s hold without changing its budget", kind => {
+    const f = fixture(roleLogin("repairer"), blockNotice(kind, loadConfig().owner), { notified: false });
+    try {
+      expect(f.run("7")).toContain("resumed=false");
+      expect(f.state().comments["7"].at(-1)?.body).toContain(`<!-- factory:block:${kind} -->`);
+      expect(f.state().issues[0].labels).toEqual([{ name: "needs-human" }]);
+      expect(f.calls().some(args => args.includes("DELETE"))).toBe(false);
     } finally { f.cleanup(); }
   });
 
