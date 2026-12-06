@@ -25,6 +25,6 @@ export function claAllowlist(config = loadConfig()) {
   return [...new Set([
     config.owner, "GitHub", "web-flow", "dependabot[bot]", "github-actions[bot]", "renovate[bot]",
     // Historical commits still belong to the previous factory installation.
-    "convocarados-factory[bot]", ...accounts,
+    "convocarados-factory[bot]", "convocados-factory[bot]", ...accounts,
   ])].join(",");
 }

@@ -15,7 +15,7 @@ const config = {
 describe("configured CLA exemptions", () => {
   it("includes the active master and per-role identities once, retaining platform and legacy accounts", () => {
     const names = claAllowlist(config).split(",");
-    expect(names).toEqual(expect.arrayContaining(["Cabeda", "GitHub", "web-flow", "convocarados-factory[bot]", "master[bot]", "reviewer[bot]"]));
+    expect(names).toEqual(expect.arrayContaining(["Cabeda", "GitHub", "web-flow", "convocarados-factory[bot]", "convocados-factory[bot]", "master[bot]", "reviewer[bot]"]));
     expect(names).not.toContain("unused[bot]");
     expect(names).not.toContain("*");
     expect(new Set(names).size).toBe(names.length);
