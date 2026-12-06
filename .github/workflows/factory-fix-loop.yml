@@ -358,6 +358,7 @@ jobs:
           fi
 
       - name: Answer the findings
+        id: agent
         timeout-minutes: 45
         continue-on-error: true
         env:
@@ -394,7 +395,10 @@ jobs:
             Preserve both sides' intended behaviour and add regression coverage.
             Read owner decision comments with author metadata before resolving a resumed task.
             If the intended behaviour requires an owner decision, describe the choice in reply.md
-            and set status to blocked. Never guess the owner's decision.
+            and set status to blocked. Write .factory-handoff/owner-question.json with nonempty
+            question and recommendation strings (at most 2000 characters each) only for that
+            concrete unresolved owner choice. For technical blockers, omit this file.
+            Never guess the owner's decision.
         run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
       - name: Verify the completed integration
@@ -412,9 +416,12 @@ jobs:
 
       - name: Package the round
         if: always()
+        env:
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
         run: |
           set -euo pipefail
           mkdir -p .factory-handoff
+          printf '%s\n' "$AGENT_OUTCOME" > .factory-handoff/agent-outcome
           branch="${{ needs.ledger.outputs.branch }}"
           node scripts/factory/round-publication.ts clean-generated
           git add -A
@@ -509,8 +516,16 @@ jobs:
           if [ "$ROUND_RESULT" != "success" ]; then
             mkdir -p "$HANDOFF_DIR"
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
-            owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; console.log(loadConfig().owner)')"
-            printf '@%s integration or validation failed. Run and retained artifacts: %s/%s/actions/runs/%s . After resolving the decision, comment /factory resume.\n\n' "$owner" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$HANDOFF_DIR/decision.md"
+            node --input-type=module -e '
+              import {readFileSync, writeFileSync} from "node:fs";
+              import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";
+              import {loadConfig} from "./scripts/factory/config.mjs";
+              const dir = process.env.HANDOFF_DIR;
+              const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
+              const question = read("owner-question.json");
+              const report = blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question);
+              writeFileSync(`${dir}/decision.md`, `${report}\n\nRun and retained artifacts: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}\n\n`);
+            '
             if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
             exit 0

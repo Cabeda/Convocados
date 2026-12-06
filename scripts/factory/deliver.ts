@@ -10,6 +10,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { blockKind, blockNotice, type BlockKind } from "./block-report.ts";
+import { loadConfig } from "./config.mjs";
 
 export type Status = "review" | "blocked";
 
@@ -145,8 +147,8 @@ function main(): number {
     }
   };
 
-  const blocked = (why: string): number => {
-    comment([summary, why, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
+  const blocked = (why: string, kind: BlockKind = "technical"): number => {
+    comment([blockNotice(kind, loadConfig().owner, read(dir, "owner-question.json")), summary, why, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
     try {
       gh(["issue", "edit", String(issue), "--repo", repo, "--add-label", "factory:blocked"]);
     } catch {
@@ -159,6 +161,7 @@ function main(): number {
   if (!plan.push || !isDeliverableBranch(handoff.branch)) {
     return blocked(
       ["**Blocked.** The run ended without a deliverable Change.", agentNote].filter(Boolean).join(" "),
+      blockKind(read(dir, "status"), agentOutcome, read(dir, "owner-question.json")),
     );
   }
 
@@ -198,7 +201,7 @@ function main(): number {
   }
 
   if (!plan.openChange) {
-    return blocked(preservedNote(branch, agentOutcome));
+    return blocked(preservedNote(branch, agentOutcome), blockKind(read(dir, "status"), agentOutcome, read(dir, "owner-question.json")));
   }
   if (!existsSync(bodyFile)) {
     return blocked(
