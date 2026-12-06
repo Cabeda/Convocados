@@ -243,8 +243,7 @@ describe("CreateEventForm — quick-add density", () => {
     await waitFor(() => {
       const body = getSubmittedBody();
       expect(body.title).toBe("Quick Game");
-      // Quick-add stays unlisted: no isPublic key is ever sent.
-      expect(body.isPublic).toBeUndefined();
+      expect(body.isPublic).toBe(false); // #1166: unlisted, not the server default
     });
     await waitFor(() => {
       // Quick-add hands off to the share nudge via ?created=1.

@@ -64,15 +64,12 @@ val SPORT_PRESETS = listOf(
 /** #1171 quick-add cost currencies (mirrors the web quick-add list). */
 val QUICK_CURRENCIES: List<String> = listOf("EUR", "USD", "GBP", "BRL", "CHF")
 
-/** #1171: "1.234,50" / "1,234.50" parse as 1234.50 instead of silently dropping the cost. */
-internal fun parseCostAmount(raw: String): Double? {
-    val cleaned = raw.trim().filter { it.isDigit() || it == '.' || it == ',' }
-    if (cleaned.isEmpty()) return null
-    val decimal = maxOf(cleaned.lastIndexOf('.'), cleaned.lastIndexOf(','))
-    if (decimal < 0) return cleaned.toDoubleOrNull()
-    val fraction = cleaned.substring(decimal + 1)
-    if (fraction.isEmpty() || fraction.any { !it.isDigit() }) return null
-    return (cleaned.substring(0, decimal).filter(Char::isDigit) + "." + fraction).toDoubleOrNull()
+/** #1171: parse with the device locale so "1.234" is 1234 where dots group thousands. */
+internal fun parseCostAmount(raw: String, locale: java.util.Locale = java.util.Locale.getDefault()): Double? {
+    val cleaned = raw.trim().filter { it.isDigit() || it == '.' || it == ',' }.ifEmpty { return null }
+    val position = java.text.ParsePosition(0)
+    return java.text.NumberFormat.getNumberInstance(locale).parse(cleaned, position)
+        ?.toDouble()?.takeIf { position.index == cleaned.length }
 }
 
 /** #454 quick-adjust offsets for the date/time picker. 15/30-minute steps let the
