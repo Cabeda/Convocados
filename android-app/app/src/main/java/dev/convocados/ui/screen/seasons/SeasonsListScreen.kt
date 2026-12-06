@@ -158,12 +158,11 @@ fun SeasonsListScreen(
     }
 }
 
-/**
- * The server parses dates with `new Date(...)`, which reads slash-delimited or
- * unpadded input as a different day (or rejects it). Accept only strict ISO
- * calendar days so what the dialog shows is what the Season stores.
- */
+/** The server reads `01/02/2026` month-first or rejects it; accept only real ISO days. */
 private val IsoDay = Regex("""\d{4}-\d{2}-\d{2}""")
+
+/** Web's `maxLength`; the server's `name.length > 100` rejection. */
+internal const val MaxSeasonNameLength = 100
 
 internal fun isValidSeasonPeriod(opensAt: String, closesAt: String): Boolean {
     if (!IsoDay.matches(opensAt) || !IsoDay.matches(closesAt)) return false
@@ -172,18 +171,10 @@ internal fun isValidSeasonPeriod(opensAt: String, closesAt: String): Boolean {
     return closes.isAfter(opens)
 }
 
-/** Matches web's `maxLength` and the server's `name.length > 100` rejection. */
-internal const val MaxSeasonNameLength = 100
-
 internal fun canSubmitSeason(name: String, opensAt: String, closesAt: String): Boolean =
-    name.trim().let { it.isNotEmpty() && it.length <= MaxSeasonNameLength } &&
-        isValidSeasonPeriod(opensAt, closesAt)
+    name.trim().length in 1..MaxSeasonNameLength && isValidSeasonPeriod(opensAt, closesAt)
 
-/**
- * The organizer's "start a season" form — the Android entry point to the Season
- * setup that web has had since GH #923. Registration dates are plain ISO days,
- * the same shape the Season edit form already sends.
- */
+/** The organizer's "start a season" form — the Android entry point web has had since GH #923. */
 @Composable
 private fun CreateSeasonDialog(
     creating: Boolean,
@@ -206,9 +197,7 @@ private fun CreateSeasonDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (error != null) {
-                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(MaxSeasonNameLength) },

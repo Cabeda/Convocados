@@ -27,22 +27,15 @@ class SeasonsListScreenTest {
 
     private fun viewModel(canManage: Boolean): SeasonsListViewModel {
         val vm = mockk<SeasonsListViewModel>(relaxed = true)
-        // Each state flow must be the same instance on every read, or the
-        // lifecycle-aware collector restarts on every recomposition.
-        val seasons = MutableStateFlow<List<SeasonSummary>>(emptyList())
-        val loading = MutableStateFlow(false)
-        val error = MutableStateFlow<String?>(null)
-        val manage = MutableStateFlow(canManage)
-        val creating = MutableStateFlow(false)
-        val createError = MutableStateFlow<String?>(null)
-        val created = MutableStateFlow(false)
-        every { vm.seasons } returns seasons
-        every { vm.loading } returns loading
-        every { vm.error } returns error
-        every { vm.canManage } returns manage
-        every { vm.creating } returns creating
-        every { vm.createError } returns createError
-        every { vm.created } returns created
+        // `returns` evaluates once, so every read sees the same flow instance;
+        // a fresh one per read would restart the lifecycle-aware collector.
+        every { vm.seasons } returns MutableStateFlow<List<SeasonSummary>>(emptyList())
+        every { vm.loading } returns MutableStateFlow(false)
+        every { vm.error } returns MutableStateFlow<String?>(null)
+        every { vm.canManage } returns MutableStateFlow(canManage)
+        every { vm.creating } returns MutableStateFlow(false)
+        every { vm.createError } returns MutableStateFlow<String?>(null)
+        every { vm.created } returns MutableStateFlow(false)
         return vm
     }
 
