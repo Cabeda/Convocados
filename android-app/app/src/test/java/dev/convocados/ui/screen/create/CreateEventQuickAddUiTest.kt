@@ -29,14 +29,19 @@ class CreateEventQuickAddUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun show(quick: Boolean) = composeRule.setContent {
-        ConvocadosTheme {
-            CreateEventScreen(
-                quick = quick,
-                onCreated = {},
-                onBack = {},
-                viewModel = CreateEventViewModel(mockk<ConvocadosApi>(relaxed = true)),
-            )
+    private fun show(quick: Boolean) {
+        // Lint's ViewModelConstructorInComposable: build the view model outside
+        // the composable, like the production `hiltViewModel()` default does.
+        val viewModel = CreateEventViewModel(mockk<ConvocadosApi>(relaxed = true))
+        composeRule.setContent {
+            ConvocadosTheme {
+                CreateEventScreen(
+                    quick = quick,
+                    onCreated = {},
+                    onBack = {},
+                    viewModel = viewModel,
+                )
+            }
         }
     }
 
