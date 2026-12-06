@@ -47,7 +47,7 @@ engaging**, **management-free**.
 3. `docs/factory/README.md` and `docs/factory/CONTEXT.md` — roles, gates, what is already queued.
 4. Relevant ADRs in `docs/adr/` — do not relitigate a recorded decision without new evidence.
 5. `node scripts/factory/expert-evidence.mjs git log`, open Changes (`gh pr list`), open issues (`gh issue list`).
-   The log is a bounded 20-commit sample; record that bound if it does not cover 36 hours.
+   The helper reads the last 36 hours of the checked-out default branch; record shallow-history gaps.
 6. The changed files themselves. Read the code around them, not just the diff.
 
 Actions evidence uses `node scripts/factory/expert-evidence.mjs`: `search <literal>`,

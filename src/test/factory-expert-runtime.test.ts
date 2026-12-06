@@ -68,8 +68,15 @@ describe("read-only evidence adapter", () => {
     })).toBe("");
   });
   it("keeps git evidence read-only without arbitrary git flags", () => {
-    expect(evidenceCommand(["git", "log"], config, root)).toEqual(["git", ["log", "--oneline", "-20"]]);
+    expect(evidenceCommand(["git", "log"], config, root)).toEqual(["git", ["log", "--oneline", "--since=36.hours", "HEAD"]]);
     expect(() => evidenceCommand(["git", "log", "--output=src/index.ts"], config, root)).toThrow();
+    for (const args of [["init", "--quiet"], ["config", "user.name", "Factory Test"], ["config", "user.email", "factory@example.test"]]) execFileSync("git", args, { cwd: root });
+    const commit = (title: string, extra = {}) => execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", title], { cwd: root, env: { ...process.env, ...extra } });
+    commit("outside window", { GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" });
+    for (let i = 0; i < 21; i++) commit(`recent ${i}`);
+    const [command, args] = evidenceCommand(["git", "log"], config, root);
+    const history = execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim().split("\n");
+    expect(history).toHaveLength(21); expect(history.join("\n")).not.toContain("outside window");
   });
   it("fixes the repository and HTTP method without passing model arguments to a shell", () => {
     expect(evidenceCommand(["github", "code-scanning/alerts?state=open"], config, root, "other/project"))

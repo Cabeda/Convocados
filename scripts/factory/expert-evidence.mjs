@@ -12,7 +12,7 @@ export function evidenceCommand(args, config = loadConfig(), root = cwd(), repos
     return ["git", ["grep", "--no-index", "--exclude-standard", "--no-textconv", "--no-color", "--line-number", "--fixed-strings", "-I", "-e", args[1], "--", ".", ":(exclude)*.env", ":(exclude)*.env.*", ":(exclude)*.pem"]];
   }
   if (args[0] === "git" && args.length === 2) {
-    const reads = { log: ["log", "--oneline", "-20"], diff: ["diff", "HEAD"], show: ["show", "HEAD"], status: ["status", "--short"] };
+    const reads = { log: ["log", "--oneline", "--since=36.hours", "HEAD"], diff: ["diff", "HEAD"], show: ["show", "HEAD"], status: ["status", "--short"] };
     if (!Object.hasOwn(reads, args[1])) throw new Error("Unsupported repository read");
     return ["git", reads[args[1]]];
   }
