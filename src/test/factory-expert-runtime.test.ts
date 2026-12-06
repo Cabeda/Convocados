@@ -8,6 +8,8 @@ import { expertRuntime, verifyExpert } from "../../scripts/factory/expert-runtim
 import { evidenceCommand } from "../../scripts/factory/expert-evidence.mjs";
 import { opencodeArgs, opencodeConfig } from "../../scripts/factory/opencode.mjs";
 
+const gitEnv = { ...process.env };
+for (const key of Object.keys(gitEnv)) if (key.startsWith("GIT_")) delete gitEnv[key];
 let root: string;
 const config = { runtime: { opencode: "2.9.7", browser: "1.2.3", compaction: { keepTokens: 16000, buffer: "15%" } },
   experts: { lenses: ["ux", "qa"], orchestratorPrompt: "prompt.md" },
@@ -33,7 +35,7 @@ describe("expert runtime policy", () => {
     const policy = join(root, "factory.json"); writeFileSync(policy, JSON.stringify(config));
     const output = join(root, "env");
     execFileSync(process.execPath, [resolve("scripts/factory/expert-runtime.mjs"), "prepare"], {
-      cwd: root, env: { ...process.env, FACTORY_CONFIG: policy, GITHUB_ENV: output },
+      cwd: root, env: { ...gitEnv, FACTORY_CONFIG: policy, GITHUB_ENV: output },
     });
     const values = readFileSync(output, "utf8");
     for (const key of ["TMPDIR", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT"]) expect(values).toContain(`${key}<<`);
@@ -60,22 +62,22 @@ describe("read-only evidence adapter", () => {
     for (const file of ["public.ts", ".env", ".env.local", "private.env", "private.env.local", "private.pem", "nested/private.env", "nested/private.pem", "ignored.ts"]) writeFileSync(join(root, file), "sample evidence");
     writeFileSync(join(root, ".gitignore"), "ignored.ts\n");
     const [command, args] = evidenceCommand(["search", "sample evidence"], config, root);
-    expect(execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim()).toBe("public.ts:1:sample evidence");
+    expect(execFileSync(command, args, { cwd: root, env: gitEnv, encoding: "utf8" }).trim()).toBe("public.ts:1:sample evidence");
     expect(() => evidenceCommand(["search", "sample", ".env"], config, root)).toThrow();
     const policy = join(root, "factory.json"); writeFileSync(policy, JSON.stringify(config));
     expect(execFileSync(process.execPath, [resolve("scripts/factory/expert-evidence.mjs"), "search", "no matching text"], {
-      cwd: root, env: { ...process.env, FACTORY_CONFIG: policy }, encoding: "utf8",
+      cwd: root, env: { ...gitEnv, FACTORY_CONFIG: policy }, encoding: "utf8",
     })).toBe("");
   });
   it("keeps git evidence read-only without arbitrary git flags", () => {
     expect(evidenceCommand(["git", "log"], config, root)).toEqual(["git", ["log", "--oneline", "--since=36.hours", "HEAD"]]);
     expect(() => evidenceCommand(["git", "log", "--output=src/index.ts"], config, root)).toThrow();
-    for (const args of [["init", "--quiet"], ["config", "user.name", "Factory Test"], ["config", "user.email", "factory@example.test"]]) execFileSync("git", args, { cwd: root });
-    const commit = (title: string, extra = {}) => execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", title], { cwd: root, env: { ...process.env, ...extra } });
+    for (const args of [["init", "--quiet"], ["config", "user.name", "Factory Test"], ["config", "user.email", "factory@example.test"]]) execFileSync("git", args, { cwd: root, env: gitEnv });
+    const commit = (title: string, extra = {}) => execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", title], { cwd: root, env: { ...gitEnv, ...extra } });
     commit("outside window", { GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" });
     for (let i = 0; i < 21; i++) commit(`recent ${i}`);
     const [command, args] = evidenceCommand(["git", "log"], config, root);
-    const history = execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim().split("\n");
+    const history = execFileSync(command, args, { cwd: root, env: gitEnv, encoding: "utf8" }).trim().split("\n");
     expect(history).toHaveLength(21); expect(history.join("\n")).not.toContain("outside window");
   });
   it("fixes the repository and HTTP method without passing model arguments to a shell", () => {
