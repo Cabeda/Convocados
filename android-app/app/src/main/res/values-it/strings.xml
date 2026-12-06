@@ -148,6 +148,9 @@
     <string name="max_players">Giocatori max</string>
     <string name="max_players_hint">I giocatori oltre questo limite vanno in panchina</string>
     <string name="advanced_options">Opzioni avanzate</string>
+    <string name="more_options">Altre opzioni</string>
+    <string name="total_cost">Costo totale</string>
+    <string name="currency">Valuta</string>
     <string name="team_1_name">Nome squadra 1</string>
     <string name="team_2_name">Nome squadra 2</string>
     <string name="recurring_game">Partita ricorrente</string>

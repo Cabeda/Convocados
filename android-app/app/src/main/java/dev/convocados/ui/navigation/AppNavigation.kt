@@ -200,7 +200,8 @@ fun AppNavigation(
                             navController.navigate(route)
                         },
                         onPayments = { navController.navigate(Route.EventPayments.create(it)) },
-                        onCreateClick = { navController.navigate(Route.CreateEvent.route) },
+                        onCreateClick = { navController.navigate(Route.CreateEvent.create()) },
+                        onQuickAdd = { navController.navigate(Route.CreateEvent.create(quick = true)) },
                         onPublicClick = { navController.navigate(Route.PublicGames.route) },
                         onOpenSettings = { navController.navigate(Route.EventSettings.create(it)) },
                         initialSelectedEventId = DeepLink.eventId(deepLink ?: ""),
@@ -220,7 +221,7 @@ fun AppNavigation(
                                 ),
                                 onAutoOpenShareConsumed = { pendingAutoOpenShare = false },
                                 onBack = onClose,
-                                onPlanAnother = { navController.navigate(Route.CreateEvent.route) },
+                                onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                                 onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
                                 onRankings = { navController.navigate(Route.EventRankings.create(eventId)) },
                                 onSeasons = { navController.navigate(Route.EventSeasons.create(eventId)) },
@@ -254,17 +255,25 @@ fun AppNavigation(
                         onNotificationPrefs = { navController.navigate(Route.NotificationPrefs.route) },
                     )
                 }
-                composable(Route.CreateEvent.route) { backStackEntry ->
+                composable(
+                    Route.CreateEvent.PATTERN,
+                    arguments = listOf(navArgument("quick") { type = NavType.BoolType; defaultValue = false }),
+                ) { backStackEntry ->
                     // The map picker returns its pin through this entry's
                     // savedStateHandle; without reading it back the chosen
                     // coordinates were silently dropped (#map-picker bug).
                     val pickedLat = backStackEntry.savedStateHandle.get<Double>("pickedLat")
                     val pickedLng = backStackEntry.savedStateHandle.get<Double>("pickedLng")
                     val pickedPlace = backStackEntry.savedStateHandle.get<String>("pickedPlace")
+                    val quick = backStackEntry.arguments?.getBoolean("quick") ?: false
                     CreateEventScreen(
+                        quick = quick,
                         onCreated = { id ->
-                            navController.navigate(Route.EventDetail.create(id)) {
-                                popUpTo(Route.CreateEvent.route) { inclusive = true }
+                            // #1166: a quick game is unlisted, so the next step is
+                            // sharing its link — mirror web's ?created=1 nudge.
+                            val target = Route.EventDetail.create(id) + if (quick) "?action=share" else ""
+                            navController.navigate(target) {
+                                popUpTo(Route.CreateEvent.PATTERN) { inclusive = true }
                             }
                         },
                         onBack = { navController.popBackStack() },
@@ -322,7 +331,7 @@ fun AppNavigation(
                         autoOpenShare = routeAutoOpenShare,
                         onAutoOpenShareConsumed = { routeAutoOpenShare = false },
                         onBack = { navController.popBackStack() },
-                        onPlanAnother = { navController.navigate(Route.CreateEvent.route) },
+                        onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                         onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
                         onRankings = { navController.navigate(Route.EventRankings.create(eventId)) },
                         onSeasons = { navController.navigate(Route.EventSeasons.create(eventId)) },
