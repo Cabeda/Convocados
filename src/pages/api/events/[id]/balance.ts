@@ -1,8 +1,9 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
-import { getSession, checkOwnership, checkEventAdmin } from "../../../../lib/auth.helpers.server";
+import { getSession, checkOwnership } from "../../../../lib/auth.helpers.server";
+import { authenticateRequest } from "../../../../lib/authenticate.server";
+import { canReadEventFinances } from "../../../../lib/eventReadAccess.server";
 import { getOutstandingBalance, getGateBalance, getEventBalanceSummary } from "../../../../lib/balance.server";
-import { checkAccess } from "../../../../lib/eventAccess";
 
 /**
  * GET /api/events/[id]/balance
@@ -26,25 +27,22 @@ export const GET: APIRoute = async ({ params, request }) => {
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
+  const authCtx = await authenticateRequest(request);
   const session = await getSession(request);
+  const userId = authCtx?.userId ?? session?.user?.id ?? null;
 
-  if (event.accessPassword) {
-    const isInvited = session?.user
-      ? (await prisma.eventInvite.count({ where: { eventId, userId: session.user.id } })) > 0
-        || (await checkEventAdmin(eventId, session.user.id))
-      : false;
-    const access = checkAccess({
-      eventOwnerId: event.ownerId,
-      accessPassword: event.accessPassword,
-      requestUserId: session?.user?.id ?? null,
-      cookieHeader: request.headers.get("cookie"),
-      eventId,
-      isInvited,
-    });
-    if (!access.granted) {
-      return Response.json({ error: "Access denied." }, { status: 403 });
-    }
+  // The finance seam is the one answer to who may read an Event's money
+  // (owner/admin, participant, or ownerless-unlisted link access). /balance
+  // used to re-implement only the password branch, so an anonymous link
+  // holder on an unlocked owned Event read every debtor's name and amount
+  // once showDebtorNames was on.
+  const canReadFinances = await canReadEventFinances(request, event, userId);
+
+  // A password-locked Event keeps the 403 it answers today.
+  if (event.accessPassword && !canReadFinances) {
+    return Response.json({ error: "Access denied." }, { status: 403 });
   }
+
   const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, session, eventId);
   const isPrivileged = isOwner || isAdmin;
 
@@ -66,10 +64,11 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   const summary = await getEventBalanceSummary(eventId);
 
-  // Filter balances based on visibility rules
+  // Per-player rows need the finance gate; a non-privileged caller also needs
+  // the group to have opted into names. Everyone else gets at most their own
+  // row. The aggregate social proof stays available to link holders (ADR 0034).
   let balances = summary.balances;
-  if (!isPrivileged && !event.showDebtorNames) {
-    // Strip individual names — only return caller's own if present
+  if (!canReadFinances || (!isPrivileged && !event.showDebtorNames)) {
     balances = callerBalance && callerBalance.amount > 0 ? [callerBalance] : [];
   }
 
