@@ -1,4 +1,6 @@
+import { hasOwnerMergeNotice } from "./owner-merge.ts";
 import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
 
@@ -15,32 +17,88 @@ function main(): void {
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
   const gh = (...args: string[]) => execFileSync("gh", args, { encoding: "utf8" }).trim();
   const get = (endpoint: string) => JSON.parse(gh("api", `repos/${repo}/${endpoint}`, "--paginate", "--slurp")).flat();
-  const blocked = new Map<number, { number: number; labels: Array<{ name: string }> }>();
-  for (const label of ["factory:blocked", "needs-human"]) {
-    for (const issue of get(`issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`)) blocked.set(issue.number, issue);
+  const target = process.env.FACTORY_DECISION_TARGET ?? "";
+  if (target && !/^[1-9]\d*$/.test(target)) throw new Error("FACTORY_DECISION_TARGET must be a positive issue number");
+  const pick = process.argv.includes("--pick");
+  const pendingOnly = process.argv.includes("--pending");
+  const complete = process.argv.includes("--complete");
+  if (complete && !target) throw new Error("Completing a resume requires FACTORY_DECISION_TARGET");
+  const heldLabels = ["factory:blocked", "needs-human"];
+  const pendingLabel = "factory:resume-pending";
+  const trackedLabels = [...heldLabels, pendingLabel];
+  const blocked = new Map<number, { number: number; state: string; labels: Array<{ name: string }>; pull_request?: object }>();
+  if (target) {
+    const [issue] = get(`issues/${target}`);
+    if (issue.state === "open" && issue.labels.some((label: { name: string }) => trackedLabels.includes(label.name))) {
+      blocked.set(issue.number, issue);
+    }
+  } else {
+    for (const label of trackedLabels) {
+      for (const issue of get(`issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`)) blocked.set(issue.number, issue);
+    }
   }
+  const targets: number[] = [];
+  let resumed = false;
   for (const issue of blocked.values()) {
+    const held = issue.labels.some(label => heldLabels.includes(label.name));
+    const pending = issue.labels.some(label => label.name === pendingLabel);
+    const removeLabel = (label: string) => gh("api", "--method", "DELETE", `repos/${repo}/issues/${issue.number}/labels/${encodeURIComponent(label)}`);
+    if (complete) {
+      // Only the successful wake step completes this durable handoff. A new
+      // hold is left for its own decision rather than being acknowledged here.
+      if (pending && !held) removeLabel(pendingLabel);
+      continue;
+    }
     const comments = get(`issues/${issue.number}/comments?per_page=100`);
     const events = get(`issues/${issue.number}/events?per_page=100`);
     const lastBlock = events.filter((event: { event: string; label?: { name: string } }) =>
-      event.event === "labeled" && ["needs-human", "factory:blocked"].includes(event.label?.name ?? "")).at(-1);
+      event.event === "labeled" && heldLabels.includes(event.label?.name ?? "")).at(-1);
     const since = lastBlock?.created_at ?? "";
     const decision = comments.findLast((comment: { body: string; created_at: string; user: { login: string } }) =>
-      comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at >= since);
-    if (decision) {
-      for (const label of ["factory:blocked", "needs-human"]) {
-        if (issue.labels.some((current) => current.name === label)) {
-          gh("api", "--method", "DELETE", `repos/${repo}/issues/${issue.number}/labels/${encodeURIComponent(label)}`);
-        }
-      }
-      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", "Owner decision received. The next factory pass resumes this work with a renewed attempt budget.");
+      comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at > since);
+    const marker = `<!-- factory:decision:${lastBlock?.id ?? issue.number} -->`;
+    let notified = comments.some((comment: { body: string }) => comment.body.includes(marker));
+    if (!notified && issue.pull_request && lastBlock?.label?.name === "needs-human") {
+      const [pr] = get(`pulls/${issue.number}`);
+      notified = hasOwnerMergeNotice(pr.head.sha, comments.map((comment: { body: string; created_at?: string; user: { login: string } }) =>
+        ({ author: comment.user.login, body: comment.body, createdAt: comment.created_at })), owner,
+        { repo, number: issue.number, key: process.env.FACTORY_APP_KEY ?? "" });
+    }
+    if (pendingOnly) {
+      resumed ||= pending && !held && !!decision;
       continue;
     }
-    const marker = `<!-- factory:decision:${lastBlock?.id ?? issue.number} -->`;
-    if (!comments.some((comment: { body: string }) => comment.body.includes(marker))) {
+    if (pick) {
+      if (decision || pending || (held && !notified)) targets.push(issue.number);
+      continue;
+    }
+    if (decision) {
+      // Persist before clearing any hold: API/dispatch failures remain visible
+      // to the backup picker even after the issue is no longer blocked.
+      if (target && !pending) {
+        gh("label", "create", pendingLabel, "--repo", repo, "--color", "d4c5f9", "--force");
+        gh("issue", "edit", String(issue.number), "--repo", repo, "--add-label", pendingLabel);
+      }
+      const ack = `<!-- factory:resuming:${lastBlock?.id ?? issue.number} -->`;
+      if (!comments.some((comment: { body: string }) => comment.body.includes(ack))) {
+        gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${ack}\nOwner decision received. Resuming this work with a renewed attempt budget.`);
+      }
+      for (const label of heldLabels) {
+        if (issue.labels.some((current) => current.name === label)) {
+          removeLabel(label);
+        }
+      }
+      resumed = true;
+      continue;
+    }
+    if (pending) removeLabel(pendingLabel); // A newer block invalidated the old handoff.
+    if (held && !notified) {
       gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n@${owner} this work needs your decision. Review the latest findings and failed run above. Record your decision here, then comment /factory resume to allow another bounded attempt.`);
     }
   }
+  const output = pick ? `targets=${JSON.stringify(targets.sort((a, b) => a - b))}` : `resumed=${resumed}`;
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${output}\n`);
+  else console.log(output);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

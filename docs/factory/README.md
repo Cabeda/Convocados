@@ -8,6 +8,9 @@ The contract lives in [`AGENTS.md`](../../AGENTS.md) (Mission, Core Principles, 
 Authority, The Delivery Factory). The vocabulary lives in
 [`CONTEXT.md`](./CONTEXT.md). Decisions live in `docs/adr/`.
 
+When adapting the factory to another codebase or preparing a shared runtime, read
+[the extraction interface](portability.md) for configuration and repository-specific adapters.
+
 ## Master identity rollout
 
 `factory.json` defines identities, role permission profiles, concurrency and autonomous scope.
@@ -320,6 +323,19 @@ the push the stray PR and branch are closed (`retire-stray-round-prs.sh`) — on
 `opencode/(dispatch|schedule)-*` PRs, and only when every commit of them is already on the pushed
 branch.
 
+**Repairs publish their description as well as their code.** The Fixer writes a complete
+`.factory-handoff/pr-body.md` alongside its reply. The read-only round validates its sections
+and closing Issue references; the trusted writer checks the captured head again and publishes
+the Markdown before pushing the new head. A description-only repair makes an empty commit so
+the next review and checks apply to a fresh head. No candidate hook runs with the write token.
+
+Consumers list tracked generated cache files in `factory.json` → `workspace.generatedPaths`
+(Convocados lists `.astro/types.d.ts`). That list is captured from the trusted base before
+checkout. Packaging restores only those literal files from `origin/main`, after validation,
+so a generator cannot silently reintroduce an unrelated hunk. Paths must name regular tracked
+base files; directories, symlinks and traversal are rejected. The helper has no Astro-specific
+paths. Neither publication nor cleanup resets the three-attempt repair budget.
+
 **Locks.** A run that is not a round or a kick takes a group of its own (`noise-<run id>`), so an
 unrelated comment or check suite can no longer take the single pending slot of a Change, and a
 unrelated label can no longer take an Issue's slot and cancel the `ready-for-agent` run waiting there. The
@@ -335,6 +351,14 @@ conclusion. It points at the run log; the action's error text is not available t
 
 **Budgets.** 3 Attempts per gate, 6 per Issue, 500k tokens per Issue, 5M per day. Exceeding
 any budget ends the run as **Blocked**, with the evidence attached.
+
+A check buys a repair Attempt only when it is a current finished failure. The picker reads
+the captured head's complete check history, separating publishers and workflows before
+comparing run generations (or job starts within a rerun). A newer passing or queued replacement
+supersedes an older failure; missing or ambiguous identity/timing never erases one. The event
+relay revalidates that reason under the PR lock, and the Attempt comment records the current
+check and URL, signed review head, conflict, or explicit repair dispatch. Merge checks and
+the three-Attempt limit are unchanged.
 
 **Handoff.** The Factory's terminal state is **awaiting-human**, never "done". It labels
 the Change `factory:review` and comments a summary: what changed, linked Issue, gates

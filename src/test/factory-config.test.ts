@@ -79,7 +79,7 @@ describe("setup validation", () => {
 
 describe("repair integration workflow", () => {
   it.each([["review", false], ["review", true], ["blocked", false]])("validates %s repair status with native diff %s", async (status, android) => {
-    const { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { copyFileSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const { execFileSync } = await import("node:child_process");
@@ -90,10 +90,17 @@ describe("repair integration workflow", () => {
     try {
       mkdirSync(join(root, ".factory-handoff"));
       mkdirSync(join(root, "bin"));
+      mkdirSync(join(root, "scripts/factory"), { recursive: true });
+      for (const file of ["scripts/factory/round-publication.ts", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(file, join(root, file));
+      const body = "## Summary\nRepair\n## Evidence\nRegression test\n## Merge Danger\nTwo-way\nCloses #7\n";
+      writeFileSync(join(root, ".factory-handoff/pr-body.md"), body);
+      writeFileSync(join(root, "bin/gh"), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify({ body, headRefOid: "a".repeat(40) })}\nJSON\n`, { mode: 0o700 });
       writeFileSync(join(root, ".factory-handoff/status"), status);
       writeFileSync(join(root, "bin/git"), `#!/bin/sh\ncase "$*" in *--quiet*) exit ${android ? 1 : 0};; esac\n`, { mode: 0o700 });
       writeFileSync(join(root, "bin/bash"), '#!/bin/sh\nprintf "%s " "$@"\n', { mode: 0o700 });
-      const run = () => execFileSync("/bin/bash", ["-e", "-c", script], { cwd: root, env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8", stdio: "pipe" });
+      const run = () => execFileSync("/bin/bash", ["-e", "-c", script], { cwd: root, env: { ...process.env,
+        REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head: "a".repeat(40) }),
+        PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8", stdio: "pipe" });
       if (status === "blocked") expect(run).toThrow();
       else expect(run()).toBe(`scripts/factory/gate.sh --base main ${android ? "" : "--skip-android "}`);
     } finally { rmSync(root, { recursive: true, force: true }); }

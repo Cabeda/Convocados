@@ -11,7 +11,7 @@
  * to tell those apart. These tests drive the real script with a stubbed `gh`.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -32,6 +32,7 @@ function stubGh({ attempts = 0, commentExit = 1 }: { attempts?: number; commentE
   writeFileSync(
     path,
     `#!/bin/sh
+printf '%s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
   "pr view")
     case "$*" in
@@ -51,7 +52,9 @@ function runAttempt(...args: string[]) {
   return spawnSync("node", ["scripts/factory/attempt.ts", ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+    env: { ...process.env, GITHUB_REPOSITORY: "example/sports", GITHUB_RUN_ID: "99",
+      FACTORY_ATTEMPT_REASON: "CI: FAILURE https://github.com/example/sports/actions/runs/7",
+      CALLS: join(dir, "calls"), PATH: `${binDir}:${process.env.PATH}` },
   });
 }
 
@@ -89,5 +92,8 @@ describe("recording an Attempt", () => {
     const result = runAttempt("1873", "review", "--set");
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Attempt 1 recorded");
+    expect(readFileSync(join(dir, "calls"), "utf8")).toContain("<!-- factory:run:99 -->");
+    expect(readFileSync(join(dir, "calls"), "utf8")).toContain("--repo example/sports");
+    expect(readFileSync(join(dir, "calls"), "utf8")).toContain("Reason: CI: FAILURE https://github.com/example/sports/actions/runs/7");
   });
 });

@@ -180,10 +180,10 @@ describe("anything a human is already handling is left alone", () => {
     expect(decideAutomerge(pr({ isDraft: true })).eligible).toBe(false);
   });
 
-  it("rejects a Change labelled factory:blocked", () => {
-    const verdict = decideAutomerge(pr({ labels: ["factory:blocked"] }));
+  it.each(["factory:blocked", "needs-human"])("rejects a Change labelled %s", (label) => {
+    const verdict = decideAutomerge(pr({ labels: [label] }));
     expect(verdict.eligible).toBe(false);
-    expect(verdict.reasons.join()).toMatch(/factory:blocked/);
+    expect(verdict.reasons.join()).toContain(label);
   });
 
   it("tolerates unrelated labels", () => {
@@ -400,10 +400,10 @@ describe("decideFactoryMerge", () => {
     expect(verdict.reasons.join(" ")).toContain("one-way door");
   });
 
-  it("refuses anything the human has parked", () => {
+  it.each(["factory:blocked", "needs-human"])("refuses anything the human has parked with %s", (label) => {
     expect(
-      decideFactoryMerge(factoryPr({ labels: ["factory:blocked"] })).reasons.join(" "),
-    ).toContain("factory:blocked");
+      decideFactoryMerge(factoryPr({ labels: [label] })).reasons.join(" "),
+    ).toContain(label);
   });
 
   it("refuses when no verifier is configured, rather than trusting an unsigned marker", () => {

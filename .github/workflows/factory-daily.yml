@@ -30,6 +30,12 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           run_install: false
+      - name: Prepare bounded expert workspace
+        run: node scripts/factory/expert-runtime.mjs prepare
+      - name: Verify effective runtime permissions
+        run: node scripts/factory/expert-runtime.mjs verify
+      - name: Install the pinned evidence browser
+        run: npm exec --yes --package "agent-browser@$FACTORY_BROWSER_VERSION" -- agent-browser install
       - name: Run six experts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,13 +45,18 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           mkdir -p .factory-daily
-          npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent orchestrator --model "$MODEL" "Run the daily expert review and prepare both publication artifacts."
+          node scripts/factory/opencode.mjs run --agent orchestrator --model "$MODEL" "Run the daily expert review and prepare both publication artifacts. Use only the configured evidence helper for browser and repository API reads."
           test -f .factory-daily/findings.json
           test -f .factory-daily/digest.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
           name: factory-daily
-          path: .factory-daily/
+          path: |
+            .factory-daily/findings.json
+            .factory-daily/digest.md
+            .factory-daily/runtime-preflight.json
+            .factory-daily/evidence/*.png
           include-hidden-files: true
           if-no-files-found: error
   publish:
