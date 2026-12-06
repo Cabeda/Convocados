@@ -16,8 +16,13 @@ are unchanged. Adding Kotlin/Swift scanning is separate work.
 ## Preparation and proof
 
 1. Merge the reviewed dormant workflow. `CODEQL_ADVANCED_ENABLED` must remain
-   absent/false. Inactive jobs use `CodeQL inactive`, never the required Analyze
-   name: a skipped job must not satisfy the scanner requirement.
+   absent/false. On [preparation run 47637111211](https://github.com/Cabeda/Convocados/actions/runs/47637111211),
+   GitHub displayed the skipped scan job's raw name expression, rather than a
+   formatted `CodeQL inactive (<language>)` label; the skipped validation job
+   likewise retained its template. These names are not the required
+   `Analyze (javascript-typescript)` context. The template assertion in the
+   regression test protects that distinction; only a running scan can prove
+   the final rendered Analyze name and its actual analysis result.
 2. Dispatch `CodeQL advanced` with mode `validate`. All three languages must
    extract and analyze successfully using the pinned action. The validation job
    has no security-events write permission and uses literal `upload: never` and

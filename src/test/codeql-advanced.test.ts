@@ -17,9 +17,12 @@ describe("advanced CodeQL preparation preserves the security boundary", () => {
     expect(workflow.on.workflow_dispatch.inputs.mode.default).toBe("validate");
     expect(workflow.permissions).toEqual({});
   });
-  it("keeps production dormant and prevents skipped jobs from claiming the required Analyze context", () => {
+  it("keeps production dormant and its skipped name template distinct from the required Analyze context", () => {
     const job = workflow.jobs.analyze;
     expect(job.if).toBe("needs.mode.outputs.mode == 'scan'");
+    // This asserts the template, not its rendered label. Preparation run
+    // 47637111211 emitted the raw expression for the skipped job; live scan
+    // qualification must verify the running job's rendered name and result.
     expect(job.name).toBe("${{ needs.mode.outputs.mode == 'scan' && format('Analyze ({0})', matrix.language) || format('CodeQL inactive ({0})', matrix.language) }}");
     expect(workflow.jobs.validate.name).not.toContain("Analyze (");
     expect(workflow.jobs.validate.if).toBe("needs.mode.outputs.mode == 'validate'");
