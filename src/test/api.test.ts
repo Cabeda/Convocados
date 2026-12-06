@@ -1572,7 +1572,22 @@ describe("GET /api/events/public", () => {
 });
 
 describe("GET /api/events/[id] — team balance", () => {
-  async function seedDrawn(eloEnabled: boolean, extra: { showCompetitiveData?: boolean; hideEloInTeams?: boolean; ownerId?: string } = {}) {
+  function assertNoPrivateRatings(value: unknown): void {
+    if (Array.isArray(value)) {
+      value.forEach(assertNoPrivateRatings);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, nested] of Object.entries(value)) {
+        expect(key.toLowerCase()).not.toMatch(/^(elo|rating)$/);
+        assertNoPrivateRatings(nested);
+      }
+    } else if (typeof value === "number" || typeof value === "string") {
+      // Ratings may leak as numbers or numeric strings. CUID substrings are
+      // identifiers, so searching the complete serialized JSON is incorrect.
+      expect([1300, 1000]).not.toContain(Number(value));
+    }
+  }
+
+  async function seedDrawn(eloEnabled: boolean, extra: { id?: string; showCompetitiveData?: boolean; hideEloInTeams?: boolean; ownerId?: string } = {}) {
     const event = await prisma.event.create({
       data: { title: "Drawn", location: "Pitch", dateTime: new Date(Date.now() + 86400_000), eloEnabled, ...extra },
     });
@@ -1584,13 +1599,20 @@ describe("GET /api/events/[id] — team balance", () => {
   }
 
   it("reports each side's win chance without exposing any player's rating", async () => {
-    const event = await seedDrawn(true);
+    const event = await seedDrawn(true, { id: "balance-1300-1000" });
     const body = await (await getEvent(ctx({ id: event.id }))).json();
     expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
     expect(body.teamBalance.percent[0]).toBeGreaterThan(80); // 300-point gap
     expect(body.teamBalance.balanced).toBe(false);
-    expect(JSON.stringify(body)).not.toContain("1300");
+    expect(body.id).toBe("balance-1300-1000");
+    assertNoPrivateRatings(body);
   });
+
+  it.each([1300, 1000, "1300", "1000", { elo: 1200 }, { nested: [{ rating: 1200 }] }, { nested: [{ hidden: 1300 }] }])(
+    "the privacy assertion rejects actual rating data %j", value => {
+      expect(() => assertNoPrivateRatings(value)).toThrow();
+    },
+  );
 
   it("still shows when per-player ratings are hidden in teams: it carries no single rating", async () => {
     const event = await seedDrawn(true, { hideEloInTeams: true });

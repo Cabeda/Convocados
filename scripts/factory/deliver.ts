@@ -10,6 +10,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { blockKind, blockNotice, type BlockKind } from "./block-report.ts";
+import { loadConfig } from "./config.mjs";
 
 export type Status = "review" | "blocked";
 
@@ -145,8 +147,8 @@ function main(): number {
     }
   };
 
-  const blocked = (why: string): number => {
-    comment([summary, why, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
+  const blocked = (why: string, kind: BlockKind = "technical"): number => {
+    comment([blockNotice(kind, loadConfig().owner, read(dir, "owner-question.json")), summary, why, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
     try {
       gh(["issue", "edit", String(issue), "--repo", repo, "--add-label", "factory:blocked"]);
     } catch {
@@ -159,8 +161,16 @@ function main(): number {
   if (!plan.push || !isDeliverableBranch(handoff.branch)) {
     return blocked(
       ["**Blocked.** The run ended without a deliverable Change.", agentNote].filter(Boolean).join(" "),
+      blockKind(read(dir, "status"), agentOutcome, read(dir, "owner-question.json")),
     );
   }
+
+  let branch = handoff.branch;
+  let deliveryNote = "";
+  const openChange = (head: string) => gh([
+    "pr", "list", "--repo", repo, "--head", head, "--state", "open",
+    "--json", "number", "--jq", ".[0].number",
+  ]).trim();
 
   try {
     // `gh` holds the App token; this teaches git to borrow it without writing
@@ -168,37 +178,50 @@ function main(): number {
     gh(["auth", "setup-git"]);
     // The bundle records the local branch name, not HEAD.
     run("git", ["fetch", bundle, `+refs/heads/${handoff.branch}:refs/heads/${handoff.branch}`]);
-    run("git", ["push", "origin", handoff.branch]);
+    try {
+      run("git", ["push", "--porcelain", "origin", branch]);
+    } catch (error) {
+      // Rebuilt work starts on main, so a preserved historical branch can
+      // diverge. Never overwrite it or fork an existing open Change. Other
+      // failures (credentials, hooks, network) are not branch collisions.
+      const output = error && typeof error === "object" && "stdout" in error
+        ? String(error.stdout) : "";
+      const runId = process.env.GITHUB_RUN_ID ?? "";
+      if (!/^!\t[^\n]*\t\[rejected\] \((non-fast-forward|fetch first)\)$/m.test(output)
+        || !/^\d+$/.test(runId) || openChange(branch)) throw error;
+      const preserved = branch;
+      branch = `${branch}-delivery-${runId}`;
+      run("git", ["branch", branch, preserved]);
+      run("git", ["push", "origin", branch]);
+      deliveryNote = `Historical branch \`${preserved}\` preserved; delivered on \`${branch}\`.`;
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return blocked(`**Delivery failed.** ${message}`);
   }
 
   if (!plan.openChange) {
-    return blocked(preservedNote(handoff.branch, agentOutcome));
+    return blocked(preservedNote(branch, agentOutcome), blockKind(read(dir, "status"), agentOutcome, read(dir, "owner-question.json")));
   }
   if (!existsSync(bodyFile)) {
     return blocked(
-      `**Blocked.** The handoff had no Change body, so there is no Change to open. Work is on \`${handoff.branch}\`.`,
+      `**Blocked.** The handoff had no Change body, so there is no Change to open. Work is on \`${branch}\`.`,
     );
   }
 
   try {
 
-    const existing = gh([
-      "pr", "list", "--repo", repo, "--head", handoff.branch, "--state", "open",
-      "--json", "number", "--jq", ".[0].number",
-    ]).trim();
+    const existing = openChange(branch);
 
     const prUrl = existing
       ? gh(["pr", "view", existing, "--repo", repo, "--json", "url", "--jq", ".url"]).trim()
       : gh([
-          "pr", "create", "--repo", repo, "--base", "main", "--head", handoff.branch,
+          "pr", "create", "--repo", repo, "--base", "main", "--head", branch,
           "--title", titleFor(handoff.title, issue), "--body-file", bodyFile,
         ]).trim();
 
     gh(["pr", "edit", prUrl, "--repo", repo, "--add-label", "factory:review"]);
-    comment([summary, `Change: ${prUrl}`, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
+    comment([summary, deliveryNote, `Change: ${prUrl}`, runUrl ? `Run: ${runUrl}` : ""].filter(Boolean).join("\n\n"));
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

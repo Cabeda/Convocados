@@ -37,6 +37,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       title: event.title,
       location: event.location,
       dateTime: event.dateTime,
+      timezone: event.timezone,
       url: `${proto}://${host}/events/${event.id}`,
       description: `Convocados game — ${event.title}`,
       recurrence: event.isRecurring ? parseRecurrenceRule(event.recurrenceRule) : null,

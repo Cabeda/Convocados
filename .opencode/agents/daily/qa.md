@@ -137,8 +137,7 @@ Before you start:
 2. Read `.opencode/skills/daily-review/references/qa.md`.
 3. Read the shared context: recent merges, open Changes, and the tests that came with them.
 
-Read the changed code and the tests around it. Ask what the tests do **not** cover. Run targeted
-tests with `pnpm vitest run <file>` and read the failure. Prefer boundaries (capacity, waitlist,
+Read the changed code and the tests around it. Ask what the tests do **not** cover. Read existing CI test output with `gh run view`; discovery does not execute repository tests. Prefer boundaries (capacity, waitlist,
 cancellation, recurring reset, DST, payment rounding, invite expiry), permission edges, and
 concurrency (last spot, double submit, retry, webhook replay). Check `gh run view <id>` for a
 flaky or skipped suite when CI is the evidence.

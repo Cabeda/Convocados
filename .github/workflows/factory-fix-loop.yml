@@ -54,8 +54,8 @@ on:
 # and the second loses silently, so the lock is keyed on the Change — one shared
 # group serialised every refused Change behind the previous one, which put nine
 # of them four hours apart. Different Changes are different branches, so they do
-# not contend. A run that has to pick (schedule, no PR named) keeps the shared
-# key, because two pickers would choose the same Change.
+# not contend. A run that has to pick keeps a separate selection lock and only
+# redispatches a canonical PR number; it never records an Attempt or repairs.
 #
 # An event that is not a round or a kick (any comment, any green or foreign
 # check_suite) gets a group of its own. Under the per-Change key it took the one
@@ -86,6 +86,35 @@ concurrency:
 permissions: {}
 
 jobs:
+  # Selection never spends an Attempt. Redispatch with an explicit PR so both
+  # picker and owner/event paths hold the same workflow lock through publication.
+  pick:
+    if: >-
+      vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != '' && inputs.pr == '' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    timeout-minutes: 5
+    outputs:
+      pr: ${{ steps.pick.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+        run: node scripts/factory/next-fix.ts
+
   # Event -> round. Turns the three events that carry a reason for a round into a
   # `workflow_dispatch` of this file, because the agent action can run on that
   # event whatever the actor is, and on these three it cannot (see `on:`).
@@ -100,12 +129,14 @@ jobs:
   # `check_suite` and nothing else, so the `workflow_dispatch` it starts runs
   # `ledger`, never `kick`; the Attempt ledger bounds the round that follows.
   kick:
+    needs: pick
     runs-on: ubuntu-latest
     if: >-
+      always() && !cancelled() &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
-      (
+      (needs.pick.outputs.pr != '' ||
         (github.event_name == 'pull_request_review' &&
          contains(github.event.review.body, '<!-- factory:findings -->')) ||
         (github.event_name == 'issue_comment' &&
@@ -123,7 +154,7 @@ jobs:
       - name: Start the round for this Change
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number }}
+          PR: ${{ needs.pick.outputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number }}
           REF: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
@@ -146,6 +177,7 @@ jobs:
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != '' &&
+      inputs.pr != '' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
@@ -159,6 +191,7 @@ jobs:
       pr: ${{ steps.resolve.outputs.pr }}
       branch: ${{ steps.resolve.outputs.branch }}
       role: ${{ steps.resolve.outputs.role }}
+      state: ${{ steps.snapshot.outputs.state }}
       run: ${{ steps.budget.outputs.run }}
     timeout-minutes: 10
     steps:
@@ -181,26 +214,15 @@ jobs:
           KICKED: ${{ inputs.kick }}
         run: |
           set -euo pipefail
-          pr=""
-          case "$EVENT_NAME" in
-            # The picker prints one number when GITHUB_OUTPUT is unset.
-            schedule) pr="$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)" ;;
-            # A dispatch with no PR is the tick: pick the Change the Reviewer
-            # just refused, the same way the schedule does. Without this, a
-            # refusal waits on a cron GitHub has never fired on time here.
-            workflow_dispatch)
-              if [ "$KICKED" = "true" ] && [ -n "${DISPATCH_PR:-}" ]; then
-                # The event relay named this Change. Run only if it still needs
-                # a round: the picker, restricted to that one PR, says so.
-                pr="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)"
-              else
-                pr="${DISPATCH_PR:-$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)}"
-              fi
-              ;;
-          esac
-          if [ -z "$pr" ]; then
-            echo "No Change is waiting for a round; nothing to repair."
-            exit 0
+          pr="$DISPATCH_PR"
+          case "$pr" in ''|0*|*[!0-9]*) exit 1 ;; esac
+          reason="Explicit repair dispatch for PR #$pr"
+          if [ "$KICKED" = "true" ]; then
+            reason="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT='' node scripts/factory/next-fix.ts --reason)"
+            if [ -z "$reason" ]; then
+              echo "No Change is waiting for a round; nothing to repair."
+              exit 0
+            fi
           fi
           branch="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json headRefName --jq .headRefName)"
           case "$branch" in
@@ -215,7 +237,16 @@ jobs:
             if [ "$mergeable" = "CONFLICTING" ]; then echo "role=integrator"; else echo "role=repairer"; fi
             echo "pr=$pr"
             echo "branch=$branch"
+            echo "reason=$reason"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Capture the repair generation
+        id: snapshot
+        if: steps.resolve.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.resolve.outputs.pr }}
+        run: node scripts/factory/repair-state.ts capture
 
       - name: Check the round budget
         id: budget
@@ -223,6 +254,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.resolve.outputs.pr }}
+          FACTORY_ATTEMPT_REASON: ${{ steps.resolve.outputs.reason }}
         run: |
           set -euo pipefail
           if ! node scripts/factory/attempt.ts "$PR" review; then
@@ -300,6 +332,13 @@ jobs:
           legacy-id: ${{ vars.FACTORY_APP_ID }}
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"read","pull_requests":"read","issues":"read","actions":"read"}'
+      - name: Select the trusted OpenCode release
+        run: |
+          {
+            echo "FACTORY_OPENCODE_PACKAGE=$(node scripts/factory/opencode.mjs package)"
+            echo "OPENCODE_CONFIG_CONTENT=$(node scripts/factory/opencode.mjs config)"
+            echo "FACTORY_GENERATED_PATHS=$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; console.log(JSON.stringify(loadConfig().workspace?.generatedPaths ?? []))')"
+          } >> "$GITHUB_ENV"
       - name: Check out the Change
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -319,6 +358,7 @@ jobs:
           fi
 
       - name: Answer the findings
+        id: agent
         timeout-minutes: 45
         continue-on-error: true
         env:
@@ -345,17 +385,30 @@ jobs:
             the Change. Also write `.factory-handoff/status` as `review` after completion, or `blocked`
             when an owner decision is needed. A blocked or incomplete round is retained as an
             artifact and reported to the owner; it is not pushed.
+            Always write .factory-handoff/pr-body.md as a complete updated PR description with
+            Summary, Evidence and Merge Danger. Preserve its closing issue references and describe
+            the final query, tests and actual evidence. The trusted writer publishes this artifact;
+            your token cannot edit the PR. Consumer-declared generated cache paths are restored
+            from the base after validation, so exclude those cache hunks from the description.
             Resolve any unmerged paths before addressing other findings. Regenerate
             src/lib/api/generated.ts with pnpm generate:api-client when it conflicts.
             Preserve both sides' intended behaviour and add regression coverage.
             Read owner decision comments with author metadata before resolving a resumed task.
             If the intended behaviour requires an owner decision, describe the choice in reply.md
-            and set status to blocked. Never guess the owner's decision.
-        run: npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
+            and set status to blocked. Write .factory-handoff/owner-question.json with nonempty
+            question and recommendation strings (at most 2000 characters each) only for that
+            concrete unresolved owner choice. For technical blockers, omit this file.
+            Never guess the owner's decision.
+        run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
       - name: Verify the completed integration
+        id: validation
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPAIR_STATE: ${{ needs.ledger.outputs.state }}
         run: |
           test "$(cat .factory-handoff/status)" = review
+          node scripts/factory/round-publication.ts check-body
           test -z "$(git diff --name-only --diff-filter=U)"
           android_args=()
           if git diff --quiet origin/main -- android-app/; then android_args+=(--skip-android); fi
@@ -363,10 +416,14 @@ jobs:
 
       - name: Package the round
         if: always()
+        env:
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
         run: |
           set -euo pipefail
           mkdir -p .factory-handoff
+          printf '%s\n' "$AGENT_OUTCOME" > .factory-handoff/agent-outcome
           branch="${{ needs.ledger.outputs.branch }}"
+          node scripts/factory/round-publication.ts clean-generated
           git add -A
           if ! git diff --cached --quiet; then
             git -c user.name="convocarados-factory[bot]" \
@@ -380,8 +437,14 @@ jobs:
           # spent. Move the Change's branch to HEAD, but only as a fast-forward.
           bash scripts/factory/sync-round-branch.sh "$branch"
           if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
-            echo "Round made no commits on $branch."
-            exit 0
+            if [ "${{ steps.validation.outcome }}" = "success" ] && [ -f .factory-handoff/pr-body.md ]; then
+              git -c user.name="convocarados-factory[bot]" -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
+                commit --allow-empty -m "factory: refresh repair description for PR #${{ needs.ledger.outputs.pr }}"
+              bash scripts/factory/sync-round-branch.sh "$branch"
+            else
+              echo "Round made no commits on $branch."
+              exit 0
+            fi
           fi
           # Name the ref. A range bundle (`origin/$branch..HEAD`) stores the tip
           # as `HEAD` and no other ref, so the push job's fetch of
@@ -442,12 +505,27 @@ jobs:
           BRANCH: ${{ needs.ledger.outputs.branch }}
           HANDOFF_DIR: .factory-handoff
           ROUND_RESULT: ${{ needs.round.result }}
+          REPAIR_STATE: ${{ needs.ledger.outputs.state }}
         run: |
           set -euo pipefail
+          set +e
+          node scripts/factory/repair-state.ts check
+          current=$?
+          set -e
+          case "$current" in 0) ;; 10) exit 0 ;; *) exit "$current" ;; esac
           if [ "$ROUND_RESULT" != "success" ]; then
+            mkdir -p "$HANDOFF_DIR"
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
-            owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; console.log(loadConfig().owner)')"
-            printf '@%s integration or validation failed. Review this run and the retained artifacts, then comment /factory resume after resolving the decision.\n\n' "$owner" > "$HANDOFF_DIR/decision.md"
+            node --input-type=module -e '
+              import {readFileSync, writeFileSync} from "node:fs";
+              import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";
+              import {loadConfig} from "./scripts/factory/config.mjs";
+              const dir = process.env.HANDOFF_DIR;
+              const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
+              const question = read("owner-question.json");
+              const report = blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question);
+              writeFileSync(`${dir}/decision.md`, `${report}\n\nRun and retained artifacts: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}\n\n`);
+            '
             if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
             exit 0
@@ -466,6 +544,7 @@ jobs:
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then
+              node scripts/factory/round-publication.ts publish-body
               gh auth setup-git
               git push origin "$BRANCH"
               pushed=1

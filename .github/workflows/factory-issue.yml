@@ -198,6 +198,10 @@ jobs:
             `--skip-android` only if the diff cannot touch Kotlin), commit, then write the
             handoff to `.factory-handoff/`: `status` (`review` or `blocked`), `branch`, `title`,
             `pr-body.md`, and `comment.md`.
+            Only when a concrete unresolved owner choice prevents implementation, also write
+            owner-question.json in that directory with nonempty question and recommendation
+            strings (at most 2000 characters each). Technical failures are not owner decisions;
+            omit that file and report the exact failing step, run and retained work instead.
 
             Do not push, open the Change, comment, or label: the `deliver` job does all four
             with a token minted after you finish, because an App token expires in 60 minutes
@@ -206,7 +210,7 @@ jobs:
 
             Do not merge, do not touch a human branch. If the Issue has no verifiable
             acceptance criterion, that is Blocked — say so in the handoff, do not improvise.
-        run: npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"
+        run: node scripts/factory/opencode.mjs run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"
 
       # `continue-on-error` hides how the agent step ended; `deliver` quotes the
       # real result in the Blocked comment (see factory-fix.yml).

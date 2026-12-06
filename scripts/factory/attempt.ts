@@ -22,6 +22,8 @@ const GATE_ATTEMPTS = loadConfig().limits.attemptsPerTask;
 const ISSUE_ATTEMPTS = 6;
 const BLOCKED_LABEL = "factory:blocked";
 const ATTEMPT_MARKER = "factory: attempt";
+const REPOSITORY = process.env.GITHUB_REPOSITORY || execFileSync("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { encoding: "utf8" }).trim();
+if (!/^[\w.-]+\/[\w.-]+$/.test(REPOSITORY)) throw new Error("Invalid repository for Attempt ledger");
 
 function gh(args: string[]): string {
   try {
@@ -40,7 +42,7 @@ function resolveKind(ref: string): "issue" | "pr" {
   if (ref.startsWith("#")) return "issue";
   if (!/^\d+$/.test(ref)) return "pr";
   for (const kind of ["pr", "issue"] as const) {
-    if (gh([kind, "view", ref, "--json", "number", "--repo", "Cabeda/Convocados"]).trim()) return kind;
+    if (gh([kind, "view", ref, "--json", "number", "--repo", REPOSITORY]).trim()) return kind;
   }
   console.error(`cannot resolve ${ref} to a PR or an Issue — refusing to guess the Attempt budget`);
   process.exit(2);
@@ -48,7 +50,7 @@ function resolveKind(ref: string): "issue" | "pr" {
 
 function attemptsFor(ref: string, gate: string | undefined): number {
   const kind = resolveKind(ref);
-  const raw = gh([kind, "view", ref, "--json", "comments,labels", "--repo", "Cabeda/Convocados"]);
+  const raw = gh([kind, "view", ref, "--json", "comments,labels", "--repo", REPOSITORY]);
   if (!raw) return 0;
 
   const data = (() => {
@@ -95,7 +97,12 @@ if (flags.includes("--set")) {
   // three-round handoff to Cabeda can never fire. Reproduced 2026-11-27 on
   // #1873: "Attempt 1 recorded" in the log, no comment on the Change.
   try {
-    execFileSync("gh", [kind, "comment", ref, "--body", body, "--repo", "Cabeda/Convocados"], {
+    const run = process.env.GITHUB_RUN_ID;
+    if (run && !/^[1-9]\d*$/.test(run)) throw new Error("Invalid workflow run ID");
+    const reason = (process.env.FACTORY_ATTEMPT_REASON ?? "").replace(/[\r\n<>`]/g, " ").slice(0, 1500).trim();
+    const evidence = reason ? `${body}\nReason: ${reason}` : body;
+    const recorded = run ? `${evidence}\n<!-- factory:run:${run} -->` : evidence;
+    execFileSync("gh", [kind, "comment", ref, "--body", recorded, "--repo", REPOSITORY], {
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {

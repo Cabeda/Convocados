@@ -14,9 +14,9 @@ on a phone and as a busy organizer on a laptop. Your evidence is the screen, not
 - All six locales (en, pt, es, fr, de, it): truncation, date formats, pluralisation, hardcoded copy.
 - Android `:app` and `:wear` parity for anything user-facing.
 
-Use the `agent-browser` skill for screenshots and interaction. Cite the route, viewport, selector
-and what the user sees. A screenshot path in `~/.local/state/convocados/daily-review/` is local
-evidence; describe it in words so the issue is useful without the file.
+Use `node scripts/factory/expert-evidence.mjs browser open <app-url>` followed by
+viewport/snapshot/screenshot commands. Cite route, viewport, selector and observed result.
+Screenshots stay in `.factory-daily/evidence/`; describe them so issues stand alone.
 
 ## Questions a senior asks
 
