@@ -134,8 +134,8 @@ Before you start:
 Read the authorization seam around every event route the recent changes touch. Check who can call
 it (owner, admin, player, anonymous, invited-pending, password-locked) and what they get. Inspect
 invite/calendar/OAuth/MCP/API tokens for scope, expiry and reuse. Trace input from webhooks, URL
-fields, search, pagination and headers into queries, redirects and rendered HTML. Run `pnpm audit`
-and read open CodeQL alerts (`gh api "repos/:owner/:repo/code-scanning/alerts?state=open"`).
+fields, search, pagination and headers into queries, redirects and rendered HTML. Read dependency-audit evidence from CI (`gh run view`)
+and CodeQL alerts with `node scripts/factory/expert-evidence.mjs github code-scanning/alerts?state=open`.
 
 A finding needs a reachable path (`file:line`) and a concrete request or sequence with the observed
 or expected impact. A scanner hit with no reachable path is not a finding. P0 if exploitable now;

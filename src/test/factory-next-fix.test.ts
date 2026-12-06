@@ -8,7 +8,7 @@ import { roleLogin } from "../../scripts/factory/config.mjs";
  */
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type FixCandidate, needsFix, pickFix, restrictTo } from "../../scripts/factory/next-fix";
+import { type FixCandidate, needsFix, pickFix, restrictTo, repairReason } from "../../scripts/factory/next-fix";
 
 const HEAD = "aaaa1111bbbb2222";
 const KEY = "test-key";
@@ -82,6 +82,13 @@ describe("needsFix", () => {
 
   it("rounds on a red check even with no review", () => {
     expect(needsFix(pr({ entries: [], failingChecks: ["CI"] }))).toBe(true);
+  });
+
+  it("reports the captured-head reason for each automatic repair trigger", () => {
+    expect(repairReason(pr({ entries: [], failingChecks: ["CI: FAILURE https://github.com/o/r/actions/runs/7"] }))).toContain("CI: FAILURE");
+    expect(repairReason(pr())).toContain(`signed review refused ${HEAD}`);
+    expect(repairReason(pr({ entries: [], mergeable: "CONFLICTING" }))).toContain("conflicts");
+    expect(repairReason(pr({ entries: [] }))).toBeNull();
   });
 
   it("stops at the round budget, because a no-op round never clears the marker", () => {

@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
+import { claAllowlist } from "../../scripts/factory/config.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const workflowsDir = resolve(repoRoot, ".github/workflows");
@@ -209,6 +210,7 @@ describe("master-bot action references are immutable", () => {
   const files = [
     ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
     ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
+    ".github/workflows/factory-decisions.yml",
     ".github/actions/factory-token/action.yml",
   ];
   it.each(files)("%s requires full commit SHAs for every remote action", file => {
@@ -344,15 +346,12 @@ describe("a run never leaves the checkout", () => {
   }
 });
 
-describe("the CLA allowlist names the factory App exactly", () => {
-  // The App is `convocarados-factory` (its PRs are authored by
-  // `app/convocarados-factory`). A typo in the allowlist leaves that name
-  // unmatched and a PR authored by the App goes red with "Committers of Pull
-  // Request number N have to sign the CLA" — a signature the bot cannot give
-  // (GH #1464).
-  it("exempts the identity that signs the factory's commits", () => {
+describe("the CLA preserves historical factory identities", () => {
+  // Existing commits keep their original App identity after a role cutover.
+  it("exempts the exact legacy login on existing factory commits", () => {
     const raw = readFileSync(join(workflowsDir, "cla.yml"), "utf8");
-    const allowlist = /allowlist:\s*"([^"]+)"/.exec(raw)?.[1] ?? "";
+    expect(raw).toContain("allowlist: ${{ steps.cla-allowlist.outputs.allowlist }}");
+    const allowlist = claAllowlist();
     expect(
       allowlist.split(",").map((name) => name.trim()),
       "cla.yml must exempt the factory App by its exact login",
@@ -365,17 +364,14 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   // #1807 shipped `convocados-factory[bot]` — one letter short of the App's
   // login — and went red on the CLA with a green suite.
   //
-  // Every workflow that runs the agent commits: the action commits whatever the
-  // agent leaves in the tree, and the Reviewer's own verdict file is enough to
-  // make the tree dirty. A workflow missing the identity dies before its first
-  // thought ("empty ident name … not allowed").
+  // Explicit committing workflows configure an identity; CLI observation roles
+  // no longer inherit the retired action's automatic commits and PR creation.
   const COMMITTING = workflowFiles.filter((file) =>
-    readFileSync(join(workflowsDir, file), "utf8").includes("anomalyco/opencode/github"),
+    readFileSync(join(workflowsDir, file), "utf8").includes("git config user.name"),
   );
 
   const allowlist = () => {
-    const raw = readFileSync(join(workflowsDir, "cla.yml"), "utf8");
-    return (/allowlist:\s*"([^"]+)"/.exec(raw)?.[1] ?? "")
+    return claAllowlist()
       .split(",")
       .map((name) => name.trim());
   };
@@ -399,21 +395,12 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   });
 });
 
-describe("the agent action can start on a bot-authored Change", () => {
-  // The action asserts the *actor's* repo permission and skips it only when
-  // TOKEN is set. A PR authored by the factory App has actor
-  // `convocarados-factory[bot]`, whose collaborator permission is `none` — the
-  // minted token's scopes do not change that — so the reviewer dies before its
-  // first thought with "User ... does not have write permissions". That is the
-  // factory's main customer, so every agent step must carry TOKEN.
-  const agentWorkflows = () =>
-    workflowFiles.filter((file) =>
-      readFileSync(join(workflowsDir, file), "utf8").includes("anomalyco/opencode/github"),
-    );
-
-  it.each(agentWorkflows())("%s sets TOKEN for the action", (file) => {
-    const raw = readFileSync(join(workflowsDir, file), "utf8");
-    expect(raw, `${file} must pass TOKEN to the action`).toMatch(/^ +TOKEN: /m);
+describe("CLI maintenance authenticates as the configured App", () => {
+  it.each(["factory-sweep.yml", "factory-janitor.yml"])("%s passes the minted token to gh", file => {
+    const doc = parse(readFileSync(join(workflowsDir, file), "utf8"));
+    const steps = Object.values(doc.jobs).flatMap(job => (job as { steps: { run?: string; env?: Record<string, string> }[] }).steps);
+    const agent = steps.find(step => step.run?.includes("opencode.mjs run"));
+    expect(agent?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
   });
 });
 
@@ -542,8 +529,10 @@ describe("a refused Change gets its round from the tick", () => {
   it("falls back to the picker on a dispatch with no PR", () => {
     // The reviewer signs a refuse and nothing happens until the loop runs; its
     // own cron is unreliable, so the tick must be able to start it.
-    const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
-    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)}\"");
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8"));
+    expect(doc.jobs.pick.if).toContain("inputs.pr == ''");
+    expect(doc.jobs.pick.steps.at(-1).run).toBe("node scripts/factory/next-fix.ts");
+    expect(doc.jobs.ledger.if).toContain("inputs.pr != ''");
   });
 });
 

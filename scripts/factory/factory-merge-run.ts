@@ -9,6 +9,7 @@
  *   node scripts/factory/factory-merge-run.ts             # merge what is eligible
  *   DRY_RUN=true node scripts/factory/factory-merge-run.ts # report only
  */
+import { handoffOwnerMerge } from "./owner-merge.ts";
 import { loadConfig } from "./config.mjs";
 import { execFileSync } from "node:child_process";
 import {
@@ -83,7 +84,9 @@ function checksFor(pr: RawPr): Check[] {
   }>(["pr", "view", String(pr.number), "--repo", REPO, "--json", "statusCheckRollup"]);
   return (statusCheckRollup ?? []).map((c) => ({
     name: c.name ?? c.context ?? "check",
-    conclusion: c.conclusion ?? c.state ?? null,
+    // GraphQL CheckRun/StatusContext enums are uppercase; the gate consumes
+    // the same lowercase conclusions as REST. Unknown values still fail shut.
+    conclusion: (c.conclusion ?? c.state)?.toLowerCase() ?? null,
     completedAt: c.completedAt ?? null,
   }));
 }
@@ -133,6 +136,16 @@ function main(): number {
     const { facts, verdict } = factsFor(pr);
     console.log(explain(facts, verdict));
     if (!verdict.eligible) {
+      try {
+        if (handoffOwnerMerge(facts, gh, { owner: loadConfig().owner, repo: REPO, dryRun: DRY_RUN })) {
+          console.log(`${DRY_RUN ? "would hand" : "handed"} #${pr.number} to the owner; active queue released`);
+          continue;
+        }
+      } catch (error) {
+        console.log(`owner handoff for #${pr.number} failed; a later tick will retry: ${error}`);
+        continue;
+      }
+
       // A stale base is the one block the machine can clear itself, but not in
       // this run: `update-branch` rewrites the head, the Reviewer has not seen
       // the new one, and the next tick merges on a fresh review and fresh CI.
@@ -140,8 +153,13 @@ function main(): number {
       // leave the branch stale forever — it clears once the update lands.
       const actionable = verdict.reasons.filter((r) => !r.includes("UNKNOWN"));
       if (actionable.length > 0 && actionable.every((r) => r.includes(BEHIND_BASE))) {
+        if (DRY_RUN) {
+          console.log(`would update #${pr.number} onto ${pr.baseRefName}`);
+          continue;
+        }
         try {
-          gh(["pr", "update-branch", String(pr.number), "--repo", REPO]);
+          gh(["api", "--method", "PUT", `repos/${REPO}/pulls/${pr.number}/update-branch`,
+            "--raw-field", `expected_head_sha=${pr.headRefOid}`]);
           console.log(`updated #${pr.number} onto ${pr.baseRefName}`);
         } catch (error) {
           console.log(`could not update #${pr.number}: ${error}`);

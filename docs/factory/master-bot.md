@@ -8,6 +8,8 @@ gh variable set FACTORY_PAUSED --body true
 
 The Factory starts with one GitHub App. Logical roles use the default identity in
 `factory.json`. An individual role can select another identity later.
+The CLA workflow resolves active App accounts from that same registry. Changing
+a role's identity needs no separate CLA allowlist entry or signature by the bot.
 
 ## Register or reuse the App
 
@@ -72,6 +74,25 @@ The factory configuration and workflow changes themselves require owner review.
 The runtime opens PRs as the App. Once the cutover succeeds, remove `FACTORY_PAT`.
 GitHub mobile mention notifications deliver decision requests to the configured owner.
 Enable them in GitHub and on the phone, then verify delivery with a test incident.
+
+## Trusted pull request events
+
+GitHub's [public-repository event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
+blocks `pull_request_target` unless an applicable event policy allows it. From a
+reviewed checkout of `main`, use the owner's administrative `gh` session:
+
+```sh
+node scripts/factory/actions-policy.mjs
+node scripts/factory/actions-policy.mjs --apply
+```
+
+The first command only plans. The second creates or updates the named repository
+policy and verifies its read-back. The declared configuration is
+`.github/factory-actions-policy.json`; it targets only CLA and owner decisions,
+retaining their comment, issue, schedule and manual events. Additional restrictions
+or inherited policies require manual review. Keep Administration off the App.
+Adding a role bot needs no event-policy entry. Preview cleanup needs its own review
+and scoped policy; this setup does not enable privileged events repository-wide.
 
 ## Role permissions
 
@@ -142,8 +163,13 @@ mentions the owner and applies `needs-human`. Check incident links and workflow
 logs for the failure, then supply the decision. Automatic image rollback requires
 a separately approved compatibility-aware runbook.
 
-The janitor mentions the owner when an Issue or PR becomes blocked. Record the
+The owner-decision workflow mentions the owner when an Issue or PR becomes blocked. Record the
 needed decision and comment `/factory resume` from the account in `owner`.
-The janitor clears the blocking labels and the dispatcher resumes the work.
+This deterministic controller runs independently of advisory housekeeping. Event
+and scheduled passes share a lock per Issue or PR, recheck its current hold,
+clear the blocking labels, and wake the dispatcher only after a valid resume.
+The `factory:resume-pending` handoff remains until dispatch succeeds, so a failed
+acknowledgement or wake is retried by the backup sweep. Resume commands must be
+later than the latest block; if both timestamps share a second, send the command again.
 That exact owner command renews the bounded repair budget. Other commenters cannot
 renew it. The pause switch stops remediation while monitoring continues.

@@ -18,6 +18,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     title: event.title,
     location: event.location,
     dateTime: event.dateTime,
+    timezone: event.timezone,
     url,
     description: `Convocados game — ${event.title}`,
     recurrence,
