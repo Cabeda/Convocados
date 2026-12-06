@@ -364,12 +364,10 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   // #1807 shipped `convocados-factory[bot]` — one letter short of the App's
   // login — and went red on the CLA with a green suite.
   //
-  // Every workflow that runs the agent commits: the action commits whatever the
-  // agent leaves in the tree, and the Reviewer's own verdict file is enough to
-  // make the tree dirty. A workflow missing the identity dies before its first
-  // thought ("empty ident name … not allowed").
+  // Explicit committing workflows configure an identity; CLI observation roles
+  // no longer inherit the retired action's automatic commits and PR creation.
   const COMMITTING = workflowFiles.filter((file) =>
-    readFileSync(join(workflowsDir, file), "utf8").includes("anomalyco/opencode/github"),
+    readFileSync(join(workflowsDir, file), "utf8").includes("git config user.name"),
   );
 
   const allowlist = () => {
@@ -397,21 +395,12 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   });
 });
 
-describe("the agent action can start on a bot-authored Change", () => {
-  // The action asserts the *actor's* repo permission and skips it only when
-  // TOKEN is set. A PR authored by the factory App has actor
-  // `convocarados-factory[bot]`, whose collaborator permission is `none` — the
-  // minted token's scopes do not change that — so the reviewer dies before its
-  // first thought with "User ... does not have write permissions". That is the
-  // factory's main customer, so every agent step must carry TOKEN.
-  const agentWorkflows = () =>
-    workflowFiles.filter((file) =>
-      readFileSync(join(workflowsDir, file), "utf8").includes("anomalyco/opencode/github"),
-    );
-
-  it.each(agentWorkflows())("%s sets TOKEN for the action", (file) => {
-    const raw = readFileSync(join(workflowsDir, file), "utf8");
-    expect(raw, `${file} must pass TOKEN to the action`).toMatch(/^ +TOKEN: /m);
+describe("CLI maintenance authenticates as the configured App", () => {
+  it.each(["factory-sweep.yml", "factory-janitor.yml"])("%s passes the minted token to gh", file => {
+    const doc = parse(readFileSync(join(workflowsDir, file), "utf8"));
+    const steps = Object.values(doc.jobs).flatMap(job => (job as { steps: { run?: string; env?: Record<string, string> }[] }).steps);
+    const agent = steps.find(step => step.run?.includes("opencode.mjs run"));
+    expect(agent?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
   });
 });
 

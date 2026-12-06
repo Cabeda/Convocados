@@ -120,6 +120,11 @@ jobs:
         env:
           DATABASE_URL: file:./prisma/dev.db
 
+      - name: Resolve the trusted V2 runtime
+        run: |
+          echo "FACTORY_OPENCODE_PACKAGE=$(node scripts/factory/opencode.mjs package)" >> "$GITHUB_ENV"
+          echo "OPENCODE_CONFIG_CONTENT=$(node scripts/factory/opencode.mjs config)" >> "$GITHUB_ENV"
+
       - name: Start the Change branch
         # The branch exists before the agent does. A run that stalls, or is
         # killed at the step timeout, then still leaves its work on `factory/*`
@@ -150,27 +155,13 @@ jobs:
         # Advisory, not a gate: an agent that wanders until the timeout must not
         # redden the very Checks it exists to serve.
         continue-on-error: true
-        uses: anomalyco/opencode/github@latest
         env:
-          # The job's own token: read the repo and report. It cannot push or open
-          # a Change even if it outlives the run.
-          GITHUB_TOKEN: ${{ github.token }}
-          # The action asserts the *actor's* write permission and skips it only
-          # when TOKEN is set. A factory PR's actor is the App, whose repo
-          # permission is `none` (the installation scopes do not change that),
-          # so without this the reviewer cannot run on a factory Change at all.
-          TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        with:
-          model: ${{ vars.FACTORY_MODEL }}
-          agent: fixer
-          # A shared session publishes the transcript, and a transcript of a
-          # failing run can quote a DATABASE_URL or a token. Permanently off.
-          share: "false"
-          use_github_token: true
-          prompt: |
+          MODEL: ${{ vars.FACTORY_MODEL }}
+          FIX_PROMPT: |
             Work Issue #${{ needs.queue.outputs.issue }} as the Fixer, in Issue mode.
 
             Follow `.opencode/agents/fixer.md`, and read `.opencode/skills/high-quality-pr/SKILL.md`
@@ -202,6 +193,7 @@ jobs:
             token minted after you finish. If the Issue has no verifiable acceptance criterion, or
             the work does not fit 400 lines / 20 files, that is Blocked — say so in the handoff and
             stop.
+        run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --agent fixer --model "$MODEL" "$FIX_PROMPT" --standalone
 
       # `continue-on-error` hides how the agent step ended, and a run that died
       # in a second reads the same as one that ran its whole budget. `outcome` is

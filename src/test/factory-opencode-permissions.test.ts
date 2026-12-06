@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveAction, verifyCore } from "../../scripts/factory/opencode-permissions.mjs";
+import { effectiveAction, verifyCore, verifyMaintenance } from "../../scripts/factory/opencode-permissions.mjs";
 
 describe("V2 permission contract", () => {
   it("matches whole paths, last-rule overrides and no-argument shell patterns", () => {
@@ -15,4 +15,14 @@ describe("V2 permission contract", () => {
       expect(() => verifyCore(agent, [...rules, { action: "webfetch", resource: "*", effect: "allow" }])).toThrow("webfetch");
     }
   });
+  it.each(["sweeper", "janitor"])("rejects missing V2 boundaries for %s without blocking its intended effects", agent => {
+    const rules = [{ action: "*", resource: "*", effect: "deny" },
+      { action: "shell", resource: "gh pr list", effect: "allow" },
+      { action: "shell", resource: agent === "sweeper" ? "gh issue create *" : "git push origin --delete factory/*", effect: "allow" }];
+    expect(verifyMaintenance(agent, rules)).toMatchObject({ agent, checks: 10, status: "passed" });
+    for (const action of ["webfetch", "shell", "edit", "subagent"]) {
+      expect(() => verifyMaintenance(agent, [...rules, { action, resource: "*", effect: "allow" }])).toThrow("unexpected");
+    }
+  });
+
 });
