@@ -141,10 +141,9 @@ Before you start:
 2. Read `.opencode/skills/daily-review/references/sre.md`.
 3. Read the shared context: recent changes, open Changes, and the last release.
 
-Read-only production access is allowed: `curl -s https://convocados.cabeda.dev/api/health`,
-`fly status`, `fly logs` (only if the token is valid), and `scripts/prod-query.sh`. Never deploy,
-scale, restart, migrate, or change a secret. If `fly` auth is expired, say so and fall back to the
-health endpoint and the code.
+Read app health through the evidence helper's browser open/snapshot commands and inspect
+release/operations CI evidence with `gh run view`. Fly and production DB access are unavailable
+in discovery; record missing measurements in notes. Never infer a successful check from missing data.
 
 Check the job queue (`ScheduledJob` failures/retries), Litestream and DB growth, scheduler
 frequency, hot-path queries, cache headers, image/bundle size, and the cost of idle machines and

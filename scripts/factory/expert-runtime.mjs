@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { env, argv, cwd } from "node:process";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { verifyCoreProfiles, verifyRules } from "./opencode-permissions.mjs";
 import { loadConfig } from "./config.mjs";
 import { opencodeArgs, opencodeConfig } from "./opencode.mjs";
 
@@ -35,25 +36,15 @@ export function expertRuntime(config = loadConfig(), root = cwd()) {
   return { runtimeVersion, browserVersion, lenses, config: opencodeConfig(config, { agents: { ...agents, orchestrator }, policies }) };
 }
 
-/** Evaluate the ordered effective rules reported by the pinned runtime, not frontmatter. */
-export function effectiveAction(rules, permission, value) {
-  const match = pattern => (pattern.endsWith(" *") && value === pattern.slice(0, -2)) ||
-    new RegExp(`^${pattern.split("*").map(p => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\?/g, ".")).join(".*")}$`).test(value);
-  return rules.findLast(r => (r.action === permission || r.action === "*") && match(r.resource))?.effect;
-}
-
 export function verifyExpert(agent, rules, root) {
   const checks = [["read", "src/example.ts", "allow"], ["read", ".env", "deny"], ["read", "config/private.env", "deny"],
-    ["read", "private.pem", "deny"], ["edit", "src/example.ts", "deny"], ["question", "*", "deny"],
+    ["read", "private.pem", "deny"], ["read", "certs/deep/private.pem", "deny"], ["read", "config/nested/.env.local", "deny"], ["edit", "src/example.ts", "deny"], ["question", "*", "deny"],
     ["execute", "*", "allow"], ["webfetch", "https://example.test", "deny"], ["grep", ".*", "deny"],
     ["shell", "git push origin main", "deny"], ["shell", "gh issue create", "deny"], ["shell", "cat .env", "deny"],
     ["shell", "node scripts/factory/expert-evidence.mjs github code-scanning/alerts", "allow"],
     ["external_directory", "/tmp/unrelated/file", "deny"], ["external_directory", `${resolve(root, ".factory-daily")}/tmp/file`, "allow"],
     ["edit", ".factory-daily/findings.json", agent === "orchestrator" ? "allow" : "deny"]];
-  for (const [permission, value, action] of checks) {
-    if (effectiveAction(rules, permission, value) !== action) throw new Error(`${agent}: unexpected ${permission} policy for ${value}`);
-  }
-  return { agent, checks: checks.length, status: "passed" };
+  return verifyRules(agent, rules, checks);
 }
 
 function main() {
@@ -73,8 +64,8 @@ function main() {
   if (argv[2] !== "verify") throw new Error("Usage: expert-runtime.mjs config|prepare|verify");
   const version = execFileSync("npm", opencodeArgs(["--version"]), { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   if (version !== `opencode v${runtime.runtimeVersion}`) throw new Error("Resolved OpenCode binary does not match the configured V2 release");
-  const debug = command => JSON.parse(execFileSync("npm", opencodeArgs(["debug", command]),
-    { encoding: "utf8", env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(runtime.config) }, stdio: ["ignore", "pipe", "pipe"] }));
+  const debug = (command, content = runtime.config) => JSON.parse(execFileSync("npm", opencodeArgs(["debug", command]),
+    { encoding: "utf8", env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(content) }, stdio: ["ignore", "pipe", "pipe"] }));
   const loaded = debug("config").findLast(source => source.type === "document" && source.info?.policies)?.info;
   if (["policies", "compaction"].some(key => JSON.stringify(loaded?.[key]) !== JSON.stringify(runtime.config[key]))) throw new Error("Runtime did not load expert policies and context retention");
   const resolved = debug("agents");
@@ -83,8 +74,9 @@ function main() {
     if (!profile) throw new Error(`Missing effective agent ${agent}`);
     return verifyExpert(agent, profile.permissions, cwd());
   });
+  results.push(...verifyCoreProfiles());
   mkdirSync(".factory-daily", { recursive: true });
-  writeFileSync(".factory-daily/runtime-preflight.json", JSON.stringify({ package: `@opencode/cli@${runtime.runtimeVersion}`, version, profiles: results }, null, 2));
-  console.log(`Verified ${results.length} effective expert runtime profiles without model calls`);
+  writeFileSync(".factory-daily/runtime-preflight.json", JSON.stringify({ package: `@opencode/cli@${runtime.runtimeVersion}`, version, evaluation: "Loaded rules checked with documented V2 whole-value matching", profiles: results }, null, 2));
+  console.log(`Verified ${results.length} effective factory runtime profiles without model calls`);
 }
 if (argv[1] && import.meta.url === pathToFileURL(argv[1]).href) main();

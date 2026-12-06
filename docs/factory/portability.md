@@ -26,7 +26,8 @@ a drop-in plugin. Extraction must also separate the application-specific gate
 mission from the shared orchestration. Consumers should pin a runtime version and
 keep credentials in their own repository; models must not acquire publication keys.
 
-`runtime.opencode` selects one exact stable OpenCode 2 release for implementation, repair, review and daily experts;
+The launcher landed in #2138; workflow/expert integration is the rollout in #2136.
+Check those PRs for activation state. `runtime.opencode` selects one exact stable OpenCode 2 release for implementation, repair, review and daily experts;
 `scripts/factory/opencode.mjs` resolves it from consumer configuration. The repair
 job selects its package before checking out a Change, so old branches need no new
 launcher file and cannot choose the package used to start their repair.
@@ -37,8 +38,10 @@ trusted-main workflow before changing that workflow to invoke it. A PR reviewer
 cannot load a new launcher from a trusted checkout that does not contain it yet.
 
 `experts` selects lenses and the consumer's orchestration prompt. The generated
-native V2 permission list is checked against the effective runtime configuration before model
-calls. Temporary/cache/state files stay in `.factory-daily/`; only named publication
+native V2 permission list is loaded from the pinned CLI before model calls. The shared
+`opencode-permissions.mjs` checker uses documented whole-value matching (`*` includes `/`),
+checks nested secret paths, and also checks factory/fixer/reviewer token and edit guards.
+This validates loaded rules and their expected semantics, not live tool execution. Temporary/cache/state files stay in `.factory-daily/`; only named publication
 files, preflight results and PNG evidence are uploaded. The read-only evidence adapter
 confines API reads to the current repository and browser navigation to the configured
 app origin. Native fetch/grep are denied; bounded Git source search respects ignore rules and excludes env/PEM files without requiring ripgrep on runners. Complete/degraded lens reporting and retries are the next part of #2117;
@@ -50,8 +53,8 @@ OpenCode 2 adoption is tracked by capability, with execution evidence per slice:
 
 | Capability | Factory use and status |
 | --- | --- |
-| Code Mode | Enabled for expert batching; nested tools retain their permissions. |
-| Native permissions and hard policies | Generated expert rules; effective profiles and loaded policy configuration verified before inference. |
+| Code Mode | #2136 enables expert batching; nested tools retain their permissions. |
+| Native permissions and hard policies | #2136 generates expert rules; effective profiles and loaded policy configuration verified before inference. |
 | Private CI servers | `--standalone` prevents attaching to another run's server. |
 | Context compaction | Shared launcher retains 16,000 recent tokens and reserves 15% for compaction. |
 | Background subagents | Prompt waits for completion; durable completion checks, failed-lens retries and degraded notifications remain #2117. |

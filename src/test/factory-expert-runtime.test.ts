@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -42,6 +42,15 @@ describe("expert runtime policy", () => {
   });
   it.each([{ runtime: { opencode: "latest", browser: "1.2.3" } }, { experts: { lenses: ["../outside"] } }])("rejects unsafe runtime configuration", change => {
     expect(() => expertRuntime({ ...config, ...change }, root)).toThrow();
+  });
+});
+
+describe("expert instruction contract", () => {
+  it("keeps lens instructions and references within the automated evidence interface", () => {
+    const dirs = [".opencode/agents/daily", ".opencode/skills/daily-review/references"];
+    const files = [".opencode/skills/daily-review/SKILL.md", ...dirs.flatMap(dir => readdirSync(dir).filter(f => f.endsWith(".md")).map(f => `${dir}/${f}`))];
+    for (const file of files) expect(readFileSync(file, "utf8").replace(/^---[\s\S]*?---/, ""), file).not.toMatch(/`(?:gh api|git log|pnpm (?:audit|vitest)|agent-browser|curl |fly (?:status|logs)|scripts\/prod-query\.sh)/);
+    expect(readFileSync(".opencode/agents/daily/ux.md", "utf8")).not.toMatch(/~\/\.local\/state|\/tmp\/\*|~\/\.cache/);
   });
 });
 

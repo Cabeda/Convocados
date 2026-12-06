@@ -9,24 +9,6 @@ permissions:
   - action: external_directory
     resource: "*"
     effect: deny
-  - action: external_directory
-    resource: "~/.local/state/convocados/daily-review/*"
-    effect: allow
-  - action: external_directory
-    resource: "/tmp/*"
-    effect: allow
-  - action: external_directory
-    resource: "~/.cache/*"
-    effect: allow
-  - action: read
-    resource: "~/.local/state/convocados/daily-review/*"
-    effect: allow
-  - action: read
-    resource: "/tmp/*"
-    effect: allow
-  - action: read
-    resource: "~/.cache/*"
-    effect: allow
   - action: read
     resource: "*.env"
     effect: deny
