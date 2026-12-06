@@ -24,18 +24,39 @@ export const GET: APIRoute = async ({ params, request }) => {
   }
 
   const now = new Date();
+  // A cancelled/archived series is not an upcoming game, whichever side of the
+  // membership split it lands on.
+  const upcoming = { dateTime: { gte: now }, archivedAt: null } as const;
 
   // Fetch upcoming events the user owns
   const ownedEvents = await prisma.event.findMany({
-    where: { ownerId: userId, dateTime: { gte: now } },
+    where: { ...upcoming, ownerId: userId },
     orderBy: { dateTime: "asc" },
     take: 200,
   });
 
-  // Fetch upcoming events the user has joined
-  const playerEntries = await prisma.player.findMany({
-    where: { userId, event: { dateTime: { gte: now } } },
-    select: { event: true },
+  // Fetch upcoming events the user has joined. Membership is the ADR 0016
+  // identity — an EventPlayer linked to this account on a live GameParticipant
+  // — because accepting an invite writes that identity and no legacy Player
+  // row (#2147). The Player row stays as a second source for older joins, but
+  // only while un-archived: a leave soft-archives it, so filtering it is what
+  // drops a game the player left.
+  const joinedEvents = await prisma.event.findMany({
+    where: {
+      ...upcoming,
+      OR: [
+        { players: { some: { userId, archivedAt: null } } },
+        {
+          eventPlayers: {
+            some: {
+              userId,
+              participations: { some: { archivedAt: null, status: "active" } },
+            },
+          },
+        },
+      ],
+    },
+    orderBy: { dateTime: "asc" },
     take: 200,
   });
 
@@ -43,7 +64,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   const ownedIds = new Set(ownedEvents.map((e) => e.id));
   const allEvents = [
     ...ownedEvents,
-    ...playerEntries.map((p) => p.event).filter((e) => !ownedIds.has(e.id)),
+    ...joinedEvents.filter((e) => !ownedIds.has(e.id)),
   ];
 
   // Sort by date
