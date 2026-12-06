@@ -3,12 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../../scripts/factory/config.mjs";
+import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
+import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -16,9 +17,10 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
   const output = path.join(dir, "output");
   writeFileSync(data, JSON.stringify({
     failAck: options.failAck,
-    issues: [7, 8].map(number => ({ number, state: options.state ?? "open", labels: [{ name: "needs-human" }] })),
+    issues: [7, 8].map(number => ({ number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined, labels: [{ name: "needs-human" }] })),
     comments: Object.fromEntries([7, 8].map(number => [number, [
       ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: "bot" }, created_at: "2026-12-05T10:01:00Z" }]),
+      ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
     ]])),
   }));
@@ -34,7 +36,8 @@ if (args.includes('DELETE')) {
   const issue = state.issues.find(issue => issue.number === number);
   issue.labels = issue.labels.filter(item => item.name !== label);
 } else if (args[0] === 'api') {
-  if (endpoint.includes('issues?')) {
+  if (endpoint.includes('/pulls/')) result = { head: { sha: 'a'.repeat(40) } };
+  else if (endpoint.includes('issues?')) {
     const label = decodeURIComponent(endpoint.match(/labels=([^&]+)/)[1]);
     result = state.issues.filter(issue => issue.labels.some(item => item.name === label));
   } else if (endpoint.includes('/comments?')) result = state.comments[number];
@@ -60,7 +63,7 @@ if (result !== undefined) console.log(JSON.stringify([result]));
       execFileSync(process.execPath, [controller, ...(mode ? [typeof mode === "string" ? `--${mode}` : "--pick"] : [])], {
         cwd: root, stdio: "pipe",
         env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}`,
-          STATE: data, CALLS: calls, GITHUB_OUTPUT: output, FACTORY_DECISION_TARGET: target },
+          STATE: data, CALLS: calls, FACTORY_APP_KEY: "notice-fixture", GITHUB_OUTPUT: output, FACTORY_DECISION_TARGET: target },
       });
       return readFileSync(output, "utf8");
     },
@@ -140,6 +143,29 @@ describe("owner decision controller CLI", () => {
       f.run("7");
       expect(f.state().comments["7"]).toHaveLength(count);
     } finally { f.cleanup(); }
+  });
+
+  it("recognizes the exact-head merge notice instead of sending repair instructions", () => {
+    const f = fixture("stranger", "No decision yet", { notified: false, ownerMerge: {} });
+    try {
+      expect(f.run("7", true)).toContain("targets=[]");
+      f.run("7");
+      expect(f.calls().some(args => args[0] === "issue" || args.includes("DELETE"))).toBe(false);
+      expect(f.state().issues[0].labels).toEqual([{ name: "needs-human" }]);
+    } finally { f.cleanup(); }
+  });
+  it.each([{ head: "b".repeat(40) }, { author: "stranger" }, { author: roleLogin("implementer"), unsigned: true }, { key: "wrong" }])("rejects stale/forged merge notices: %j", ownerMerge => {
+    const f = fixture("stranger", "No decision yet", { notified: false, ownerMerge });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      f.run("7");
+      expect(f.state().comments["7"].at(-1)?.body).toContain("<!-- factory:decision:501 -->");
+    } finally { f.cleanup(); }
+  });
+  it("does not reuse a merge notice after the owner resumed and a new block occurred", () => {
+    const f = fixture(loadConfig().owner, "/factory resume", { notified: false, ownerMerge: {}, createdAt: "2026-12-05T09:59:00Z" });
+    try { expect(f.run("7", true)).toContain("targets=[7]"); }
+    finally { f.cleanup(); }
   });
 
   it("ignores closed work and rejects invalid target numbers", () => {

@@ -20,6 +20,17 @@ describe("owner decisions run outside advisory housekeeping", () => {
     expect(janitor).not.toContain("node scripts/factory/decisions.ts");
   });
 
+  it("verifies receipts with the existing key only in trusted decision jobs", () => {
+    const doc = workflow();
+    const expected = "${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}";
+    for (const job of [doc.jobs.pick, doc.jobs.decide]) {
+      const step = job.steps.find(item => item.run?.startsWith("node scripts/factory/decisions.ts"));
+      expect(step?.env?.FACTORY_APP_KEY).toBe(expected);
+      expect(job.steps.find(item => item.uses?.startsWith("actions/checkout"))?.with?.ref).toBe("${{ github.event.repository.default_branch }}");
+    }
+    expect(JSON.stringify(doc.jobs.wake)).not.toContain("secrets.");
+  });
+
   it("wakes roles only after a validated resume, using the workflow token", () => {
     const doc = workflow();
     const job = doc.jobs.wake;
