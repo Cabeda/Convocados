@@ -1,10 +1,41 @@
 package dev.convocados.util
 
+import java.util.Locale
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
-class MoneyInputTest {
+@RunWith(Parameterized::class)
+class MoneyInputTest(private val localeTag: String) {
+    private lateinit var previousLocale: Locale
+    private lateinit var previousDisplayLocale: Locale
+    private lateinit var previousFormatLocale: Locale
+
+    @Before
+    fun setDeviceLocale() {
+        previousLocale = Locale.getDefault()
+        previousDisplayLocale = Locale.getDefault(Locale.Category.DISPLAY)
+        previousFormatLocale = Locale.getDefault(Locale.Category.FORMAT)
+        Locale.setDefault(Locale.forLanguageTag(localeTag))
+    }
+
+    @After
+    fun restoreDeviceLocale() {
+        Locale.setDefault(previousLocale)
+        Locale.setDefault(Locale.Category.DISPLAY, previousDisplayLocale)
+        Locale.setDefault(Locale.Category.FORMAT, previousFormatLocale)
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun locales() = listOf("en-US", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-PT").map { arrayOf(it) }
+    }
+
     @Test
     fun `decimal amounts cannot be multiplied by a device grouping convention`() {
         listOf("1.50", "1,50", " 1.50 ").forEach { assertEquals(1.5, Money.parseAmount(it)!!, 0.0) }
