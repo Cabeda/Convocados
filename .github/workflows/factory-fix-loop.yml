@@ -329,6 +329,10 @@ jobs:
           legacy-id: ${{ vars.FACTORY_APP_ID }}
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"read","pull_requests":"read","issues":"read","actions":"read"}'
+      - name: Select the trusted OpenCode release
+        run: |
+          echo "FACTORY_OPENCODE_PACKAGE=$(node scripts/factory/opencode.mjs package)" >> "$GITHUB_ENV"
+          echo "OPENCODE_CONFIG_CONTENT=$(node scripts/factory/opencode.mjs config)" >> "$GITHUB_ENV"
       - name: Check out the Change
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -380,7 +384,7 @@ jobs:
             Read owner decision comments with author metadata before resolving a resumed task.
             If the intended behaviour requires an owner decision, describe the choice in reply.md
             and set status to blocked. Never guess the owner's decision.
-        run: npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
+        run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
       - name: Verify the completed integration
         run: |

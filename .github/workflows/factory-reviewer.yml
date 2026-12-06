@@ -276,7 +276,7 @@ jobs:
             and your verdict with a key your job never sees, appends both markers, and posts. Write
             the verdict first: a run that dies while writing the body then leaves nothing to post,
             and the check fails — the honest reading of a timeout.
-        run: npm exec --yes --package opencode-ai@1.19.6 -- opencode run --agent reviewer --model "$FACTORY_MODEL" "$REVIEW_PROMPT"
+        run: node scripts/factory/opencode.mjs run --agent reviewer --model "$FACTORY_MODEL" "$REVIEW_PROMPT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

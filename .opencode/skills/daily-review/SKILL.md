@@ -46,8 +46,13 @@ engaging**, **management-free**.
 2. `CONTEXT.md` and `GLOSSARY.md` — domain language.
 3. `docs/factory/README.md` and `docs/factory/CONTEXT.md` — roles, gates, what is already queued.
 4. Relevant ADRs in `docs/adr/` — do not relitigate a recorded decision without new evidence.
-5. `git log origin/main --since=…`, open Changes (`gh pr list`), open issues (`gh issue list`).
+5. `node scripts/factory/expert-evidence.mjs git log`, open Changes (`gh pr list`), open issues (`gh issue list`).
+   The helper reads the last 36 hours of the checked-out default branch; record shallow-history gaps.
 6. The changed files themselves. Read the code around them, not just the diff.
+
+Actions evidence uses `node scripts/factory/expert-evidence.mjs`: `search <literal>`,
+`git <log|diff|show|status>`, `github <repo-api-path>` and `browser open|snapshot|viewport|screenshot|close`.
+Raw shell tools from local/global guidance do not expand this interface. Screenshots stay in `.factory-daily/evidence/`.
 
 ## Severity
 
@@ -173,7 +178,7 @@ even when the model claims two-way. The model returns evidence, not a label comm
 The local runner loads the global skills installed by `dotfiles/install-skills.sh`
 (`~/.agents/skills` and `~/.config/opencode/skills`). Use them when they fit:
 `domain-modeling` for terminology, `tdd` for the test shape a finding should demand,
-`requesting-code-review` for review structure, `agent-browser` for UX evidence,
+`requesting-code-review` for review structure, browser guidance only for local operator sessions,
 `caveman`/`cavecrew` only when the operator asks for compressed output. Do not load a skill you
 do not need; the daily review is judged on findings, not on showing skills.
 
