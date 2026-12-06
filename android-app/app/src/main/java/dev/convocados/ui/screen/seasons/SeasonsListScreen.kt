@@ -172,6 +172,13 @@ internal fun isValidSeasonPeriod(opensAt: String, closesAt: String): Boolean {
     return closes.isAfter(opens)
 }
 
+/** Matches web's `maxLength` and the server's `name.length > 100` rejection. */
+internal const val MaxSeasonNameLength = 100
+
+internal fun canSubmitSeason(name: String, opensAt: String, closesAt: String): Boolean =
+    name.trim().let { it.isNotEmpty() && it.length <= MaxSeasonNameLength } &&
+        isValidSeasonPeriod(opensAt, closesAt)
+
 /**
  * The organizer's "start a season" form — the Android entry point to the Season
  * setup that web has had since GH #923. Registration dates are plain ISO days,
@@ -187,7 +194,7 @@ private fun CreateSeasonDialog(
     var name by remember { mutableStateOf("") }
     var opensAt by remember { mutableStateOf("") }
     var closesAt by remember { mutableStateOf("") }
-    val canSubmit = name.isNotBlank() && isValidSeasonPeriod(opensAt, closesAt)
+    val canSubmit = canSubmitSeason(name, opensAt, closesAt)
 
     AlertDialog(
         onDismissRequest = { if (!creating) onDismiss() },
@@ -204,7 +211,7 @@ private fun CreateSeasonDialog(
                 }
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it.take(MaxSeasonNameLength) },
                     label = { Text(stringResource(R.string.season_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
