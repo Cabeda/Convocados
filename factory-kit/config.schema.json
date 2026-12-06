@@ -27,10 +27,10 @@
         "actors": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["implementer", "reviewer"],
+          "required": ["implementer"],
           "properties": {
             "implementer": { "$ref": "#/$defs/actor" },
-            "reviewer": { "$ref": "#/$defs/actor" }
+            "reviewer": { "$ref": "#/$defs/actor", "description": "Optional role override; otherwise inherits implementer" }
           }
         }
       }
@@ -97,6 +97,19 @@
       }
     }
   },
+  "allOf": [{
+    "if": {
+      "properties": { "vcs": {
+        "properties": { "actors": { "not": { "required": ["reviewer"] } } },
+        "required": ["actors"]
+      } },
+      "required": ["vcs"]
+    },
+    "then": { "properties": { "review": {
+      "properties": { "submit": { "const": "comment" } },
+      "required": ["submit"]
+    } } }
+  }],
   "$defs": {
     "agent": {
       "type": "object",

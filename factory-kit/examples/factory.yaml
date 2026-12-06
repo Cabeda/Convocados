@@ -3,8 +3,8 @@
 # yaml-language-server: $schema=../config.schema.json
 version: 1
 
-# The pipeline refuses to run without this file. Point it at the repo's
-# existing agent contract rather than writing a second goal document.
+# Point at the existing agent contract. This slice validates the path string;
+# the future doctor will check the file exists before running agents.
 goal: AGENTS.md
 
 # Provider and harness are separate on purpose: the harness is the CLI that
@@ -26,11 +26,9 @@ agents:
 vcs:
   host: github
   repo: owner/name
-  # Two Apps, not one: GitHub refuses an approval from the pull request's
-  # author, so the reviewer cannot be the implementer.
+  # One shared App to start. Add an actors.reviewer entry to split that role later.
   actors:
-    implementer: { appIdSecret: IMPL_APP_ID, appKeySecret: IMPL_APP_KEY }
-    reviewer: { appIdSecret: REV_APP_ID, appKeySecret: REV_APP_KEY }
+    implementer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }
 
 pipeline:
   branchPrefix: feat/agent-
@@ -56,7 +54,9 @@ review:
   maxRounds: 3
   requireBodyMatchesDiff: true
   approveAs: reviewer
-  submit: review
+  # The adapter must publish a source-bound required review check; a comment is
+  # not itself merge authority. Native approvals need separate Apps.
+  submit: comment
   onExhausted: needs-human
 
 issues:

@@ -26,9 +26,8 @@ export interface AgentSpec {
 }
 
 /**
- * One identity that acts on the pull request. GitHub refuses an approval from
- * the pull request's author, so `implementer` and `reviewer` must be different
- * Apps — that is why actors are modelled separately from the repo.
+ * One identity that acts on the pull request. Roles may share an App when
+ * review output uses comments and a trusted adapter publishes the required check.
  */
 export interface ActorSpec {
   appIdSecret: string;
@@ -36,6 +35,7 @@ export interface ActorSpec {
 }
 
 export interface ActorsSpec {
+  /** Default identity. An omitted reviewer input resolves to this identity. */
   implementer: ActorSpec;
   reviewer: ActorSpec;
 }
@@ -86,7 +86,7 @@ export interface ReviewSpec {
   maxRounds: number;
   requireBodyMatchesDiff: boolean;
   approveAs: "reviewer";
-  /** Submit the verdict as a GitHub review, not a comment. */
+  /** Native reviews require separate Apps; comments alone grant no merge authority. */
   submit: "review" | "comment";
   /** What a Change becomes when every round is spent. */
   onExhausted: "needs-human" | "stop";
@@ -99,7 +99,7 @@ export interface IssuesSpec {
 
 export interface PipelineConfig {
   version: 1;
-  /** Repo file describing the goal; the pipeline refuses without it. */
+  /** Repo goal path; existence is checked by the future doctor, not this parser. */
   goal: string;
   agents: { implementer: AgentSpec; reviewer: AgentSpec };
   vcs: VcsSpec;

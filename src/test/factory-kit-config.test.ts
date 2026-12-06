@@ -34,7 +34,7 @@ describe("pipeline config", () => {
     expect(config.pipeline.scope).toEqual({ maxLines: 400, maxFiles: 20 });
     expect(config.review).toEqual({
       maxRounds: 3, requireBodyMatchesDiff: true, approveAs: "reviewer",
-      submit: "review", onExhausted: "needs-human",
+      submit: "comment", onExhausted: "needs-human",
     });
     expect(config.pipeline.admission).toEqual({ maxActive: 4, activeHours: 2 });
     expect(config.pipeline.rebase).toBe("auto");
@@ -64,9 +64,31 @@ describe("pipeline config", () => {
   });
 
   it("refuses one App for both actors, because GitHub refuses self-approval", () => {
-    const issues = issuesOf(edit("appIdSecret: REV_APP_ID", "appIdSecret: IMPL_APP_ID"));
+    const issues = issuesOf(edit("submit: comment", "submit: review"));
     const issue = issues.find((i) => i.path.startsWith("vcs.actors.reviewer"));
     expect(issue?.message).toContain("different GitHub App");
+  });
+
+  it("supports one shared App in comment mode with an omitted reviewer override", () => {
+    const config = loadConfig(example);
+    expect(config.vcs.actors.reviewer).toEqual(config.vcs.actors.implementer);
+    expect(config.review.submit).toBe("comment");
+  });
+
+  it("allows explicit shared credentials in comment mode but rejects malformed overrides", () => {
+    const shared = edit("    implementer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }", "    implementer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }\n    reviewer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }");
+    expect(loadConfig(shared).vcs.actors.reviewer).toEqual(loadConfig(shared).vcs.actors.implementer);
+    expect(issuesOf(shared.replace("    reviewer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }", "    reviewer: null"))
+      .map(i => i.path)).toContain("vcs.actors.reviewer");
+  });
+
+  it("moves only the reviewer to a separate identity for native approvals", () => {
+    const separate = example.replace("    implementer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }", "    implementer: { appIdSecret: FACTORY_APP_ID, appKeySecret: FACTORY_APP_KEY }\n    reviewer: { appIdSecret: REV_APP_ID, appKeySecret: REV_APP_KEY }")
+      .replace("submit: comment", "submit: review");
+    expect(loadConfig(separate).vcs.actors.reviewer).toEqual({ appIdSecret: "REV_APP_ID", appKeySecret: "REV_APP_KEY" });
+    expect(loadConfig(separate).review.submit).toBe("review");
+    expect(issuesOf(separate.replace("appKeySecret: REV_APP_KEY", "appKeySecret: FACTORY_APP_KEY"))
+      .some(i => i.message.includes("shared App"))).toBe(true);
   });
 
   it("requires at least one gate and unique names", () => {
@@ -93,7 +115,7 @@ describe("pipeline config", () => {
       example.replace(/ {2}gatedPaths:\n(?: {4}- .*\n)+/, "  gatedPaths: prisma/migrations/**\n"),
       "pipeline.gatedPaths",
     ],
-    ["an unknown submit value", edit("submit: review", "submit: comment-only"), "review.submit"],
+    ["an unknown submit value", edit("submit: comment", "submit: comment-only"), "review.submit"],
     [
       "a quoted boolean",
       edit("requireBodyMatchesDiff: true", 'requireBodyMatchesDiff: "false"'),

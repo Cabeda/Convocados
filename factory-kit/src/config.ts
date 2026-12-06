@@ -175,13 +175,8 @@ export function loadConfig(text: string): PipelineConfig {
       appKeySecret: c.string(o, "appKeySecret", path),
     };
   };
-  const actors = { implementer: actor("implementer"), reviewer: actor("reviewer") };
-  if (actors.implementer.appIdSecret && actors.implementer.appIdSecret === actors.reviewer.appIdSecret) {
-    c.add(
-      "vcs.actors.reviewer.appIdSecret",
-      "the reviewer must be a different GitHub App from the implementer: GitHub refuses an approval from the pull request's author",
-    );
-  }
+  const implementer = actor("implementer");
+  const actors = { implementer, reviewer: actorsRaw.reviewer === undefined ? { ...implementer } : actor("reviewer") };
 
   const pipelineRaw = c.object(raw, "pipeline", "");
   closed(pipelineRaw, ["branchPrefix", "scope", "admission", "rebase", "reconcile", "gatedPaths", "gates"], "pipeline", c);
@@ -219,6 +214,10 @@ export function loadConfig(text: string): PipelineConfig {
   const requireBodyMatchesDiff = c.bool(reviewRaw, "requireBodyMatchesDiff", "review", true);
   if (maxRounds > 10) c.add("review.maxRounds", "expected <= 10");
   const submit = oneOf(c.string(reviewRaw, "submit", "review", "review"), ["review", "comment"] as const, "review.submit", c);
+  if (submit === "review" && (actors.implementer.appIdSecret === actors.reviewer.appIdSecret ||
+    actors.implementer.appKeySecret === actors.reviewer.appKeySecret)) {
+    c.add("vcs.actors.reviewer.appIdSecret", "native review approval needs a different GitHub App; a shared App requires review.submit: comment and a trusted required review check");
+  }
   const onExhausted = oneOf(
     c.string(reviewRaw, "onExhausted", "review", "needs-human"),
     ["needs-human", "stop"] as const,
