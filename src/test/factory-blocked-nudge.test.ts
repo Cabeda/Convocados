@@ -15,6 +15,7 @@ import {
   nudgeBody,
 } from "../../scripts/factory/blocked-nudge";
 import { describeAgentOutcome, preservedNote } from "../../scripts/factory/deliver";
+import { roleLogin } from "../../scripts/factory/config.mjs";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-11-29T12:00:00Z");
@@ -74,7 +75,7 @@ describe("a Blocked Issue is nudged after seven quiet days, not before", () => {
   });
 
   it("classifies the factory's identities as bots and a person as not", () => {
-    for (const bot of ["convocarados-factory", "app/convocarados-factory", "convocarados-factory[bot]", "dependabot[bot]", ""]) {
+    for (const bot of ["convocarados-factory", "app/convocarados-factory", "convocarados-factory[bot]", "dependabot[bot]", roleLogin("janitor"), roleLogin("janitor").replace(/\[bot\]$/, ""), ""]) {
       expect(isBot(bot), bot).toBe(true);
     }
     expect(isBot("Cabeda")).toBe(false);
