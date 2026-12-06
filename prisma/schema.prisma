@@ -662,8 +662,12 @@ model TeamMember {
 
 model PushSubscription {
   id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Exactly one of `userId` / `deviceId` is set — see the CHECK constraint in
+  /// the device-scoped push migration. A device is a signed-out visitor's
+  /// HMAC-signed cookie; a user is an authenticated subscriber.
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId  String?
   endpoint  String
   p256dh    String
   auth      String
@@ -671,6 +675,8 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   @@unique([userId, endpoint])
+  @@unique([deviceId, endpoint])
+  @@index([deviceId])
 }
 
 model WebhookSubscription {

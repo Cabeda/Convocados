@@ -114,7 +114,9 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
     // Same locale source as the notification queue: the locale stored on each
     // push target. Fall back from web subscription to app token, then English.
     const localeMap = new Map<string, Locale>();
-    for (const sub of subs) if (!localeMap.has(sub.userId)) localeMap.set(sub.userId, toLocale(sub.locale));
+    for (const sub of subs) {
+      if (sub.userId && !localeMap.has(sub.userId)) localeMap.set(sub.userId, toLocale(sub.locale));
+    }
     for (const token of appTokens) if (!localeMap.has(token.userId)) localeMap.set(token.userId, toLocale(token.locale));
 
     const outcome = outcomeFromScore(game.scoreOne, game.scoreTwo);
