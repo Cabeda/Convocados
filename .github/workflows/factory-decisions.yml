@@ -47,6 +47,7 @@ jobs:
       - id: pick
         env:
           GH_TOKEN: ${{ github.token }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_DECISION_TARGET: ${{ inputs.issue || github.event.issue.number || github.event.pull_request.number || '' }}
         run: node scripts/factory/decisions.ts --pick
 
@@ -86,6 +87,7 @@ jobs:
       - id: decisions
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_DECISION_TARGET: ${{ matrix.issue }}
         run: node scripts/factory/decisions.ts
 

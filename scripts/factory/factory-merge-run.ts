@@ -9,6 +9,7 @@
  *   node scripts/factory/factory-merge-run.ts             # merge what is eligible
  *   DRY_RUN=true node scripts/factory/factory-merge-run.ts # report only
  */
+import { handoffOwnerMerge } from "./owner-merge.ts";
 import { loadConfig } from "./config.mjs";
 import { execFileSync } from "node:child_process";
 import {
@@ -135,6 +136,16 @@ function main(): number {
     const { facts, verdict } = factsFor(pr);
     console.log(explain(facts, verdict));
     if (!verdict.eligible) {
+      try {
+        if (handoffOwnerMerge(facts, gh, { owner: loadConfig().owner, repo: REPO, dryRun: DRY_RUN })) {
+          console.log(`${DRY_RUN ? "would hand" : "handed"} #${pr.number} to the owner; active queue released`);
+          continue;
+        }
+      } catch (error) {
+        console.log(`owner handoff for #${pr.number} failed; a later tick will retry: ${error}`);
+        continue;
+      }
+
       // A stale base is the one block the machine can clear itself, but not in
       // this run: `update-branch` rewrites the head, the Reviewer has not seen
       // the new one, and the next tick merges on a fresh review and fresh CI.
