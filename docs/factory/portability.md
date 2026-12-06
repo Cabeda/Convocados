@@ -69,3 +69,10 @@ workflow workspaces and PR locks retain ownership of checkout isolation.
 Sources: [tools](https://opencode.ai/docs/tools/),
 [policies](https://opencode.ai/docs/policies/),
 [compaction](https://opencode.ai/docs/compaction/).
+
+A green, exact-head approved one-way Change is handed to the configured owner
+and labelled `needs-human`, so it releases the consumer's active admission slot.
+The merger reuses its other eligibility checks for this notification; it never
+merges through that classification. An exact-head marker makes notification/label
+retries idempotent. Dry-run writes neither. Existing PR-write permission covers
+PR comments and labels; no additional App scope is required.
