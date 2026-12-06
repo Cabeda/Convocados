@@ -1,1 +1,0 @@
-App to manage scores and teams
