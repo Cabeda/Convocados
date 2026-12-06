@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.Convocados" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">#111412</item>
-    </style>
-</resources>
