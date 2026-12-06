@@ -110,6 +110,30 @@ describe("Manage lineup — the order", () => {
     await waitFor(() => expect(server.sent("POST", "/reset-player-order")).toHaveLength(1));
   });
 
+  it("swaps two players in one action and offers Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({}, (s) => {
+      s.on("PUT", "/reorder-players", (c) => { s.state.event.players = (c.body?.playerIds as string[]).map((id) => s.state.event.players.find((p: Row) => p.id === id)); return { ok: true }; });
+    });
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Duda" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "b", "c", "a"] });
+    const toast = await screen.findByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Ana and Duda swapped places");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["a", "b", "c", "d"] });
+  });
+
+  it("does not offer a player as their own swap partner", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    expect(await screen.findByRole("menuitem", { name: "Beto" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Ana" })).not.toBeInTheDocument();
+  });
+
   it("offers Undo after a reset, which puts back the order that was there", async () => {
     const user = userEvent.setup();
     renderPage({}, (s) => {

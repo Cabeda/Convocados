@@ -1,10 +1,11 @@
 import { useState, type DragEvent } from "react";
-import { Alert, Box, Button, IconButton, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, IconButton, Menu, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import CloseIcon from "@mui/icons-material/Close";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
+import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import { useT } from "~/lib/useT";
 import { splitRoster } from "~/lib/rosterCapacity";
 import type { Player } from "../types";
@@ -21,6 +22,8 @@ interface Props {
   /** Move one person: by a step (the arrows) or to a place (a drag). The page works out the new order from the latest one. */
   onMove: (playerId: string, target: { by: number } | { to: number }) => void;
   onResetOrder: () => void;
+  /** Exchange two people's places in the list, in one action. */
+  onSwap: (firstId: string, secondId: string) => void;
   onSetPosition: (name: string, position: string | null) => void;
   onRemove: (player: Player) => void;
   error: string | null;
@@ -32,10 +35,12 @@ interface Props {
  * and screen readers), back to sign-up order, one position per player, and remove. The first
  * `maxPlayers` play; the rest wait on the bench.
  */
-export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, onResetOrder, onSetPosition, onRemove, error, onDismissError }: Props) {
+export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, onResetOrder, onSwap, onSetPosition, onRemove, error, onDismissError }: Props) {
   const t = useT();
   const { active, bench } = splitRoster(players, maxPlayers);
   const [drag, setDrag] = useState<{ from: number; over: number | null } | null>(null);
+  // The person whose swap menu is open: the menu lists everyone else in the list.
+  const [swapFrom, setSwapFrom] = useState<{ player: Player; anchor: HTMLElement } | null>(null);
 
   const row = (player: Player, index: number) => (
     <Box
@@ -73,6 +78,14 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
           aria-hidden data-testid="drag-grip" fontSize="small"
           sx={{ alignSelf: "center", mx: 0.5, color: "text.secondary", cursor: "grab", "@media (pointer: coarse)": { display: "none" } }}
         />
+        <IconButton
+          aria-label={t("ngSwapAria", { name: player.name })} aria-haspopup="menu"
+          disabled={players.length < 2}
+          onClick={(e) => setSwapFrom({ player, anchor: e.currentTarget })}
+          sx={{ width: 44, height: 44, color: "text.secondary", ...tappable }}
+        >
+          <SwapHorizIcon fontSize="small" />
+        </IconButton>
         <IconButton aria-label={t("ngManageRemoveAria", { name: player.name })} onClick={() => onRemove(player)} sx={{ width: 44, height: 44, color: "error.main", ...tappable }}><CloseIcon fontSize="small" /></IconButton>
       </Box>
     </Box>
@@ -99,6 +112,24 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       <Box>
         <Button startIcon={<RestartAltIcon />} onClick={onResetOrder} sx={{ minHeight: 44, textTransform: "none", fontWeight: 700, ...tappable }}>{t("resetPlayerOrder")}</Button>
       </Box>
+      <Menu
+        anchorEl={swapFrom?.anchor ?? null}
+        open={!!swapFrom}
+        onClose={() => setSwapFrom(null)}
+        aria-label={swapFrom ? t("ngSwapMenu", { name: swapFrom.player.name }) : undefined}
+      >
+        {players.filter((p) => p.id !== swapFrom?.player.id).map((p) => (
+          <MenuItem
+            key={p.id}
+            onClick={() => {
+              if (swapFrom) onSwap(swapFrom.player.id, p.id);
+              setSwapFrom(null);
+            }}
+          >
+            {p.name}
+          </MenuItem>
+        ))}
+      </Menu>
     </Stack>
   );
 }
