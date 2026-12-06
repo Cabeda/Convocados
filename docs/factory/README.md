@@ -323,6 +323,19 @@ the push the stray PR and branch are closed (`retire-stray-round-prs.sh`) — on
 `opencode/(dispatch|schedule)-*` PRs, and only when every commit of them is already on the pushed
 branch.
 
+**Repairs publish their description as well as their code.** The Fixer writes a complete
+`.factory-handoff/pr-body.md` alongside its reply. The read-only round validates its sections
+and closing Issue references; the trusted writer checks the captured head again and publishes
+the Markdown before pushing the new head. A description-only repair makes an empty commit so
+the next review and checks apply to a fresh head. No candidate hook runs with the write token.
+
+Consumers list tracked generated cache files in `factory.json` → `workspace.generatedPaths`
+(Convocados lists `.astro/types.d.ts`). That list is captured from the trusted base before
+checkout. Packaging restores only those literal files from `origin/main`, after validation,
+so a generator cannot silently reintroduce an unrelated hunk. Paths must name regular tracked
+base files; directories, symlinks and traversal are rejected. The helper has no Astro-specific
+paths. Neither publication nor cleanup resets the three-attempt repair budget.
+
 **Locks.** A run that is not a round or a kick takes a group of its own (`noise-<run id>`), so an
 unrelated comment or check suite can no longer take the single pending slot of a Change, and a
 unrelated label can no longer take an Issue's slot and cancel the `ready-for-agent` run waiting there. The

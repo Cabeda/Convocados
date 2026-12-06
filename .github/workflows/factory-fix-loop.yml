@@ -331,8 +331,11 @@ jobs:
           permissions: '{"contents":"read","pull_requests":"read","issues":"read","actions":"read"}'
       - name: Select the trusted OpenCode release
         run: |
-          echo "FACTORY_OPENCODE_PACKAGE=$(node scripts/factory/opencode.mjs package)" >> "$GITHUB_ENV"
-          echo "OPENCODE_CONFIG_CONTENT=$(node scripts/factory/opencode.mjs config)" >> "$GITHUB_ENV"
+          {
+            echo "FACTORY_OPENCODE_PACKAGE=$(node scripts/factory/opencode.mjs package)"
+            echo "OPENCODE_CONFIG_CONTENT=$(node scripts/factory/opencode.mjs config)"
+            echo "FACTORY_GENERATED_PATHS=$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; console.log(JSON.stringify(loadConfig().workspace?.generatedPaths ?? []))')"
+          } >> "$GITHUB_ENV"
       - name: Check out the Change
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -378,6 +381,11 @@ jobs:
             the Change. Also write `.factory-handoff/status` as `review` after completion, or `blocked`
             when an owner decision is needed. A blocked or incomplete round is retained as an
             artifact and reported to the owner; it is not pushed.
+            Always write .factory-handoff/pr-body.md as a complete updated PR description with
+            Summary, Evidence and Merge Danger. Preserve its closing issue references and describe
+            the final query, tests and actual evidence. The trusted writer publishes this artifact;
+            your token cannot edit the PR. Consumer-declared generated cache paths are restored
+            from the base after validation, so exclude those cache hunks from the description.
             Resolve any unmerged paths before addressing other findings. Regenerate
             src/lib/api/generated.ts with pnpm generate:api-client when it conflicts.
             Preserve both sides' intended behaviour and add regression coverage.
@@ -387,8 +395,13 @@ jobs:
         run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
       - name: Verify the completed integration
+        id: validation
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPAIR_STATE: ${{ needs.ledger.outputs.state }}
         run: |
           test "$(cat .factory-handoff/status)" = review
+          node scripts/factory/round-publication.ts check-body
           test -z "$(git diff --name-only --diff-filter=U)"
           android_args=()
           if git diff --quiet origin/main -- android-app/; then android_args+=(--skip-android); fi
@@ -400,6 +413,7 @@ jobs:
           set -euo pipefail
           mkdir -p .factory-handoff
           branch="${{ needs.ledger.outputs.branch }}"
+          node scripts/factory/round-publication.ts clean-generated
           git add -A
           if ! git diff --cached --quiet; then
             git -c user.name="convocarados-factory[bot]" \
@@ -413,8 +427,14 @@ jobs:
           # spent. Move the Change's branch to HEAD, but only as a fast-forward.
           bash scripts/factory/sync-round-branch.sh "$branch"
           if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
-            echo "Round made no commits on $branch."
-            exit 0
+            if [ "${{ steps.validation.outcome }}" = "success" ] && [ -f .factory-handoff/pr-body.md ]; then
+              git -c user.name="convocarados-factory[bot]" -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
+                commit --allow-empty -m "factory: refresh repair description for PR #${{ needs.ledger.outputs.pr }}"
+              bash scripts/factory/sync-round-branch.sh "$branch"
+            else
+              echo "Round made no commits on $branch."
+              exit 0
+            fi
           fi
           # Name the ref. A range bundle (`origin/$branch..HEAD`) stores the tip
           # as `HEAD` and no other ref, so the push job's fetch of
@@ -506,6 +526,7 @@ jobs:
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then
+              node scripts/factory/round-publication.ts publish-body
               gh auth setup-git
               git push origin "$BRANCH"
               pushed=1
