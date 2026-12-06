@@ -1,15 +1,30 @@
 package dev.convocados.wear.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ScreenScaffold
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.ui.screen.games.GamesScreen
 import dev.convocados.wear.ui.screen.games.GamesUiState
 import dev.convocados.wear.ui.screen.games.GamesViewModel
+import dev.convocados.wear.ui.screen.history.HistoryRow
+import dev.convocados.wear.ui.screen.history.HistoryScreen
+import dev.convocados.wear.ui.screen.history.HistoryUiState
+import dev.convocados.wear.ui.screen.history.HistoryViewModel
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
 import io.mockk.every
 import io.mockk.mockk
@@ -22,6 +37,46 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+/**
+ * The ceiling for a screen that has been migrated to [roundListContentPadding].
+ *
+ * [RoundSafeReferenceRow] deliberately keeps the raw scaffold padding, because
+ * the screens it measures — `TeamsScreen`, `MvpVotingScreen` — still pay it. A
+ * migrated list produces rows wider than that band, so measuring it against the
+ * raw reference would corner-check ordinary rows. Only a migrated screen that
+ * needs a ceiling (`SaveQuickGameScreenRoundSafeTest`) renders this reference.
+ * The tags are shared with [RoundSafeReferenceRow]; a composition renders one
+ * reference or the other, never both.
+ */
+@Composable
+internal fun RoundListContentReferenceRow() {
+    val columnState = rememberTransformingLazyColumnState()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .roundBezelClip(),
+    ) {
+        ScreenScaffold(scrollState = columnState) { contentPadding ->
+            TransformingLazyColumn(
+                state = columnState,
+                contentPadding = roundListContentPadding(contentPadding),
+                modifier = Modifier.testTag(ROUND_SAFE_ANCHOR_LIST_TAG),
+            ) {
+                item {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .roundListInset()
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .testTag(ROUND_SAFE_ANCHOR_TAG),
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * A list screen's rows must not pay the [androidx.wear.compose.material3.ScreenScaffold]
@@ -111,16 +166,61 @@ class RoundListContentPaddingTest {
             .onNode(hasText("Friday football").and(hasClickAction()))
             .fetchSemanticsNode("games row")
             .boundsInRoot
+
+        assertStartsInsideBezel("games row", row)
+    }
+
+    /**
+     * The production History list, same defect and same bargain as Games: the
+     * history row must start inside the bezel plus the list inset, with no
+     * scaffold horizontal term on top. Nothing else exercises the production
+     * `HistoryScreen`, so reverting its `roundListContentPadding` call site
+     * would otherwise leave the whole suite green.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun historyListRowDoesNotPayTheScaffoldHorizontalPadding() {
+        val row = HistoryRow(
+            historyId = "h1",
+            eventId = "e1",
+            title = "Sunday derby",
+            dateTime = "2026-08-30T18:00:00Z",
+            scoreOne = 3,
+            scoreTwo = 1,
+            teamOneName = "Team 1",
+            teamTwoName = "Team 2",
+        )
+        val viewModel = mockk<HistoryViewModel>(relaxed = true)
+        every { viewModel.uiState } returns MutableStateFlow(
+            HistoryUiState(rows = listOf(row), isLoading = false),
+        )
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                HistoryScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bounds = composeRule
+            .onNode(hasText("Sunday derby").and(hasClickAction()))
+            .fetchSemanticsNode("history row")
+            .boundsInRoot
+
+        assertStartsInsideBezel("history row", bounds)
+    }
+
+    private fun assertStartsInsideBezel(label: String, row: Rect) {
         val density = composeRule.density
         val bezelInset = with(density) { ROUND_BEZEL_INSET.toPx() }
         val listInset = with(density) { ROUND_LIST_INSET.toPx() }
         val tolerance = with(density) { 2.dp.toPx() }
 
         assertTrue(
-            ("the games row starts %.1fpx from the left, expected no more than %.1fpx " +
+            ("the %s starts %.1fpx from the left, expected no more than %.1fpx " +
                 "(bezel %.1fpx + list inset %.1fpx) — the scaffold's horizontal padding is " +
                 "being paid on top of the list inset again")
-                .format(row.left, bezelInset + listInset + tolerance, bezelInset, listInset),
+                .format(label, row.left, bezelInset + listInset + tolerance, bezelInset, listInset),
             row.left <= bezelInset + listInset + tolerance,
         )
     }
