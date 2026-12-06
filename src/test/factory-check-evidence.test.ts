@@ -5,7 +5,7 @@ const head = "a".repeat(40);
 function check(conclusion: string | null, createdAt: string, workflow = "links", app = "actions"): CheckRunEvidence {
   return { __typename: "CheckRun", name: "PR Links Issue", conclusion,
     status: conclusion ? "COMPLETED" : "QUEUED", startedAt: null, completedAt: null,
-    detailsUrl: `https://github.com/o/r/actions/runs/${createdAt === "2026-12-06T03:37:00Z" ? "1" : "2"}`,
+    detailsUrl: `https://github.com/o/r/actions/runs/${createdAt === "2026-12-06T03:37:34Z" ? "1" : "2"}`,
     checkSuite: { app: { id: app, slug: "github-actions" }, workflowRun: { id: createdAt, createdAt, workflow: { id: workflow, name: workflow } } } };
 }
 const old = "2026-12-06T03:37:34Z", newer = "2026-12-06T03:37:35Z";
@@ -22,6 +22,7 @@ describe("repair check evidence", () => {
   it("keeps independent failures and never lets another workflow or App erase one", () => {
     for (const replacement of [check("SUCCESS", newer, "other"), check("SUCCESS", newer, "links", "other")]) {
       expect(currentFailures([check("FAILURE", old), replacement])).toHaveLength(1);
+      expect(currentFailures([check("FAILURE", old), replacement])[0]).toContain("https://github.com/o/r/actions/runs/1");
     }
     expect(currentFailures([check("FAILURE", old), { ...check("ERROR", newer), name: "CI" }])).toHaveLength(2);
   });
