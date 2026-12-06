@@ -216,12 +216,13 @@ jobs:
           set -euo pipefail
           pr="$DISPATCH_PR"
           case "$pr" in ''|0*|*[!0-9]*) exit 1 ;; esac
+          reason="Explicit repair dispatch for PR #$pr"
           if [ "$KICKED" = "true" ]; then
-            pr="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT='' node scripts/factory/next-fix.ts)"
-          fi
-          if [ -z "$pr" ]; then
-            echo "No Change is waiting for a round; nothing to repair."
-            exit 0
+            reason="$(FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT='' node scripts/factory/next-fix.ts --reason)"
+            if [ -z "$reason" ]; then
+              echo "No Change is waiting for a round; nothing to repair."
+              exit 0
+            fi
           fi
           branch="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json headRefName --jq .headRefName)"
           case "$branch" in
@@ -236,6 +237,7 @@ jobs:
             if [ "$mergeable" = "CONFLICTING" ]; then echo "role=integrator"; else echo "role=repairer"; fi
             echo "pr=$pr"
             echo "branch=$branch"
+            echo "reason=$reason"
           } >> "$GITHUB_OUTPUT"
 
       - name: Capture the repair generation
@@ -252,6 +254,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.resolve.outputs.pr }}
+          FACTORY_ATTEMPT_REASON: ${{ steps.resolve.outputs.reason }}
         run: |
           set -euo pipefail
           if ! node scripts/factory/attempt.ts "$PR" review; then

@@ -53,6 +53,7 @@ function runAttempt(...args: string[]) {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, GITHUB_REPOSITORY: "example/sports", GITHUB_RUN_ID: "99",
+      FACTORY_ATTEMPT_REASON: "CI: FAILURE https://github.com/example/sports/actions/runs/7",
       CALLS: join(dir, "calls"), PATH: `${binDir}:${process.env.PATH}` },
   });
 }
@@ -93,5 +94,6 @@ describe("recording an Attempt", () => {
     expect(result.stdout).toContain("Attempt 1 recorded");
     expect(readFileSync(join(dir, "calls"), "utf8")).toContain("<!-- factory:run:99 -->");
     expect(readFileSync(join(dir, "calls"), "utf8")).toContain("--repo example/sports");
+    expect(readFileSync(join(dir, "calls"), "utf8")).toContain("Reason: CI: FAILURE https://github.com/example/sports/actions/runs/7");
   });
 });

@@ -352,6 +352,14 @@ conclusion. It points at the run log; the action's error text is not available t
 **Budgets.** 3 Attempts per gate, 6 per Issue, 500k tokens per Issue, 5M per day. Exceeding
 any budget ends the run as **Blocked**, with the evidence attached.
 
+A check buys a repair Attempt only when it is a current finished failure. The picker reads
+the captured head's complete check history, separating publishers and workflows before
+comparing run generations (or job starts within a rerun). A newer passing or queued replacement
+supersedes an older failure; missing or ambiguous identity/timing never erases one. The event
+relay revalidates that reason under the PR lock, and the Attempt comment records the current
+check and URL, signed review head, conflict, or explicit repair dispatch. Merge checks and
+the three-Attempt limit are unchanged.
+
 **Handoff.** The Factory's terminal state is **awaiting-human**, never "done". It labels
 the Change `factory:review` and comments a summary: what changed, linked Issue, gates
 passed, coverage delta, and the full transcript. Blocking state is `factory:blocked`; a
