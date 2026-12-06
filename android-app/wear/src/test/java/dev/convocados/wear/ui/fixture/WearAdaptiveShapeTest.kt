@@ -1,12 +1,15 @@
 package dev.convocados.wear.ui.fixture
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.ROUND_BEZEL_INSET
@@ -18,6 +21,7 @@ import dev.convocados.wear.ui.screen.quick.QuickSetupScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameContent
 import dev.convocados.wear.ui.screen.score.ScoreFixtureContent
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -378,6 +382,52 @@ class WearAdaptiveShapeTest {
             composeRule.onRoot().captureToImage(),
             minFraction = 0.80f,
             context = "square quick score",
+        )
+    }
+
+    /**
+     * Regression guard for the full-height square half. A capped tile centred
+     * in the row (the design round 2 removed) leaves a dead band above and
+     * below it, so a tap near the top of a half does nothing. This passes on
+     * the base too — it exists to catch the cap being reintroduced, not to
+     * reproduce a defect the Change fixes.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun squareLiveScore_topOfEachHalfStillIncrements() {
+        var teamOneIncrements = 0
+        var teamTwoIncrements = 0
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                ScoreFixtureContent(
+                    state = WearFixtures.liveScore,
+                    now = WearFixtures.now,
+                    onIncrementOne = { teamOneIncrements++ },
+                    onIncrementTwo = { teamTwoIncrements++ },
+                    onDecrementOne = {},
+                    onDecrementTwo = {},
+                    onUndo = {},
+                )
+            }
+        }
+        composeRule.onRoot().performTouchInput {
+            click(Offset(width * 0.25f, height * 0.15f))
+        }
+        composeRule.onRoot().performTouchInput {
+            click(Offset(width * 0.75f, height * 0.15f))
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            "the top band of the left half did not add a point — the score control no longer " +
+                "fills the display",
+            1,
+            teamOneIncrements,
+        )
+        assertEquals(
+            "the top band of the right half did not add a point — the score control no longer " +
+                "fills the display",
+            1,
+            teamTwoIncrements,
         )
     }
 

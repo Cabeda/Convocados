@@ -8,6 +8,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
+import io.ktor.client.plugins.cookies.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -36,6 +37,7 @@ class ApiClient @Inject constructor(
 
     private fun buildClient(engine: HttpClientEngine): HttpClient = HttpClient(engine) {
         install(ContentNegotiation) { json(this@ApiClient.json) }
+        install(HttpCookies)
         install(HttpTimeout) {
             requestTimeoutMillis = 15_000
             connectTimeoutMillis = 10_000
@@ -157,20 +159,17 @@ class ApiClient @Inject constructor(
     ): T =
         authenticatedRequest(HttpMethod.Post, path, body, extraHeaders = mapOf(headerName to headerValue)).body()
 
-    /** Unauthenticated POST for token exchange */
-    suspend fun exchangeCode(code: String): OAuthTokenResponse {
+    /** Unauthenticated POST for token exchange. PKCE verifier binds the code to this device. */
+    suspend fun exchangeCode(code: String, codeVerifier: String): OAuthTokenResponse {
         val response = client.post("$baseUrl/api/auth/mobile-callback") {
             contentType(ContentType.Application.Json)
-            setBody(mapOf("code" to code))
+            setBody(mapOf("code" to code, "code_verifier" to codeVerifier))
         }
         if (!response.status.isSuccess()) {
             throw ApiException(response.status.value, "Token exchange failed")
         }
         return response.body()
     }
-
-    fun getLoginUrl(redirectUri: String): String =
-        "$baseUrl/api/auth/mobile-callback?redirect_uri=${redirectUri.encodeURLParameter()}"
 
     suspend fun fetchCalendarIcs(eventId: String): String {
         val response = authenticatedRequest(HttpMethod.Get, "/api/events/$eventId/calendar")

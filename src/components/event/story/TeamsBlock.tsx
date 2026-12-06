@@ -2,7 +2,7 @@ import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Box, Button, Typography, useMediaQuery } from "@mui/material";
 import ShuffleIcon from "@mui/icons-material/Shuffle";
 import { useLocale } from "~/lib/useT";
-import { drawGate, drawStep, showRatings, viewerTeamIndex } from "~/lib/teamsView";
+import { drawGate, drawStep, showRatings, teamTitle, viewerTeamIndex } from "~/lib/teamsView";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
 import { TeamField } from "../../TeamField";
 import type { EventData } from "../types";
@@ -59,6 +59,10 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
     [matches, event.players, viewer],
   );
   const stakes = teams.stakes;
+  const teamLabel = (name: string, index: number) => {
+    const title = teamTitle(name, index);
+    return title.custom ? title.name : t(index === 0 ? "tbTeam1" : "tbTeam2");
+  };
   const ratings = showRatings(event) ? teams.ratings : undefined;
   const crews = useMemo(() => {
     // Only when the server sent stakes for this lineup, and only the people it put in a crew.
@@ -122,6 +126,12 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
                   </Button>
                 )}
               />
+              {event.teamBalance && matches && matches.length === 2 && (
+                <Typography data-testid="team-balance" sx={{ ...typo.label, ...muted, mt: -0.5, mb: 1 }}>
+                  {`${teamLabel(matches[0].team, 0)} ${event.teamBalance.percent[0]}% · ${event.teamBalance.percent[1]}% ${teamLabel(matches[1].team, 1)}`}
+                  {event.teamBalance.balanced && ` · ${t("tbBalanced")}`}
+                </Typography>
+              )}
               {view === "list" ? (
                 <TeamColumns
                   matches={matches} viewerTeam={viewerTeam} viewerName={row?.name ?? null} canEdit={perms.canEditTeams} drag={pointerFine}

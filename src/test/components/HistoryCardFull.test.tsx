@@ -49,6 +49,7 @@ const baseEntry: HistoryCardFullEntry = {
   source: "live",
   eloProcessed: true,
   isFriendly: false,
+  viewerCanEdit: true,
   eloUpdates: [
     { name: "João Fernandes", delta: 13 },
     { name: "Rodrigo Stange", delta: 14 },
@@ -288,6 +289,20 @@ describe("HistoryCardFull — score", () => {
       const patchCall = calls.find(([u, i]) => u.includes("/history/h-1") && (i?.method ?? "GET") === "PATCH");
       expect(patchCall).toBeDefined();
     }, { timeout: 2000 });
+  });
+
+  it("shows the editor to a linked player whose ledger name differs from the account name", () => {
+    // The ledger calls them "João Fernandes"; the account is "anab99". The
+    // server linked the rows and said viewerCanEdit, so the name match is moot.
+    renderCard({}, { user: { id: "u-99", name: "anab99" } });
+    expect(screen.getAllByTestId("score-plus")).toHaveLength(1);
+    expect(screen.getAllByTestId("swap-player").length).toBeGreaterThan(0);
+  });
+
+  it("hides the editor when the server says the viewer cannot edit, even if a display name matches", () => {
+    renderCard({ viewerCanEdit: false });
+    expect(screen.queryAllByTestId("score-plus")).toHaveLength(0);
+    expect(screen.queryAllByTestId("swap-player")).toHaveLength(0);
   });
 });
 
@@ -682,6 +697,27 @@ describe("HistoryCardFull — tennis/padel score", () => {
     }, null);
 
     expect(screen.getByText("6-4 · 7-6 (7-5)")).toBeInTheDocument();
+  });
+
+  it("opens the set-score editor for a linked player whose name differs", () => {
+    // The recap deep link lands on History for sets sports; the linked player
+    // must get the set controls even when their ledger name is not the account.
+    renderCard(
+      { scoringType: "tennis", scoreOne: 2, scoreTwo: 0, scoreSets: [{ teamOne: 6, teamTwo: 4 }] },
+      { user: { id: "u-99", name: "anab99" } },
+    );
+    expect(screen.getByRole("button", { name: "Add set" })).toBeInTheDocument();
+  });
+
+  it("does not open the set-score editor when the server says the viewer cannot edit", () => {
+    renderCard({
+      scoringType: "tennis",
+      scoreOne: 2,
+      scoreTwo: 0,
+      scoreSets: [{ teamOne: 6, teamTwo: 4 }],
+      viewerCanEdit: false,
+    });
+    expect(screen.queryByRole("button", { name: "Add set" })).not.toBeInTheDocument();
   });
 });
 

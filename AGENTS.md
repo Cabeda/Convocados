@@ -203,26 +203,31 @@ Never `git push origin main` directly. Always:
 `.github/CODEOWNERS` is `* @Cabeda`, so GitHub requests Cabeda's review on every Change. Two
 layers stop a machine from merging, and they answer different failures:
 
-- **Branch protection.** `required_approving_review_count: 1` and `reviewer` among the required
-  status checks, on both `main` rulesets. A `REQUEST_CHANGES` from the Reviewer blocks the merge
-  in GitHub itself, and a refused Change turns the check red.
+- **Branch protection.** Single-App operation requires the source-bound `Factory Review`
+  check on the exact head, alongside CI and security checks. Native approval count and required
+  last-push approval are disabled during owner-approved setup because an App cannot approve its
+  own PR. A separate reviewer identity can support native approval requirements later.
 - **The Merge gate.** A named list of one-way doors in
   `scripts/factory/automerge-eligibility.ts`, the Reviewer's verdict signed over the exact head,
-  and the required Checks green on that head.
+  and the required Checks green on that head. One-way changes remain Cabeda's merge decision.
 
-An App cannot approve or request changes on a Change it authored; GitHub refuses both. `deliver.ts`
-therefore opens the Change with `FACTORY_PAT` (a person's token) while the push and the commits
-stay the App's, so the Reviewer App is a reviewer rather than the author. Without the secret it
-falls back to the App token and the Change can only be commented on.
+Delivery opens Changes with the configured App identity. The read-only model review and trusted
+signing/publication jobs are separate. The required check is bound to the Reviewer App; the
+implementer cannot publish its own verdict. Setup and the staged rule cutover are documented in
+[`docs/factory/master-bot.md`](docs/factory/master-bot.md).
 
-**A green PR merges on its own.** Three rulesets guard `main`, and each one speaks to a
-different failure:
+**Two active rulesets protect `main`.** The factory may merge an eligible two-way-door
+Change only after the required checks and signed review approve its exact head.
 
 | Ruleset | What it enforces |
 |---|---|
-| `main` (13717171) | `CI` and `Analyze (javascript-typescript)` green on the head, no deletion, no force-push, and **no open CodeQL security alert at high or higher** |
-| `main-2` (20842995) | the same `CI` check, not required to run on the latest `main` |
-| `main: only the owner and the release deploy key may write` (24234683) | only the owner and the release deploy key may write to `main` |
+| `main` (13717171) | `CI`, `Analyze (javascript-typescript)`, `PR Links Issue`, and source-bound `Factory Review` from App **6072992** green on the head; no deletion, no force-push, and **no open CodeQL security alert at high or higher** |
+| `main-2` (20842995) | `CI`, `PR Links Issue`, and source-bound `Factory Review` from App **6072992** green on the head |
+
+Both active rulesets allow the base branch to advance without requiring checks to rerun
+on the latest `main`. The historical `main: only the owner and the release deploy key may
+write` ruleset (24234683) is **disabled** and provides no enforcement. These settings were
+verified against GitHub on 2026-12-05.
 
 The `code_scanning` rule is the one that bites. It reads the **base branch's** open alerts, so
 a single high-severity alert left on `main` — from a file no PR touched — blocks every merge
@@ -268,10 +273,9 @@ track, and deploys the scheduler. One click is production.
 
 ## The Delivery Factory
 
-The factory turns Issues into ready-to-prod Changes without being asked, by two paths: the
-**Fixer** works the Issues the Explorers filed, and the **Factory** works the Issues Cabeda
-labelled `ready-for-agent`. It proposes improvements nobody asked for. It merges nothing a human
-would have to read twice: only a two-way door that is green and Reviewer-approved.
+The factory runs daily experts, promotes eligible Issues, implements and reviews Changes,
+integrates conflicts, and merges two-way doors under the owner-approved `factory.json` policy.
+Setup and role identity overrides live in [`docs/factory/master-bot.md`](docs/factory/master-bot.md).
 
 **Gates (how GATE 1 actually runs), roles, reach, budgets, handoff and the automerge
 exception** are documented in [`docs/factory/README.md`](docs/factory/README.md); the
@@ -280,8 +284,8 @@ relate in [`CONTEXT-MAP.md`](CONTEXT-MAP.md). Reach for them when writing or rev
 factory Change, or when a label, a gate or a budget is in question. The rules every session
 obeys without reaching for anything:
 
-- **Only Cabeda applies or removes `ready-for-agent`.** An Explorer applies `factory:explored` to
-  what it files, and no other label.
+- **The trusted expert publisher may apply `ready-for-agent`** when the validated finding
+  satisfies the promotion policy. Cabeda may also queue work. The implementer cannot queue itself.
 - **A machine merges only a two-way door.** The Merge gate may merge a `factory/*` Change when it
   is green on its head, the Reviewer approved that exact head, and the diff touches no one-way
   door: migrations, schema, auth and token handling, dependencies, workflows, `AGENTS.md`, the
@@ -289,12 +293,8 @@ obeys without reaching for anything:
   Cabeda, always — the code reverts, the data, tokens and pipeline do not. The list is code, in
   `scripts/factory/automerge-eligibility.ts`, so adding a door is a reviewed change to a tested
   predicate rather than a sentence someone remembers.
-- **An Issue an Explorer filed is a standing offer to the Fixer; nothing else is.** The Fixer
-  works Issues labelled `factory:explored` that carry no `factory:blocked` and no
-  `ready-for-agent`, oldest first, one Change at a time. It may not pull a human-filed Issue,
-  a `wayfinder:grilling` Issue, or anything it labelled itself. `ready-for-agent` stays
-  Cabeda's label for human-filed work: applying it to an Explorer's Issue hands that Issue to
-  the Factory instead.
+- **Only the validated ready queue is automatically implemented.** Discovery files evidence
+  first. The dispatcher admits `ready-for-agent` Issues within the configured concurrency cap.
 - **The Fixer answers the Reviewer, and stops after three rounds.** A review that carries
   findings restarts the Fixer on the same branch; past the third round it hands the remaining
   disagreement to Cabeda. Two machines arguing is not convergence.
@@ -305,8 +305,8 @@ obeys without reaching for anything:
   Dependabot bumps only**, off by default; a human-authored Change is never auto-merged at
   any gate state. Its four narrowing properties are in
   [`scripts/factory/automerge-run.ts`](scripts/factory/automerge-run.ts).
-- **`FACTORY_PAUSED=true` (a repo variable) stops everything** at every entry point; no
-  machine may set or clear it.
+- **`FACTORY_PAUSED=true` stops delivery and remediation.** Read-only health monitoring and
+  incident notifications continue. Only Cabeda changes the pause switch.
 - **The factory branches from `origin/main` only**, so no Change inherits half-finished work.
 - **Agents may edit this file, but the edit ships as its own PR**, flagged in the
   description. A machine that edits its own constitution is unauditable.
@@ -426,12 +426,11 @@ Before submitting a PR:
 - [ ] Rate limiting applied to mutations
 - [ ] Error responses use appropriate status codes
 
-## Issue Tracker (dex)
+## Issue Tracker
 
-This project uses **[dex](https://dex.rip)** for issue tracking. Full reference (quick
-commands, rules, ledger/merge handling): [`docs/dex.md`](docs/dex.md). Run `dex --help`
-for the CLI. Storage: `.dex/tasks.jsonl` (committed); syncs to GitHub Issues. Reconcile
-duplicate ledger ids with `node scripts/dex-dedupe.mjs --check`.
+Issues live in **GitHub Issues**. `gh issue list` for the backlog, `gh issue create` to file
+one, `gh issue view <n>` for the detail. There is one tracker: the list a human edits and the
+list the Factory reads cannot drift apart, and no local ledger has to be reconciled.
 
 ## Session Completion
 
@@ -439,9 +438,10 @@ duplicate ledger ids with `node scripts/dex-dedupe.mjs --check`.
 
 **MANDATORY WORKFLOW:**
 
-1. **File issues for remaining work** - `dex create "..."` for anything that needs follow-up
+1. **File issues for remaining work** - `gh issue create` for anything that needs follow-up
 2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - `dex complete` finished work, `dex start` in-progress items
+3. **Update issue status** - the PR body's `Closes #<n>` closes the finished issue on merge;
+   `gh issue close <n>` for anything finished outside a PR
 4. **Create PR and push branch** - This is MANDATORY:
    ```bash
    # Create branch if on main

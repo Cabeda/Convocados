@@ -1,0 +1,138 @@
+# Mechanical owner decisions must not wait behind advisory model housekeeping.
+name: "factory: owner decisions"
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [labeled]
+  pull_request_target:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue or PR number (empty sweeps blocked work)
+        required: false
+        type: string
+  schedule:
+    - cron: "2,17,32,47 * * * *"
+
+permissions: {}
+
+jobs:
+  pick:
+    if: >-
+      vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.comment.user.type != 'Bot' && contains(github.event.comment.body, '/factory resume'))) &&
+      ((github.event_name != 'issues' && github.event_name != 'pull_request_target') ||
+       github.event.label.name == 'factory:blocked' || github.event.label.name == 'needs-human')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.pick.outputs.targets }}
+    steps:
+      # Privileged events always execute trusted default-branch code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_DECISION_TARGET: ${{ inputs.issue || github.event.issue.number || github.event.pull_request.number || '' }}
+        run: node scripts/factory/decisions.ts --pick
+
+  decide:
+    needs: pick
+    if: needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        issue: ${{ fromJSON(needs.pick.outputs.targets) }}
+    # Events and sweeps share the same resolved-target lock. Re-reading under
+    # this lock makes duplicate events harmless without dropping other issues.
+    concurrency:
+      group: factory-owner-decision-${{ matrix.issue }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: app-token
+        uses: ./.github/actions/factory-token
+        with:
+          role: janitor
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"issues":"write","pull_requests":"write"}'
+      - id: decisions
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_DECISION_TARGET: ${{ matrix.issue }}
+        run: node scripts/factory/decisions.ts
+
+  wake:
+    needs: [pick, decide]
+    if: >-
+      always() && !cancelled() && needs.pick.outputs.targets != '' &&
+      needs.pick.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        issue: ${{ fromJSON(needs.pick.outputs.targets) }}
+    concurrency:
+      group: factory-owner-decision-${{ matrix.issue }}
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: decisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_DECISION_TARGET: ${{ matrix.issue }}
+        run: node scripts/factory/decisions.ts --pending
+      - name: Wake work after clearing the hold
+        if: steps.decisions.outputs.resumed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
+          FACTORY_REF: ${{ github.event.repository.default_branch }}
+        run: bash scripts/factory/wake.sh
+      - name: Complete the successful wake
+        if: steps.decisions.outputs.resumed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_DECISION_TARGET: ${{ matrix.issue }}
+        run: node scripts/factory/decisions.ts --complete

@@ -1,3 +1,4 @@
+import { roleLogin } from "./config.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
@@ -150,8 +151,8 @@ export function decideAutomerge(pr: PullRequestFacts): Verdict {
     reasons.push("mergeability is UNKNOWN — GitHub has not finished computing it");
   }
 
-  if (pr.labels.includes(BLOCKED_LABEL)) {
-    reasons.push(`is labelled ${BLOCKED_LABEL}`);
+  for (const label of [BLOCKED_LABEL, "needs-human"]) {
+    if (pr.labels.includes(label)) reasons.push(`is labelled ${label}`);
   }
 
   if (pr.commitsBehindBase > 0) {
@@ -195,6 +196,7 @@ export const VERDICT_MARKER = /<!-- factory:verdict:(approve|refuse) -->/;
 
 /** A path whose merge outlives a revert. Every entry is a real blast radius. */
 export const ONE_WAY_PATHS: Array<{ match: RegExp; why: string }> = [
+  { match: /^factory\.json$/, why: "the factory authority configuration" },
   { match: /^prisma\/migrations\//, why: "a database migration" },
   { match: /^prisma\/schema\.prisma$/, why: "a schema change" },
   // Any server module whose name says auth, token, session, cron, scheduler or
@@ -305,7 +307,7 @@ export function latestReview(
   const ordered = [...entries].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   for (let i = ordered.length - 1; i >= 0; i -= 1) {
     const entry = ordered[i];
-    if (!FACTORY_IDENTITY.test(entry.author ?? "")) continue;
+    if ((entry.author ?? "").replace(/^app\//, "").replace(/\[bot\]$/, "") !== roleLogin("reviewer").replace(/\[bot\]$/, "")) continue;
     const signed = [...(entry.body ?? "").matchAll(new RegExp(REVIEWED_MARKER.source, "g"))].at(-1);
     const unsigned = UNSIGNED_MARKER.test(entry.body ?? "");
     if (!signed && !unsigned) continue;
@@ -335,7 +337,7 @@ export const BEHIND_BASE = "behind base";
 export function decideFactoryMerge(pr: FactoryFacts): Verdict {
   const reasons: string[] = [];
 
-  if (pr.author !== FACTORY_AUTHOR) {
+  if (pr.author.replace(/^app\//, "").replace(/\[bot\]$/, "") !== roleLogin("implementer").replace(/\[bot\]$/, "")) {
     reasons.push(`author is ${pr.author}, not the factory App`);
   }
   if (!pr.headRefName.startsWith("factory/")) {
@@ -347,12 +349,14 @@ export function decideFactoryMerge(pr: FactoryFacts): Verdict {
   else if (pr.mergeable === "UNKNOWN") {
     reasons.push("mergeability is UNKNOWN — GitHub has not finished computing it");
   }
-  if (pr.labels.includes(BLOCKED_LABEL)) reasons.push(`is labelled ${BLOCKED_LABEL}`);
+  for (const label of [BLOCKED_LABEL, "needs-human"]) {
+    if (pr.labels.includes(label)) reasons.push(`is labelled ${label}`);
+  }
   if (pr.commitsBehindBase > 0) {
     reasons.push(`is ${pr.commitsBehindBase} commit(s) ${BEHIND_BASE} — its CI proved nothing about the base it lands on`);
   }
 
-  for (const required of REQUIRED_CHECKS) {
+  for (const required of [...REQUIRED_CHECKS, "Factory Review"]) {
     const check = latestCheck(pr.checks, required);
     if (!check) reasons.push(`required check "${required}" never ran`);
     else if (check.conclusion === null) reasons.push(`required check "${required}" has not completed`);

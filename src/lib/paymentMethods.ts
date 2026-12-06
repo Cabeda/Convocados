@@ -3,13 +3,56 @@
  * Shared between server (API validation) and client (deep link rendering).
  */
 
-export const PAYMENT_METHOD_TYPES = ["phone", "mbway", "revolut_tag", "revolut_link", "cash", "other"] as const;
+export const PAYMENT_METHOD_TYPES = ["phone", "mbway", "revolut_tag", "revolut_link", "iban", "cash", "other"] as const;
 export type PaymentMethodType = (typeof PAYMENT_METHOD_TYPES)[number];
 
 export interface PaymentMethod {
   type: PaymentMethodType;
   value: string;
   label?: string;
+}
+
+/**
+ * ISO 13616 IBAN lengths by country. The registry is fixed: an IBAN's country
+ * determines its exact length, and a missing country is not a valid IBAN.
+ */
+const IBAN_LENGTHS: Record<string, number> = {
+  AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22,
+  BR: 29, BY: 28, CH: 21, CR: 22, CY: 28, CZ: 24, DE: 22, DK: 18, DO: 28,
+  EE: 20, EG: 29, ES: 24, FI: 18, FO: 18, FR: 27, GB: 22, GE: 22, GI: 23,
+  GL: 18, GR: 27, GT: 28, HR: 21, HU: 28, IE: 22, IL: 23, IQ: 23, IS: 26,
+  IT: 27, JO: 30, KW: 30, KZ: 20, LB: 28, LC: 32, LI: 21, LT: 20, LU: 20,
+  LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MR: 27, MT: 31, MU: 30, NL: 18,
+  NO: 15, PK: 24, PL: 28, PS: 29, PT: 25, QA: 29, RO: 24, RS: 22, SA: 24,
+  SC: 31, SD: 18, SE: 24, SI: 19, SK: 24, SM: 27, SO: 23, ST: 25, SV: 28,
+  TL: 23, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20,
+};
+
+/** Strip spaces and upper-case: the stored form of an IBAN. */
+export function normalizeIban(value: string): string {
+  return value.replace(/\s+/g, "").toUpperCase();
+}
+
+/** Validate an IBAN: country length plus the ISO 13616 mod-97 checksum. */
+export function validateIban(value: string): string | null {
+  const iban = normalizeIban(value);
+  if (!/^[A-Z]{2}/.test(iban)) return "IBAN must start with a two-letter country code.";
+  const country = iban.slice(0, 2);
+  const expected = IBAN_LENGTHS[country];
+  if (!expected) return `Unsupported IBAN country: ${country}.`;
+  if (iban.length !== expected) return `IBAN for ${country} must be ${expected} characters.`;
+  if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]+$/.test(iban)) {
+    return "IBAN must be two letters, two check digits, then letters and digits.";
+  }
+  // Move the country code and check digits to the end, then mod 97. Letters
+  // become 10-35 (A=10 … Z=35); the check passes when the remainder is 1.
+  const rearranged = iban.slice(4) + iban.slice(0, 4);
+  let remainder = 0;
+  for (const ch of rearranged) {
+    const digits = ch >= "A" && ch <= "Z" ? String(ch.charCodeAt(0) - 55) : ch;
+    for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % 97;
+  }
+  return remainder === 1 ? null : "IBAN checksum is invalid.";
 }
 
 /** Validate a single payment method. Returns an error string or null if valid. */
@@ -44,6 +87,11 @@ export function validatePaymentMethod(m: unknown): string | null {
       }
       break;
     }
+    case "iban": {
+      const err = validateIban(v);
+      if (err) return err;
+      break;
+    }
     case "cash":
     case "other":
       // Free text — any non-empty value is valid
@@ -72,6 +120,8 @@ export function normalizePaymentMethod(m: PaymentMethod): PaymentMethod {
     case "phone":
     case "mbway":
       return { ...m, value: value.replace(/\s+/g, ""), label: m.label?.trim() };
+    case "iban":
+      return { ...m, value: normalizeIban(value), label: m.label?.trim() };
     default:
       return { ...m, value, label: m.label?.trim() };
   }
@@ -138,6 +188,9 @@ export function getDeepLink(
     }
     case "revolut_link":
       return method.value;
+    case "iban":
+      // A bank transfer has no public URI — the UI shows the masked IBAN to copy.
+      return null;
     case "cash":
     case "other":
       return null;
@@ -153,6 +206,7 @@ export function getMethodTypeLabel(type: PaymentMethodType): string {
     case "mbway": return "MB Way";
     case "revolut_tag": return "Revolut";
     case "revolut_link": return "Revolut Link";
+    case "iban": return "IBAN";
     case "cash": return "Cash";
     case "other": return "Other";
   }
@@ -171,6 +225,12 @@ export function getDisplayValue(method: PaymentMethod): string {
       } catch {
         return method.value;
       }
+    }
+    case "iban": {
+      // The owner sees the full value in their own settings; everywhere a payer
+      // reads it, only the country/check prefix and last four digits show.
+      const iban = normalizeIban(method.value);
+      return `${iban.slice(0, 4)} •••• ${iban.slice(-4)}`;
     }
     default:
       return method.value;

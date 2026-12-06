@@ -90,6 +90,8 @@ async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targe
     { team: "T2", players: [{ name: "B", order: 0 }] },
   ]);
 
+  // Prior games go to B, so B has Rank to lose when A wins the target game
+  // (a Season starts at 0 and a Rank never drops below it).
   for (let i = 0; i < (opts.priorGames ?? 0); i++) {
     await prisma.gameHistory.create({
       data: {
@@ -97,8 +99,8 @@ async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targe
         dateTime: new Date(`2026-01-0${2 + i}T00:00:00Z`),
         status: "played",
         isFriendly: false,
-        scoreOne: 1,
-        scoreTwo: 0,
+        scoreOne: 0,
+        scoreTwo: 1,
         teamOneName: "T1",
         teamTwoName: "T2",
         teamsSnapshot: snapshot,
@@ -285,7 +287,9 @@ describe("notifySeasonRankChanges (direct)", () => {
 
     await notifySeasonRankChanges(seedResult.eventId, countedGame(seedResult));
 
-    expect(mockPush).toHaveBeenCalledTimes(2);
+    // B lost from 0: the Rank did not move, so there is nothing to announce.
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(pushCallFor(seedResult.userBId)).toBeUndefined();
     const callA = pushCallFor(seedResult.userAId)!;
     expect(callA[2]).toContain("unlocks at 3 games (1/3)");
   });

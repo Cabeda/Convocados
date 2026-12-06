@@ -41,7 +41,6 @@ import { matchesWithName } from "~/lib/stringMatch";
 import { expectedScore } from "~/lib/elo";
 import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { formatDateInTz } from "~/lib/timezones";
-import { isNameInPaymentsSnapshot, isNameInTeamsSnapshot } from "~/lib/snapshotParticipants";
 import { formatSetScore, hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
 import { formatMoney, toCents } from "~/lib/money";
 import { apiRequest, ApiError, type ApiInput } from "~/lib/api/client";
@@ -72,6 +71,8 @@ export interface HistoryCardFullEntry {
   isFriendly: boolean;
   eloUpdates?: { name: string; delta: number }[] | null;
   participants?: string[];
+  /** Server's answer to "may this viewer edit this settled game?" — the same seam the PATCH uses. */
+  viewerCanEdit?: boolean;
   paymentConfig?: PaymentConfigGame | null;
   mvp?: MvpSummary | null;
   matchEvents?: MatchEventSummary[] | null;
@@ -461,16 +462,12 @@ export function HistoryCardFull({
     return () => { cancelled = true; };
   }, [eventId, entry.id, providedMvp]);
 
-  // Permissions. A settled-game participant is someone whose name is on this
-  // game's teams OR payment roll — playing is not required for settling score
-  // and payments, matching the post-game banner rule. Claiming a spot in a
-  // later game does NOT grant edit rights (issue #658).
-  const isParticipantInGame = isPlayAdmin
-    || (!!userName && (
-      isNameInTeamsSnapshot(entry.teamsSnapshot, userName)
-      || isNameInPaymentsSnapshot(entry.paymentsSnapshot, userName)
-      || (entry.participants ?? []).some((n) => n.toLowerCase() === userName.toLowerCase())
-    ));
+  // Permissions come from the server, which answers with the same seam the
+  // PATCH uses: a linked Player/EventPlayer row counts even when its ledger name
+  // differs from the account name ("Ana B" vs "anab99"). The client no longer
+  // re-derives participation from display names, so it cannot dead-end a player
+  // the server would accept.
+  const isParticipantInGame = isPlayAdmin || !!entry.viewerCanEdit;
   // Edits are governed only by role: owner/admin or a participant of this game.
   // There is no edit window — past results stay editable for the people who
   // played them (issue #691).

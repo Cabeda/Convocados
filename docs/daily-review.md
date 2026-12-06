@@ -1,34 +1,45 @@
 # Daily senior review
 
 A daily, unattended OpenCode session that reviews Convocados through six senior lenses and files
-only the findings that clear the bar. It is how the owner gets a steady stream of **issues** to
-decide on, without writing a prompt every day.
+only the findings that clear the bar. Validated reversible findings enter the factory's
+ready queue automatically; findings needing a decision remain available for owner triage.
 
 ```
-systemd timer 07:30
-  → opencode run --agent daily-review
+factory-daily.yml (scheduled Actions or manual dispatch)
+  → discover: read-only orchestrator
       → six read-only subagents (UX, architecture, QA, security, SRE, product)
       → orchestrator applies the bar, dedupes, caps
-      → scripts/daily-review/file-issue.mjs  → GitHub issues (factory:explored)
-      → scripts/daily-review/digest.mjs      → rolling "Daily reviews" Discussion
+      → findings.json + digest.md artifacts
+  → publish: trusted code with the configured orchestrator App identity
+      → file-issue.mjs → GitHub issues (factory:explored; ready-for-agent if eligible)
+      → digest.mjs     → rolling "Daily reviews" Discussion
+  → factory dispatcher admits ready issues within its concurrency cap
 ```
 
-The orchestrator never writes code, never merges, and never applies `ready-for-agent`. It proposes;
-Cabeda decides. Implementation stays with the [Delivery Factory](./factory/README.md) once an issue
-is promoted.
+The model prepares evidence and artifacts. The separate publisher applies labels under
+`factory.json` policy; implementation and merging stay with the
+[Delivery Factory](./factory/README.md). Identity setup and optional per-role bots use the
+single registry described in [master-bot.md](./factory/master-bot.md).
 
-## Why local, not GitHub Actions
+## Scheduled Actions
 
-The review runs as a **systemd user timer on the Pi** because it needs:
+The schedule and required configuration live in
+[factory-daily.yml](../.github/workflows/factory-daily.yml). A paused factory or missing
+model prevents discovery. The discover job has read-only GitHub access and provider
+credentials; only the trusted publish job receives the orchestrator App's issue and
+discussion write token. Model output never supplies an executable publication command.
 
-- the owner's `gh` identity (issues and comments are authored by Cabeda, not a bot),
-- the global skills installed by `dotfiles/install-skills.sh` (`~/.agents/skills`,
-  `~/.config/opencode/skills`),
-- the provider auth already configured in `~/.local/share/opencode/auth.json`,
-- read-only access to production health and logs.
+Run once or inspect recent runs:
 
-A GitHub Actions run would need a separate bot identity and would not have the dotfiles skills.
-The same agent can be run manually anywhere; the timer is only the scheduler.
+```bash
+gh workflow run factory-daily.yml --ref main
+gh run list --workflow factory-daily.yml --limit 5
+```
+
+Inspect discover, publish, the retained artifacts and the digest separately. A published
+digest does not establish that all six lenses completed. Confirm that coverage in the
+digest before treating the run as complete. Provider permissions and degraded-lens
+reporting are tracked separately in #2117.
 
 ## Roles
 
@@ -44,7 +55,12 @@ The same agent can be run manually anywhere; the timer is only the scheduler.
 The shared contract lives in [`.opencode/skills/daily-review/SKILL.md`](../.opencode/skills/daily-review/SKILL.md);
 the role playbooks are in `references/`.
 
-## Install
+## Optional local runner
+
+The older Pi timer and local command remain available for an operator-run session.
+They use that machine's `gh` identity, provider authentication and installed skills.
+Disable a duplicate timer when Actions is the daily scheduler; dedupe and caps still
+apply, but duplicate discovery wastes model time. To install locally:
 
 ```bash
 scripts/daily-review/install.sh
@@ -67,7 +83,7 @@ scripts/daily-review/install.sh --uninstall
 
 The units, the env file and the logs are left in place on uninstall.
 
-## Run manually
+### Run locally
 
 ```bash
 scripts/daily-review/run.sh            # one full run
@@ -78,7 +94,7 @@ The runner is `flock`-guarded, so a manual run and the timer cannot overlap. It 
 `~/.local/state/convocados/daily-review/<date>.log`, writes `last-run.txt` / `last-failure.txt`,
 and keeps 30 days of logs. The digest is the durable record.
 
-## Configuration
+### Local configuration
 
 `~/.config/convocados/daily-review.env`:
 
@@ -96,8 +112,8 @@ and keeps 30 days of logs. The digest is the durable record.
 ## What it files
 
 - Title prefix: `[UX]`, `[Architecture]`, `[QA]`, `[Security]`, `[SRE]`, `[Product]`.
-- Label: `factory:explored` — the same label the read-only Explorers use. **Never**
-  `ready-for-agent`.
+- Label: `factory:explored` — the same label the read-only Explorers use. The trusted
+  publisher also applies `ready-for-agent` when promotion policy and evidence permit it.
 - Body: pillar, severity, confidence, cost, what, why now, evidence, reproduction (where relevant),
   research/prototype (product), acceptance criterion, trade-offs, blast radius, files, fingerprint.
 - The fingerprint (`role:path:symbol`) is the dedupe key. `file-issue.mjs` checks open and closed
@@ -105,8 +121,9 @@ and keeps 30 days of logs. The digest is the durable record.
 
 Severity:
 
-- **P0** — data loss, auth bypass, payment error, secret exposure, outage: file, comment the linked
-  Change, mention `@Cabeda` in the digest.
+- **P0** — data loss, auth bypass, payment error, secret exposure, outage: prioritise the
+  evidence for trusted publication and mention `@Cabeda` in the digest. The local runner
+  may file/comment immediately; the Actions model records evidence in artifacts.
 - **P1** — a core journey blocked/unreliable, or a plausible security exploit: file.
 - **P2** — measured friction, waste, or maintenance risk: file within the cap.
 - **P3** — polish/taste: digest only, no issue.
@@ -114,9 +131,16 @@ Severity:
 Confidence must be high or medium; cost must be S or M unless P0. The orchestrator must state the
 strongest argument **against** filing and why the finding still wins.
 
+For automatic promotion, every lens supplies a reproduction plus the shared contract's
+`autonomy` evidence: door, rollback, external/persisted effects and unresolved decisions.
+`scripts/factory/promotion.ts` is the authoritative predicate; claims of safety do not
+override protected paths. Missing evidence, one-way doors and unresolved choices leave
+the issue unqueued. Cabeda can also queue work explicitly. No live finding should be
+invented or relabelled merely to demonstrate admission.
+
 ## Skills
 
-OpenCode discovers skills from `~/.agents/skills` and `~/.config/opencode/skills` globally, so the
+On a local machine, OpenCode discovers skills from `~/.agents/skills` and `~/.config/opencode/skills`, so the
 skills installed by `dotfiles/install-skills.sh` are available to every lens. The runner writes a
 preflight to `~/.local/state/convocados/daily-review/preflight.txt` listing the roots, the count,
 and any lock-file skill that is missing. A missing skill degrades the run; the digest says so.
@@ -125,6 +149,8 @@ The repo also carries the review contract at `.opencode/skills/daily-review/`, s
 even on a machine without the personal skills.
 
 ## Logs and troubleshooting
+
+For Actions, read the workflow jobs and downloaded `factory-daily` artifact. For a local timer:
 
 ```bash
 systemctl --user list-timers convocados-daily-review.timer
@@ -152,7 +178,7 @@ read a week of digests, then move to a stronger model only if the findings are t
 
 1. Add `.opencode/agents/daily/<name>.md` with `mode: subagent`, read-only permissions, and a
    reference file under `.opencode/skills/daily-review/references/`.
-2. Add the agent ID to the orchestrator's `subagent` allow list.
+2. Check the Actions orchestrator's `permission.task` scope and the local orchestrator's allow list.
 3. Add the role to `ROLES`/`ROLE_TITLES` in `scripts/daily-review/file-issue.mjs` and the schema's
    role-specific requirements.
 4. Add it to the dispatch list in `.opencode/agents/daily-review.md` and the digest template.
@@ -160,7 +186,7 @@ read a week of digests, then move to a stronger model only if the findings are t
 
 ## Relationship to the Delivery Factory
 
-The daily review is upstream of the factory: it produces evidenced issues, Cabeda promotes the ones
-worth doing with `ready-for-agent`, and the factory turns them into Changes. The daily review never
-labels, merges or deploys. The factory's own explorers remain for their scheduled focuses; this
-review is the daily cross-lens pass the owner asked for.
+The daily review is upstream of implementation: the model produces evidence, the trusted
+publisher promotes eligible issues, and the factory turns the ready queue into Changes.
+The owner handles decisions and one-way doors. The factory's own explorers retain their
+scheduled focuses alongside this cross-lens pass.

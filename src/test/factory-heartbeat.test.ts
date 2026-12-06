@@ -44,7 +44,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
  * A `gh` that answers the three calls `wake.sh` makes and records every
  * dispatch. `waiting` is how many runs each workflow file already has queued.
  */
-function run(opts: { queued?: number; waiting?: Record<string, number>; paused?: boolean } = {}) {
+function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; waiting?: Record<string, number>; paused?: boolean; failPrList?: boolean } = {}) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const waiting = opts.waiting ?? {};
@@ -54,7 +54,8 @@ function run(opts: { queued?: number; waiting?: Record<string, number>; paused?:
       "#!/usr/bin/env bash",
       `echo "$*" >> "${log}"`,
       'case "$1 $2" in',
-      `  "issue list") echo ${opts.queued ?? 0} ;;`,
+      `  "issue list") case "$*" in *ready-for-agent*) printf '%s' ${JSON.stringify(opts.readyJson ?? "[]")} ;; *) echo ${opts.queued ?? 0} ;; esac ;;`,
+      `  "pr list") ${opts.failPrList ? 'echo "rate limited" >&2; exit 1' : `printf '%s' ${JSON.stringify(opts.claimedJson ?? "[]")}`} ;;`,
       '  "run list")',
       '    wf=""; while [ $# -gt 0 ]; do [ "$1" = "--workflow" ] && wf="$2"; shift; done',
       `    case "$wf" in ${Object.entries(waiting)
@@ -87,24 +88,57 @@ function run(opts: { queued?: number; waiting?: Record<string, number>; paused?:
 }
 
 describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () => {
-  it("dispatches the reviewer, the loop and the merge gate, and the lanes when work is queued", () => {
-    const { out, dispatched } = run({ queued: 1 });
+  it("dispatches the reviewer, the loop, the merge gate, the next ready Issue through the validated ready queue", () => {
+    const { out, dispatched } = run({ queued: 1, readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]) });
     expect(out.status).toBe(0);
     expect(dispatched.sort()).toEqual(
       [
         "factory-fix-loop.yml",
-        "factory-fix.yml",
-        "factory-fix.yml",
-        "factory-fix.yml",
+        "factory-issue.yml",
         "factory-merge.yml",
         "factory-reviewer.yml",
       ].sort(),
     );
   });
 
-  it("starts no Fixer lane when no Explorer has queued anything", () => {
-    const { dispatched } = run({ queued: 0 });
-    expect(dispatched).not.toContain("factory-fix.yml");
+  it("offers the oldest ready Issue that has no Change yet", () => {
+    // The label is never removed, so the globally oldest labelled Issue is
+    // usually already in flight. Offering it forever starves every younger one.
+    const { calls } = run({
+      queued: 0,
+      readyJson: JSON.stringify([
+        { number: 9, createdAt: "2026-12-01T00:00:00Z", labels: [] },
+        { number: 11, createdAt: "2026-12-02T00:00:00Z", labels: [] },
+      ]),
+      claimedJson: JSON.stringify([
+        { headRefName: "factory/9-fix", labels: [], isDraft: false, updatedAt: "2026-12-01T00:00:00Z" },
+      ]),
+    });
+    const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
+    expect(dispatch).toContain("issue=11");
+  });
+
+  it("surfaces a picker failure instead of calling the queue empty", () => {
+    const { out } = run({ queued: 0, failPrList: true });
+    expect(out.status).not.toBe(0);
+    expect(`${out.stdout}${out.stderr}`).toContain("the picker failed");
+  });
+
+  it("does not offer an older Issue that is waiting on a human", () => {
+    const { calls } = run({
+      queued: 0,
+      readyJson: JSON.stringify([
+        { number: 9, createdAt: "2026-12-01T00:00:00Z", labels: [{ name: "factory:blocked" }] },
+        { number: 11, createdAt: "2026-12-02T00:00:00Z", labels: [] },
+      ]),
+    });
+    const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
+    expect(dispatch).toContain("issue=11");
+  });
+
+  it("leaves unpromoted Explorer findings in the backlog while other roles continue", () => {
+    const { dispatched } = run({ queued: 1, readyJson: "[]" });
+    expect(dispatched.sort()).toEqual(["factory-fix-loop.yml", "factory-merge.yml", "factory-reviewer.yml"]);
   });
 
   it("dispatches nothing at all while a run of that workflow is already waiting", () => {
@@ -112,19 +146,21 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     // each later wake sees it and adds nothing.
     const { dispatched } = run({
       queued: 1,
+      readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]),
       waiting: {
         "factory-fix.yml": 3,
         "factory-reviewer.yml": 1,
         "factory-fix-loop.yml": 1,
         "factory-merge.yml": 1,
+        "factory-issue.yml": 1,
       },
     });
     expect(dispatched).toEqual([]);
   });
 
   it("is bounded: one pass dispatches at most one run per role and one per lane", () => {
-    const { dispatched } = run({ queued: 1 });
-    expect(dispatched.length).toBeLessThanOrEqual(3 + 3);
+    const { dispatched } = run({ queued: 1, readyJson: JSON.stringify([{ number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [] }]) });
+    expect(dispatched.length).toBeLessThanOrEqual(3 + 3 + 1);
   });
 
   it("dispatches nothing while the factory is paused", () => {
@@ -137,7 +173,7 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
   it("only dispatches: it never comments, labels, closes or merges", () => {
     const { calls } = run({ queued: 1 });
     for (const call of calls) {
-      expect(call, call).toMatch(/^(workflow run|run list|issue list) /);
+      expect(call, call).toMatch(/^(workflow run|run list|issue list|pr list) /);
     }
     const script = readFileSync(WAKE, "utf8");
     expect(script).not.toMatch(/gh (pr|issue) (comment|edit|close|merge|review|create)/);
@@ -149,11 +185,13 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     expect(merge).toContain("dry-run=false");
   });
 
-  it("only ever names the four roles it exists to wake", () => {
+  it("only ever names the five roles it exists to wake", () => {
     const script = readFileSync(WAKE, "utf8");
     const named = [...script.matchAll(/factory-[a-z-]+\.yml/g)].map((m) => m[0]);
     expect(new Set(named)).toEqual(
-      new Set(["factory-fix.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml"]),
+      new Set([
+        "factory-issue.yml", "factory-reviewer.yml", "factory-fix-loop.yml", "factory-merge.yml",
+      ]),
     );
   });
 });
@@ -172,9 +210,11 @@ describe("the janitor's heartbeat jobs", () => {
     expect(on.pull_request?.types).toEqual(["closed"]);
   });
 
-  it("gives `wake` exactly two scopes and no secret, token mint or agent", () => {
+  it("gives `wake` exactly three scopes and no secret, token mint or agent", () => {
     const wake = janitor().jobs?.wake;
-    expect(wake?.permissions).toEqual({ actions: "write", issues: "read" });
+    // `pull-requests: read` is the picker's `gh pr list`; without it the
+    // heartbeat 403s and no ready Issue is dispatched.
+    expect(wake?.permissions).toEqual({ actions: "write", issues: "read", "pull-requests": "read" });
     const uses = (wake?.steps ?? []).map((s) => s.uses ?? "");
     expect(uses.filter((u) => /create-github-app-token|opencode/.test(u))).toEqual([]);
     expect(JSON.stringify(wake)).not.toContain("secrets.");
@@ -195,7 +235,7 @@ describe("the janitor's heartbeat jobs", () => {
     // A fork's or Dependabot's pull_request token is read-only: skip, do not fail.
     expect(cond).toContain("github.event.pull_request.head.repo.full_name == github.repository");
     expect(cond).toContain("github.event.pull_request.user.login != 'dependabot[bot]'");
-    // `dex` and `dex:priority-*` must not each start a run.
+    // Triage labels must not each start a run.
     expect(cond).toContain("github.event.label.name == 'factory:explored'");
   });
 
@@ -277,7 +317,7 @@ describe("no workflow can start itself", () => {
     const pairs = edges.map((e) => `${e.from}>${e.to}`);
     expect(pairs).toContain("factory-fix-loop.yml>factory-fix-loop.yml");
     expect(pairs).toContain("factory-reviewer.yml>factory-reviewer.yml");
-    expect(pairs).toContain("factory-janitor.yml>factory-fix.yml");
+    expect(pairs).toContain("factory-janitor.yml>factory-issue.yml");
     expect(pairs).toContain("factory-janitor.yml>factory-merge.yml");
   });
 
@@ -340,7 +380,7 @@ describe("no workflow can start itself", () => {
       );
     }
     expect(holders.sort()).toEqual(
-      ["factory-fix-loop.yml:kick", "factory-janitor.yml:wake", "factory-reviewer.yml:relay"].sort(),
+      ["factory-fix-loop.yml:kick", "factory-janitor.yml:wake", "factory-reviewer.yml:relay", "factory-decisions.yml:wake"].sort(),
     );
     const dispatchers = new Set(edges.map((e) => `${e.from}:${e.job}`));
     for (const holder of holders) expect(dispatchers.has(holder), `${holder} holds the scope but dispatches nothing`).toBe(true);

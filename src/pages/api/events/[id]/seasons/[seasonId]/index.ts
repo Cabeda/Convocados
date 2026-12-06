@@ -4,7 +4,7 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { authorizeSeasonRequest, getSeasonForEvent, requireSeasonAdmin, seasonWindowsOverlapByDay, isSeasonCurrent } from "~/lib/seasonSetup.server";
 import { computeLeaderboardPayload } from "~/lib/leaderboard.server";
-import { clearSeasonRankSnapshot, ensureRankCalibration, snapshotSeasonRank } from "~/lib/seasonRank.server";
+import { clearSeasonRankSnapshot, snapshotSeasonRank } from "~/lib/seasonRank.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -370,11 +370,6 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       data: { status: "active", activatedAt: new Date() },
     });
   });
-
-  // ADR 0031: freeze the Rank calibration (anchor + tier edges) once, at the
-  // Event's first activation. Idempotent. The per-player soft reset derives on
-  // read, so nothing else is written here.
-  await ensureRankCalibration(eventId);
 
   return Response.json({ season: { id: updated.id, status: updated.status, activatedAt: updated.activatedAt } });
 };

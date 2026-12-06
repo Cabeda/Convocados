@@ -68,6 +68,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
+import dev.convocados.data.api.TeamBalance
 import dev.convocados.data.api.TeamMember
 import dev.convocados.data.api.TeamResult
 import dev.convocados.designsystem.StoryNumeralRole
@@ -114,6 +115,8 @@ data class TeamsUi(
     val crewChips: List<List<CrewChip>>? = null,
     /** There is a "What's at stake" to open. */
     val hasStakes: Boolean = false,
+    /** Each side's win chance and whether it is even; null hides the line. */
+    val balance: TeamBalance? = null,
 )
 
 /** The chips sit in the pitch view from a tablet width up: on a phone they would crowd the pitch (the web hides them below 600 dp too). */
@@ -198,6 +201,15 @@ fun TeamsSection(
                 )
             }
             if (ui.teams.size == 2) {
+                ui.balance?.takeIf { it.percent.size == 2 }?.let { b ->
+                    val line = "${teamLabel(ui.teams[0].name, 0)} ${b.percent[0]}% · ${b.percent[1]}% ${teamLabel(ui.teams[1].name, 1)}"
+                    Text(
+                        if (b.balanced) "$line · ${stringResource(R.string.teams_balanced)}" else line,
+                        style = StoryTextRole.Fine.style(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("team-balance"),
+                    )
+                }
                 if (mode == TeamViewMode.Field) {
                     val wide = LocalConfiguration.current.screenWidthDp >= CHIPS_MIN_WIDTH_DP
                     ui.crewChips?.takeIf { wide && it.any(List<CrewChip>::isNotEmpty) }?.let { chips ->

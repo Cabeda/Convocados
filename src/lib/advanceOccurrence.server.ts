@@ -5,6 +5,8 @@ import { autoPriorityEnroll } from "./priority.server";
 import { cancelEventJobs, scheduleEventReminders } from "./scheduler.server";
 import { seedGamePayer, syncGamePayments } from "./settlement.server";
 import { applyAutoConfirm } from "./autoConfirm.server";
+import { gamePhase } from "./gameStatus";
+import { syncCurrentGamePhase } from "./gameStatus.server";
 import { createLogger } from "./logger.server";
 
 const log = createLogger("advanceOccurrence");
@@ -31,7 +33,13 @@ export type EventForAdvance = Prisma.EventGetPayload<{
  * Recurring Events own a deadline; every occurrence-time edit must call this.
  */
 export async function syncOccurrenceTime(
-  event: { id: string; isRecurring: boolean; dateTime: Date; durationMinutes: number },
+  event: {
+    id: string;
+    isRecurring: boolean;
+    dateTime: Date;
+    durationMinutes: number;
+    currentGameId?: string | null;
+  },
   changes: { dateTime?: Date; durationMinutes?: number },
 ): Promise<void> {
   const dateTime = changes.dateTime ?? event.dateTime;
@@ -46,6 +54,28 @@ export async function syncOccurrenceTime(
     dateTime.getTime() !== event.dateTime.getTime() ||
     durationMinutes !== event.durationMinutes;
   if (timeChanged) {
+    // The occurrence the organizer just moved is the clock the phase reads, so
+    // an explicit move may reset the current Game backwards.
+    if (event.currentGameId) {
+      const game = await prisma.game.findUnique({
+        where: { id: event.currentGameId },
+        select: { id: true, status: true },
+      });
+      if (game) {
+        // An explicit edit re-times the Game, so classify from the new clock
+        // rather than the reader's sticky "played": a Game moved into the live
+        // window (or extended past now) must become visible again. Only a
+        // cancellation is terminal.
+        const phase =
+          game.status === "cancelled"
+            ? "cancelled"
+            : gamePhase({ dateTime, status: null }, durationMinutes);
+        await prisma.game.update({
+          where: { id: game.id },
+          data: { dateTime, status: phase },
+        });
+      }
+    }
     try {
       await cancelEventJobs(event.id);
       await scheduleEventReminders(event.id, dateTime, durationMinutes);
@@ -69,9 +99,11 @@ export async function syncOccurrenceTime(
 export async function advanceDueRecurringEvent(
   event: EventForAdvance,
 ): Promise<AdvanceResult> {
-  if (event.archivedAt || !event.isRecurring || !event.nextResetAt) {
-    return "not-due";
-  }
+  if (event.archivedAt) return "not-due";
+  // Keep the current Game's phase in step on the lazy advance path; archived
+  // Events are frozen above.
+  await syncCurrentGamePhase(event);
+  if (!event.isRecurring || !event.nextResetAt) return "not-due";
   const now = new Date();
   if (event.nextResetAt > now) return "not-due";
   // A stale deadline can sit in the past while the occurrence it belongs to is
@@ -135,6 +167,8 @@ export async function advanceDueRecurringEvent(
   // ADR 0055: one shared seed decides the payer/mode for a new Game — the
   // previous occurrence first, then the Event default.
   const oldGameId = event.currentGameId;
+  const oldGame = oldGameId ? await prisma.game.findUnique({ where: { id: oldGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } }) : null;
+  const liveScore = oldGame && (oldGame.scoreOne !== null || oldGame.scoreTwo !== null || oldGame.scoreSets !== null) ? { scoreOne: oldGame.scoreOne ?? 0, scoreTwo: oldGame.scoreTwo ?? 0, ...(oldGame.scoreSets ? { scoreSets: oldGame.scoreSets } : {}) } : null;
   const seed = await seedGamePayer(event, oldGameId);
   const newGame = await prisma.game.create({
     data: {
@@ -166,10 +200,17 @@ export async function advanceDueRecurringEvent(
   // a GameHistory on demand).
   const existingSnapshot = await prisma.gameHistory.findFirst({
     where: { eventId: event.id, dateTime: event.dateTime },
+    select: { id: true, scoreOne: true, scoreTwo: true, scoreSets: true },
   });
+  // Only fill a snapshot a first save left blank; never overwrite a result it already recorded.
+  const snapshotBlank = !!existingSnapshot && existingSnapshot.scoreOne === null && existingSnapshot.scoreTwo === null && existingSnapshot.scoreSets === null;
   await prisma.$transaction([
     ...(existingSnapshot
-      ? []
+      ? [
+          ...(liveScore && snapshotBlank
+            ? [prisma.gameHistory.update({ where: { id: existingSnapshot.id }, data: liveScore })]
+            : []),
+        ]
       : [
           prisma.gameHistory.create({
             data: {
@@ -179,6 +220,7 @@ export async function advanceDueRecurringEvent(
               teamTwoName: event.teamTwoName,
               teamsSnapshot,
               paymentsSnapshot,
+              ...(liveScore ?? {}),
             },
           }),
         ]),

@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
+import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
 
 /** PUT — reorder players. Authorization is the shared event-mutation seam (ADR 0035). */
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -21,6 +22,9 @@ export const PUT: APIRoute = async ({ params, request }) => {
   if (!authz.allowed) {
     return Response.json({ error: "Only the event owner can reorder players." }, { status: 403 });
   }
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) return lineupLockedResponse();
 
   const { playerIds } = await request.json();
   if (!Array.isArray(playerIds)) {

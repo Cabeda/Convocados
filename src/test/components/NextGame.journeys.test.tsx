@@ -532,6 +532,24 @@ describe("Next game — deep links", () => {
     expect(server.sent("POST", "/players")).toHaveLength(0);
   });
 
+  it("?action=join does not recreate a row an organizer already added under the viewer's name", async () => {
+    window.history.pushState({}, "", "/events/evt-1?action=join");
+    renderPage({ players: [{ id: "j", name: "Jose Silva", userId: null }] });
+    serverJoins();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(server.sent("POST", "/players")).toHaveLength(0);
+    expect(screen.getAllByTestId("roster-row")).toHaveLength(1);
+  });
+
+  it("?action=join finds an existing name row through the same normalisation the self-check uses", async () => {
+    window.history.pushState({}, "", "/events/evt-1?action=join");
+    renderPage({ players: [{ id: "j", name: "JOSÉ SILVA", userId: null }] });
+    serverJoins();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(server.sent("POST", "/players")).toHaveLength(0);
+    expect(screen.getAllByTestId("roster-row")).toHaveLength(1);
+  });
+
   it("?action=pay opens the payment dialog for the next game", async () => {
     window.history.pushState({}, "", "/events/evt-1?action=pay");
     renderPage();
@@ -639,6 +657,22 @@ describe("Next game — the page around it", () => {
     expect(screen.getByTestId("lineup-list")).toHaveTextContent("Jose Silva");
     release();
     await waitFor(() => expect(within(screen.getByTestId("lineup-list")).getAllByTestId("roster-row")).toHaveLength(2));
+  });
+
+  it("keeps a polled score from undoing a goal", async () => {
+    const user = userEvent.setup();
+    mockSession.data = { user: { id: "owner-9", name: "Sam" } };
+    renderPage({ dateTime: new Date(Date.now() - 5 * 60_000).toISOString(), gameScoreOne: 0, gameScoreTwo: 0, players: rows(1) });
+    await screen.findByTestId("live-score");
+    const stale = JSON.parse(JSON.stringify(server.state.event));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    server.on("GET", "/api/events/evt-1", async () => { await gate; return stale; });
+    server.on("POST", "/live-score", () => { server.state.event.gameScoreOne = 1; return { scoreOne: 1, scoreTwo: 0 }; });
+    window.dispatchEvent(new Event("focus")); await user.click(screen.getByRole("button", { name: "Ninjas +1" }));
+    await waitFor(() => expect(screen.getByTestId("score-one")).toHaveTextContent("1"));
+    release(); await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId("score-one")).toHaveTextContent("1");
   });
 });
 

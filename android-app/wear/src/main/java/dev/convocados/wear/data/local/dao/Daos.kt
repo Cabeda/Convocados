@@ -186,11 +186,18 @@ interface PendingRosterChangeDao {
 
 @Dao
 interface PendingActionDao {
+    @Query("SELECT * FROM pending_actions ORDER BY createdAt ASC")
+    suspend fun getAll(): List<PendingActionEntity>
+
     @Query("SELECT * FROM pending_actions WHERE kind = :kind ORDER BY createdAt ASC")
     suspend fun getByKind(kind: String): List<PendingActionEntity>
 
     @Query("SELECT * FROM pending_actions WHERE kind = :kind AND eventId = :eventId")
     suspend fun getByKindAndEvent(kind: String, eventId: String): List<PendingActionEntity>
+
+    /** Queued actions that have hit the retry cap and are no longer auto-attempted. */
+    @Query("SELECT COUNT(*) FROM pending_actions WHERE retryCount >= :cap")
+    fun observeStuckCount(cap: Int): Flow<Int>
 
     /** Names still queued, so the add-player screen can label them "Queued". */
     @Query("SELECT playerName FROM pending_actions WHERE kind = 'add_player' AND eventId = :eventId")
@@ -207,8 +214,8 @@ interface PendingActionDao {
     suspend fun markNeedsSignIn(id: Long)
 
     /** Durable: a queued action that cannot sync until the user signs in again. */
-    @Query("SELECT COUNT(*) > 0 FROM pending_actions WHERE eventId = :eventId AND needsSignIn = 1")
-    fun observeNeedsSignIn(eventId: String): Flow<Boolean>
+    @Query("SELECT COUNT(*) > 0 FROM pending_actions WHERE kind = :kind AND eventId = :eventId AND needsSignIn = 1")
+    fun observeNeedsSignIn(kind: String, eventId: String): Flow<Boolean>
 
     @Query("DELETE FROM pending_actions WHERE id = :id")
     suspend fun deleteById(id: Long)

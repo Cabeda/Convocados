@@ -54,15 +54,23 @@ dispatch() {
 
 echo "### Heartbeat" >> "$summary"
 
-# The Fixer: only when an Explorer has queued something.
-queued_issues="$(gh issue list --repo "$repo" --state open --label factory:explored \
-  --limit 1 --json number --jq length)"
-if [ "$queued_issues" != "0" ]; then
-  for lane in $(seq 0 $((lanes - 1))); do
-    dispatch factory-fix.yml "$lanes" -f lane="$lane"
-  done
+# Ready Issues: the label is the offer, but a queue must keep moving after a
+# Change closes and the runners are free. The picker is admission.ts (--pick),
+# the same predicate the admission check uses: oldest Issue, not waiting on a
+# human, no Change yet. Two implementations here would drift and the heartbeat
+# would offer an Issue admission then refuses.
+picker_failed=0
+if ! ready_issue="$(node scripts/factory/admission.ts --pick)"; then
+  # A failed picker is not an empty queue: say so, keep the other roles
+  # dispatching, and leave the heartbeat red so the dead retry path is visible.
+  ready_issue=""
+  picker_failed=1
+  echo "- \`factory-issue.yml\`: the picker failed — the ready queue was not advanced" | tee -a "$summary"
+fi
+if [ -n "$ready_issue" ]; then
+  dispatch factory-issue.yml 1 -f issue="$ready_issue"
 else
-  echo "- \`factory-fix.yml\`: the queue is empty — skipped" | tee -a "$summary"
+  echo "- \`factory-issue.yml\`: no ready Issue — skipped" | tee -a "$summary"
 fi
 
 # One of each, serialised, because their concurrency groups hold one pending run:
@@ -72,3 +80,8 @@ dispatch factory-fix-loop.yml 1
 # `dry-run` defaults to true on a dispatch; a heartbeat that never merged anything
 # would be a heartbeat in name only. The merge gate itself decides what lands.
 dispatch factory-merge.yml 1 -f dry-run=false
+
+if [ "$picker_failed" -eq 1 ]; then
+  echo "the ready-queue picker failed; see the log above" >&2
+  exit 1
+fi

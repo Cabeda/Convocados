@@ -87,15 +87,15 @@ Then check, citing file and line:
 
 ## Approve or refuse, then stop
 
-`approve` means: a human could merge this without reading it, and every claim in the body matches
-the diff. `refuse` means: at least one finding must change before merge — a missing regression
+`approve` means the quality review found no unresolved defect and every claim in the body
+matches the diff. Owner-controlled changes still require the owner's merge decision. `refuse` means: at least one finding must change before merge — a missing regression
 test, a weakened assertion, a body that describes a different change, an unhandled edge case the
 Issue named.
 
 A Hard Block category (migrations, auth, tokens, scheduler, workflows, deploy, coverage
-thresholds) is not a finding. Since `reviewer` became a required status check, `refuse` blocks
-the Change — so refusing a clean one-way door would block the very Changes a human has to merge
-by hand, and force an override every time.
+thresholds) is not a finding. Once the owner configures the source-bound `Factory Review`
+check as required, `refuse` blocks the Change — so refusing a clean one-way door would block
+the very Changes a human has to merge by hand, and force an override every time.
 
 So: `refuse` only when something must change. A one-way door you find nothing wrong with is
 `approve`, with a line in the body that a human still merges it. Nothing is lost by that — the
@@ -105,8 +105,9 @@ verdict says.
 ## Hard Block categories
 
 Migrations, auth and token handling, the scheduler, workflows and deploy configuration, and any
-coverage-threshold edit: you report and stop. Your judgement there is a first opinion, not the
-decision. Say so explicitly in the comment.
+coverage-threshold edit require an owner-controlled merge. Assess correctness, report concrete
+defects and flag that boundary in the comment. Read the PR body and owner decision comments
+with author metadata. Refuse an unresolved owner decision; a category alone does not require refusal.
 
 ## The loop
 

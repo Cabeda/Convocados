@@ -142,13 +142,45 @@ describe("stakesPreview — Rank movement", () => {
       input({
         teamOne: { players: ["A"] },
         teamTwo: { players: ["B"] },
-        players: [player({ name: "A" }), player({ name: "B" })],
+        players: [player({ name: "A", hidden: 500, display: 500 }), player({ name: "B" })],
       }),
     );
     const a = (o: string) =>
       scenarios.find((s) => s.outcome === o)!.players.find((p) => p.name === "A")!.rpDelta;
     expect(a("teamOne")).toBeGreaterThan(a("draw"));
     expect(a("draw")).toBeGreaterThan(a("teamTwo"));
+  });
+
+  it("prices a player at 0 by what the ladder would show: a loss costs nothing", () => {
+    const scenarios = projectStakes(
+      input({
+        teamOne: { players: ["A"] },
+        teamTwo: { players: ["B"] },
+        players: [player({ name: "A" }), player({ name: "B" })],
+      }),
+    );
+    const lost = scenarios.find((s) => s.outcome === "teamTwo")!.players.find((p) => p.name === "A")!;
+    expect(lost.rpDelta).toBe(0);
+    expect(lost.rankAfter).toBe(0);
+  });
+
+  it("prices a lineup by team average, so teammates move together", () => {
+    const scenarios = projectStakes(
+      input({
+        teamOne: { players: ["Pro", "Rookie"] },
+        teamTwo: { players: ["C", "D"] },
+        players: [
+          player({ name: "Pro", skill: 1200 }),
+          player({ name: "Rookie", skill: 800 }),
+          player({ name: "C" }),
+          player({ name: "D" }),
+        ],
+      }),
+    );
+    const won = scenarios.find((s) => s.outcome === "teamOne")!;
+    const delta = (n: string) => won.players.find((p) => p.name === n)!.rpDelta;
+    expect(delta("Pro")).toBe(160);
+    expect(delta("Rookie")).toBe(160);
   });
 
   it("moves a winning underdog up the ladder and reports how many places were passed", () => {

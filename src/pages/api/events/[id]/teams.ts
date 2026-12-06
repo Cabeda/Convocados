@@ -8,6 +8,7 @@ import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { applyFormationLayout } from "../../../../lib/teams";
 import { splitRoster } from "../../../../lib/rosterCapacity";
 import { assignTeams, getActivePlayers, dualWriteCurrentGameTeams } from "../../../../lib/teamAssignment.server";
+import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
 
 
 /**
@@ -136,6 +137,9 @@ export const PUT: APIRoute = async ({ params, request }) => {
 		);
 	}
 
+	// The played lineup is final: corrections go through the history editor (#1787).
+	if (lineupLocked(event)) return lineupLockedResponse();
+
 	interface MatchInput {
 		team: string;
 		formation?: string | null;
@@ -226,6 +230,9 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   if (!isOwner && !isAdmin) {
     return Response.json({ error: "Forbidden: only the owner or admin can update teams" }, { status: 403 });
   }
+
+  // The played lineup is final: corrections go through the history editor (#1787).
+  if (lineupLocked(event)) return lineupLockedResponse();
 
   let body: { teamOnePlayerIds?: string[]; teamTwoPlayerIds?: string[] };
   try {

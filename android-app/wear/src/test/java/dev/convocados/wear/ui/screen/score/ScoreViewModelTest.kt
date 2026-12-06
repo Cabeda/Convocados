@@ -46,6 +46,7 @@ class ScoreViewModelTest {
         Dispatchers.setMain(testDispatcher)
         every { settingsStore.settings(any()) } returns MutableStateFlow(GameSettings())
         every { settingsStore.current(any()) } returns GameSettings()
+        every { repository.observeStartNeedsSignIn(any()) } returns flowOf(false)
         every { settingsStore.update(any(), any()) } answers { secondArg<(GameSettings) -> GameSettings>().invoke(GameSettings()) }
     }
 
@@ -273,6 +274,26 @@ class ScoreViewModelTest {
             assertNull(state.error)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `load clears the sign-in message when a background sync drains the queue`() = runTest {
+        val flag = MutableStateFlow(true)
+        every { repository.observeStartNeedsSignIn("e1") } returns flag
+        coEvery { repository.getGame("e1") } returns makeGame("e1")
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(null)
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.signInRequired)
+
+        // The replay succeeded behind the screen's back; the observed flag, not
+        // a one-shot read, must clear the stale "sign in again" message.
+        flag.value = false
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.signInRequired)
     }
 
     @Test

@@ -213,9 +213,21 @@ class AuthManager @Inject constructor(
 
     suspend fun sendMagicLink(email: String): AuthResult {
         return try {
+            // Bind the one-time code to this device (RFC 8252): only the S256
+            // challenge goes to the server; the verifier stays in TokenStore
+            // until the deep link comes back.
+            val verifier = Pkce.generateVerifier()
+            tokenStore.setPkceVerifier(verifier)
             val response = httpClient.post("$baseUrl/api/auth/mobile-native") {
                 contentType(ContentType.Application.Json)
-                setBody(mapOf("action" to "magic-link", "email" to email))
+                setBody(
+                    mapOf(
+                        "action" to "magic-link",
+                        "email" to email,
+                        "code_challenge" to Pkce.challenge(verifier),
+                        "code_challenge_method" to "S256",
+                    )
+                )
             }
             if (!response.status.isSuccess()) {
                 val err = runCatching { response.body<MobileAuthMessage>() }.getOrNull()
@@ -233,14 +245,16 @@ class AuthManager @Inject constructor(
 
     suspend fun handleCallback(uri: Uri): Boolean {
         val code = uri.getQueryParameter("code") ?: return false
+        val verifier = tokenStore.getPkceVerifier() ?: return false
         return try {
             val response = httpClient.post("$baseUrl/api/auth/mobile-callback") {
                 contentType(ContentType.Application.Json)
-                setBody(mapOf("code" to code))
+                setBody(mapOf("code" to code, "code_verifier" to verifier))
             }
             if (!response.status.isSuccess()) return false
             val tokenResponse: OAuthTokenResponse = response.body()
             storeTokens(tokenResponse)
+            tokenStore.clearPkceVerifier()
             true
         } catch (e: Exception) {
             Log.e(TAG, "Callback handling failed", e)
