@@ -17,7 +17,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td><code>game_full</code></td><td>The last active spot is filled (spotsLeft = 0)</td></tr>
       <tr><td><code>game_reset</code></td><td>A recurring event resets its player list</td></tr>
       <tr><td><code>game_cancelled</code></td><td>An organizer cancels the current game</td></tr>
-      <tr><td><code>game_payer_set</code></td><td>A payer is set (or changed) on a game — before kickoff (someone says they are collecting) or after it has ended. When <code>gameEnded</code> is <code>false</code> this only announces who is collecting; it is not re-sent when the game ends, and the post-game "pay now" ask is the <code>payment_nudge</code> event</td></tr>
+      <tr><td><code>game_payer_set</code></td><td>A payer is set (or changed) on a game — before kickoff (someone says they are collecting) or after it has ended. When <code>gameEnded</code> is false (see the payload table) this only announces who is collecting; it is not re-sent when the game ends, and the post-game "pay now" ask is the payment nudge event</td></tr>
       <tr><td><code>game_scheduled</code></td><td>The event is created</td></tr>
       <tr><td><code>game_rescheduled</code></td><td>The date/time, court/location or duration changes</td></tr>
       <tr><td><code>reminder</code></td><td>A pre-game reminder fires (one of the event's enabled Reminder Timings)</td></tr>
