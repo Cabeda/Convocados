@@ -47,8 +47,8 @@ class StakesUiTest {
     private fun scenario(outcome: String, ana: Int, bruno: Int) = StakesScenario(
         outcome = outcome,
         players = listOf(
-            StakesPlayer("Ana", "teamOne", "c1", "Reds", contribution = ana, rpDelta = if (ana == 3) 4 else -2),
-            StakesPlayer("Bruno", "teamTwo", "c2", "Blues", contribution = bruno, rpDelta = 1),
+            StakesPlayer("Ana", "teamOne", "c1", "Reds", contribution = ana, rpDelta = ana, rankBefore = 6, rankAfter = 6 + ana, tierAfter = 1, placeAfter = 2),
+            StakesPlayer("Bruno", "teamTwo", "c2", "Blues", contribution = bruno, rpDelta = bruno, rankBefore = 4, rankAfter = 4 + bruno, tierAfter = 1, placeAfter = 3),
         ),
         crews = listOf(
             StakesCrew("c1", "Reds", roundScore = ana, positionBefore = 2, positionAfter = if (ana == 3) 1 else 2, passed = if (ana == 3) 1 else 0),
@@ -75,7 +75,7 @@ class StakesUiTest {
         StakesSheet(
             data = data, scenarioIndex = index, onScenario = onScenario, teamNames = "Lions" to "Tigers",
             crewOf = { mapOf("Ana" to "Reds", "Bruno" to "Blues")[it] },
-            stakes = mapOf("Ana" to PlayerStakeView(3, 4, false), "Bruno" to PlayerStakeView(0, 1, false)),
+            stakes = mapOf("Ana" to PlayerStakeView(3, 3, 9, 2, 2), "Bruno" to PlayerStakeView(0, 0, 4, 1, 3)),
             liveCrewScore = emptyMap(), onDismiss = onDismiss,
         )
     }
@@ -97,10 +97,33 @@ class StakesUiTest {
         assertEquals(listOf(2), chosen)
     }
 
-    @Test fun `the viewer sees their own Rank movement and their points`() {
+    @Test fun `the viewer sees the exact RP of the result and the Tier and Place it would give`() {
         themed(sheet(preview))
         composeRule.onNodeWithTag("stakes-you").assertIsDisplayed()
-        composeRule.onNode(hasText("+4 RP · 3 pts")).assertIsDisplayed()
+        composeRule.onNode(hasText("+3 RP → 9 RP · Gold · Place 2")).assertIsDisplayed()
+    }
+
+    @Test fun `a loss reads plus zero and never mentions a provisional rank`() {
+        themed {
+            StakesSheet(
+                data = preview, scenarioIndex = 2, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6, 1, 4)),
+                liveCrewScore = emptyMap(), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("+0 RP → 6 RP · Silver · Place 4")).assertIsDisplayed()
+        composeRule.onAllNodes(hasText("Provisional")).assertCountEquals(0)
+    }
+
+    @Test fun `while the lineup is being confirmed only the RP shows, not a guessed Tier or Place`() {
+        themed {
+            StakesSheet(
+                data = preview, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6)),
+                liveCrewScore = emptyMap(), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("+0 RP → 6 RP")).assertIsDisplayed()
     }
 
     @Test fun `a season with no round left says the table cannot change`() {
