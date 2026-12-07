@@ -54,6 +54,15 @@ export async function validateFeedToken(token: string) {
 }
 
 /**
+ * Whether a token is a live event-scoped feed token for this Event. Shared by
+ * both calendar routes so a revoked or cross-event token cannot read either.
+ */
+export async function isValidEventFeedToken(token: string, eventId: string): Promise<boolean> {
+  const data = await validateFeedToken(token);
+  return data?.scope === "event" && data.scopeId === eventId;
+}
+
+/**
  * Revoke all calendar tokens for a user (e.g. for regeneration).
  */
 export async function revokeUserTokens(userId: string): Promise<void> {

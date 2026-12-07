@@ -1582,10 +1582,25 @@ export const openApiSpec = {
     "/api/events/{id}/calendar": {
       get: {
         summary: "Download .ics calendar file for an event",
+        description:
+          "Unlocked events answer anonymously. A password-locked event requires an owner/admin/invitee session, a valid ev_access cookie, or an event-scoped token.",
         tags: ["Calendar"],
         security: anonymous,
-        parameters: [eventIdParam],
-        responses: { "200": { description: "iCalendar file", content: { "text/calendar": {} } } },
+        parameters: [
+          eventIdParam,
+          {
+            name: "token",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+            description:
+              "Event-scoped CalendarToken; lets a locked event's subscriber download without a session or ev_access cookie.",
+          },
+        ],
+        responses: {
+          "200": { description: "iCalendar file", content: { "text/calendar": {} } },
+          "403": { description: "Event is password-locked and the caller has no valid access" },
+        },
       },
     },
     "/api/events/{id}/calendar.ics": {
