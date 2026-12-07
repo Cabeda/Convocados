@@ -27,6 +27,14 @@ const TIER_2_TYPES = new Set<NotificationJobType>([
   "payer_changed",
 ]);
 
+/** ADR 0018: these still fire in real time while the organizer digest is on. */
+const DIGEST_BREAKTHROUGH_TYPES = new Set<NotificationJobType>([
+  "game_full",
+  "spot_available",
+  "payment_self_reported",
+  "game_cancelled",
+]);
+
 /** Returns true if this notification type is game-level (Tier 2) */
 export function isGameLevelNotification(type: NotificationJobType): boolean {
   return TIER_2_TYPES.has(type);
@@ -64,6 +72,8 @@ export async function getNotificationPrefs(userId: string): Promise<Notification
 /** Check if a user wants push for a given job type */
 export function wantsPushForJobType(prefs: NotificationPrefs, type: NotificationJobType): boolean {
   if (!prefs.pushEnabled) return false;
+  // ADR 0018: digest mode replaces Tier 2 pushes, except the critical four.
+  if (prefs.digestMode && isGameLevelNotification(type) && !DIGEST_BREAKTHROUGH_TYPES.has(type)) return false;
   switch (type) {
     case "player_joined":
     case "player_left":

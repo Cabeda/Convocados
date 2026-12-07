@@ -19,6 +19,7 @@ beforeEach(async () => {
   resetRateLimitStore();
   resetApiRateLimitStore();
   vi.clearAllMocks();
+  vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: null } as any);
 });
 
 function ctx(eventId: string, body: unknown) {
@@ -29,7 +30,6 @@ function ctx(eventId: string, body: unknown) {
       body: JSON.stringify(body),
     }),
     params: { id: eventId },
-    url: new URL(`http://localhost/api/events/${eventId}/auto-confirm`),
   } as any;
 }
 
@@ -48,56 +48,30 @@ function asOwner(isOwner = true, isAdmin = false) {
 }
 
 describe("PUT /api/events/[id]/auto-confirm", () => {
-  it("enables auto-confirm for the event owner and returns the stored pair", async () => {
+  it("stores enabled and threshold for the event owner", async () => {
     const event = await seedEvent();
-    asOwner();
+    const enabled = await PUT(ctx(event.id, { autoConfirmEnabled: true }));
+    expect(enabled.status).toBe(200);
+    expect(await enabled.json()).toEqual({ autoConfirmEnabled: true, autoConfirmThreshold: 3 });
+    expect((await prisma.event.findUnique({ where: { id: event.id } }))!.autoConfirmEnabled).toBe(true);
 
-    const res = await PUT(ctx(event.id, { autoConfirmEnabled: true }));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ autoConfirmEnabled: true, autoConfirmThreshold: 3 });
-
-    const updated = await prisma.event.findUnique({ where: { id: event.id } });
-    expect(updated!.autoConfirmEnabled).toBe(true);
+    const threshold = await PUT(ctx(event.id, { autoConfirmThreshold: 5 }));
+    expect(threshold.status).toBe(200);
+    expect((await threshold.json()).autoConfirmThreshold).toBe(5);
   });
 
-  it("stores a threshold inside the 2-5 range", async () => {
+  it("rejects an invalid threshold, flag, or empty update", async () => {
     const event = await seedEvent();
-    asOwner();
-
-    const res = await PUT(ctx(event.id, { autoConfirmThreshold: 5 }));
-    expect(res.status).toBe(200);
-    expect((await res.json()).autoConfirmThreshold).toBe(5);
-  });
-
-  it("rejects a threshold outside 2-5 or not an integer", async () => {
-    const event = await seedEvent();
-    asOwner();
-
-    for (const autoConfirmThreshold of [1, 6, 2.5, "3"]) {
-      const res = await PUT(ctx(event.id, { autoConfirmThreshold }));
-      expect(res.status, `threshold=${autoConfirmThreshold}`).toBe(400);
+    for (const body of [
+      { autoConfirmThreshold: 1 }, { autoConfirmThreshold: 6 }, { autoConfirmThreshold: 2.5 },
+      { autoConfirmThreshold: "3" }, { autoConfirmEnabled: "yes" }, {},
+    ]) {
+      const res = await PUT(ctx(event.id, body));
+      expect(res.status, JSON.stringify(body)).toBe(400);
     }
   });
 
-  it("rejects a non-boolean enabled flag", async () => {
-    const event = await seedEvent();
-    asOwner();
-
-    const res = await PUT(ctx(event.id, { autoConfirmEnabled: "yes" }));
-    expect(res.status).toBe(400);
-  });
-
-  it("rejects an empty update", async () => {
-    const event = await seedEvent();
-    asOwner();
-
-    const res = await PUT(ctx(event.id, {}));
-    expect(res.status).toBe(400);
-  });
-
   it("returns 404 for a missing event", async () => {
-    asOwner();
-
     const res = await PUT(ctx("missing-event", { autoConfirmEnabled: true }));
     expect(res.status).toBe(404);
   });

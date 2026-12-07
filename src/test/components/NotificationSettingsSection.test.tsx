@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import { NotificationSettingsSection } from "~/components/NotificationSettingsSection";
@@ -33,5 +33,24 @@ describe("NotificationSettingsSection — device state", () => {
     renderWithTheme(<NotificationSettingsSection />);
 
     expect(await screen.findByText(/notifications are off on this device/i)).toBeInTheDocument();
+  });
+});
+
+describe("NotificationSettingsSection — organizer digest", () => {
+  it("persists a changed summary time on blur", async () => {
+    stubPushBrowser({ hasSubscription: false, permission: "default" });
+    const puts: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const put = String(input) === "/api/me/notification-preferences" && init?.method === "PUT";
+      if (put) puts.push(JSON.parse(String(init.body)));
+      const body = put ? {} : { digestMode: true, digestTime: "09:00" };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+
+    renderWithTheme(<NotificationSettingsSection />);
+    const time = await screen.findByLabelText("Summary time");
+    fireEvent.change(time, { target: { value: "18:30" } });
+    fireEvent.blur(time);
+    await waitFor(() => expect(puts).toContainEqual({ digestTime: "18:30" }));
   });
 });

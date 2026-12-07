@@ -15,6 +15,9 @@ export function NotificationSettingsSection() {
   const t = useT();
   const [prefs, setPrefs] = useState<Prefs>(DEFAULTS);
   const [digestTime, setDigestTime] = useState("09:00");
+  // The last value the server acknowledged. The edited value lives in
+  // `digestTime`, so comparing against it would always be a no-op.
+  const [savedDigestTime, setSavedDigestTime] = useState("09:00");
   const [savingDigestTime, setSavingDigestTime] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -28,7 +31,10 @@ export function NotificationSettingsSection() {
         for (const key of Object.keys(DEFAULTS) as (keyof Prefs)[]) {
           if (typeof data[key] === "boolean") merged[key] = data[key] as boolean;
         }
-        if (typeof data.digestTime === "string") setDigestTime(data.digestTime);
+        if (typeof data.digestTime === "string") {
+          setDigestTime(data.digestTime);
+          setSavedDigestTime(data.digestTime);
+        }
         setPrefs(merged);
       })
       .catch(() => {})
@@ -54,12 +60,12 @@ export function NotificationSettingsSection() {
   };
 
   const saveDigestTime = async (value: string) => {
-    if (value === digestTime) return;
-    const previous = digestTime;
-    setDigestTime(value);
+    if (value === savedDigestTime) return;
+    const previous = savedDigestTime;
     setSavingDigestTime(true);
     try {
       await apiRequest("PUT /api/me/notification-preferences", { body: { digestTime: value } });
+      setSavedDigestTime(value);
       setSnackbar(t("notificationsSaved"));
     } catch {
       setDigestTime(previous);

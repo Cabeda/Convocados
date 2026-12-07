@@ -26,7 +26,7 @@ vi.mock("~/lib/db.server", async () => {
 import { GET, PUT } from "~/pages/api/me/notification-preferences";
 
 // Import helper functions (these don't need DB mocking — they use the mocked prisma)
-import { wantsEmailReminder, wantsPushReminder, wantsGameInviteEmail, wantsWeeklySummary, wantsPushWithOverrides, type NotificationPrefs } from "~/lib/notificationPrefs.server";
+import { wantsEmailReminder, wantsPushReminder, wantsGameInviteEmail, wantsWeeklySummary, wantsPushWithOverrides, wantsPushForJobType, type NotificationPrefs } from "~/lib/notificationPrefs.server";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -303,6 +303,16 @@ describe("notificationPrefs helpers", () => {
     reminder2h: false,
     reminder1h: false,
   };
+
+  // ADR 0018: digest mode replaces Tier 2 pushes, except the critical four.
+  it("digest mode suppresses non-critical Tier 2 pushes but keeps critical ones", () => {
+    const digest = { ...allEnabled, digestMode: true };
+    expect(wantsPushForJobType(digest, "player_joined")).toBe(false);
+    expect(wantsPushForJobType(digest, "reminder")).toBe(false);
+    expect(wantsPushForJobType(digest, "game_full")).toBe(true);
+    expect(wantsPushForJobType(digest, "spot_available")).toBe(true);
+    expect(wantsPushForJobType(digest, "payment_self_reported")).toBe(true);
+  });
 
   describe("wantsEmailReminder", () => {
     it("returns true when all relevant flags are enabled", () => {
