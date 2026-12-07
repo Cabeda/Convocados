@@ -326,8 +326,10 @@ branch.
 **Repairs publish their description as well as their code.** The Fixer writes a complete
 `.factory-handoff/pr-body.md` alongside its reply. The read-only round validates its sections
 and closing Issue references; the trusted writer checks the captured head again and publishes
-the Markdown before pushing the new head. A description-only repair makes an empty commit so
-the next review and checks apply to a fresh head. No candidate hook runs with the write token.
+the Markdown before pushing the new head. A description-only repair publishes against the head
+the ledger captured and moves nothing: no CI run is spent on prose. The writer starts one review
+of that same head, because the description is what the reviewer judges for honesty; it judges
+the new body against the diff it already read. No candidate hook runs with the write token.
 
 Consumers list tracked generated cache files in `factory.json` → `workspace.generatedPaths`
 (Convocados lists `.astro/types.d.ts`). That list is captured from the trusted base before

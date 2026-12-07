@@ -85,6 +85,22 @@ Then check, citing file and line:
 - **Blast radius** — migrations, auth, scheduler, workflows/deploy, coverage thresholds.
 - **Honesty** — does the Handoff comment describe what the diff actually does?
 
+## Read the delta when the Change already has a signed review
+
+A Change accumulates heads: the Fixer answers a review, pushes a commit, and the next review
+starts again. Every `factory:reviewed:<sha>` marker in the Change's comments names a head that
+was already read and signed. When one names an earlier head, start from the delta since it:
+
+```
+gh api -H "Accept: application/vnd.github.v3.diff" repos/OWNER/REPO/compare/<sha>...<head>
+```
+
+That head was judged; your job is what changed since. When the marker names this exact head,
+only the description changed — judge the new body against the full diff. Read a file in full
+only when the delta cannot be judged without it, and fall back to `gh pr diff <n>` when no
+earlier head was signed or the delta does not stand alone. Earlier findings are in the
+thread — say whether the new commits answer them.
+
 ## Approve or refuse, then stop
 
 `approve` means the quality review found no unresolved defect and every claim in the body
