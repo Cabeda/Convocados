@@ -116,7 +116,6 @@ export default defineConfig({
         "src/lib/calendarToken.server.ts",
         "src/lib/email.server.ts",
         "src/pages/api/auth/**",
-        "src/pages/api/oauth-callback.ts",
         "src/pages/api/openapi.json.ts",
         "src/pages/api/admin/**",
         "src/pages/api/cron/**",
