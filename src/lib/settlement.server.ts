@@ -531,18 +531,42 @@ async function syncChargeDebits(
     return;
   }
 
+  // Pre-game the roll is live: a maxPlayers or cost change moves the share, so
+  // an existing debit must follow it. Rewriting in place keeps the stable key
+  // (postLedgerEntry alone would dedupe and leave the old amount).
+  const existingDebits = await db.walletTransaction.findMany({
+    where: {
+      eventId,
+      eventInstanceId: gameId,
+      reason: "per_game_share",
+      direction: "debit",
+      idempotencyKey: { not: null },
+    },
+    select: { id: true, idempotencyKey: true, amountCents: true },
+  });
+  const debitByKey = new Map(existingDebits.map((row) => [row.idempotencyKey as string, row]));
+
   for (const p of charged) {
     const userId = p.eventPlayer.userId ?? (await ensureSystemUserId(eventId, p.eventPlayer.name, db));
+    const amountCents = Math.round(p.amount * 100);
+    const key = ledgerKey("share", eventId, userId, gameId);
+    const existing = debitByKey.get(key);
+    if (existing) {
+      if (existing.amountCents !== amountCents) {
+        await db.walletTransaction.update({ where: { id: existing.id }, data: { amountCents } });
+      }
+      continue;
+    }
     await postLedgerEntry(
       {
         eventId,
         userId,
-        amountCents: Math.round(p.amount * 100),
+        amountCents,
         currency,
         direction: "debit",
         reason: "per_game_share",
         eventInstanceId: gameId,
-        idempotencyKey: ledgerKey("share", eventId, userId, gameId),
+        idempotencyKey: key,
       },
       db,
     );
