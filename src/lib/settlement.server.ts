@@ -799,7 +799,7 @@ async function notifyPayerChange(
   if (!incomingName) return;
 
   // Everyone else on the roster. The actor made the change, and the two payers just got a message that says it
-  // for them. Players who muted player activity on this event keep their mute.
+  // for them. Mutes are applied at the drain.
   const roster = await prisma.gameParticipant.findMany({
     where: activeParticipantsWhere(gameId),
     select: { eventPlayer: { select: { userId: true } } },
@@ -809,20 +809,15 @@ async function notifyPayerChange(
     (id) => !told.has(id),
   );
   if (candidates.length === 0) return;
-  const muted = await prisma.eventFollow.findMany({
-    where: { eventId, userId: { in: candidates }, mutePlayerActivity: true },
-    select: { userId: true },
-  });
-  const mutedIds = new Set(muted.map((m) => m.userId));
-  const recipientUserIds = candidates.filter((id) => !mutedIds.has(id));
-  if (recipientUserIds.length === 0) return;
   await enqueueNotification(eventId, "payer_collecting", {
     title: event.title,
     key: "payerCollectingBody",
     params: { name: incomingName, title: event.title },
     url,
     spotsLeft: 0,
-    recipientUserIds,
+    recipientUserIds: candidates,
+    // Mutes (a person's own, the Event's default, a forced un-mute) are resolved by the audience seam at the drain.
+    applyMutes: true,
   });
 }
 
@@ -939,7 +934,8 @@ export async function setPaymentConfig(
   const payerChanged =
     nextEventPlayerId !== (game.payerEventPlayerId ?? null) ||
     payerExternalName !== (game.payerExternalName ?? null);
-  if (payerChanged) {
+  // A cancelled game never happened: nobody is told who is collecting for it.
+  if (payerChanged && game.status !== "cancelled") {
     await notifyPayerChange(eventId, gameId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
       () => {},
     );

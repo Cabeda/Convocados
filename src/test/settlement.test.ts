@@ -1752,19 +1752,31 @@ describe("everyone on the roster hears who is collecting", () => {
     expect(job.recipientUserIds.sort()).toEqual(["u-ana", "u-bruno", "u-carla"]);
   });
 
-  it("skips someone who left the roster and someone who muted player activity", async () => {
+  it("skips someone who left the roster, and leaves mutes to the drain", async () => {
     const { event, game, player } = await seedUpcoming();
-    const carla = await player("Carla");
     await prisma.gameParticipant.updateMany({
       where: { gameId: game.id, eventPlayerId: (await player("Bruno")).id },
       data: { archivedAt: new Date() },
     });
-    await prisma.eventFollow.create({ data: { eventId: event.id, userId: "u-carla", mutePlayerActivity: true } });
-    expect(carla.userId).toBe("u-carla");
 
     await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: (await player("Ana")).id }, { actorUserId: "u-ana" });
 
-    expect(await collecting(event.id)).toEqual([]);
+    const [job] = await collecting(event.id);
+    expect(job.recipientUserIds).toEqual(["u-carla"]);
+    // Mutes (a person's own, the Event default, a forced un-mute) are the audience seam's call, not ours.
+    expect((job as { applyMutes?: boolean }).applyMutes).toBe(true);
+  });
+
+  it("tells nobody about a payer set on a cancelled game", async () => {
+    const { event, game, player } = await seedUpcoming();
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: (await player("Ana")).id }, { actorUserId: "owner-settlement" });
+
+    const jobs = await prisma.notificationJob.findMany({
+      where: { eventId: event.id, type: { in: ["payer_collecting", "payer_assigned", "payer_changed"] } },
+    });
+    expect(jobs).toEqual([]);
   });
 
   it("says nothing about a save that changes nothing", async () => {
