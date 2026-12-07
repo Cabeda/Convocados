@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { generateEventJsonLd, generateEventHead, generateEventMetaTags } from "../lib/seo";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  buildEventDescription,
+  generateEventJsonLd,
+  generateEventHead,
+  generateEventMetaTags,
+} from "../lib/seo";
 
 describe("generateEventJsonLd", () => {
   const event = {
@@ -120,5 +127,56 @@ describe("generateEventMetaTags", () => {
     const tags = generateEventMetaTags(event);
     expect(tags).toContainEqual({ property: "twitter:card", content: "summary" });
     expect(tags).toContainEqual({ property: "twitter:title", content: "Tuesday 5-a-side" });
+  });
+});
+
+describe("buildEventDescription", () => {
+  const base = {
+    location: "Rua da Praia 12, Lisboa",
+    playerCount: 8,
+    maxPlayers: 10,
+    locked: false,
+  };
+
+  it("renders location, capacity and spots left for a public event", () => {
+    expect(buildEventDescription(base)).toBe(
+      "Rua da Praia 12, Lisboa · 8/10 players · 2 spot(s) left",
+    );
+  });
+
+  it("falls back to Game when a public event has no location", () => {
+    expect(buildEventDescription({ ...base, location: "" })).toBe(
+      "Game · 8/10 players · 2 spot(s) left",
+    );
+  });
+
+  it("caps spots left at 0 when a public event is over capacity", () => {
+    expect(buildEventDescription({ ...base, playerCount: 15 })).toBe(
+      "Rua da Praia 12, Lisboa · 15/10 players · 0 spot(s) left",
+    );
+  });
+
+  it("withholds the location and headcount when the event is password-locked", () => {
+    const description = buildEventDescription({ ...base, locked: true });
+
+    expect(description).toMatch(/password/i);
+    expect(description).not.toContain("Rua da Praia 12, Lisboa");
+    expect(description).not.toContain("8/10");
+    expect(description).not.toContain("2 spot");
+  });
+});
+
+describe("event page head", () => {
+  const page = fs.readFileSync(
+    path.join(process.cwd(), "src/pages/events/[id].astro"),
+    "utf8",
+  );
+
+  it("builds the page description through the lock-aware helper", () => {
+    expect(page).toMatch(/description = buildEventDescription\(\{[\s\S]*?locked,/);
+  });
+
+  it("no longer builds the description inline before the lock check", () => {
+    expect(page).not.toContain("spot(s) left`");
   });
 });

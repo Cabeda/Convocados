@@ -63,7 +63,7 @@
 | Sport Presets | ✅ | ✅ | ❌ |
 | Custom Team Names | ✅ | ✅ | ❌ |
 | Location Map Picker | ✅ | ✅ | ❌ |
-| Quick Add | ✅ | ❌ | ❌ |
+| Quick Add | ✅ | ✅ | ❌ |
 | Public By Default | ✅ | ✅ | ❌ |
 
 ### Event Detail
@@ -82,6 +82,10 @@
 | More Sheet | ✅ | ✅ | ❌ |
 | Next Game Block | ✅ | ✅ | ❌ |
 | Manage Lineup | ✅ | ✅ | ❌ |
+| Reset Player Order | ✅ | ✅ | ❌ |
+| Cant Make It Rsvp | ✅ | ✅ | ❌ |
+| Thats You Claim | ✅ | ✅ | ❌ |
+| Pay Deep Link Highlight | ✅ | ✅ | ❌ |
 
 ### Teams
 
@@ -94,6 +98,9 @@
 | Field View | ✅ | ✅ | ❌ |
 | Player Positions | ✅ | ✅ | ❌ |
 | Flat Teams Block | ✅ | ✅ | ❌ |
+| Stakes Preview | ✅ | ✅ | ✅ |
+| Crew Chips | ✅ | ✅ | ❌ |
+| Team Rename | ✅ | ✅ | ❌ |
 | Play Again One Off | ✅ | ✅ | ❌ |
 
 ### Score Tracking

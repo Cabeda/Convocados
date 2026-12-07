@@ -66,6 +66,30 @@ describe("validatePaymentMethod", () => {
     expect(validatePaymentMethod({ type: "other", value: "" })).toMatch(/required/);
   });
 
+  it("validates IBANs with mod-97 and country length", () => {
+    expect(validatePaymentMethod({ type: "iban", value: "PT50 0002 0123 1234 5678 9015 4" })).toBeNull();
+    expect(validatePaymentMethod({ type: "iban", value: "pt50000201231234567890154" })).toBeNull();
+    expect(validatePaymentMethod({ type: "iban", value: "GB82WEST12345698765432" })).toBeNull();
+    expect(validatePaymentMethod({ type: "iban", value: "DE89 3704 0044 0532 0130 00" })).toBeNull();
+  });
+
+  it("rejects an IBAN with a bad checksum", () => {
+    expect(validatePaymentMethod({ type: "iban", value: "PT50000201231234567890155" })).toMatch(/checksum/i);
+  });
+
+  it("rejects an IBAN with the wrong country length", () => {
+    expect(validatePaymentMethod({ type: "iban", value: "PT500002012312345678901" })).toMatch(/PT must be 25/);
+  });
+
+  it("rejects a non-IBAN string", () => {
+    expect(validatePaymentMethod({ type: "iban", value: "1234567890" })).toMatch(/country code/i);
+    expect(validatePaymentMethod({ type: "iban", value: "ZZ82WEST12345698765432" })).toMatch(/Unsupported/);
+  });
+
+  it("rejects IBAN check digits that are not digits", () => {
+    expect(validatePaymentMethod({ type: "iban", value: "PT5A000201231234567890154" })).toMatch(/check digits/i);
+  });
+
   it("preserves label field", () => {
     expect(validatePaymentMethod({ type: "mbway", value: "912345678", label: "José's MB Way" })).toBeNull();
     expect(validatePaymentMethod({ type: "cash", value: "At the game", label: "Pay to João" })).toBeNull();
@@ -130,6 +154,11 @@ describe("normalizePaymentMethod", () => {
     expect(m.label).toBe("Spanish payment");
   });
 
+  it("strips spaces and uppercases IBANs", () => {
+    const m = normalizePaymentMethod({ type: "iban", value: " pt50 0002 0123 1234 5678 9015 4 " });
+    expect(m.value).toBe("PT50000201231234567890154");
+  });
+
   it("trims label on all types", () => {
     const m = normalizePaymentMethod({ type: "mbway", value: "912345678", label: "  José's MB Way  " });
     expect(m.label).toBe("José's MB Way");
@@ -191,6 +220,10 @@ describe("getDeepLink", () => {
     expect(getDeepLink({ type: "revolut_link", value: "https://revolut.me/jose" })).toBe("https://revolut.me/jose");
   });
 
+  it("returns null for iban (no public deep link)", () => {
+    expect(getDeepLink({ type: "iban", value: "PT50000201231234567890154" })).toBeNull();
+  });
+
   it("returns null for cash", () => {
     expect(getDeepLink({ type: "cash", value: "Pay José" })).toBeNull();
   });
@@ -217,6 +250,11 @@ describe("getDisplayValue", () => {
   it("returns value as-is for cash and other", () => {
     expect(getDisplayValue({ type: "cash", value: "Pay José" })).toBe("Pay José");
     expect(getDisplayValue({ type: "other", value: "Bizum +34612345678" })).toBe("Bizum +34612345678");
+  });
+
+  it("masks all but the last four characters of an IBAN", () => {
+    expect(getDisplayValue({ type: "iban", value: "PT50000201231234567890154" })).toBe("PT50 •••• 0154");
+    expect(getDisplayValue({ type: "iban", value: "pt50 0002 0123 1234 5678 9015 4" })).toBe("PT50 •••• 0154");
   });
 });
 
@@ -257,6 +295,7 @@ describe("getMethodTypeLabel", () => {
     expect(getMethodTypeLabel("revolut_tag")).toBe("Revolut");
     expect(getMethodTypeLabel("revolut_link")).toBe("Revolut Link");
     expect(getMethodTypeLabel("cash")).toBe("Cash");
+    expect(getMethodTypeLabel("iban")).toBe("IBAN");
     expect(getMethodTypeLabel("other")).toBe("Other");
   });
 });

@@ -109,7 +109,6 @@
     <string name="load_more">Load more</string>
     <string name="back">Back</string>
     <string name="remove">Remove</string>
-    <string name="add_to_calendar">Add to calendar</string>
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
     <string name="linked_account">Linked account</string>
@@ -175,6 +174,9 @@
     <string name="max_players">Max players</string>
     <string name="max_players_hint">Players beyond this limit go to the bench</string>
     <string name="advanced_options">Advanced options</string>
+    <string name="more_options">More options</string>
+    <string name="total_cost">Total cost</string>
+    <string name="currency">Currency</string>
     <string name="team_1_name">Team 1 name</string>
     <string name="team_2_name">Team 2 name</string>
     <string name="recurring_game">Recurring game</string>
@@ -432,7 +434,6 @@
     <string name="games_you_played">Games you played</string>
     <string name="no_archived_games">No archived games</string>
     <string name="will_invite">Will invite %1$s</string>
-    <string name="team_total_elo">Total Elo: %1$d</string>
     <string name="team_view_toggle_label">Team view</string>
     <string name="team_view_list">List</string>
     <string name="team_view_field">Field</string>
@@ -457,6 +458,13 @@
     <string name="continue_action">Continue</string>
     <string name="seasons">Seasons</string>
     <string name="no_seasons">No Seasons yet.</string>
+    <string name="start_new_season">Start a new season</string>
+    <string name="create_season">Create season</string>
+    <string name="creating">Creating…</string>
+    <string name="season_name_label">Season name</string>
+    <string name="season_period_hint">Pick the registration window (dates as YYYY-MM-DD). It cannot overlap another season\'s period.</string>
+    <string name="registration_opens_at">Registration opens</string>
+    <string name="registration_closes_at">Registration closes</string>
     <string name="past_seasons">Past seasons</string>
     <string name="season_status_registration">Registration</string>
     <string name="season_status_active">Active</string>
@@ -609,8 +617,6 @@
     <string name="story_menu_group_you">You</string>
     <string name="story_menu_group_manage">Manage</string>
     <string name="story_menu_calendar">Add to calendar</string>
-    <string name="story_menu_calendar_apple_outlook">Apple or Outlook</string>
-    <string name="story_menu_calendar_google">Google</string>
     <string name="story_menu_history">History and results</string>
     <string name="story_menu_seasons">Seasons and ranking</string>
     <string name="story_attendance">Attendance</string>
@@ -622,7 +628,6 @@
     <string name="story_menu_event_settings">Event settings</string>
     <string name="story_follow_game">Follow game</string>
     <string name="story_following_game">Following</string>
-    <string name="story_sign_in_to_follow">Sign in to follow</string>
     <string name="story_edit_date_time">Edit details</string>
     <string name="story_more_actions">More</string>
     <string name="story_close_menu">Close</string>
@@ -739,6 +744,39 @@
     <string name="story_pay_method_mbway">MB Way</string>
     <string name="story_pay_method_revolut_tag">Revolut</string>
     <string name="story_pay_method_revolut_link">Revolut Link</string>
+    <string name="story_pay_method_iban" translatable="false">IBAN</string>
     <string name="story_pay_method_cash">Cash</string>
     <string name="story_pay_method_other">Other</string>
+    <string name="story_ng_thats_you">That\'s you? Tap your name to leave or claim it.</string>
+    <string name="story_ng_claim_mine">That\'s me</string>
+    <string name="story_ng_claim_error">Couldn\'t link %1$s to your account. Check your connection and try again.</string>
+    <string name="story_tb_rename_team">Rename %1$s</string>
+    <string name="story_tb_save_name">Save name</string>
+    <string name="story_tb_renamed">Team renamed to %1$s</string>
+    <string name="story_tb_rename_failed">Couldn\'t rename the team. Try again.</string>
+    <string name="story_stakes_title">What\'s at stake</string>
+    <string name="story_stakes_outcome_one">%1$s win</string>
+    <string name="story_stakes_outcome_draw">Draw</string>
+    <string name="story_stakes_outcome_two">%1$s win</string>
+    <string name="story_stakes_pts">%1$s pts</string>
+    <string name="story_stakes_rank_delta">%1$s RP</string>
+    <string name="story_stakes_no_round">All %1$s rounds are played — the table can\'t change.</string>
+    <string name="story_stakes_crews_title">Crews</string>
+    <string name="story_stakes_crew_place">#%1$s of the table</string>
+    <string name="story_stakes_provisional">Provisional</string>
+    <string name="story_ng_close_aria">Close</string>
+    <string name="story_ng_reset_order">Reset order to sign-up order</string>
+    <string name="story_ng_reset_title">Back to sign-up order?</string>
+    <string name="story_ng_reset_body">Everyone goes back to the order they signed up in. You can undo it for a minute.</string>
+    <string name="story_ng_reset_keep">Keep my order</string>
+    <string name="story_ng_reset_confirm">Reset order</string>
+    <string name="story_ng_order_reset">Order reset</string>
+    <string name="story_ng_manage_error">Couldn\'t save the change. Check your connection and try again.</string>
+    <string name="story_ng_manage_move_up">Move %1$s up</string>
+    <string name="story_ng_manage_move_down">Move %1$s down</string>
+    <string name="story_ng_youre_out">You\'re out</string>
+    <string name="story_ng_stay_out">Stay out</string>
+    <string name="story_ng_rsvp_error">Couldn\'t save your answer. Check your connection and try again.</string>
+    <string name="story_ng_rsvp_no_toast">Marked as not coming</string>
+    <string name="invalid_cost_amount">Enter a valid amount, for example 12.50 or 12,50.</string>
 </resources>

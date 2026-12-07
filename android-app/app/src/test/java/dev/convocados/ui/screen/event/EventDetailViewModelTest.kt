@@ -994,4 +994,254 @@ class EventDetailViewModelTest {
         }
     }
 
+
+    @Test
+    fun `renaming a team sends both names and reads the event again`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.updateTeamNames(eventId, "Lions", "Gunas") } returns OkResponse(true)
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.renameTeam(eventId, 0, "Lions", one = "Ninjas", two = "Gunas") { reported = it }
+            advanceUntilIdle()
+            assertEquals(true, reported)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify { api.updateTeamNames(eventId, "Lions", "Gunas") }
+        coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
+    }
+
+    @Test
+    fun `a refused rename says so to the caller and reads the event again`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.updateTeamNames(eventId, "Ninjas", "Tigers") } throws ApiException(403, "Only the event owner can do this.")
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.renameTeam(eventId, 1, "Tigers", one = "Ninjas", two = "Gunas") { reported = it }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
+    }
+
+    private fun stakesViewModel(): EventDetailViewModel {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        return EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+    }
+
+    private val preview = StakesPreview(seasonId = "s1", seasonName = "Autumn", roundAvailable = true)
+
+    @Test
+    fun `stakes are asked for once after a burst of moves, with the lineups as they ended`() = runTest {
+        coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = true, preview = preview)
+        val viewModel = stakesViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceTimeBy(100)
+            viewModel.loadStakes(eventId, listOf("Ana", "Bia"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertEquals(preview, expectMostRecentItem().stakes)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 1) { api.fetchStakesPreview(eventId, any(), any()) }
+        coVerify { api.fetchStakesPreview(eventId, listOf("Ana", "Bia"), listOf("Bruno")) }
+    }
+
+    @Test
+    fun `an inactive answer or a refusal clears the stakes, offline keeps the last answer`() = runTest {
+        val viewModel = stakesViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = true, preview = preview)
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertEquals(preview, expectMostRecentItem().stakes)
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } throws java.io.IOException("offline")
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertEquals(preview, viewModel.state.value.stakes)
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } throws ApiException(403, "Only Season participants can view the Stakes Preview.")
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.stakes)
+
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = true, preview = preview)
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            coEvery { api.fetchStakesPreview(eventId, any(), any()) } returns StakesPreviewResponse(active = false)
+            viewModel.loadStakes(eventId, listOf("Ana"), listOf("Bruno"))
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.stakes)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `no teams means no request and no stakes`() = runTest {
+        val viewModel = stakesViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.loadStakes(eventId, emptyList(), emptyList())
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.stakes)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 0) { api.fetchStakesPreview(any(), any(), any()) }
+    }
+
+    private val threePlayers = listOf(Player("p3", "Cris", 0), Player("p1", "Ana", 1), Player("p2", "Bia", 2))
+
+    private fun orderViewModel(): EventDetailViewModel {
+        val event = mockEvent.copy(players = threePlayers)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(event)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(threePlayers)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        return EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+    }
+
+    @Test
+    fun `resetting the order keeps the old one to take back, for a minute`() = runTest {
+        coEvery { api.resetPlayerOrder(eventId) } returns OkResponse(true)
+        coEvery { api.reorderPlayers(eventId, any()) } returns OkResponse(true)
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            var reported: Boolean? = null
+            viewModel.resetPlayerOrder(eventId) { reported = it }
+            runCurrent()
+            assertEquals(true, reported)
+            assertEquals(listOf("p3", "p1", "p2"), viewModel.state.value.resetUndo)
+
+            viewModel.undoResetOrder(eventId)
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.resetUndo)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify { api.reorderPlayers(eventId, listOf("p3", "p1", "p2")) }
+    }
+
+    @Test
+    fun `the old order is let go after the undo window`() = runTest {
+        coEvery { api.resetPlayerOrder(eventId) } returns OkResponse(true)
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.resetPlayerOrder(eventId)
+            runCurrent()
+            assertNotNull(viewModel.state.value.resetUndo)
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.resetUndo)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a refused reset offers no undo and says so`() = runTest {
+        coEvery { api.resetPlayerOrder(eventId) } throws ApiException(403, "Only the event owner can reset player order.")
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            var reported: Boolean? = null
+            viewModel.resetPlayerOrder(eventId) { reported = it }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            assertNull(viewModel.state.value.resetUndo)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `can't make it shows at once and is sent as a no`() = runTest {
+        coEvery { api.fetchMyRsvp(eventId) } returns RsvpStatusResponse(null)
+        val release = CompletableDeferred<OkResponse>()
+        coEvery { api.submitRsvp(eventId, "no") } coAnswers { release.await() }
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().myRsvp)
+
+            var reported: Boolean? = null
+            viewModel.declineRsvp(eventId) { reported = it }
+            runCurrent()
+            assertEquals("no", viewModel.state.value.myRsvp)
+            assertNull(reported)
+            release.complete(OkResponse(true))
+            advanceUntilIdle()
+            assertEquals(true, reported)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify { api.submitRsvp(eventId, "no") }
+    }
+
+    @Test
+    fun `a refused can't make it puts the old answer back and says so`() = runTest {
+        coEvery { api.fetchMyRsvp(eventId) } returns RsvpStatusResponse("maybe")
+        coEvery { api.submitRsvp(eventId, "no") } throws ApiException(409, "The game has already started.")
+        val viewModel = orderViewModel()
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals("maybe", expectMostRecentItem().myRsvp)
+            var reported: Boolean? = null
+            viewModel.declineRsvp(eventId) { reported = it }
+            advanceUntilIdle()
+            assertEquals(false, reported)
+            assertEquals("maybe", viewModel.state.value.myRsvp)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+    @Test
+    fun `live score loads and a tap takes the server's new score`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returns LiveScore(1, 0)
+        coEvery { api.incrementLiveScore(eventId, "one") } returns LiveScore(2, 0)
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0), expectMostRecentItem().liveScore)
+            viewModel.incrementLiveScore(eventId, "one")
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 0), expectMostRecentItem().liveScore)
+            coVerify { api.incrementLiveScore(eventId, "one") }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
 }

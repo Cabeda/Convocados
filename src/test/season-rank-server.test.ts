@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import {
   deriveSeasonRank,
-  ensureRankCalibration,
   getSeasonRankPayload,
   getViewerGameRank,
   snapshotSeasonRank,
@@ -68,28 +67,66 @@ async function seed() {
 }
 
 describe("seasonRank.server", () => {
-  it("derives a frozen calibration (anchor + 6 edges) idempotently", async () => {
-    const { event } = await seed();
-    const first = await ensureRankCalibration(event.id);
-    expect(first.anchor).toBe(1000); // min established skill
-    expect(first.edges.length).toBe(6);
-    expect(first.edges[0]).toBe(0);
-
-    const second = await ensureRankCalibration(event.id);
-    expect(second).toEqual(first);
-  });
-
-  it("replays the season and ranks winners higher", async () => {
+  it("replays the season from 0 and ranks winners higher", async () => {
     const { event, season } = await seed();
     const payload = await deriveSeasonRank(event.id, season.id);
     expect(payload).not.toBeNull();
     const byName = new Map(payload!.players.map((p) => [p.name, p]));
     expect(payload!.gamesCount).toBe(2);
-    // anchor = 1000 -> seeds in Rank Points: A=0, B=500, C=1000, D=1500.
+    // Lifetime skill no longer pre-loads the ladder: everyone starts at 0.
     expect(byName.get("A")!.hidden).toBeGreaterThan(0); // won both, gained
-    expect(byName.get("B")!.hidden).toBeLessThan(500); // lost, dropped below seed
-    expect(byName.get("C")!.hidden).toBeLessThan(1000); // lost, dropped below seed
-    expect(byName.get("D")!.hidden).toBe(1500); // never played, untouched
+    expect(byName.get("B")!.hidden).toBe(0); // lost from 0: floored
+    expect(byName.get("C")!.hidden).toBe(0);
+    expect(byName.get("D")!.hidden).toBe(0); // never played
+    expect(byName.get("D")!.games).toBe(0);
+  });
+
+  it("derives tier edges from the Season itself, not a frozen per-event calibration", async () => {
+    const { event, season } = await seed();
+    const payload = await deriveSeasonRank(event.id, season.id);
+    expect(payload!.edges).toHaveLength(6);
+    expect(payload!.edges[0]).toBe(0);
+    for (let i = 1; i < 6; i++) expect(payload!.edges[i]).toBeGreaterThan(payload!.edges[i - 1]);
+    const stored = await prisma.event.findUnique({ where: { id: event.id }, select: { rankTierEdges: true } });
+    expect(stored!.rankTierEdges).toBeNull();
+  });
+
+  it("freezes a completed Season that lost its snapshot the first time it is read", async () => {
+    const { event, season } = await seed();
+    await prisma.season.update({ where: { id: season.id }, data: { status: "completed", completedAt: new Date("2026-02-01T00:00:00Z") } });
+    expect(await prisma.seasonRankSnapshot.count()).toBe(0);
+
+    const payload = await getSeasonRankPayload(event.id, season.id);
+
+    expect(payload!.players.find((p) => p.name === "A")!.display).toBeGreaterThan(0);
+    const snap = await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } });
+    expect(snap).not.toBeNull();
+    expect(JSON.parse(snap!.payload).edges).toEqual(payload!.edges);
+  });
+
+  it("reports anchor 0 from a snapshot even when the Event kept a legacy calibration", async () => {
+    const { event, season } = await seed();
+    await prisma.event.update({ where: { id: event.id }, data: { rankAnchor: 902, rankTierEdges: "[0,610,820,1000,1130,1220]" } });
+    await prisma.season.update({ where: { id: season.id }, data: { status: "completed", completedAt: new Date("2026-02-01T00:00:00Z") } });
+
+    const frozen = await getSeasonRankPayload(event.id, season.id);
+    const live = await deriveSeasonRank(event.id, season.id);
+
+    expect(frozen!.anchor).toBe(0);
+    expect(frozen!.anchor).toBe(live!.anchor);
+    expect(frozen!.edges).toEqual(live!.edges); // new snapshots carry their own edges
+  });
+
+  it("re-freezes the prior completed Season when deriving the next one", async () => {
+    const { event, season } = await seed();
+    await prisma.season.update({ where: { id: season.id }, data: { status: "completed", completedAt: new Date("2026-02-01T00:00:00Z") } });
+    const next = await prisma.season.create({
+      data: { eventId: event.id, name: "S2", registrationOpensAt: new Date("2026-03-01T00:00:00Z"), registrationClosesAt: new Date("2026-04-01T00:00:00Z"), status: "active" },
+    });
+
+    await deriveSeasonRank(event.id, next.id);
+
+    expect(await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } })).not.toBeNull();
   });
 
   it("freezes a completion snapshot and serves it back", async () => {

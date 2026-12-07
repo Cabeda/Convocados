@@ -32,6 +32,7 @@ import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.WearChoiceRow
 import dev.convocados.wear.ui.WearStepButton
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundSafeTextLines
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
@@ -60,6 +61,12 @@ fun TeamsScreen(
     val context = LocalContext.current
     val columnState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+
+    val teamOneNames = state.teamOnePlayers.map { it.name }
+    val teamTwoNames = state.teamTwoPlayers.map { it.name }
+    LaunchedEffect(eventId, teamOneNames, teamTwoNames) {
+        viewModel.loadStakes(eventId, teamOneNames, teamTwoNames)
+    }
 
     // Honor the per-event "Keep screen on" setting here too (roster editing),
     // mirroring the scoring screen — otherwise the watch sleeps while the
@@ -96,7 +103,7 @@ fun TeamsScreen(
                 else -> {
                     TransformingLazyColumn(
                         state = columnState,
-                        contentPadding = contentPadding,
+                        contentPadding = roundListContentPadding(contentPadding),
                         modifier = Modifier.fillMaxSize().nestedScroll(edgeNav),
                     ) {
                         // ── Teams section ──────────────────────────────────
@@ -133,6 +140,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.no_players),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }
@@ -170,6 +179,8 @@ fun TeamsScreen(
                                     text = stringResource(R.string.no_players),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }
@@ -234,12 +245,25 @@ fun TeamsScreen(
                             }
                         }
 
+                        state.stakes?.let { data ->
+                            item {
+                                StakesSection(
+                                    data = data,
+                                    scenarioIndex = state.stakesScenario,
+                                    teamNames = state.teamOneName to state.teamTwoName,
+                                    onScenario = viewModel::setStakesScenario,
+                                )
+                            }
+                        }
+
                         if (state.isSaving) {
                             item {
                                 Text(
                                     text = stringResource(R.string.saving),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
                         }

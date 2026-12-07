@@ -5,27 +5,10 @@ import {
 } from "@mui/material";
 import { TIER_COLORS, TIER_NAMES } from "~/lib/seasonRank";
 import { useT } from "~/lib/useT";
-import { apiRequest } from "~/lib/api/client";
+import { apiRequest, type ApiResponse } from "~/lib/api/client";
 import { TierTransitionDialog } from "./TierTransitionDialog";
 
-interface RankPlayer {
-  name: string;
-  hidden: number;
-  display: number;
-  tier: number;
-  tierName: string | null;
-  games: number;
-  provisional: boolean;
-}
-interface RankPayload {
-  seasonId: string;
-  players: RankPlayer[];
-  edges: number[];
-  anchor: number;
-  gamesCount: number;
-  enabled: boolean;
-  youName?: string | null;
-}
+type RankPayload = ApiResponse<"GET /api/events/{id}/seasons/{seasonId}/rank">;
 
 /**
  * Variant A (ADR 0031 / dex 20jkpipd): the Ratings-page Season Rank table.
@@ -44,9 +27,9 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
     setError(null);
     (async () => {
       try {
-        const json = (await apiRequest("GET /api/events/{id}/seasons/{seasonId}/rank", {
+        const json = await apiRequest("GET /api/events/{id}/seasons/{seasonId}/rank", {
           params: { id: eventId, seasonId },
-        })) as RankPayload;
+        });
         if (alive) setData(json);
       } catch {
         if (alive) setError("Season Rank is unavailable.");

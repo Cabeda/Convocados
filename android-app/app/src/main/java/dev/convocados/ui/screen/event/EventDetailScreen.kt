@@ -91,6 +91,21 @@ import dev.convocados.ui.screen.event.story.EventRecap
 import dev.convocados.ui.screen.event.story.LineupHeader
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
+import dev.convocados.ui.screen.event.story.claimableRow
+import dev.convocados.ui.screen.event.story.namesAfterRename
+import dev.convocados.ui.screen.event.story.PAY_DEEP_LINK_WAIT_MS
+import dev.convocados.ui.screen.event.story.PayDeepLinkStep
+import dev.convocados.ui.screen.event.story.STAKES_DEBOUNCE_MS
+import dev.convocados.ui.screen.event.story.payDeepLinkStep
+import dev.convocados.ui.screen.event.story.StakesSheet
+import dev.convocados.ui.screen.event.story.crewChips
+import dev.convocados.ui.screen.event.story.crewMapFromLineup
+import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewRoundScore
+import dev.convocados.ui.screen.event.story.scenarioAt
+import dev.convocados.ui.screen.event.story.stakeMap
+import dev.convocados.ui.screen.event.story.teamLabel
+import dev.convocados.ui.screen.event.story.stakesLineups
 import dev.convocados.ui.screen.event.story.PlayAgain
 import dev.convocados.ui.screen.event.story.playAgainShown
 import dev.convocados.ui.screen.event.story.playAgainView
@@ -110,7 +125,8 @@ import dev.convocados.ui.screen.event.story.RemoveRule
 import dev.convocados.ui.screen.event.story.RosterRows
 import dev.convocados.ui.screen.event.story.UNDO_WINDOW_MS
 import dev.convocados.ui.screen.event.story.WaitingRow
-import dev.convocados.ui.screen.event.story.canUndoRemoval
+import dev.convocados.ui.screen.event.story.nextGameLabelShown
+import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.removeRule
 import dev.convocados.ui.screen.event.story.splitRoster
 import dev.convocados.ui.screen.event.story.waitingCounts
@@ -118,8 +134,10 @@ import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
+import dev.convocados.ui.screen.event.story.LiveScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGameUi
+import dev.convocados.ui.screen.event.story.isSetsScoringSport
 import dev.convocados.ui.screen.event.story.RsvpRow
 import dev.convocados.ui.screen.event.story.canViewPrice
 import dev.convocados.ui.screen.event.story.perPlayerShare
@@ -147,6 +165,8 @@ import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -164,6 +184,7 @@ data class EventScreenState(
     val refreshing: Boolean = false,
     val event: EventDetail? = null,
     val history: List<GameHistory> = emptyList(),
+    val liveScore: LiveScore? = null,
     val historyHasMore: Boolean = false,
     val historyCursor: String? = null,
     val knownPlayers: List<KnownPlayer> = emptyList(),
@@ -190,6 +211,13 @@ data class EventScreenState(
     val teamMoveAnimation: TeamMoveAnimation? = null,
     val teamShuffleAnimation: Boolean = false,
     val teamRatings: Map<String, Int>? = null,
+    /** "What's at stake" for the drawn lineups; null when there is no Season for this viewer or nothing left to project. */
+    val stakes: StakesPreview? = null,
+    val stakesScenario: Int = 0,
+    /** The signed-in viewer's own answer for the next game (`yes`, `no`, `maybe`), or null. */
+    val myRsvp: String? = null,
+    /** The order before "Reset order", offered back for a minute; null when there is nothing to undo. */
+    val resetUndo: List<String>? = null,
     val teamViewMode: TeamViewMode = TeamViewMode.List,
     val isFollowing: Boolean = false,
     val isPlayer: Boolean = false,
@@ -413,6 +441,7 @@ class EventDetailViewModel @Inject constructor(
             _state.value = _state.value.copy(loading = event.value == null)
             val refreshed = repository.refreshEventDetail(eventId)
             val postGame = runCatching { api.fetchPostGameStatus(eventId) }.getOrNull()
+            val myRsvp = runCatching { api.fetchMyRsvp(eventId) }.getOrNull()?.status
             val known = runCatching { api.fetchKnownPlayers(eventId) }.getOrNull()?.players ?: emptyList()
             val following = runCatching { api.getFollowState(eventId) }.getOrNull()
             val balance = runCatching { api.fetchBalance(eventId) }.getOrNull()
@@ -432,6 +461,7 @@ class EventDetailViewModel @Inject constructor(
                 runCatching { api.fetchEventSuggestions(eventId) }.getOrNull()?.suggestions ?: emptyList()
             else emptyList()
             val cost = runCatching { api.fetchEventCost(eventId) }.getOrNull()
+            val liveScore = runCatching { api.fetchLiveScore(eventId) }.getOrNull()
             val coPlayers = runCatching { api.fetchCoPlayers() }.getOrNull()?.players ?: emptyList()
             // Seed the editable past-game payment snapshot from the server, but
             // don't clobber unsaved local edits.
@@ -439,7 +469,7 @@ class EventDetailViewModel @Inject constructor(
                 _state.value.postGamePayments
             else postGame?.paymentsSnapshot
             _state.value = _state.value.copy(
-                loading = false, refreshing = false, postGame = postGame, knownPlayers = known,
+                loading = false, refreshing = false, postGame = postGame, myRsvp = myRsvp, knownPlayers = known,
                 refreshFailed = !refreshed,
                 postGamePayments = seededPayments,
                 isFollowing = following?.following ?: false,
@@ -456,6 +486,7 @@ class EventDetailViewModel @Inject constructor(
                 cost = cost,
                 costLoaded = true,
                 coPlayers = coPlayers,
+                liveScore = liveScore,
             )
         }
     }
@@ -557,6 +588,27 @@ class EventDetailViewModel @Inject constructor(
         load(eventId)
     }
 
+    /** Read the viewer's own answer again (a signed-out viewer, or an older server, has none). */
+    fun refreshMyRsvp(eventId: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(myRsvp = runCatching { api.fetchMyRsvp(eventId) }.getOrNull()?.status)
+        }
+    }
+
+    /**
+     * "Can't make it" from the choose row: the viewer is not on the list, so only the answer is recorded. It shows at
+     * once; if the server refuses, the old answer comes back and [onDone] says so.
+     */
+    fun declineRsvp(eventId: String, onDone: (Boolean) -> Unit = {}) {
+        val previous = _state.value.myRsvp
+        _state.value = _state.value.copy(myRsvp = "no")
+        viewModelScope.launch {
+            runCatching { api.submitRsvp(eventId, "no") }
+                .onSuccess { onDone(true) }
+                .onFailure { _state.value = _state.value.copy(myRsvp = previous); onDone(false) }
+        }
+    }
+
     fun addPlayer(eventId: String, name: String, link: Boolean = true, email: String? = null, position: String? = null) {
         // Generate a fresh UUID per add. Server replays the cached 2xx response
         // if the same key + same body is sent twice (e.g. on a network retry).
@@ -575,6 +627,7 @@ class EventDetailViewModel @Inject constructor(
                     // Joining auto-follows and makes the caller a player — re-sync
                     // so the hero hides the toggle and shows the bell immediately.
                     refreshFollowState(eventId)
+                    refreshMyRsvp(eventId)
                     // Auto-open payment dialog after join if preference is set
                     if (autoPayOnJoin.value && _state.value.balance?.callerBalance?.let { it.amount > 0 } == true) {
                         _state.value = _state.value.copy(showPaymentNudge = true)
@@ -759,6 +812,7 @@ class EventDetailViewModel @Inject constructor(
                     // Leaving archives the player row and auto-unfollows — re-sync
                     // so the follow toggle reappears without a manual refresh.
                     refreshFollowState(eventId)
+                    refreshMyRsvp(eventId)
                     delay(60_000)
                     _state.value = _state.value.copy(undoData = null)
                 }
@@ -868,11 +922,77 @@ class EventDetailViewModel @Inject constructor(
         }
     }
 
-    fun claimPlayer(eventId: String, playerId: String) {
+    /** Link an unlinked row to the viewer's account ("That's me"). [onDone] says whether the server took it. */
+    fun claimPlayer(eventId: String, playerId: String, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             runCatching { api.claimPlayer(eventId, playerId) }
-                .onSuccess { repository.refreshEventDetail(eventId) }
+                .onSuccess { repository.refreshEventDetail(eventId); onDone(true) }
+                .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
         }
+    }
+
+    private var stakesJob: Job? = null
+
+    /**
+     * Ask the server what the next game is worth for the lineups as they are now. Debounced like the web's `useStakes`
+     * so a burst of moves is one request; a refusal (no Season, not a participant, signed out) clears it, and being
+     * offline keeps the last answer on screen. Empty lineups clear it at once.
+     */
+    fun loadStakes(eventId: String, teamOne: List<String>, teamTwo: List<String>) {
+        stakesJob?.cancel()
+        val lineups = stakesLineups(teamOne, teamTwo)
+        if (lineups == null) {
+            if (_state.value.stakes != null) _state.value = _state.value.copy(stakes = null, stakesScenario = 0)
+            return
+        }
+        stakesJob = viewModelScope.launch {
+            delay(STAKES_DEBOUNCE_MS)
+            runCatching { api.fetchStakesPreview(eventId, lineups.first, lineups.second) }
+                .onSuccess { r -> _state.value = _state.value.copy(stakes = if (r.active) r.preview else null) }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    if (e is ApiException) _state.value = _state.value.copy(stakes = null)
+                }
+        }
+    }
+
+    fun setStakesScenario(index: Int) {
+        _state.value = _state.value.copy(stakesScenario = index)
+    }
+
+    /** The organizer renames one team: both names go to the server, the other side as it is. [onDone] says whether it took. */
+    fun renameTeam(eventId: String, index: Int, name: String, one: String, two: String, onDone: (Boolean) -> Unit = {}) {
+        val (nextOne, nextTwo) = namesAfterRename(index, name, one, two)
+        viewModelScope.launch {
+            runCatching { api.updateTeamNames(eventId, nextOne, nextTwo) }
+                .onSuccess { repository.refreshEventDetail(eventId); onDone(true) }
+                .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
+        }
+    }
+
+    /**
+     * Put the list back in sign-up order. The order it had is kept for a minute so the organizer can take it back
+     * ([undoResetOrder]); [onDone] says whether the server took it.
+     */
+    fun resetPlayerOrder(eventId: String, onDone: (Boolean) -> Unit = {}) {
+        val previous = state.value.event?.players?.map { it.id } ?: return
+        viewModelScope.launch {
+            runCatching { api.resetPlayerOrder(eventId) }
+                .onSuccess {
+                    _state.value = _state.value.copy(resetUndo = previous)
+                    repository.refreshEventDetail(eventId)
+                    onDone(true)
+                    delay(UNDO_WINDOW_MS)
+                    if (_state.value.resetUndo === previous) _state.value = _state.value.copy(resetUndo = null)
+                }
+                .onFailure { repository.refreshEventDetail(eventId); onDone(false) }
+        }
+    }
+
+    fun undoResetOrder(eventId: String) {
+        val ids = _state.value.resetUndo ?: return
+        _state.value = _state.value.copy(resetUndo = null)
+        reorderPlayers(eventId, ids)
     }
 
     fun reorderPlayers(eventId: String, playerIds: List<String>) {
@@ -903,6 +1023,17 @@ class EventDetailViewModel @Inject constructor(
         ids.removeAt(idx)
         ids.add(idx + 1, playerId)
         reorderPlayers(eventId, ids)
+    }
+
+    fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
+    fun correctLiveScore(eventId: String, side: String, score: Int) = pushLiveScore { api.correctLiveScore(eventId, side, score) }
+
+    private fun pushLiveScore(call: suspend () -> LiveScore) {
+        viewModelScope.launch {
+            runCatching { call() }
+                .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                .onFailure { e -> _state.value = _state.value.copy(error = parseApiErrorMessage(e) ?: "Failed to update score") }
+        }
     }
 
     fun saveScore(eventId: String, historyId: String, s1: Int? = null, s2: Int? = null, scoreSets: List<SetScore>? = null) {
@@ -1240,6 +1371,8 @@ fun EventDetailScreen(
     val event by viewModel.event.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // Configuration-aware resources for text looked up inside callbacks (lint: LocalContextGetResourceValueCall).
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val isOnline = rememberNetworkAvailable()
     var newPlayer by remember { mutableStateOf("") }
     var editingScoreId by remember { mutableStateOf<String?>(null) }
@@ -1286,18 +1419,12 @@ fun EventDetailScreen(
         )
         if (result == SnackbarResult.ActionPerformed) viewModel.undoTeamMove(eventId)
     }
-    // "Ana removed · Undo": only to the people the server will take the undo from (the organizer). A player who
-    // removed themselves, or a guest, gets no Undo: the undo route would answer 403 (see issue #1910, server follow-ups).
+    // "Ana removed · Undo": whenever the server's answer carried a token (it sends `undo: null` to people it would refuse).
     val undoData = state.undoData
     val undoMessage = undoData?.let { stringResource(R.string.story_undo_remove_desc, it.name) } ?: ""
     val storyUndoLabel = stringResource(R.string.story_undo_remove)
-    val canUndo = canUndoRemoval(
-        isOwner = user?.id != null && user?.id == event?.ownerId,
-        isAdmin = state.isAdmin,
-        canEditSettings = event != null && event?.ownerId == null,
-    )
     LaunchedEffect(undoData) {
-        if (undoData == null || !canUndo) return@LaunchedEffect
+        if (!offersUndo(undoData)) return@LaunchedEffect
         // The server takes the undo for a minute; the snackbar stays that long.
         val result = withTimeoutOrNull(UNDO_WINDOW_MS) {
             snackbarHostState.showSnackbar(message = undoMessage, actionLabel = storyUndoLabel, withDismissAction = true, duration = SnackbarDuration.Indefinite)
@@ -1329,10 +1456,22 @@ fun EventDetailScreen(
         }
     }
     LaunchedEffect(eventId) { viewModel.load(eventId) }
-    LaunchedEffect(autoOpenPay, state.balance) {
-        if (shouldShowAutoPaymentPrompt(autoOpenPay, state.balance)) {
-            viewModel.showPaymentNudge()
-            onAutoOpenPaymentConsumed()
+    // `?action=pay` (a link, or the payment-nudge push) lands on the recap's pay row; the payment dialog is only the
+    // fallback for a page whose recap is hidden. The recap says whether it shows that row; a slow answer is waited for.
+    var payRowShown by remember { mutableStateOf(false) }
+    var payHighlight by remember { mutableStateOf(false) }
+    var payGaveUp by remember { mutableStateOf(false) }
+    LaunchedEffect(autoOpenPay) {
+        if (!autoOpenPay) return@LaunchedEffect
+        delay(PAY_DEEP_LINK_WAIT_MS)
+        payGaveUp = true
+    }
+    LaunchedEffect(autoOpenPay, payRowShown, state.postGame, payGaveUp, state.balance) {
+        if (!autoOpenPay) return@LaunchedEffect
+        when (payDeepLinkStep(payRowShown, state.postGame != null || payGaveUp, shouldShowAutoPaymentPrompt(true, state.balance))) {
+            PayDeepLinkStep.Highlight -> { payHighlight = true; onAutoOpenPaymentConsumed() }
+            PayDeepLinkStep.Nudge -> { viewModel.showPaymentNudge(); onAutoOpenPaymentConsumed() }
+            PayDeepLinkStep.Wait -> Unit
         }
     }
     // ADR 0025: an invite that could not be delivered (or "Share link") is handed to the share sheet.
@@ -1419,6 +1558,8 @@ fun EventDetailScreen(
                 // #1269: linked rows match on userId; an anonymous row added by the
                 // organizer matches on the normalized name (same rule as web).
                 val myPlayer = findSelfRosterRow(ev.players, effectiveUser)
+                // "That's you?": a row an organizer added under the viewer's name, with no account behind it.
+                val claimable = claimableRow(ev.players, effectiveUser)
                 val isOnBench = myPlayer != null && ev.players.indexOf(myPlayer) >= ev.maxPlayers
                 val currentNames = ev.players.map { it.name.lowercase() }.toSet()
                 val fillFraction = if (ev.maxPlayers > 0) active.size.toFloat() / ev.maxPlayers else 0f
@@ -1439,6 +1580,7 @@ fun EventDetailScreen(
                 var adding by remember { mutableStateOf(false) }
                 var manageOpen by remember { mutableStateOf(false) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
+                var claiming by remember { mutableStateOf(false) }
                 var playAgainBusy by remember { mutableStateOf(false) }
                 var playAgainError by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
@@ -1456,6 +1598,7 @@ fun EventDetailScreen(
                             isCancelled = cancelled,
                             canFollow = effectiveUser != null && !cancelled,
                             paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                            lineupOpen = rosterOpen,
                         ),
                     ).without(ANDROID_HIDDEN_MENU_ITEMS)
                 }
@@ -1497,6 +1640,8 @@ fun EventDetailScreen(
                                 viewModel = viewModel,
                                 onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
                                 onShownChange = { recapVisible = it },
+                                onPayRowShown = { payRowShown = it },
+                                highlightPay = payHighlight,
                             )
                             // Match events (ADR 0039): logged only once the game is settled.
                             val settledHistoryId = ds.postGame?.latestHistoryId
@@ -1551,7 +1696,7 @@ fun EventDetailScreen(
                                         ui = NextGameUi(
                                             phase = gamePhase, startMs = startMs, endMs = endMs,
                                             displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
-                                            timezone = ev.timezone, showLabel = recapVisible,
+                                            timezone = ev.timezone, showLabel = nextGameLabelShown(recapVisible, ev.hasLastGame, ds.postGame != null),
                                             repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
                                             priceEach = priceEach, priceTotal = priceTotal,
                                             askForPrice = canEdit && ds.costLoaded && share == null,
@@ -1559,6 +1704,15 @@ fun EventDetailScreen(
                                         nowMs = nowMs,
                                         onSetPrice = onPayments,
                                     )
+                                    if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport)) {
+                                        val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
+                                        LiveScore(
+                                            ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
+                                            ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
+                                            { viewModel.incrementLiveScore(eventId, it) },
+                                            { side, score -> viewModel.correctLiveScore(eventId, side, score) },
+                                        )
+                                    }
                                     WhoCollects(
                                         eventId = eventId,
                                         enabled = effectiveUser != null && cost != null && gamePhase.rosterOpen(),
@@ -1602,7 +1756,7 @@ fun EventDetailScreen(
                                 val rsvpPlayers = ev.players.map { if (myPlayer != null && it.id == myPlayer.id && it.userId == null) it.copy(userId = effectiveUser.id) else it }
                                 val teamName = myPlayer?.let { me -> ev.teamResults?.firstOrNull { tr -> tr.members.any { it.name == me.name } }?.name }
                                 RsvpRow(
-                                    view = rsvpView(effectiveUser.id, rsvpPlayers, ev.maxPlayers, teamName),
+                                    view = rsvpView(effectiveUser.id, rsvpPlayers, ev.maxPlayers, teamName, rsvp = ds.myRsvp),
                                     join = JoinUi(
                                         label = if (debtGate && callerBalance != null) stringResource(R.string.pay_and_join, formatMoney(callerBalance.amount, currency)) else stringResource(R.string.story_ng_im_in),
                                         note = if (debtGate && callerBalance != null) stringResource(R.string.owe_amount, formatMoney(callerBalance.amount, currency), callerBalance.gamesOwed) else null,
@@ -1611,6 +1765,30 @@ fun EventDetailScreen(
                                     busy = false,
                                     onJoin = { if (debtGate) viewModel.showPaymentNudge() else viewModel.addPlayer(eventId, userName, true) },
                                     onLeave = { leaveOpen = true },
+                                    onDecline = {
+                                        viewModel.declineRsvp(eventId) { ok ->
+                                            scope.launch { snackbarHostState.showSnackbar(resources.getString(if (ok) R.string.story_ng_rsvp_no_toast else R.string.story_ng_rsvp_error), duration = SnackbarDuration.Short) }
+                                        }
+                                    },
+                                )
+                            }
+                            val renameFailedText = stringResource(R.string.story_tb_rename_failed)
+                            val claimFailed = claimable?.let { stringResource(R.string.story_ng_claim_error, it.name) }
+                            val onClaim: () -> Unit = {
+                                if (claimable != null && !claiming) {
+                                    claiming = true
+                                    viewModel.claimPlayer(eventId, claimable.id) { ok ->
+                                        claiming = false
+                                        if (!ok && claimFailed != null) scope.launch { snackbarHostState.showSnackbar(claimFailed, duration = SnackbarDuration.Short) }
+                                    }
+                                }
+                            }
+                            if (claimable != null) {
+                                Text(
+                                    stringResource(R.string.story_ng_thats_you),
+                                    style = StoryTextRole.Caption.style(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 4.dp).testTag("claim-hint"),
                                 )
                             }
                             // One roster: a single typographic list of names. Once teams are drawn they replace it (the same
@@ -1635,13 +1813,27 @@ fun EventDetailScreen(
                                     if (split.active.isEmpty()) {
                                         Text(stringResource(R.string.story_ng_lineup_empty), style = StoryTextRole.Caption.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     } else {
-                                        RosterRows(split.active, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                                        RosterRows(split.active, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, claimId = claimable?.id, claimBusy = claiming, onClaim = onClaim)
                                     }
                                 }
                             }
                             // Teams: once drawn they ARE the roster, grouped (two columns, or the pitch). The organizer's draw
                             // control sits under the roster blocks, beside Manage lineup.
                             val teams = ev.teamResults.orEmpty()
+                            // What's at stake: asked for whenever the drawn lineups change, only while the viewer is signed in.
+                            val teamOneNames = teams.getOrNull(0)?.members?.map { it.name }.orEmpty()
+                            val teamTwoNames = teams.getOrNull(1)?.members?.map { it.name }.orEmpty()
+                            val stakesAsked = teamsDrawn && effectiveUser != null
+                            LaunchedEffect(stakesAsked, teamOneNames, teamTwoNames) {
+                                if (stakesAsked) viewModel.loadStakes(eventId, teamOneNames, teamTwoNames) else viewModel.loadStakes(eventId, emptyList(), emptyList())
+                            }
+                            val stakesData = state.stakes.takeIf { teamsDrawn }
+                            val stakesScenario = stakesData?.scenarioAt(state.stakesScenario)
+                            val stakesCrews = remember(stakesData) { stakesData?.let { crewMapFromLineup(it.lineup) }.orEmpty() }
+                            val livePoints = stakesScenario?.let { liveContribution(teamOneNames, teamTwoNames, it.outcome) }.orEmpty()
+                            val liveCrewScore = liveCrewRoundScore(teamOneNames + teamTwoNames, stakesCrews, livePoints)
+                            val crewNames = stakesCrews.mapNotNull { (name, crew) -> crew?.let { name to it.crewName } }.toMap()
+                            var stakesOpen by rememberSaveable { mutableStateOf(false) }
                             if (teamsDrawn) {
                                 val canMoveTeams = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
                                 TeamsSection(
@@ -1657,11 +1849,37 @@ fun EventDetailScreen(
                                         userIds = ev.players.mapNotNull { p -> p.userId?.let { p.name to it } }.toMap(),
                                         drawnEarly = split.active.size < ev.maxPlayers,
                                         arrived = state.teamMoveAnimation?.playerName,
+                                        claimName = claimable?.name,
+                                        claimBusy = claiming,
+                                        canRename = canEdit,
+                                        crews = crewNames,
+                                        crewChips = stakesScenario?.let { crewChips(it, liveCrewScore) },
+                                        hasStakes = stakesData != null,
+                                        balance = ev.teamBalance,
                                     ),
                                     mode = state.teamViewMode,
                                     onMode = { viewModel.setTeamViewMode(it) },
                                     onMove = { pid, name, toTeamOne -> viewModel.movePlayerToTeam(eventId, pid, name, toTeamOne) },
                                     onProfile = onUserClick,
+                                    onClaim = onClaim,
+                                    onOpenStakes = { stakesOpen = true },
+                                    onRename = { index, name ->
+                                        viewModel.renameTeam(eventId, index, name, one = ev.teamOneName, two = ev.teamTwoName) { ok ->
+                                            scope.launch { snackbarHostState.showSnackbar(if (ok) resources.getString(R.string.story_tb_renamed, name) else renameFailedText, duration = SnackbarDuration.Short) }
+                                        }
+                                    },
+                                )
+                            }
+                            if (stakesOpen && stakesData != null && teams.size == 2) {
+                                StakesSheet(
+                                    data = stakesData,
+                                    scenarioIndex = state.stakesScenario,
+                                    onScenario = { viewModel.setStakesScenario(it) },
+                                    teamNames = teamLabel(teams[0].name, 0) to teamLabel(teams[1].name, 1),
+                                    crewOf = { crewNames[it] },
+                                    stakes = stakesScenario?.let { stakeMap(it, livePoints) }.orEmpty(),
+                                    liveCrewScore = liveCrewScore,
+                                    onDismiss = { stakesOpen = false },
                                 )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
@@ -1692,13 +1910,13 @@ fun EventDetailScreen(
                                         style = StoryTextRole.Section.style(),
                                         modifier = Modifier.heightIn(min = 44.dp).semantics { heading() },
                                     )
-                                    RosterRows(undrawn, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, numbered = false, tag = "undrawn-list")
+                                    RosterRows(undrawn, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, numbered = false, tag = "undrawn-list", claimId = claimable?.id, claimBusy = claiming, onClaim = onClaim)
                                 }
                             }
                             // Whoever the drawn teams already name is playing wherever the roster says they are: not "on the bench".
                             val waiting = if (teamsDrawn) benchWithoutDrawn(split.bench, teams, ::normalizeForMatch) else split.bench
                             if (waiting.isNotEmpty() && gamePhase != NextGamePhase.SignupsSoon && !playAgain) {
-                                BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick)
+                                BenchList(waiting, effectiveUser?.id, removeRuleOf, onRemoveRow, onUserClick, claimId = claimable?.id, claimBusy = claiming, onClaim = onClaim)
                             }
                             if (!playAgain) WaitingRow(waitingCounts(ev.invited.size, ev.declined.size)) {
                                 Column {
@@ -1723,7 +1941,7 @@ fun EventDetailScreen(
                             }
                             // The organizer's draw control, with Manage lineup beside it. Drawing again lives here, with the teams.
                             val manageLineup: @Composable () -> Unit = {
-                                if (canEdit && split.active.isNotEmpty()) {
+                                if (canEdit && rosterOpen && split.active.isNotEmpty()) {
                                     TextButton(onClick = { manageOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                                         Text(stringResource(R.string.story_menu_manage_lineup), style = StoryTextRole.Label.style())
                                     }
@@ -1792,13 +2010,20 @@ fun EventDetailScreen(
                         dismissButton = { TextButton(onClick = { removeConfirm = null }) { Text(stringResource(R.string.story_leave_dialog_cancel)) } },
                     )
                 }
-                if (manageOpen) {
+                if (manageOpen && rosterOpen) {
                     ManageLineupSheet(
                         players = ev.players, maxPlayers = ev.maxPlayers, viewerId = effectiveUser?.id,
                         onMoveUp = { viewModel.movePlayerUp(eventId, it.id) },
                         onMoveDown = { viewModel.movePlayerDown(eventId, it.id) },
                         onSetPosition = { p, position -> viewModel.setPlayerPosition(eventId, p.name, position) },
                         onRemove = { viewModel.removePlayer(eventId, it.id) },
+                        resetUndo = state.resetUndo != null,
+                        onResetOrder = {
+                            viewModel.resetPlayerOrder(eventId) { ok ->
+                                if (!ok) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.story_ng_manage_error), duration = SnackbarDuration.Short) }
+                            }
+                        },
+                        onUndoReset = { viewModel.undoResetOrder(eventId) },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -1963,21 +2188,6 @@ internal fun PulsingDot(color: Color) {
         )
         Box(Modifier.size(14.dp).semantics { contentDescription = description }.alpha(a).background(color, CircleShape))
     }
-}
-
-@Composable
-internal fun TeamTotalElo(
-    totalElo: Int,
-    color: Color = MaterialTheme.colorScheme.primary,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = stringResource(R.string.team_total_elo, totalElo),
-        color = color,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = modifier,
-    )
 }
 
 internal fun eventShareText(ev: EventDetail, url: String): String {
@@ -2429,8 +2639,8 @@ private fun OfflineStaleBanner() {
             }
         }
         if (canReorder) {
-            IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.move_up), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
-            IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.move_down), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+            IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.story_ng_manage_move_up, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+            IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
         if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }

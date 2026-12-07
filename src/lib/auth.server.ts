@@ -105,6 +105,20 @@ export const auth = betterAuth({
       },
     },
   },
+  // Better Auth keys rate limits (and session IP tracking) on the client IP.
+  // Behind Fly's edge proxy the verified address arrives in `Fly-Client-IP`,
+  // which the platform sets on every request. Read only that header: Fly's
+  // proxy may also pass `X-Forwarded-For`, but a client can send it, and
+  // Better Auth trusts a forwarded header only when the whole chain is
+  // covered by `trustedProxies`. Without this, production logged
+  // "Rate limiting could not determine a client IP and is falling back to a
+  // single shared per-path bucket", so unrelated users contended for the same
+  // auth quota (#1692).
+  advanced: {
+    ipAddress: {
+      ipAddressHeaders: ["fly-client-ip"],
+    },
+  },
   // Per-IP auth rate limiting (better-auth built-in). Enabled only in
   // production to avoid throttling the test suite. customRules tighten the
   // bot-farm choke points: account creation and magic-link sending.

@@ -15,6 +15,7 @@ import { useLocale } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
 import { ApiError, apiRequest } from "~/lib/api/client";
 import { deriveEventPermissions } from "~/lib/eventView";
+import { isGameEnded } from "~/lib/gameStatus";
 import { splitRoster } from "~/lib/rosterCapacity";
 
 /** /events/[id]/lineup — the organizer's page for the list: order, positions, remove. Not part of the game page. */
@@ -166,6 +167,13 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       <Stack spacing={1.5} sx={{ alignItems: "flex-start" }}>
         <Alert severity="error" sx={{ width: "100%" }}>{t("ngLoadFailed")}</Alert>
         <Button variant="outlined" onClick={() => { setLoading(true); void refetch(); }} sx={{ minHeight: 44, textTransform: "none", fontWeight: 700 }}>{t("ngTryAgain")}</Button>
+      </Stack>
+    );
+  } else if (isGameEnded(event.dateTime, event.durationMinutes)) {
+    body = (
+      <Stack spacing={2} sx={{ alignItems: "flex-start" }}>
+        <Alert severity="info" sx={{ width: "100%" }}>{t("ngGameEnded")}</Alert>
+        <Button href={`/events/${eventId}/history`} variant="outlined" sx={{ minHeight: 44, textTransform: "none", fontWeight: 700 }}>{t("menuHistory")}</Button>
       </Stack>
     );
   } else if (!perms.canEditSettings) {

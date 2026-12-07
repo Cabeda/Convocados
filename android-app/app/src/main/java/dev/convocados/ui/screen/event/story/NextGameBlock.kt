@@ -15,14 +15,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +48,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -248,6 +252,8 @@ fun RsvpRow(
     onJoin: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "Can't make it" from the choose row: the viewer is not on the list, so only the answer is recorded. */
+    onDecline: () -> Unit = {},
 ) {
     when (view) {
         RsvpView.SignIn -> Unit
@@ -266,6 +272,9 @@ fun RsvpRow(
                     textAlign = TextAlign.Center,
                 )
             }
+            TextButton(onClick = onDecline, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("rsvp-decline")) {
+                Text(stringResource(R.string.story_ng_cant_make_it), style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
             if (view.full) {
                 Text(
                     stringResource(R.string.story_ng_full_helper),
@@ -273,6 +282,27 @@ fun RsvpRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp).testTag("full-helper"),
                 )
+            }
+        }
+        RsvpView.Out -> {
+            var changing by rememberSaveable { mutableStateOf(false) }
+            Column(modifier.fillMaxWidth().testTag("rsvp-out")) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.story_ng_youre_out), style = StoryTextRole.Lead.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).testTag("rsvp-status"))
+                    TextButton(onClick = { changing = !changing }, enabled = !busy) {
+                        Text(stringResource(R.string.story_ng_change), style = StoryTextRole.Label.style(), textAlign = TextAlign.End)
+                    }
+                }
+                if (changing) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { changing = false; onJoin() }, enabled = join.enabled && !busy, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+                            Text(join.label, style = StoryTextRole.Label.style(), textAlign = TextAlign.Center)
+                        }
+                        TextButton(onClick = { changing = false }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+                            Text(stringResource(R.string.story_ng_stay_out), style = StoryTextRole.Label.style(), textAlign = TextAlign.Center)
+                        }
+                    }
+                }
             }
         }
         is RsvpView.In, is RsvpView.Bench -> {
@@ -302,4 +332,37 @@ fun RsvpRow(
             }
         }
     }
+}
+
+@Composable
+fun LiveScore(
+    teamOneName: String, teamTwoName: String, scoreOne: Int?, scoreTwo: Int?,
+    canScore: Boolean, onIncrement: (String) -> Unit, onCorrect: (String, Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var correcting by remember { mutableStateOf<String?>(null) }
+    var value by remember { mutableStateOf("") }
+    val sides = listOf("one" to teamOneName, "two" to teamTwoName)
+    fun scoreOf(side: String): Int? = if (side == "one") scoreOne else scoreTwo
+    Column(modifier.fillMaxWidth().padding(top = 12.dp).testTag("live-score")) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            sides.forEachIndexed { index, (side, name) ->
+                Column(Modifier.weight(1f), horizontalAlignment = if (index == 0) Alignment.Start else Alignment.End) {
+                    Text(name, style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text((scoreOf(side) ?: 0).toString(), style = StoryNumeralRole.Xl.style(), modifier = Modifier.testTag("live-score-$side"))
+                    if (canScore) Row {
+                        TextButton(onClick = { onIncrement(side) }, modifier = Modifier.testTag("live-score-add-$side")) { Text("+1") }
+                        TextButton(onClick = { correcting = side; value = (scoreOf(side) ?: 0).toString() }, modifier = Modifier.testTag("live-score-correct-$side")) { Text(stringResource(R.string.score)) }
+                    }
+                }
+            }
+        }
+    }
+    if (correcting != null) AlertDialog(
+        onDismissRequest = { correcting = null },
+        title = { Text(stringResource(R.string.score) + " " + (sides.firstOrNull { it.first == correcting }?.second ?: "")) },
+        text = { OutlinedTextField(value = value, onValueChange = { value = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.testTag("live-score-input")) },
+        confirmButton = { TextButton(onClick = { value.toIntOrNull()?.takeIf { it >= 0 }?.let { onCorrect(correcting!!, it); correcting = null } }) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
+    )
 }

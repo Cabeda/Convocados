@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
+import { claAllowlist } from "../../scripts/factory/config.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const workflowsDir = resolve(repoRoot, ".github/workflows");
@@ -29,6 +30,7 @@ interface Workflow {
 }
 
 interface WorkflowJob {
+  uses?: string;
   permissions?: Record<string, unknown> | string;
   steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
 }
@@ -182,7 +184,7 @@ describe("workflow files are valid", () => {
   });
 });
 
-describe("workflow actions are pinned", () => {
+describe("workflow actions select explicit references", () => {
   const allSteps = workflowFiles.flatMap((file) => {
     const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
     return Object.entries(doc.jobs ?? {}).flatMap(([jobId, job]) =>
@@ -196,12 +198,31 @@ describe("workflow actions are pinned", () => {
     expect(allSteps.length).toBeGreaterThan(0);
   });
 
-  it.each(allSteps)("$file $jobId pins $uses to a version", ({ uses }) => {
-    // Local and docker refs carry no version. Everything from an action repo
-    // must, so a tag cannot be repointed under us.
+  it.each(allSteps)("$file $jobId selects a reference for $uses", ({ uses }) => {
+    // Repository actions require a reference; immutable factory pins are checked below.
     if (uses.startsWith("./") || uses.startsWith("docker://")) return;
     const version = uses.split("@")[1];
     expect(version, `"${uses}" must pin a version or SHA`).toBeTruthy();
+  });
+});
+
+describe("master-bot action references are immutable", () => {
+  const files = [
+    ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
+    ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
+    ".github/workflows/factory-decisions.yml",
+    ".github/actions/factory-token/action.yml",
+  ];
+  it.each(files)("%s requires full commit SHAs for every remote action", file => {
+    const doc = parse(readFileSync(join(repoRoot, file), "utf8")) as Workflow & {
+      runs?: { steps?: Array<{ uses?: string }> };
+    };
+    const refs = [
+      ...Object.values(doc.jobs ?? {}).flatMap(job => [job.uses, ...(job.steps ?? []).map(step => step.uses)]),
+      ...(doc.runs?.steps ?? []).map(step => step.uses),
+    ].filter((ref): ref is string => typeof ref === "string" && !ref.startsWith("./"));
+    expect(refs.length, `${file} must contain remote references to validate`).toBeGreaterThan(0);
+    for (const ref of refs) expect(ref, `${file}: ${ref} must use a full commit SHA`).toMatch(/^[^@\s]+@[a-f0-9]{40}$/i);
   });
 });
 
@@ -299,7 +320,7 @@ describe("the reviewer check is the gate, not a comment", () => {
     const doc = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; run?: string }> }>;
     };
-    return (doc.jobs?.reviewer?.steps ?? []).find((s) => s.name === "Record the verdict")?.run ?? "";
+    return (doc.jobs?.publish?.steps ?? []).find((s) => s.name === "Record the verdict")?.run ?? "";
   };
 
   it("fails the check on refuse and on a missing verdict", () => {
@@ -325,15 +346,12 @@ describe("a run never leaves the checkout", () => {
   }
 });
 
-describe("the CLA allowlist names the factory App exactly", () => {
-  // The App is `convocarados-factory` (its PRs are authored by
-  // `app/convocarados-factory`). A typo in the allowlist leaves that name
-  // unmatched and a PR authored by the App goes red with "Committers of Pull
-  // Request number N have to sign the CLA" — a signature the bot cannot give
-  // (GH #1464).
-  it("exempts the identity that signs the factory's commits", () => {
+describe("the CLA preserves historical factory identities", () => {
+  // Existing commits keep their original App identity after a role cutover.
+  it("exempts the exact legacy login on existing factory commits", () => {
     const raw = readFileSync(join(workflowsDir, "cla.yml"), "utf8");
-    const allowlist = /allowlist:\s*"([^"]+)"/.exec(raw)?.[1] ?? "";
+    expect(raw).toContain("allowlist: ${{ steps.cla-allowlist.outputs.allowlist }}");
+    const allowlist = claAllowlist();
     expect(
       allowlist.split(",").map((name) => name.trim()),
       "cla.yml must exempt the factory App by its exact login",
@@ -346,17 +364,14 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   // #1807 shipped `convocados-factory[bot]` — one letter short of the App's
   // login — and went red on the CLA with a green suite.
   //
-  // Every workflow that runs the agent commits: the action commits whatever the
-  // agent leaves in the tree, and the Reviewer's own verdict file is enough to
-  // make the tree dirty. A workflow missing the identity dies before its first
-  // thought ("empty ident name … not allowed").
+  // Explicit committing workflows configure an identity; CLI observation roles
+  // no longer inherit the retired action's automatic commits and PR creation.
   const COMMITTING = workflowFiles.filter((file) =>
-    readFileSync(join(workflowsDir, file), "utf8").includes("anomalyco/opencode/github"),
+    readFileSync(join(workflowsDir, file), "utf8").includes("git config user.name"),
   );
 
   const allowlist = () => {
-    const raw = readFileSync(join(workflowsDir, "cla.yml"), "utf8");
-    return (/allowlist:\s*"([^"]+)"/.exec(raw)?.[1] ?? "")
+    return claAllowlist()
       .split(",")
       .map((name) => name.trim());
   };
@@ -380,21 +395,12 @@ describe("a factory commit carries an identity the CLA accepts", () => {
   });
 });
 
-describe("the agent action can start on a bot-authored Change", () => {
-  // The action asserts the *actor's* repo permission and skips it only when
-  // TOKEN is set. A PR authored by the factory App has actor
-  // `convocarados-factory[bot]`, whose collaborator permission is `none` — the
-  // minted token's scopes do not change that — so the reviewer dies before its
-  // first thought with "User ... does not have write permissions". That is the
-  // factory's main customer, so every agent step must carry TOKEN.
-  const agentWorkflows = () =>
-    workflowFiles.filter((file) =>
-      readFileSync(join(workflowsDir, file), "utf8").includes("anomalyco/opencode/github"),
-    );
-
-  it.each(agentWorkflows())("%s sets TOKEN for the action", (file) => {
-    const raw = readFileSync(join(workflowsDir, file), "utf8");
-    expect(raw, `${file} must pass TOKEN to the action`).toMatch(/^ +TOKEN: /m);
+describe("CLI maintenance authenticates as the configured App", () => {
+  it.each(["factory-sweep.yml", "factory-janitor.yml"])("%s passes the minted token to gh", file => {
+    const doc = parse(readFileSync(join(workflowsDir, file), "utf8"));
+    const steps = Object.values(doc.jobs).flatMap(job => (job as { steps: { run?: string; env?: Record<string, string> }[] }).steps);
+    const agent = steps.find(step => step.run?.includes("opencode.mjs run"));
+    expect(agent?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
   });
 });
 
@@ -473,7 +479,7 @@ describe("the merge gate and the Reviewer's verdict", () => {
   });
 });
 
-describe("three lanes work the backlog without racing", () => {
+describe("the retired explored-Issue worker cannot bypass ready admission", () => {
   const fix = () => readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
   const janitor = () => readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
 
@@ -489,12 +495,11 @@ describe("three lanes work the backlog without racing", () => {
     expect(doc.concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
-  it("starts only on a schedule or a dispatch, the two events the action runs for any actor", () => {
-    // `issues` makes the action assert the actor's repo permission, which is
-    // `none` for the App that labels Sweeper-filed Issues; the heartbeat covers
-    // the label event and dispatches instead.
+  it("has no automatic trigger for unpromoted Explorer findings", () => {
+    // Only the validated ready queue may start implementation. The legacy
+    // definition is dormant; keep historical manual dispatches recognisable.
     const doc = parse(fix()) as { on?: Record<string, unknown> };
-    expect(Object.keys(doc.on ?? {}).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(Object.keys(doc.on ?? {})).toEqual(["workflow_dispatch"]);
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {
@@ -510,10 +515,10 @@ describe("three lanes work the backlog without racing", () => {
     expect(fix()).toContain("FACTORY_LANE: ${{ inputs.lane || 0 }}");
   });
 
-  it("feeds every lane from the heartbeat, as workflow_dispatch", () => {
+  it("feeds the validated queue from the heartbeat, as workflow_dispatch", () => {
     const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
-    expect(wake).toContain("seq 0 $((lanes - 1))");
-    expect(wake).toContain('dispatch factory-fix.yml "$lanes" -f lane="$lane"');
+    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).not.toContain("dispatch factory-fix.yml");
     expect(wake).toContain("dispatch factory-reviewer.yml 1");
     expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
     expect(janitor()).toContain("scripts/factory/wake.sh");
@@ -524,8 +529,10 @@ describe("a refused Change gets its round from the tick", () => {
   it("falls back to the picker on a dispatch with no PR", () => {
     // The reviewer signs a refuse and nothing happens until the loop runs; its
     // own cron is unreliable, so the tick must be able to start it.
-    const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
-    expect(raw).toContain("pr=\"${DISPATCH_PR:-$(GITHUB_OUTPUT= node scripts/factory/next-fix.ts)}\"");
+    const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8"));
+    expect(doc.jobs.pick.if).toContain("inputs.pr == ''");
+    expect(doc.jobs.pick.steps.at(-1).run).toBe("node scripts/factory/next-fix.ts");
+    expect(doc.jobs.ledger.if).toContain("inputs.pr != ''");
   });
 });
 
@@ -621,6 +628,34 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs?: Record<string, { steps?: Array<{ name?: string; "timeout-minutes"?: number }> }>;
     };
 
+  it("skips a review whose head a newer push superseded", () => {
+    const steps = reviewer().jobs?.reviewer?.steps ?? [];
+    const run = (name: string) => String((steps.find((s) => s.name === name) as { run?: string })?.run ?? "");
+
+    const guard = steps.find((s) => (s as { id?: string }).id === "current");
+    expect(guard, "the reviewer must check whether its head is still current").toBeDefined();
+    // The comparison, not merely the step: a guard that compares nothing passes
+    // an existence check while protecting nothing.
+    expect(run("Is this head still current?")).toContain("headRefOid");
+    expect(run("Is this head still current?")).toContain("set -euo pipefail");
+    const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
+    expect(review?.if ?? "").toContain("steps.current.outputs.current");
+
+    // The pre-run skip leaves no body, so the marker must be written by the
+    // guard itself — otherwise the signing step exits at its missing-body check
+    // before it ever sees a supersession, and the verdict step reddens.
+    expect(run("Is this head still current?")).toContain("superseded");
+    // A push during the agent step must drop the post rather than sign the
+    // newer head with a review of the older tree, and must not fail the check.
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
+    expect(sign).toContain("superseded");
+    expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -s "$body" ]'));
+    expect(sign).toContain("needs.reviewer.outputs.expected");
+    expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("superseded");
+    expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
+  });
+
   it("caps the step and serialises rather than cancelling", () => {
     const doc = reviewer();
     // Serialised, not cancelled: the janitor dispatches review twice per tick,
@@ -642,7 +677,20 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("Start from `gh pr diff <number>`");
+    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+  });
+
+  it("re-reviews the delta, not a head it already read", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    // A later head pays for the whole Change again unless the prompt starts
+    // from the last signed review. The marker is the receipt the picker uses.
+    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
+    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
+    expect(raw).toContain("that head was already read and signed");
+    // A description-only re-review runs on the same head: the delta is empty,
+    // so the body must be judged against the full diff.
+    expect(raw).toContain("only the description changed since it was read");
+    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
   });
 });
 
@@ -678,15 +726,14 @@ describe("the push job can post its reply", () => {
   it("grants the push job pull-requests: write", () => {
     const raw = readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8");
     const push = raw.slice(raw.indexOf("\n  push:"));
-    expect(push).toContain("permission-pull-requests: write");
+    expect(push).toContain('"pull_requests":"write"');
   });
 });
 
 describe("the Reviewer can approve or send a Change back", () => {
-  // A comment is not a review: `required_approving_review_count` ignores it and
-  // a reviewer's objection cannot block. GitHub refuses a review by the author,
-  // which is why the Change is opened with FACTORY_PAT — the push and the
-  // commits stay the App's, so the CLA is unaffected.
+  // Formal reviews remain available for Changes authored by another identity.
+  // Shared-App operation relies on the dependent signed-review publisher and
+  // owner-approved rule cutover; delivery stays paused until that is installed.
   const reviewer = () => readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
 
   it("submits an approve and a request-changes, not only a comment", () => {
@@ -695,11 +742,12 @@ describe("the Reviewer can approve or send a Change back", () => {
     expect(reviewer()).toContain('gh pr review "$PR"');
   });
 
-  it("opens the Change with a person's token so the App is not the author", () => {
+  it("keeps PR creation on the delivery command path without a personal token", () => {
     const fix = readFileSync(join(workflowsDir, "factory-fix.yml"), "utf8");
-    expect(fix).toContain("FACTORY_PAT: ${{ secrets.FACTORY_PAT }}");
+    expect(fix).not.toContain("FACTORY_PAT:");
     const deliver = readFileSync(join(process.cwd(), "scripts/factory/deliver.ts"), "utf8");
-    expect(deliver).toContain("ghAsPerson([");
+    expect(deliver).not.toContain("FACTORY_PAT");
+    expect(deliver).toContain('"pr", "create"');
   });
 });
 
@@ -760,12 +808,12 @@ describe("a round is allowed to finish", () => {
   // read-only pull-requests token that is a 403 which kills the step after the
   // round has done its work — seven of nine rounds on 2026-11-28, 13 minutes
   // each, nothing pushed. The push still happens in its own job.
-  it("mints the round's token with pull-requests write so the action can finish", () => {
+  it("gives the CLI repair round read access to code and CI logs", () => {
     const doc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; with?: Record<string, unknown> }> }>;
     };
     const mint = (doc.jobs?.round?.steps ?? []).find((s) => s.name === "Mint a token for the round");
-    expect(mint?.with?.["permission-pull-requests"]).toBe("write");
+    expect(JSON.parse(String(mint?.with?.permissions))).toEqual({ contents: "read", pull_requests: "read", issues: "read", actions: "read" });
   });
 });
 
@@ -828,9 +876,9 @@ describe("a round's work lands on the Change's branch, and the action's own PR i
     const raw = loop();
     const push = raw.slice(raw.indexOf("\n  push:"));
     // Closing the PR needs pull-requests, deleting its branch needs contents.
-    expect(push).toContain("permission-contents: write");
-    expect(push).toContain("permission-pull-requests: write");
-    expect(push).toContain("permission-issues: write");
+    expect(push).toContain('"contents":"write"');
+    expect(push).toContain('"pull_requests":"write"');
+    expect(push).toContain('"issues":"write"');
     expect(push).not.toContain("permission-actions");
   });
 });
@@ -907,7 +955,7 @@ describe("only the events the agent action supports reach a round", () => {
 });
 
 describe("only the offer takes an Issue's lock", () => {
-  // `dex` and `dex:priority-*` labels arrive in a burst beside `ready-for-agent`.
+  // Triage labels arrive in a burst beside `ready-for-agent`.
   // Their runs skip the work, but under a per-Issue key each took the single
   // pending slot and cancelled the run carrying the offer (run 46119422461).
   const doc = () =>

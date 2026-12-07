@@ -21,8 +21,8 @@ sealed interface PayViaItem {
 
     data class Call(override val method: PaymentMethod, val href: String, val shown: String) : PayViaItem
 
-    /** MB Way has no public link: the number is shown and copied. */
-    data class CopyMbway(override val method: PaymentMethod, val shown: String) : PayViaItem
+    /** MB Way and IBAN have no public link: the value is shown (masked for an IBAN) and copied. */
+    data class CopyValue(override val method: PaymentMethod, val shown: String) : PayViaItem
 
     /** Cash and free text. */
     data class Read(override val method: PaymentMethod, val shown: String) : PayViaItem
@@ -48,10 +48,14 @@ fun paymentDeepLink(method: PaymentMethod, amount: Double? = null, currency: Str
     else -> null
 }
 
-/** A value as the person reads it: "@tag" for a Revolut tag, the path for a Revolut link. */
+/** A value as the person reads it: "@tag" for a Revolut tag, the path for a Revolut link, a masked IBAN. */
 fun paymentDisplayValue(method: PaymentMethod): String = when (method.type) {
     "revolut_tag" -> "@${method.value}"
     "revolut_link" -> runCatching { URI(method.value).path.removePrefix("/") }.getOrNull()?.takeIf { it.isNotEmpty() } ?: method.value
+    "iban" -> {
+        val iban = method.value.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+        if (iban.length <= 8) iban else iban.take(4) + " •••• " + iban.takeLast(4)
+    }
     else -> method.value
 }
 
@@ -62,7 +66,7 @@ fun payViaItems(methods: List<PaymentMethod>, amount: Double, currency: String?)
     when (m.type) {
         "revolut_tag", "revolut_link" -> href?.let { PayViaItem.OpenRevolut(m, it) }
         "phone" -> href?.let { PayViaItem.Call(m, it, shown) }
-        "mbway" -> PayViaItem.CopyMbway(m, shown)
+        "mbway", "iban" -> PayViaItem.CopyValue(m, shown)
         "cash", "other" -> PayViaItem.Read(m, shown)
         else -> null
     }

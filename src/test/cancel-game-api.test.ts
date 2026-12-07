@@ -41,6 +41,12 @@ const mockEnqueueNotification = vi.mocked(enqueueNotification);
 import { fireWebhooks } from "~/lib/webhook.server";
 const mockFireWebhooks = vi.mocked(fireWebhooks);
 
+import { cancelEventJobs } from "~/lib/scheduler.server";
+const mockCancelEventJobs = vi.mocked(cancelEventJobs);
+
+import { applyAutoConfirm } from "~/lib/autoConfirm.server";
+const mockApplyAutoConfirm = vi.mocked(applyAutoConfirm);
+
 import { PUT as cancelGame } from "~/pages/api/events/[id]/cancel";
 
 function putCtx(params: Record<string, string>) {
@@ -100,6 +106,8 @@ beforeEach(async () => {
   mockEnqueueNotification.mockReset();
   mockFireWebhooks.mockReset();
   mockFireWebhooks.mockResolvedValue(undefined);
+  mockCancelEventJobs.mockClear();
+  mockApplyAutoConfirm.mockClear();
   await resetApiRateLimitStore();
   await prisma.walletTransaction.deleteMany();
   await prisma.eventLog.deleteMany();
@@ -552,5 +560,54 @@ describe("PUT /api/events/[id]/cancel", () => {
     expect(eventAfter?.rsvpCutoffSent).toBe(false);
     expect(eventAfter?.recruitment48hSent).toBe(false);
     expect(eventAfter?.recruitment24hSent).toBe(false);
+  });
+
+  it("rolls back the cancellation when the recurring advance fails, so a retry advances (#1759)", async () => {
+    const TRIGGER = "test_fail_game_insert_cancel_1759";
+    await seedUser();
+    const future = new Date(Date.now() + 86400_000);
+    const event = await seedEvent({
+      ownerId: "user1",
+      isRecurring: true,
+      recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "FR" }),
+      dateTime: future,
+    });
+    const oldGame = await seedGame(event.id);
+    const nextResetAt = new Date(future.getTime() + 3600_000);
+    await prisma.event.update({ where: { id: event.id }, data: { nextResetAt } });
+    const before = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+
+    mockGetSession.mockResolvedValue({ user: { id: "user1", name: "Owner" } });
+    mockCheckEventAdmin.mockResolvedValue(false);
+
+    // The replacement Game insert fails inside the recurring advance, after
+    // the old Game was marked cancelled and the reset was claimed.
+    await prisma.$executeRawUnsafe(
+      `CREATE TRIGGER ${TRIGGER} BEFORE INSERT ON Game BEGIN SELECT RAISE(ABORT, 'injected game.create failure'); END;`,
+    );
+    try {
+      // The adapter relabels a trigger's RAISE, so match the failing call.
+      await expect(cancelGame(putCtx({ id: event.id }))).rejects.toThrow(/game\.create/);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${TRIGGER}`);
+    }
+
+    // Nothing from the failed cancel survives, so the next call is not 400.
+    const afterFailure = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(afterFailure.currentGameId).toBe(oldGame.id);
+    expect(afterFailure.nextResetAt!.getTime()).toBe(before.nextResetAt!.getTime());
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: oldGame.id } })).status).toBe(
+      "upcoming",
+    );
+    // Side effects fire only after commit, never from the rolled-back cancel.
+    expect(mockFireWebhooks).not.toHaveBeenCalled();
+    expect(mockCancelEventJobs).not.toHaveBeenCalled();
+    expect(mockApplyAutoConfirm).not.toHaveBeenCalled();
+
+    const retry = await cancelGame(putCtx({ id: event.id }));
+    expect(retry.status).toBe(200);
+
+    const afterRetry = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(afterRetry.currentGameId).not.toBe(oldGame.id);
   });
 });

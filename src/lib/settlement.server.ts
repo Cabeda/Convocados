@@ -23,6 +23,7 @@ import { summarizePayments } from "./paymentSummary";
 import { systemUserId, ensureSystemUserId } from "./payerIdentity.server";
 import { ledgerKey, postLedgerEntry } from "./ledger.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
+import { payerPaymentDetailsPath } from "./paymentDetailsLink";
 import { enqueueNotification } from "./notificationQueue.server";
 import { isGameEnded } from "./gameStatus";
 import { fireWebhooks } from "./webhook.server";
@@ -50,6 +51,8 @@ export interface GamePayerSeed {
  * The previous Game's paymentMode travels with the seed, so an untracked
  * occurrence stays untracked and a cancelled Game does not silently flip mode.
  */
+type PayerSeedClient = Pick<typeof prisma, "game" | "gameParticipant" | "eventPlayer">;
+
 export async function seedGamePayer(
   event: {
     id: string;
@@ -57,20 +60,21 @@ export async function seedGamePayer(
     defaultPayerExternalName: string | null;
   },
   previousGameId: string | null,
+  db: PayerSeedClient = prisma,
 ): Promise<GamePayerSeed> {
   let paymentMode: PaymentMode | null = null;
   let payerEventPlayerId: string | null = null;
   let payerExternalName: string | null = null;
 
   if (previousGameId) {
-    const previous = await prisma.game.findUnique({
+    const previous = await db.game.findUnique({
       where: { id: previousGameId },
       select: { paymentMode: true, payerEventPlayerId: true, payerExternalName: true },
     });
     paymentMode = (previous?.paymentMode as PaymentMode | null) ?? null;
 
     if (previous?.payerEventPlayerId) {
-      const payerStillActive = await prisma.gameParticipant.findFirst({
+      const payerStillActive = await db.gameParticipant.findFirst({
         where: {
           ...activeParticipantsWhere(previousGameId),
           eventPlayerId: previous.payerEventPlayerId,
@@ -86,7 +90,7 @@ export async function seedGamePayer(
 
   if (!payerEventPlayerId && !payerExternalName) {
     if (event.defaultPayerEventPlayerId) {
-      const defaultPlayer = await prisma.eventPlayer.findFirst({
+      const defaultPlayer = await db.eventPlayer.findFirst({
         where: { id: event.defaultPayerEventPlayerId, eventId: event.id },
         select: { id: true },
       });
@@ -288,6 +292,61 @@ export async function isGamePayer(eventId: string, gameId: string, userId: strin
 }
 
 /**
+ * The share most of a played occurrence's roll was charged. A waived or stale,
+ * archived row must not decide what a new row pays, so take the modal amount
+ * (ties favour the higher share) instead of whichever row sorts first.
+ */
+function modalFrozenAmount(values: unknown[]): number | null {
+  const counts = new Map<number, number>();
+  const positiveCounts = new Map<number, number>();
+  for (const value of values) {
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    const cents = Math.round(value * 100);
+    counts.set(cents, (counts.get(cents) ?? 0) + 1);
+    if (cents > 0) positiveCounts.set(cents, (positiveCounts.get(cents) ?? 0) + 1);
+  }
+  if (!counts.size) return null;
+  // A waiver is written as €0, so it must not outvote a positive share when
+  // most of the roll was waived. Only an all-zero roll (everyone waived) is €0.
+  const pool = positiveCounts.size ? positiveCounts : counts;
+  const [cents] = [...pool.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  return cents / 100;
+}
+
+/**
+ * The share a played occurrence was charged, for a row this sync has to create.
+ * Prefer the frozen roll's active rows; fall back to the occurrence's history
+ * paymentsSnapshot. Null when the game has no frozen source, so the caller
+ * keeps the computed share.
+ */
+async function frozenShareForPlayedGame(
+  db: DbClient,
+  gameId: string,
+  eventId: string,
+  dateTime: Date,
+): Promise<number | null> {
+  const rows = await db.gamePayment.findMany({
+    where: { gameId, archivedAt: null },
+    select: { amount: true },
+  });
+  const frozen = modalFrozenAmount(rows.map((row) => row.amount));
+  if (frozen !== null) return frozen;
+
+  const history = await db.gameHistory.findFirst({
+    where: { eventId, dateTime },
+    select: { paymentsSnapshot: true },
+  });
+  if (!history?.paymentsSnapshot) return null;
+  try {
+    const entries = JSON.parse(history.paymentsSnapshot) as Array<{ amount?: unknown }>;
+    if (!Array.isArray(entries)) return null;
+    return modalFrozenAmount(entries.map((entry) => entry?.amount));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Reconcile GamePayment rows for a game against the players who actually played.
  * - Charges only lineup players; falls back to the ordered starters before teams exist.
  * - Creates/revives a pending row for each charged player at the current share.
@@ -314,6 +373,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
 
   const { total, mode, maxPlayers } = effective;
   const share = shareFor(total, participants.length, maxPlayers);
+  const played = game?.status === "played";
 
   // Revert rows auto-settled as payer that are no longer the payer, then settle
   // the current player-payer. Runs for played games too (payer changes post-game).
@@ -414,7 +474,14 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   // Played games: shares are frozen once the game ends (spec point 4) — rows
   // are created/revived at the frozen share but amounts never change, so a
   // post-game roster mutation can't rewrite what the group already settled.
-  const amountUpdate = game?.status === "played" ? {} : { amount: share };
+  // A row this sync has to create (a bench player moved onto a team) inherits
+  // the frozen share from an existing row or the occurrence's history
+  // snapshot, never today's recomputed cost.
+  const frozenShare = played && game
+    ? await frozenShareForPlayedGame(db, gameId, eventId, game.dateTime)
+    : null;
+  const newRowAmount = frozenShare ?? share;
+  const amountUpdate = played ? {} : { amount: share };
   for (const p of charged) {
     await db.gamePayment.upsert({
       where: { gameId_eventPlayerId: { gameId, eventPlayerId: p.eventPlayer.id } },
@@ -422,7 +489,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
         gameId,
         eventPlayerId: p.eventPlayer.id,
         playerName: p.eventPlayer.name,
-        amount: share,
+        amount: newRowAmount,
         status: "pending",
       },
       update: { archivedAt: null, playerName: p.eventPlayer.name, ...amountUpdate },
@@ -431,7 +498,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
 
   // ADR 0007/0019: charge each lineup player a `per_game_share` debit, at the
   // row's frozen amount for a played game; only pre-game sync reverses one.
-  const frozen = game?.status === "played";
+  const frozen = played;
   const rows = await db.gamePayment.findMany({
     where: { gameId, archivedAt: null },
     select: { eventPlayerId: true, amount: true },
@@ -439,7 +506,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   const amountByPlayer = new Map(rows.map((r) => [r.eventPlayerId, r.amount]));
   const chargedWithAmount = charged.map((p) => ({
     ...p,
-    amount: amountByPlayer.get(p.eventPlayer.id) ?? share,
+    amount: amountByPlayer.get(p.eventPlayer.id) ?? newRowAmount,
   }));
   await syncChargeDebits(db, gameId, eventId, chargedWithAmount, effective.currency, frozen);
 
@@ -699,7 +766,7 @@ async function notifyPayerChange(
   const incoming = nextEventPlayerId ? byId.get(nextEventPlayerId) : null;
   const outgoing = previousEventPlayerId ? byId.get(previousEventPlayerId) : null;
   const incomingName = incoming?.name ?? nextExternalName ?? null;
-  const incomingUrl = incoming?.userId ? `/users/${incoming.userId}#payment-details` : `/events/${eventId}`;
+  const incomingUrl = incoming?.userId ? payerPaymentDetailsPath(incoming.userId) : `/events/${eventId}`;
   const url = `/events/${eventId}`;
  
   // Whoever made the change already knows: a player who just claimed the role is not told they are the payer.

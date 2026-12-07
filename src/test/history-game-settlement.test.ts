@@ -14,10 +14,34 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 }));
 
 import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
+import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
 import { syncGamePayments, setPaymentConfig } from "~/lib/settlement.server";
+import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 
 function ctx(params: Record<string, string>) {
   return { request: new Request("http://localhost/api/test"), params } as any;
+}
+
+function listCtx(eventId: string, cookie?: string) {
+  const request = new Request(`http://localhost/api/events/${eventId}/history?limit=10`, {
+    method: "GET",
+    headers: cookie ? { cookie } : undefined,
+  });
+  return { request, params: { id: eventId } } as any;
+}
+
+function singleCtx(eventId: string, historyId: string, cookie?: string) {
+  const request = new Request(`http://localhost/api/events/${eventId}/history/${historyId}`, {
+    method: "GET",
+    headers: cookie ? { cookie } : undefined,
+  });
+  return { request, params: { id: eventId, historyId } } as any;
+}
+
+async function lockEvent(eventId: string) {
+  const hashed = hashPassword("secret");
+  await prisma.event.update({ where: { id: eventId }, data: { accessPassword: hashed } });
+  return buildAccessCookie(null, eventId, hashed).split(";")[0];
 }
 
 async function seedEventWithGame(opts: {
@@ -163,5 +187,77 @@ describe("GET /api/events/[id]/history/[historyId] — game settlement", () => {
     const body = await res.json();
     expect(body.paymentConfig?.mode).toBe("untracked");
     expect(body.paymentsSnapshot).toBeNull();
+  });
+});
+
+describe("password-locked events gate history finances", () => {
+  it("hides the list's payment config and snapshot from anonymous callers, serves them with ev_access", async () => {
+    const { event } = await seedEventWithGame({ withPayer: true });
+    const cookie = await lockEvent(event.id);
+
+    const anonymous = await getHistoryList(listCtx(event.id));
+    expect(anonymous.status).toBe(200);
+    const anonymousBody = await anonymous.json();
+    expect(anonymousBody.data[0].paymentConfig).toBeNull();
+    expect(anonymousBody.data[0].paymentsSnapshot).toBeNull();
+
+    const granted = await getHistoryList(listCtx(event.id, cookie));
+    expect(granted.status).toBe(200);
+    const grantedBody = await granted.json();
+    expect(grantedBody.data[0].paymentConfig).not.toBeNull();
+    expect(grantedBody.data[0].paymentsSnapshot).not.toBeNull();
+  });
+
+  it("hides the single entry's payment config and snapshot from anonymous callers, serves them with ev_access", async () => {
+    const { event, game } = await seedEventWithGame({ withPayer: true });
+    const gh = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        source: "live",
+      },
+    });
+    const cookie = await lockEvent(event.id);
+
+    for (const historyId of [gh.id, game.id]) {
+      const anonymous = await getHistoryEntry(singleCtx(event.id, historyId));
+      expect(anonymous.status).toBe(200);
+      const anonymousBody = await anonymous.json();
+      expect(anonymousBody.paymentConfig).toBeNull();
+      expect(anonymousBody.paymentsSnapshot).toBeNull();
+
+      const granted = await getHistoryEntry(singleCtx(event.id, historyId, cookie));
+      expect(granted.status).toBe(200);
+      const grantedBody = await granted.json();
+      expect(grantedBody.paymentConfig).not.toBeNull();
+      expect(grantedBody.paymentsSnapshot).not.toBeNull();
+    }
+  });
+
+  it("answers 404 for an entry id that belongs to a different Event (both branches)", async () => {
+    // The gate is decided for the Event in the URL, so the row must be scoped
+    // to it too: otherwise the grant for one Event reads another Event's rows.
+    const locked = await seedEventWithGame({ withPayer: true });
+    const gh = await prisma.gameHistory.create({
+      data: {
+        eventId: locked.event.id,
+        dateTime: locked.game.dateTime,
+        status: "played",
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        source: "live",
+      },
+    });
+    await lockEvent(locked.event.id);
+    // An unlocked, ownerless Event the anonymous caller may read finances from.
+    const other = await seedEventWithGame();
+
+    for (const foreignId of [gh.id, locked.game.id]) {
+      const res = await getHistoryEntry(singleCtx(other.event.id, foreignId));
+      expect(res.status).toBe(404);
+    }
   });
 });

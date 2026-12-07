@@ -107,9 +107,7 @@ export function PushPromptBanner({ followCount, forceOnEventDetail = false, high
     try {
       const reg = await navigator.serviceWorker.register("/sw.js");
       await navigator.serviceWorker.ready;
-      const { publicKey } = (await apiRequest("GET /api/push/vapid-public-key")) as {
-        publicKey: string;
-      };
+      const { publicKey } = await apiRequest("GET /api/push/vapid-public-key");
       const padding = "=".repeat((4 - (publicKey.length % 4)) % 4);
       const base64 = (publicKey + padding).replace(/-/g, "+").replace(/_/g, "/");
       const raw = window.atob(base64);
@@ -137,7 +135,7 @@ export function PushPromptBanner({ followCount, forceOnEventDetail = false, high
       // when the OS suppressed the notification.
       let result: { delivered: number; total: number } = { delivered: 0, total: 0 };
       try {
-        result = (await apiRequest("POST /api/push/test")) as { delivered: number; total: number };
+        result = await apiRequest("POST /api/push/test");
       } catch { /* network blip — non-fatal */ }
 
       if (onEnabled) onEnabled(result);

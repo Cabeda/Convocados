@@ -21,6 +21,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadConfig, resolveRole } from "./config.mjs";
 
 export const NUDGE_MARKER = "<!-- factory:nudge -->";
 export const NUDGE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -35,12 +36,15 @@ export interface BlockedIssue {
 
 /** A machine's comment is never a human decision. */
 export function isBot(login: string): boolean {
+  const config = loadConfig();
+  const identities = Object.keys(config.roles).map(role => resolveRole(config, role).login);
   return (
     login === "" ||
     /\[bot\]$/.test(login) ||
     login.startsWith("app/") ||
     login === "github-actions" ||
-    login === "convocarados-factory"
+    login === "convocarados-factory" ||
+    identities.some(identity => login === identity || login === identity.replace(/\[bot\]$/, ""))
   );
 }
 
@@ -88,8 +92,8 @@ export function nudgeBody(issue: BlockedIssue, now: number): string {
   const days = Math.floor((now - quietSince(issue)) / 86_400_000);
   return [
     NUDGE_MARKER,
-    `**Awaiting a decision.** This Issue has been \`${BLOCKED_LABEL}\` with no comment from a person for ${days} days.`,
-    "Pick one: clear the label to let the factory try again, close it as not worth doing, or say what is missing.",
+    `**Blocked work needs triage.** This Issue has been \`${BLOCKED_LABEL}\` with no comment from a person for ${days} days.`,
+    "Inspect the recorded cause: technical failures need recovery; an owner decision must state a concrete choice and recommendation. Existing budgets and authenticated resume rules still apply.",
   ].join("\n\n");
 }
 

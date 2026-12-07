@@ -130,42 +130,7 @@ kill $(cat /tmp/convocados-dev.pid) 2>/dev/null
 
 To run two previews side by side, run the above in two different worktrees — each
 writes its own `.dev-port` and `dev.db`. Pass an explicit `PORT` when you want a
-stable URL (e.g. for screenshots or Bruno).
-
-## Bruno API Testing
-
-The `bruno/` folder contains API test collections runnable via Bruno CLI.
-The OAuth flow uses a **trusted client** (configured via env vars) that skips
-the consent screen, allowing the full flow to run without a browser.
-
-```bash
-# Run from the bruno/ directory
-cd bruno
-
-# Run the full OAuth flow
-bru run auth/2-sign-in.bru \
-  oauth2/1-oidc-discovery.bru \
-  oauth2/3-generate-pkce.bru \
-  oauth2/4-authorize.bru \
-  oauth2/5-token-exchange.bru \
-  oauth2/6-userinfo.bru \
-  oauth2/7-introspect-token.bru \
-  oauth2/8-use-token-my-games.bru \
-  oauth2/9-use-token-my-stats.bru \
-  oauth2/10-refresh-token.bru \
-  oauth2/11-revoke-token.bru \
-  oauth2/12-verify-revoked.bru \
-  --env local
-
-# Run a single folder
-bru run oauth2 --env local
-
-# Run with verbose output
-bru run oauth2 --env local --verbose
-```
-
-The local callback endpoint (`/api/oauth-callback`) returns the auth code as
-JSON so Bruno CLI can capture it without needing a browser redirect.
+stable URL (e.g. for screenshots).
 
 ## Event Lifecycle & Game Phases
 
@@ -286,23 +251,15 @@ export function MyComponent() {
 2. Add translations to all locale files: `pt.ts`, `es.ts`, `fr.ts`, `de.ts`, `it.ts`
 3. Use `t("newKey")` in components
 
-## The two dex ledgers, and the machine exception
+## One tracker
 
+Issues live in **GitHub Issues**, and that is the only ledger: the queue a human edits and
+the queue the Factory reads are the same list, so a task cannot be open in one and missing
+from the other. The Factory's runtime state — Claim, Handoff, Blocked — stays in labels and
+comments on those same Issues.
 
-| Ledger | Owner | Holds |
-|---|---|---|
-| **dex** (`.dex/tasks.jsonl`) | Humans | Plans, follow-ups, postmortem actions |
-| **GitHub labels + comments** | The factory | Runtime state: queue, Claim, Handoff, Blocked |
-
-`dex` is a local CLI and is **not installed on the GitHub runner**, so machine-written
-issues cannot be dex tasks. The one exception to "use dex for ALL task tracking":
-
-> **Explorers and the Sentinel file GitHub issues directly**, labelled `factory:explored`,
-> and commit their reasoning to `docs/explorations/`. Humans keep dex.
-
-Agents running an implementation wave: exploration notes go in `docs/explorations/` (one
-file per wave), so the next session's implementers and reviewers can read them — `/tmp`
-notes die with the machine.
+Agent exploration notes still go in `docs/explorations/` (one file per wave), so the next
+session's implementers and reviewers can read them — `/tmp` notes die with the machine.
 
 An Explorer never applies `ready-for-agent` to its own issue. Promotion from
 `factory:explored` to `ready-for-agent` is the human's decision, always.

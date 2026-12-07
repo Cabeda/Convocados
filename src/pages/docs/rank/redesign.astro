@@ -61,19 +61,22 @@ import SeasonSimDemo from '../../../components/rank/SeasonSimDemo.tsx';
       edges all in RP, so the maths is unchanged but the numbers are worth chasing.
     </li>
     <li>
-      <strong>Payout:</strong> <code>K · (S − clamp(E, 0.1, 0.9))</code>. A win always pays
-      at least <strong>+30 RP</strong>; even games pay most; upsets pay more.
+      <strong>Payout:</strong> <code>K · (S − clamp(E, 0.1, 0.9))</code>, with <code>E</code>
+      priced team average against team average, so a winning team always gains. A win always
+      pays at least <strong>+30 RP</strong>; even games pay most; upsets pay more.
     </li>
     <li>
       <strong>Provisional:</strong> an unlock counter (not a hard 3-game cliff), with the
       fast-K window driven by evidence.
     </li>
     <li>
-      <strong>Seeding &amp; reset:</strong> seed from hidden Skill Rating; soft-reset 50%
-      between Seasons so a Season is a fresh race without discarding skill.
+      <strong>Seeding &amp; reset:</strong> everyone starts each Season at 0 and a Rank never
+      drops below 0, so every result that pays shows. Skill Rating only prices each game
+      (ADR 0056 — the original skill seed let lifetime skill outweigh the Season).
     </li>
     <li>
-      <strong>Tiers:</strong> percentile edges frozen at calibration, expressed in RP.
+      <strong>Tiers:</strong> percentile edges of this Season's established Ranks, at least one
+      even-game win apart, frozen when the Season completes.
     </li>
     <li>
       <strong>Feedback:</strong> a per-game Rank reveal at score time (before → after,
@@ -94,17 +97,16 @@ import SeasonSimDemo from '../../../components/rank/SeasonSimDemo.tsx';
   <ul>
     <li>
       <strong>"Static Elo is demoralizing."</strong> Skill Rating is hidden; the public ladder
-      is Season Rank, which soft-resets — everyone starts the race near each other, and
-      improvement is visible per game.
+      is Season Rank, which starts everyone at 0 — the race is level, and improvement is
+      visible per game.
     </li>
     <li>
       <strong>"Two numbers confuse players."</strong> Players see exactly one: Season Rank
       (plus the Crew ladder). Skill Rating is an organizer tool.
     </li>
     <li>
-      <strong>Residual risk to watch:</strong> a skill-anchored reset still favours stronger
-      players over a Season. That is honest — the fix for feeling stuck is visible per-game
-      progress and tiers, not equalising ability.
+      <strong>Residual risk to watch:</strong> tiers are relative, so a player's tier can slip
+      while they sit out. The completion snapshot freezes the final tiers.
     </li>
   </ul>
 

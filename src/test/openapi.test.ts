@@ -67,6 +67,23 @@ describe("OpenAPI spec", () => {
     }
   });
 
+  it("declares JSON response schemas for the first migrated operations", () => {
+    const typed: Array<[string, "get" | "post"]> = [
+      ["/api/events/{id}/seasons/{seasonId}/rank", "get"],
+      ["/api/admin/check", "get"],
+      ["/api/push/vapid-public-key", "get"],
+      ["/api/push/test", "post"],
+    ];
+
+    for (const [path, method] of typed) {
+      const op = (openApiSpec.paths as Record<string, any>)[path]?.[method];
+      expect(
+        op?.responses?.["200"]?.content?.["application/json"]?.schema,
+        `${method.toUpperCase()} ${path} must declare a JSON response schema`,
+      ).toBeDefined();
+    }
+  });
+
   it("marks the anonymous read operations with an empty security array", () => {
     const anonymousPaths = [
       "/api/health",

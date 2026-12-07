@@ -16,6 +16,7 @@ import dev.convocados.wear.R
 import dev.convocados.designsystem.ExpressiveSemanticRole
 import dev.convocados.wear.ui.roundSafeWidth
 import dev.convocados.wear.ui.roundBezelClip
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeTextLines
 import dev.convocados.wear.ui.theme.expressiveTokens
@@ -56,7 +57,7 @@ internal fun SaveQuickGameContent(
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(
                 state = columnState,
-                contentPadding = contentPadding,
+                contentPadding = roundListContentPadding(contentPadding),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item {

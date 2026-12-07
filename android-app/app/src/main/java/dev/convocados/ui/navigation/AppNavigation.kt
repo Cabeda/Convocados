@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -53,6 +54,7 @@ import dev.convocados.ui.screen.history.EventHistoryScreen
 import dev.convocados.ui.screen.history.EventHistoryScreen
 import dev.convocados.ui.screen.map.MapPickerScreen
 import dev.convocados.ui.screen.invite.InviteScreen
+import dev.convocados.util.openInCustomTab
 
 data class BottomNavItem(val route: String, val label: String, val icon: @Composable () -> Unit)
 
@@ -61,10 +63,12 @@ data class BottomNavItem(val route: String, val label: String, val icon: @Compos
 fun AppNavigation(
     isAuthenticated: Boolean,
     isReady: Boolean,
+    serverUrl: String,
     deepLink: String? = null,
     processingAuth: Boolean = false,
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
 
     // Fixed for the life of this composition. Recomputing it when
     // isAuthenticated flipped rebuilt the NavHost graph and reset the back
@@ -88,25 +92,24 @@ fun AppNavigation(
     LaunchedEffect(deepLink, isAuthenticated) {
         if (deepLink == null) return@LaunchedEffect
         if (!isAuthenticated && !(dev.convocados.BuildConfig.DEBUG && deepLink.contains("/demo"))) return@LaunchedEffect
-        val route = DeepLink.deepLinkToRoute(deepLink) ?: return@LaunchedEffect
-        val eventId = DeepLink.eventId(deepLink)
         // Arriving from sign-in: replace the Login wall with Games first, so
         // Back from the deep-linked screen returns to the app, not sign-in.
+        // This runs before the payment branch, which leaves the nav graph —
+        // otherwise a signed-out payer stays on an authenticated Login (#1722).
         val onLogin = navController.currentBackStackEntry?.destination?.route == Route.Login.route
-        if (eventId != null) {
-            navController.navigate(Route.Games.route) {
-                launchSingleTop = true
-                if (onLogin) popUpTo(Route.Login.route) { inclusive = true }
-            }
-            return@LaunchedEffect
-        }
-        if (onLogin) {
+        val action = DeepLink.actionFor(deepLink, serverUrl, onLogin) ?: return@LaunchedEffect
+        if (action.replacesLoginWall) {
             navController.navigate(Route.Games.route) {
                 popUpTo(Route.Login.route) { inclusive = true }
                 launchSingleTop = true
             }
         }
-        navController.navigate(route) { launchSingleTop = true }
+        when (action) {
+            is DeepLinkAction.Navigate -> navController.navigate(action.route) { launchSingleTop = true }
+            // Android has no payment editor; open the web card the push points at
+            // rather than landing on a profile screen that cannot submit it (#1722).
+            is DeepLinkAction.OpenWebPaymentDetails -> context.openInCustomTab(action.url)
+        }
     }
 
     // Navigate to games when auth completes (after processingAuth flips to false)
@@ -200,7 +203,8 @@ fun AppNavigation(
                             navController.navigate(route)
                         },
                         onPayments = { navController.navigate(Route.EventPayments.create(it)) },
-                        onCreateClick = { navController.navigate(Route.CreateEvent.route) },
+                        onCreateClick = { navController.navigate(Route.CreateEvent.create()) },
+                        onQuickAdd = { navController.navigate(Route.CreateEvent.create(quick = true)) },
                         onPublicClick = { navController.navigate(Route.PublicGames.route) },
                         onOpenSettings = { navController.navigate(Route.EventSettings.create(it)) },
                         initialSelectedEventId = DeepLink.eventId(deepLink ?: ""),
@@ -220,7 +224,7 @@ fun AppNavigation(
                                 ),
                                 onAutoOpenShareConsumed = { pendingAutoOpenShare = false },
                                 onBack = onClose,
-                                onPlanAnother = { navController.navigate(Route.CreateEvent.route) },
+                                onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                                 onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
                                 onRankings = { navController.navigate(Route.EventRankings.create(eventId)) },
                                 onSeasons = { navController.navigate(Route.EventSeasons.create(eventId)) },
@@ -254,17 +258,25 @@ fun AppNavigation(
                         onNotificationPrefs = { navController.navigate(Route.NotificationPrefs.route) },
                     )
                 }
-                composable(Route.CreateEvent.route) { backStackEntry ->
+                composable(
+                    Route.CreateEvent.PATTERN,
+                    arguments = listOf(navArgument("quick") { type = NavType.BoolType; defaultValue = false }),
+                ) { backStackEntry ->
                     // The map picker returns its pin through this entry's
                     // savedStateHandle; without reading it back the chosen
                     // coordinates were silently dropped (#map-picker bug).
                     val pickedLat = backStackEntry.savedStateHandle.get<Double>("pickedLat")
                     val pickedLng = backStackEntry.savedStateHandle.get<Double>("pickedLng")
                     val pickedPlace = backStackEntry.savedStateHandle.get<String>("pickedPlace")
+                    val quick = backStackEntry.arguments?.getBoolean("quick") ?: false
                     CreateEventScreen(
+                        quick = quick,
                         onCreated = { id ->
-                            navController.navigate(Route.EventDetail.create(id)) {
-                                popUpTo(Route.CreateEvent.route) { inclusive = true }
+                            // #1166: a quick game is unlisted, so the next step is
+                            // sharing its link — mirror web's ?created=1 nudge.
+                            val target = postCreateTarget(id, quick)
+                            navController.navigate(target.route) {
+                                popUpTo(target.popUpTo) { inclusive = target.inclusive }
                             }
                         },
                         onBack = { navController.popBackStack() },
@@ -322,7 +334,7 @@ fun AppNavigation(
                         autoOpenShare = routeAutoOpenShare,
                         onAutoOpenShareConsumed = { routeAutoOpenShare = false },
                         onBack = { navController.popBackStack() },
-                        onPlanAnother = { navController.navigate(Route.CreateEvent.route) },
+                        onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                         onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
                         onRankings = { navController.navigate(Route.EventRankings.create(eventId)) },
                         onSeasons = { navController.navigate(Route.EventSeasons.create(eventId)) },

@@ -4,6 +4,7 @@
  * These are the conditions under which a machine merges a PR into a repo where
  * merging deploys. Each block is a way the answer went wrong before.
  */
+import { roleLogin } from "../../scripts/factory/config.mjs";
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -179,10 +180,10 @@ describe("anything a human is already handling is left alone", () => {
     expect(decideAutomerge(pr({ isDraft: true })).eligible).toBe(false);
   });
 
-  it("rejects a Change labelled factory:blocked", () => {
-    const verdict = decideAutomerge(pr({ labels: ["factory:blocked"] }));
+  it.each(["factory:blocked", "needs-human"])("rejects a Change labelled %s", (label) => {
+    const verdict = decideAutomerge(pr({ labels: [label] }));
     expect(verdict.eligible).toBe(false);
-    expect(verdict.reasons.join()).toMatch(/factory:blocked/);
+    expect(verdict.reasons.join()).toContain(label);
   });
 
   it("tolerates unrelated labels", () => {
@@ -226,7 +227,7 @@ const verify = (_head: string, _verdict: string, signature: string) => signature
 
 function review(overrides: Partial<ReviewEntry> = {}): ReviewEntry {
   return {
-    author: "convocarados-factory[bot]",
+    author: roleLogin("reviewer"),
     body: `No findings.\n<!-- factory:verdict:approve -->\n${signed()}`,
     createdAt: "2026-11-26T09:00:00Z",
     ...overrides,
@@ -236,7 +237,7 @@ function review(overrides: Partial<ReviewEntry> = {}): ReviewEntry {
 function factoryPr(overrides: Partial<FactoryFacts> = {}): FactoryFacts {
   return {
     number: 1800,
-    author: "app/convocarados-factory",
+    author: roleLogin("implementer"),
     baseRefName: "main",
     headRefName: "factory/1708-work",
     headRefOid: HEAD,
@@ -244,7 +245,7 @@ function factoryPr(overrides: Partial<FactoryFacts> = {}): FactoryFacts {
     mergeable: "MERGEABLE",
     commitsBehindBase: 0,
     labels: [],
-    checks: GREEN,
+    checks: [...GREEN, { name: "Factory Review", conclusion: "success" }],
     files: ["src/lib/roster.ts", "src/test/roster.test.ts"],
     reviews: [review()],
     verify,
@@ -359,6 +360,10 @@ describe("the review a merge reads", () => {
 });
 
 describe("decideFactoryMerge", () => {
+  it("rejects the retired App even when its review signature is valid", () => {
+    expect(latestReview([review({ author: "convocarados-factory[bot]" })], verify)).toBeNull();
+    expect(decideFactoryMerge(factoryPr({ author: "convocarados-factory[bot]" })).eligible).toBe(false);
+  });
   it("merges a green, approved, two-way factory Change", () => {
     expect(decideFactoryMerge(factoryPr())).toEqual({ eligible: true, reasons: [] });
   });
@@ -395,10 +400,10 @@ describe("decideFactoryMerge", () => {
     expect(verdict.reasons.join(" ")).toContain("one-way door");
   });
 
-  it("refuses anything the human has parked", () => {
+  it.each(["factory:blocked", "needs-human"])("refuses anything the human has parked with %s", (label) => {
     expect(
-      decideFactoryMerge(factoryPr({ labels: ["factory:blocked"] })).reasons.join(" "),
-    ).toContain("factory:blocked");
+      decideFactoryMerge(factoryPr({ labels: [label] })).reasons.join(" "),
+    ).toContain(label);
   });
 
   it("refuses when no verifier is configured, rather than trusting an unsigned marker", () => {
@@ -412,6 +417,29 @@ describe("decideFactoryMerge", () => {
       "not the factory App",
     );
   });
+
+  it("requires Factory Review even when every other check and the signed review pass", () => {
+    const checks = factoryPr().checks.filter((check) => check.name !== "Factory Review");
+    expect(decideFactoryMerge(factoryPr({ checks }))).toEqual({
+      eligible: false,
+      reasons: ['required check "Factory Review" never ran'],
+    });
+  });
+
+  it.each([null, "failure", "cancelled", "skipped", "neutral"])(
+    "rejects Factory Review with conclusion %s even with a signed approval",
+    (conclusion) => {
+      const checks = factoryPr().checks.map((check) =>
+        check.name === "Factory Review" ? { ...check, conclusion } : check,
+      );
+      expect(decideFactoryMerge(factoryPr({ checks }))).toEqual({
+        eligible: false,
+        reasons: [conclusion === null
+          ? 'required check "Factory Review" has not completed'
+          : `required check "Factory Review" concluded ${conclusion}`],
+      });
+    },
+  );
 
   it("requires PR Links Issue, which both rulesets do", () => {
     const checks = GREEN.filter((c) => c.name !== "PR Links Issue");

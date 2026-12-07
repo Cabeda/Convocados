@@ -1,6 +1,7 @@
 package dev.convocados.ui.screen.event
 
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.UndoData
 import dev.convocados.ui.screen.event.story.Countdown
 import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.RemoveRule
@@ -9,7 +10,8 @@ import dev.convocados.ui.screen.event.story.gameDateParts
 import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
-import dev.convocados.ui.screen.event.story.canUndoRemoval
+import dev.convocados.ui.screen.event.story.nextGameLabelShown
+import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.countdownOf
 import dev.convocados.ui.screen.event.story.foreignTimezoneLabel
 import dev.convocados.ui.screen.event.story.isGameDay
@@ -144,17 +146,44 @@ class NextGameLogicTest {
 
     // ── waiting, remove, undo ──────────────────────────────────────────
 
+    @Test fun `someone who said no and is not on the list is out, and can change their mind`() {
+        val roster = listOf(player("a", userId = "u1"))
+        assertEquals(RsvpView.Out, rsvpView("me", roster, 4, null, rsvp = "no"))
+    }
+
+    @Test fun `being on the list outranks an old no`() {
+        val roster = listOf(player("a", userId = "me"))
+        assertEquals(RsvpView.In(null), rsvpView("me", roster, 4, null, rsvp = "no"))
+    }
+
+    @Test fun `yes, maybe and no answer at all still ask the question`() {
+        val roster = listOf(player("a", userId = "u1"))
+        listOf("yes", "maybe", null).forEach { assertEquals(RsvpView.Choose(full = false), rsvpView("me", roster, 4, null, rsvp = it)) }
+    }
+
+    @Test fun `signed out stays signed out whatever an earlier visit said`() {
+        assertEquals(RsvpView.SignIn, rsvpView(null, emptyList(), 4, null, rsvp = "no"))
+    }
+
     @Test fun `waiting counts know whether there is anything to say`() {
         assertFalse(waitingCounts(0, 0).any)
         assertTrue(waitingCounts(1, 0).any)
         assertTrue(waitingCounts(0, 2).any)
     }
 
-    @Test fun `undo is offered only to the people the server takes it from`() {
-        assertTrue(canUndoRemoval(isOwner = true, isAdmin = false, canEditSettings = false))
-        assertTrue(canUndoRemoval(isOwner = false, isAdmin = true, canEditSettings = false))
-        assertTrue(canUndoRemoval(isOwner = false, isAdmin = false, canEditSettings = true))
-        assertFalse(canUndoRemoval(isOwner = false, isAdmin = false, canEditSettings = false))
+    @Test fun `undo is offered whenever the server sent a token, and never without one`() {
+        assertTrue(offersUndo(UndoData(name = "Ana", order = 2, userId = null, removedAt = 1L)))
+        assertFalse(offersUndo(null))
+    }
+
+    @Test fun `the Next game label shows with the recap, and holds its place while the recap is on its way`() {
+        assertTrue(nextGameLabelShown(recapVisible = true, hasLastGame = false, recapSettled = true))
+        assertTrue(nextGameLabelShown(recapVisible = false, hasLastGame = true, recapSettled = false))
+    }
+
+    @Test fun `with nothing to recap, or a recap that is hidden, there is no label`() {
+        assertFalse(nextGameLabelShown(recapVisible = false, hasLastGame = false, recapSettled = false))
+        assertFalse(nextGameLabelShown(recapVisible = false, hasLastGame = true, recapSettled = true))
     }
 
     @Test fun `your own row is leaving`() {

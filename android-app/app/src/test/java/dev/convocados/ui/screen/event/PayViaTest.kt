@@ -16,9 +16,10 @@ import org.junit.Test
 class PayViaTest {
     private fun m(type: String, value: String, label: String? = null) = PaymentMethod(type, value, label)
 
-    @Test fun `a phone is a tel link, MB Way cash and other have none`() {
+    @Test fun `a phone is a tel link, MB Way IBAN cash and other have none`() {
         assertEquals("tel:+351912345678", paymentDeepLink(m("phone", "+351912345678")))
         assertNull(paymentDeepLink(m("mbway", "912345678")))
+        assertNull(paymentDeepLink(m("iban", "PT50000201231234567890154")))
         assertNull(paymentDeepLink(m("cash", "at the door")))
         assertNull(paymentDeepLink(m("other", "anything")))
         assertNull(paymentDeepLink(m("bitcoin", "x")))
@@ -40,6 +41,7 @@ class PayViaTest {
         assertEquals("pay/abc", paymentDisplayValue(m("revolut_link", "https://revolut.me/pay/abc")))
         assertEquals("https://x", paymentDisplayValue(m("revolut_link", "https://x")))
         assertEquals("912345678", paymentDisplayValue(m("mbway", "912345678")))
+        assertEquals("PT50 •••• 0154", paymentDisplayValue(m("iban", "pt50 0002 0123 1234 5678 9015 4")))
     }
 
     @Test fun `each shared method becomes the one thing a person can do with it, in the collector's order`() {
@@ -48,12 +50,19 @@ class PayViaTest {
             amount = 5.0, currency = "EUR",
         )
         assertEquals(4, items.size)
-        assertTrue(items[0] is PayViaItem.CopyMbway)
+        assertTrue(items[0] is PayViaItem.CopyValue)
         assertEquals(" — main", items[0].note)
         assertEquals("https://revolut.me/ana?amount=5.00&currency=EUR", (items[1] as PayViaItem.OpenRevolut).href)
         assertEquals("tel:+351900000000", (items[2] as PayViaItem.Call).href)
         assertEquals("at the door", (items[3] as PayViaItem.Read).shown)
         assertEquals("", items[3].note)
+    }
+
+    @Test fun `an IBAN is shown masked and only its full value is copied`() {
+        val item = payViaItems(listOf(m("iban", "PT50000201231234567890154")), 5.0, "EUR").single()
+        assertTrue(item is PayViaItem.CopyValue)
+        assertEquals("PT50 •••• 0154", (item as PayViaItem.CopyValue).shown)
+        assertEquals("PT50000201231234567890154", item.method.value)
     }
 
     @Test fun `a blank label adds nothing`() {

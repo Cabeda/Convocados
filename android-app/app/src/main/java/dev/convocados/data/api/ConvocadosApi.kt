@@ -50,6 +50,12 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun fetchSeasons(id: String): SeasonsResponse =
         client.get("/api/events/$id/seasons")
 
+    suspend fun createSeason(eventId: String, name: String, opensAt: String, closesAt: String): OkResponse =
+        client.post(
+            "/api/events/$eventId/seasons",
+            CreateSeasonRequest(name = name, registrationOpensAt = opensAt, registrationClosesAt = closesAt),
+        )
+
     suspend fun fetchSeasonRank(eventId: String, seasonId: String): SeasonRankPayload =
         client.get("/api/events/$eventId/seasons/$seasonId/rank")
 
@@ -213,6 +219,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun verifyEventPassword(eventId: String, password: String): OkResponse =
         client.post("/api/events/$eventId/access/verify", PasswordVerifyRequest(password))
 
+    suspend fun fetchLiveScore(eventId: String): LiveScore = client.get("/api/events/$eventId/live-score")
+    suspend fun incrementLiveScore(eventId: String, side: String): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(side = side, delta = 1))
+    suspend fun correctLiveScore(eventId: String, side: String, score: Int): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(side = side, score = score))
+
     // ── History / Score ───────────────────────────────────────────────────
     suspend fun updateScore(eventId: String, historyId: String, scoreOne: Int? = null, scoreTwo: Int? = null, scoreSets: List<SetScore>? = null): GameHistory {
         val body: Any = when {
@@ -332,6 +342,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun submitRsvp(eventId: String, status: String): OkResponse =
         client.post("/api/events/$eventId/rsvp", RsvpSubmitRequest(status))
 
+    /** The signed-in viewer's own answer for this game (`yes`, `no`, `maybe`), or null when they have not answered. */
+    suspend fun fetchMyRsvp(eventId: String): RsvpStatusResponse =
+        client.get("/api/events/$eventId/rsvp")
+
     /** Leave the event: archives the Player row, sets RSVP "no" and unfollows */
     suspend fun leaveEvent(eventId: String): OkResponse =
         client.post("/api/events/$eventId/leave")
@@ -375,9 +389,21 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun removeProfilePhoto(): ProfilePhotoResponse =
         client.delete("/api/me/photo")
 
+    // ── Stakes preview ────────────────────────────────────────────────────
+    suspend fun fetchStakesPreview(eventId: String, teamOne: List<String>, teamTwo: List<String>): StakesPreviewResponse =
+        client.post("/api/events/$eventId/stakes-preview", StakesPreviewRequest(teamOne, teamTwo))
+
+    // ── Team names ────────────────────────────────────────────────────────
+    suspend fun updateTeamNames(eventId: String, teamOneName: String, teamTwoName: String): OkResponse =
+        client.put("/api/events/$eventId/team-names", TeamNamesRequest(teamOneName, teamTwoName))
+
     // ── Reorder players ───────────────────────────────────────────────────
     suspend fun reorderPlayers(eventId: String, playerIds: List<String>): OkResponse =
         client.put("/api/events/$eventId/reorder-players", ReorderPlayersRequest(playerIds))
+
+    /** Back to sign-up order. The server may also clear teams that held bench players. */
+    suspend fun resetPlayerOrder(eventId: String): OkResponse =
+        client.post("/api/events/$eventId/reset-player-order")
 
     // ── Ratings recalculate ───────────────────────────────────────────────
     suspend fun recalculateRatings(eventId: String): OkResponse =
@@ -389,6 +415,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     } catch (e: Exception) {
         null
     }
+
+    /** #1171 quick-add: seed the total cost right after the event is created. */
+    suspend fun setEventCost(eventId: String, totalAmount: Double, currency: String): EventCost =
+        client.put("/api/events/$eventId/cost", SetEventCostRequest(totalAmount, currency))
 
     // ── Cost override ─────────────────────────────────────────────────────
     suspend fun setCostOverride(eventId: String, playerName: String, amount: Double): OkResponse =
@@ -417,7 +447,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     // ── Share URL ─────────────────────────────────────────────────────────
     fun getShareUrl(eventId: String): String =
-        "${client.getLoginUrl("").substringBefore("/api")}/events/$eventId"
+        "${client.serverUrl}/events/$eventId"
 
     // ── MVP Voting ────────────────────────────────────────────────────────
     suspend fun castMvpVote(eventId: String, historyId: String, votedForPlayerId: String): MvpVoteResponse =
@@ -505,6 +535,9 @@ data class CreateEventRequest(
     val isRecurring: Boolean = false,
     val recurrenceFreq: String? = null,
     val recurrenceInterval: Int? = null,
+    // #1166/#1171: quick-add games stay unlisted (false); full create leaves it
+    // null so the server applies its signed-in default.
+    val isPublic: Boolean? = null,
     // Explicit pin from the map picker; when set the server skips geocoding.
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -546,6 +579,7 @@ data class CreateEventRequest(
 @Serializable data class DurationRequest(val durationMinutes: Int)
 @Serializable data class PasswordRequest(val password: String?)
 @Serializable data class PasswordVerifyRequest(val password: String)
+@Serializable data class LiveScoreRequest(val side: String, val delta: Int? = null, val score: Int? = null)
 @Serializable data class ScoreRequest(val scoreOne: Int? = null, val scoreTwo: Int? = null, val scoreSets: List<SetScore>? = null)
 @Serializable data class ScalarScoreRequest(val scoreOne: Int, val scoreTwo: Int)
 @Serializable data class HistoryPaymentsRequest(val paymentsSnapshot: List<PaymentSnapshotEntry>)
@@ -562,8 +596,10 @@ data class CreateEventRequest(
 @Serializable data class UpdateProfileRequest(val name: String)
 @Serializable data class UpdateProfilePhotoRequest(val image: String)
 @Serializable data class ProfilePhotoResponse(val ok: Boolean = false, val image: String? = null)
+@Serializable data class TeamNamesRequest(val teamOneName: String, val teamTwoName: String)
 @Serializable data class ReorderPlayersRequest(val playerIds: List<String>)
 @Serializable data class CostOverrideRequest(val playerName: String, val amount: Double)
+@Serializable data class SetEventCostRequest(val totalAmount: Double, val currency: String)
 @Serializable data class LocationWithCoordsRequest(val location: String, val latitude: Double, val longitude: Double)
 @Serializable data class RecurrenceRequest(val isRecurring: Boolean, val recurrenceFreq: String? = null, val recurrenceInterval: Int = 1)
 @Serializable data class RecurrenceResponse(val isRecurring: Boolean = false, val recurrenceRule: String? = null, val nextResetAt: String? = null)
@@ -585,3 +621,4 @@ data class FollowOverridesRequest(
 @Serializable data class InvitationOptOutResponse(val ok: Boolean = false, val optedOut: Boolean = false)
 
 @Serializable data class RsvpSubmitRequest(val status: String)
+@Serializable data class RsvpStatusResponse(val status: String? = null)

@@ -145,7 +145,7 @@ export default function CreateEventForm({ bare, quick = false }: { bare?: boolea
       recurrenceFreq,
       recurrenceInterval: isRecurring ? recurrenceInterval : null,
       recurrenceByDay: isRecurring ? recurrenceByDay : null,
-
+      isPublic: quick ? false : undefined, // #1166 quick games stay unlisted
     };
 
     let json: { id: string };

@@ -7,7 +7,7 @@ import { prisma } from "./db.server";
 
 export type EndedOccurrence = {
   eventId: string; eventTitle: string; ownerId: string | null; showDebtorNames: boolean;
-  gameId: string; gameEnd: Date; currency: string;
+  gameId: string; gameDateTime: Date; gameEnd: Date; currency: string;
   payments: { status: string; amount: number; playerName: string; userId: string | null }[];
 };
 
@@ -48,6 +48,7 @@ export async function findEndedPaymentOccurrences(now = new Date(), eventId?: st
       ownerId: game.event.ownerId,
       showDebtorNames: game.event.showDebtorNames,
       gameId: game.id,
+      gameDateTime: game.dateTime,
       gameEnd,
       currency: game.costCurrency ?? game.event.eventCost?.currency ?? "EUR",
       payments: game.payments.map((p) => ({

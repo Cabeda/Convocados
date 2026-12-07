@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { auth } from "~/lib/auth.server";
+import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 
 const prisma = new PrismaClient();
 
@@ -21,6 +22,7 @@ import { GET as getHistory } from "~/pages/api/events/[id]/history/index";
 import { GET as getRatings } from "~/pages/api/events/[id]/ratings/index";
 import { POST as recalculateRatings } from "~/pages/api/events/[id]/ratings/recalculate";
 import { GET as getCalendar } from "~/pages/api/events/[id]/calendar";
+import { GET as getCalendarIcs } from "~/pages/api/events/[id]/calendar.ics";
 import { GET as getVapidKey } from "~/pages/api/push/vapid-public-key";
 import { GET as getUserProfile, PATCH as patchUserProfile } from "~/pages/api/users/[id]";
 import { GET as getMyGames } from "~/pages/api/me/games";
@@ -467,6 +469,131 @@ describe("GET /api/events/[id]/calendar", () => {
     const res = await getCalendar(ctx({ id: event.id }));
     const body = await res.text();
     expect(body).toContain("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU");
+  });
+});
+
+describe("GET /api/events/[id]/calendar — password-locked events", () => {
+  function cookieCtx(params: Record<string, string>, setCookie: string) {
+    const request = new Request("http://localhost/api/test", {
+      headers: { cookie: setCookie.split(";")[0] },
+    });
+    return { request, params } as any;
+  }
+
+  async function seedLockedEvent() {
+    const owner = await seedUser();
+    const storedPassword = hashPassword("secret");
+    const id = await seedEvent({
+      ownerId: owner.id,
+      accessPassword: storedPassword,
+      title: "Secret Event",
+      location: "Secret Pitch",
+    });
+    return { id, owner, storedPassword };
+  }
+
+  it("denies an anonymous caller without leaking title, location or schedule", async () => {
+    const { id } = await seedLockedEvent();
+
+    const res = await getCalendar(ctx({ id }));
+
+    expect(res.status).toBe(403);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const body = await res.text();
+    expect(body).not.toContain("Secret Event");
+    expect(body).not.toContain("Secret Pitch");
+    expect(body).not.toContain("DTSTART");
+  });
+
+  it("serves the owner", async () => {
+    const { id, owner } = await seedLockedEvent();
+    vi.spyOn(auth.api, "getSession").mockResolvedValue({ user: { id: owner.id } } as any);
+
+    const res = await getCalendar(ctx({ id }));
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("LOCATION:Secret Pitch");
+  });
+
+  it("serves an event admin", async () => {
+    const { id } = await seedLockedEvent();
+    const admin = await seedUser();
+    await prisma.eventAdmin.create({ data: { eventId: id, userId: admin.id } });
+    vi.spyOn(auth.api, "getSession").mockResolvedValue({ user: { id: admin.id } } as any);
+
+    expect((await getCalendar(ctx({ id }))).status).toBe(200);
+  });
+
+  it("serves an invitee", async () => {
+    const { id } = await seedLockedEvent();
+    const invitee = await seedUser();
+    await prisma.eventInvite.create({ data: { eventId: id, userId: invitee.id } });
+    vi.spyOn(auth.api, "getSession").mockResolvedValue({ user: { id: invitee.id } } as any);
+
+    expect((await getCalendar(ctx({ id }))).status).toBe(200);
+  });
+
+  it("serves a caller holding the ev_access cookie", async () => {
+    const { id, storedPassword } = await seedLockedEvent();
+    const cookie = buildAccessCookie(null, id, storedPassword);
+
+    const res = await getCalendar(cookieCtx({ id }, cookie));
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("LOCATION:Secret Pitch");
+  });
+
+  it("serves a caller holding an event-scoped calendar token", async () => {
+    const { id } = await seedLockedEvent();
+    const user = await seedUser();
+    const token = await prisma.calendarToken.create({
+      data: { token: "locked-event-token", userId: user.id, scope: "event", scopeId: id },
+    });
+
+    const res = await getCalendar(ctx({ id }, undefined, "GET", `token=${token.token}`));
+
+    expect(res.status).toBe(200);
+  });
+
+  it("rejects a token scoped to a different event", async () => {
+    const { id } = await seedLockedEvent();
+    const user = await seedUser();
+    const otherEvent = await seedEvent();
+    const token = await prisma.calendarToken.create({
+      data: { token: "other-event-token", userId: user.id, scope: "event", scopeId: otherEvent },
+    });
+
+    const res = await getCalendar(ctx({ id }, undefined, "GET", `token=${token.token}`));
+
+    expect(res.status).toBe(403);
+  });
+
+  it("stops serving the feed after the token is revoked", async () => {
+    const { id } = await seedLockedEvent();
+    const user = await seedUser();
+    const token = await prisma.calendarToken.create({
+      data: { token: "revoked-calendar-token", userId: user.id, scope: "event", scopeId: id },
+    });
+    expect((await getCalendar(ctx({ id }, undefined, "GET", `token=${token.token}`))).status).toBe(200);
+
+    await prisma.calendarToken.delete({ where: { token: token.token } });
+
+    expect((await getCalendar(ctx({ id }, undefined, "GET", `token=${token.token}`))).status).toBe(403);
+  });
+});
+
+describe("GET /api/events/[id]/calendar.ics — revoked token", () => {
+  it("stops a locked event's feed once the token is revoked", async () => {
+    const user = await seedUser();
+    const id = await seedEvent({ accessPassword: hashPassword("secret") });
+    const token = await prisma.calendarToken.create({
+      data: { token: "revoked-ics-token", userId: user.id, scope: "event", scopeId: id },
+    });
+    expect((await getCalendarIcs(ctx({ id }, undefined, "GET", `token=${token.token}`))).status).toBe(200);
+
+    await prisma.calendarToken.delete({ where: { token: token.token } });
+
+    expect((await getCalendarIcs(ctx({ id }, undefined, "GET", `token=${token.token}`))).status).toBe(403);
   });
 });
 

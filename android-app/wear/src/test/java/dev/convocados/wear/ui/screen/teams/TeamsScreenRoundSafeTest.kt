@@ -12,7 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToNode
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
-import dev.convocados.wear.ui.RoundSafeReferenceRow
+import dev.convocados.wear.ui.RoundListContentReferenceRow
 import dev.convocados.wear.ui.assertRowInsideBezel
 import dev.convocados.wear.ui.screenList
 import dev.convocados.wear.ui.screen.settings.GameSettingsUiState
@@ -144,7 +144,7 @@ class TeamsScreenRoundSafeTest {
                     // half would leave the roster unable to scroll to its own
                     // rows, and `matchParentSize` keeps the screen's layout
                     // untouched while still giving the ceiling a measurement.
-                    Box(Modifier.matchParentSize()) { RoundSafeReferenceRow() }
+                    Box(Modifier.matchParentSize()) { RoundListContentReferenceRow() }
                 }
             }
         }

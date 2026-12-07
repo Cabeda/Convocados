@@ -87,6 +87,7 @@ const CAPACITY_SUFFIX_POLICY: Record<NotificationJobType, CapacitySuffixPolicy> 
   bench_promoted_capacity: "none",
   payment_confirmed: "none",
   payment_self_reported: "none",
+  payment_payer_check_in: "none",
   payer_assigned: "none",
   payer_changed: "none",
   payer_vacant: "none",
@@ -447,6 +448,10 @@ export async function sendPushToEvent(
       promises.push(
         ...subs.map((sub) =>
           limit(async () => {
+            // This fan-out is the user-follower channel; device followers are
+            // resolved separately (#1639). The query above already filters to
+            // users, so a null owner here is not deliverable.
+            if (!sub.userId) return;
             if (jobType) {
               const prefs = prefsMap.get(sub.userId) ?? DEFAULTS;
               if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) return;

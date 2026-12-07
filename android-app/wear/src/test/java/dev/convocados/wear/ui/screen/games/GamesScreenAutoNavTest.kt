@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.repository.WearGameRepository
 import dev.convocados.wear.data.repository.WearScoreRepository
+import dev.convocados.wear.data.repository.WearTeamRepository
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
 import androidx.work.WorkManager
 import io.mockk.coEvery
@@ -39,6 +40,7 @@ class GamesScreenAutoNavTest {
 
     private val repository = mockk<WearGameRepository>(relaxed = true)
     private val scoreRepository = mockk<WearScoreRepository>(relaxed = true)
+    private val teamRepository = mockk<WearTeamRepository>(relaxed = true)
     private val workManager = mockk<WorkManager>(relaxed = true)
 
     @Before
@@ -46,6 +48,8 @@ class GamesScreenAutoNavTest {
         // Unconfined so the ViewModel's flow collection settles without needing
         // the test scheduler to be pumped alongside the Compose rule's clock.
         Dispatchers.setMain(UnconfinedTestDispatcher())
+        io.mockk.every { scoreRepository.observeStuckCount() } returns flowOf(0)
+        io.mockk.every { repository.observeStuckActionCount() } returns flowOf(0)
     }
 
     @After
@@ -64,7 +68,7 @@ class GamesScreenAutoNavTest {
         coEvery { scoreRepository.observePendingCount() } returns flowOf(0)
         coEvery { repository.refreshGames() } returns Result.success(Unit)
 
-        val viewModel = GamesViewModel(repository, scoreRepository, workManager)
+        val viewModel = GamesViewModel(repository, scoreRepository, teamRepository, workManager)
         var navigations = 0
 
         composeRule.setContent {

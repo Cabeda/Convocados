@@ -88,6 +88,21 @@ describe("computeSkillUpdates", () => {
     expect(updates.map((u) => u.name).sort()).toEqual([...names].sort());
   });
 
+  it("exposes whole-number rating points and deltas", () => {
+    const updates = computeSkillUpdates(
+      playersAt(["A", "B", "C", "D"], DEFAULT_RATING),
+      teamsOf(["A", "B"], ["C", "D"]),
+      3,
+      1,
+    );
+    for (const u of updates) {
+      expect(Number.isInteger(u.oldRating)).toBe(true);
+      expect(Number.isInteger(u.newRating)).toBe(true);
+      expect(Number.isInteger(u.delta)).toBe(true);
+      expect(u.newRating).toBe(u.oldRating + u.delta);
+    }
+  });
+
   it("5v5 where the higher-rated team wins: winners gain, losers lose", () => {
     const strong = ["S1", "S2", "S3", "S4", "S5"];
     const weak = ["W1", "W2", "W3", "W4", "W5"];
@@ -147,7 +162,7 @@ describe("computeSkillUpdates", () => {
     expect(unknown.delta).toBeLessThan(0);
   });
 
-  it("keeps the scalar rating an exact projection of the persisted mu", () => {
+  it("keeps the persisted mu precise while exposing a rounded scalar", () => {
     const updates = computeSkillUpdates(
       playersAt(["A", "B"], DEFAULT_RATING),
       teamsOf(["A"], ["B"]),
@@ -155,8 +170,10 @@ describe("computeSkillUpdates", () => {
       2,
     );
     for (const u of updates as SkillUpdate[]) {
-      expect(u.newRating).toBeCloseTo(muToRating(u.mu), 10);
-      expect(u.delta).toBeCloseTo(u.newRating - u.oldRating, 10);
+      expect(Number.isInteger(u.newRating)).toBe(true);
+      expect(u.delta).toBe(u.newRating - u.oldRating);
+      // The scalar is the rounded projection of the exact posterior mean.
+      expect(Math.abs(muToRating(u.mu) - u.newRating)).toBeLessThanOrEqual(0.5);
     }
   });
 

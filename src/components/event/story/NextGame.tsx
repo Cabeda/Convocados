@@ -7,6 +7,7 @@ import { teamTitle } from "~/lib/teamsView";
 import { splitRoster } from "~/lib/rosterCapacity";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
 import { apiRequest } from "~/lib/api/client";
+import { isSetsScoringSport } from "~/lib/eventStory";
 import { addedNamesHere, forgetAdded } from "~/lib/addedHere";
 import { normalizeForMatch } from "~/lib/stringMatch";
 import { canViewPrice } from "~/lib/eventHeader";
@@ -19,6 +20,7 @@ import { AddFriendPanel } from "./AddFriendPanel";
 import { LineupCount, RosterRows, SectionHead } from "./Lineup";
 import { NextGameHeader } from "./NextGameHeader";
 import { GameMeta } from "./GameMeta";
+import { LiveScore } from "./LiveScore";
 import { WhoCollects } from "./WhoCollects";
 import { PageSection, nextArea, rosterArea } from "./PageSection";
 import { PlayAgain } from "./PlayAgain";
@@ -144,6 +146,8 @@ export function NextGame(p: NextGameProps) {
   const myRow = viewer ? event.players.find((x) => x.userId === viewer.id) ?? null : null;
   // A row an organizer added under the viewer's name before they signed in: theirs to leave or claim, never linked by guesswork (#1331).
   const nameRow = viewer && !myRow ? findSelfRosterRow(event.players, viewer) : null;
+  // The self-check the page shows: the viewer already has a place, linked or only named (#1269).
+  const selfRowId = myRow?.id ?? nameRow?.id ?? null;
   // The team is called what the teams block calls it: "Team 2" until a group renames it.
   const teamIndex = myRow ? event.teamResults.findIndex((tr) => tr.members.some((m) => m.name === myRow.name)) : -1;
   const myTeam = teamIndex >= 0 ? teamTitle(event.teamResults[teamIndex].name, teamIndex) : null;
@@ -226,20 +230,22 @@ export function NextGame(p: NextGameProps) {
   const decline = async () => { if (await roster.decline()) focusRow(); };
 
   // Deep links: ?action=join joins once the page is ready; ?action=pay opens the payment dialog.
+  // A join link obeys the page's self-check too: when the roster already names the viewer
+  // (linked or not), there is nothing to join and a POST would recreate the duplicate row (#1333).
   const handledRef = useRef({ join: false, pay: false });
   const canAct = phase === "open" || phase === "live";
   const hasViewer = !!viewer;
-  const autoJoin = useEffectEvent(() => { void join(); });
+  const autoJoin = useEffectEvent(() => { if (!selfRowId) void join(); });
   const autoPay = useEffectEvent(() => setNudgeOpen(true));
   useEffect(() => {
     if (!canAct || !hasViewer) return;
     if (p.deepLinkAction === "pay" && !handledRef.current.pay) { handledRef.current.pay = true; autoPay(); }
-    if (p.deepLinkAction === "join" && !handledRef.current.join && view.kind === "choose") {
+    if (p.deepLinkAction === "join" && !handledRef.current.join && view.kind === "choose" && !selfRowId) {
       handledRef.current.join = true;
       const timer = setTimeout(autoJoin, 500);
       return () => clearTimeout(timer);
     }
-  }, [canAct, hasViewer, view.kind, p.deepLinkAction]);
+  }, [canAct, hasViewer, view.kind, p.deepLinkAction, selfRowId]);
 
   if (phase === "none") {
     return (
@@ -339,6 +345,17 @@ export function NextGame(p: NextGameProps) {
       <Box role="status" aria-live="polite" aria-atomic data-testid="roster-announcement" sx={srOnly}>{announcement}</Box>
       <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} showLabel={p.recapVisible} meta={meta} />
 
+      {phase === "live" && !isSetsScoringSport(event.sport) && (
+        <LiveScore
+          eventId={p.eventId}
+          teamOneName={event.teamResults[0]?.name || event.teamOneName || t("tbTeam1")}
+          teamTwoName={event.teamResults[1]?.name || event.teamTwoName || t("tbTeam2")}
+          scoreOne={event.gameScoreOne ?? null} scoreTwo={event.gameScoreTwo ?? null}
+          canScore={perms.isOwner || perms.isAdmin || perms.isParticipant}
+          onChange={({ scoreOne, scoreTwo }) => p.setEvent((e) => e ? { ...e, gameScoreOne: scoreOne, gameScoreTwo: scoreTwo } : e)}
+          beginWrite={beginWrite}
+        />
+      )}
       {phase !== "signupsSoon" && (
         <>
           <RsvpRow
