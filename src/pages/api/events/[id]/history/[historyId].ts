@@ -126,7 +126,9 @@ export const GET: APIRoute = async ({ params, request }) => {
     ? !isOwner && !isAdmin
     : false;
 
-  const gh = await prisma.gameHistory.findUnique({ where: { id: params.historyId } });
+  // Scoped to the Event whose gate was evaluated above: a foreign entry id is
+  // a 404, not a read granted by an unrelated Event's finances grant.
+  const gh = await prisma.gameHistory.findFirst({ where: { id: params.historyId, eventId } });
   if (gh) {
     const eloUpdates = hideCompetitive ? null : (computeHistoryDeltas(await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } })).get(gh.id) ?? null);
     // Resolve the source Game (same occurrence) so payments read from the
@@ -199,8 +201,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     });
   }
 
-  const game = await prisma.game.findUnique({
-    where: { id: params.historyId },
+  const game = await prisma.game.findFirst({
+    where: { id: params.historyId, eventId },
   });
   if (game && game.status === "played") {
     const snap = await buildSnapshotForGame(eventId, game);

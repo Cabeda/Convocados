@@ -236,4 +236,28 @@ describe("password-locked events gate history finances", () => {
       expect(grantedBody.paymentsSnapshot).not.toBeNull();
     }
   });
+
+  it("answers 404 for an entry id that belongs to a different Event (both branches)", async () => {
+    // The gate is decided for the Event in the URL, so the row must be scoped
+    // to it too: otherwise the grant for one Event reads another Event's rows.
+    const locked = await seedEventWithGame({ withPayer: true });
+    const gh = await prisma.gameHistory.create({
+      data: {
+        eventId: locked.event.id,
+        dateTime: locked.game.dateTime,
+        status: "played",
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        source: "live",
+      },
+    });
+    await lockEvent(locked.event.id);
+    // An unlocked, ownerless Event the anonymous caller may read finances from.
+    const other = await seedEventWithGame();
+
+    for (const foreignId of [gh.id, locked.game.id]) {
+      const res = await getHistoryEntry(singleCtx(other.event.id, foreignId));
+      expect(res.status).toBe(404);
+    }
+  });
 });
