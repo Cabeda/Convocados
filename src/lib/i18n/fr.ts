@@ -1575,6 +1575,8 @@ statsGoals: "Buts",
   payerCardTakeOverBody: "{name} collecte. Prendre sa place ?",
   payerCardTakeOverConfirm: "Prendre",
   payerCardCancel: "Annuler",
+  payerCardChoose: "Choisir qui encaisse",
+  payerCardChooseLabel: "Qui encaisse ?",
   payerVacantBody: "Personne ne collecte pour {title} pour l'instant. Ouvre le jeu pour prendre le rôle.",
   // ADR 0055 — payer notifications
   payerAssignedBody: "Tu encaisses pour {title}. Ajoute tes coordonnées de paiement (au moins un numéro MB Way) et active le partage pour que le groupe sache où payer.",

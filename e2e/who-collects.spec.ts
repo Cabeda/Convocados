@@ -65,6 +65,21 @@ test.describe("Who's collecting? on the next game", () => {
     await expect(page.getByRole("link", { name: "Choose who" })).toHaveAttribute("href", `/events/${id}/payments?collect=1`);
   });
 
+  test("'Choose who' opens the chooser on the payments page, for a game that has not been played", async ({ page }) => {
+    const id = await seed(page);
+    await page.goto(`/events/${id}`);
+    await page.getByRole("link", { name: "Choose who" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Choose who collects" });
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await dialog.getByRole("combobox").click();
+    await page.getByRole("option", { name: "Collect Viewer" }).click();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Collect Viewer is collecting")).toBeVisible();
+    await expect(page).toHaveURL(/\/payments$/);
+  });
+
   test("stays inside the screen with 44px targets at 320, 390 and 1280px", async ({ page }) => {
     const id = await seed(page);
     for (const width of [320, 390, 1280]) {

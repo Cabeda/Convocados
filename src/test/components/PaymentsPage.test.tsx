@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
+import { screen, cleanup, waitFor, fireEvent, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import PaymentsPage from "~/components/PaymentsPage";
@@ -158,25 +158,36 @@ describe("PaymentsPage payer card (moved here from the event header)", () => {
 describe("PaymentsPage — 'Who collects?' from the event page opens the question for the coming game", () => {
   afterEach(() => window.history.pushState({}, "", "/"));
 
-  it("opens the payer dialog for the coming game, once, and clears the link's mark", async () => {
+  const PAYER_URL = "/api/events/e1/payments/payer";
+  // The settlement summary never lists the coming game (it is for expenses that already happened), so the question
+  // has to be answered from the payer endpoint, which does know it. A fixture that lists the coming game in `games`
+  // hid exactly that: the dialog opened in the test and never in production (Ninjas da Areosa, 2026-12-07).
+  const comingGameOnly = (viewerRole: string) => summary({ viewerRole, games: [] });
+  const payer = (canManage: boolean) => ({
+    gameId: "g1", mode: "tracked", hasCost: true, payerName: null, isPayer: false, isRosterPlayer: false, vacant: true,
+    canManage, candidates: canManage ? [{ eventPlayerId: "ep1", name: "Ana" }, { eventPlayerId: "ep2", name: "Bruno" }] : [],
+  });
+
+  it("opens the chooser for the coming game, once, and clears the link's mark", async () => {
     window.history.pushState({}, "", "/events/e1/payments?collect=1");
-    mockFetch({ [SETTLEMENT_URL]: summary({ viewerRole: "owner" }) });
+    mockFetch({ [SETTLEMENT_URL]: comingGameOnly("owner"), [PAYER_URL]: payer(true) });
     renderWithTheme(<PaymentsPage eventId="e1" />);
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Choose who collects")).toBeInTheDocument();
     expect(window.location.search).toBe("");
   });
 
   it("does not open it for a player, who may not choose, or without the mark", async () => {
     window.history.pushState({}, "", "/events/e1/payments?collect=1");
-    mockFetch({ [SETTLEMENT_URL]: summary({ viewerRole: "player" }) });
+    mockFetch({ [SETTLEMENT_URL]: comingGameOnly("player"), [PAYER_URL]: payer(false) });
     renderWithTheme(<PaymentsPage eventId="e1" />);
-    await screen.findByRole("heading", { name: /unsettled games/i });
+    await screen.findByText("Nobody's collecting yet");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     cleanup();
     window.history.pushState({}, "", "/events/e1/payments");
-    mockFetch({ [SETTLEMENT_URL]: summary({ viewerRole: "owner" }) });
+    mockFetch({ [SETTLEMENT_URL]: comingGameOnly("owner"), [PAYER_URL]: payer(true) });
     renderWithTheme(<PaymentsPage eventId="e1" />);
-    await screen.findByRole("heading", { name: /unsettled games/i });
+    await screen.findByText("Nobody's collecting yet");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

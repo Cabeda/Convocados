@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Container, Paper, Typography, Box, Stack, Button, Chip, Alert,
   Divider, List, ListItem, ListItemText, CircularProgress, Snackbar,
@@ -94,18 +94,18 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
     load();
   }, [load]);
 
-  // "Who collects?" on the event page lands here with ?collect=1: the question for the coming game is already open, once.
-  const collectAsked = useRef(typeof window !== "undefined" && new URLSearchParams(window.location.search).get("collect") === "1");
+  // "Who collects?" on the event page lands here with ?collect=1: the question for the coming game opens once. The
+  // settlement summary above never lists the coming game (it is for expenses already incurred), so the question is
+  // answered by the payer card, which knows the coming game and whether the viewer may name its collector.
+  const [askCollect, setAskCollect] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("collect") === "1",
+  );
   useEffect(() => {
-    if (!collectAsked.current || !data) return;
-    collectAsked.current = false;
+    if (!askCollect) return;
     const url = new URL(window.location.href);
     url.searchParams.delete("collect");
     window.history.replaceState(null, "", url);
-    const mayConfigure = data.viewerRole === "owner" || data.viewerRole === "admin";
-    const coming = data.games.find((g) => g.gameId === data.currentGameId);
-    if (mayConfigure && coming) setConfigGame(coming);
-  }, [data]);
+  }, [askCollect]);
 
   const runAction = async (run: () => Promise<unknown>) => {
     setBusy(true);
@@ -176,7 +176,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
       <CostSection eventId={eventId} isManager={data?.viewerRole === "owner" || data?.viewerRole === "admin"} maxPlayers={data?.maxPlayers ?? 0} />
 
       {/* ── Who is collecting: claim, take over, stand down (moved here from the event header) ── */}
-      <Box sx={{ mt: 2 }}><PayerCard eventId={eventId} /></Box>
+      <Box sx={{ mt: 2 }}><PayerCard eventId={eventId} openChooser={askCollect} onChooserOpened={() => setAskCollect(false)} /></Box>
 
       {/* ── People rollup ─────────────────────────────────────────── */}
       {data && data.people.length > 0 && (

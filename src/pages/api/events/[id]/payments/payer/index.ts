@@ -6,8 +6,20 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { canReadEventFinances } from "~/lib/eventReadAccess.server";
 
 import { activeParticipantsWhere } from "~/lib/activeParticipants.server";
+import { authorizeEventMutation } from "~/lib/eventAuthz.server";
 import { resolvePaymentDetails } from "~/lib/paymentDetailsResolve.server";
 import { payerPaymentDetailsPath } from "~/lib/paymentDetailsLink";
+
+const NO_GAME = {
+  gameId: null,
+  mode: "tracked",
+  hasCost: false,
+  payerName: null,
+  isPayer: false,
+  isRosterPlayer: false,
+  payerHasDetails: false,
+  vacant: false,
+};
 
 /**
  * GET /api/events/[id]/payments/payer
@@ -15,6 +27,11 @@ import { payerPaymentDetailsPath } from "~/lib/paymentDetailsLink";
  * Who is collecting for the current Game, and what the viewer may do about it
  * (ADR 0055). Deliberately small: the payments screen does not need the whole
  * settlement roll to render one name and two buttons.
+ *
+ * Whoever may mutate the Event (Owner, Admin, or the link holder of an ownerless
+ * unlisted Event, the same set `PATCH /payments/config` accepts) also gets `canManage` and the roster `candidates`, so they
+ * can put someone else in the role (a player who cannot claim it themselves, or
+ * a Vacant role nobody has picked up). Players never see the roster here.
  */
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -34,11 +51,13 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!(await canReadEventFinances(request, event, userId))) {
     return Response.json({ locked: true, error: "This event is locked." }, { status: 403 });
   }
+  const manager = (await authorizeEventMutation(request, event)).allowed;
+  const noGame = { ...NO_GAME, canManage: manager, candidates: [] };
   if (!event.currentGameId) {
-    return Response.json({ gameId: null, mode: "tracked", hasCost: false, payerName: null, isPayer: false, isRosterPlayer: false, payerHasDetails: false, vacant: false });
+    return Response.json(noGame);
   }
 
-  const [game, cost, me] = await Promise.all([
+  const [game, cost, me, roster] = await Promise.all([
     prisma.game.findUnique({
       where: { id: event.currentGameId },
       select: {
@@ -54,10 +73,17 @@ export const GET: APIRoute = async ({ params, request }) => {
       where: { ...activeParticipantsWhere(event.currentGameId), eventPlayer: { eventId, userId } },
       select: { id: true },
     }),
+    manager
+      ? prisma.gameParticipant.findMany({
+          where: activeParticipantsWhere(event.currentGameId),
+          select: { eventPlayer: { select: { id: true, name: true } } },
+          orderBy: { order: "asc" },
+        })
+      : Promise.resolve([]),
   ]);
 
   if (!game) {
-    return Response.json({ gameId: null, mode: "tracked", hasCost: false, payerName: null, isPayer: false, isRosterPlayer: false, payerHasDetails: false, vacant: false });
+    return Response.json(noGame);
   }
 
   const vacant = Boolean(game.payerStoodDownAt);
@@ -91,5 +117,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     payerDetailsUrl,
     payerHasDetails,
     vacant,
+    canManage: manager,
+    candidates: roster.map((p) => ({ eventPlayerId: p.eventPlayer.id, name: p.eventPlayer.name })),
   });
 };

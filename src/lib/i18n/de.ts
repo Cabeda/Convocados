@@ -1575,6 +1575,8 @@ statsGoals: "Tore",
   payerCardTakeOverBody: "{name} sammelt ein. Übernehmen?",
   payerCardTakeOverConfirm: "Übernehmen",
   payerCardCancel: "Abbrechen",
+  payerCardChoose: "Wählen, wer einsammelt",
+  payerCardChooseLabel: "Wer sammelt ein?",
   payerVacantBody: "Niemand sammelt für {title} ein. Öffne das Spiel, um die Rolle zu übernehmen.",
   // ADR 0055 — payer notifications
   payerAssignedBody: "Du sammelst für {title} ein. Füge deine Zahlungsdaten hinzu (mindestens eine MB-Way-Nummer) und aktiviere die Freigabe, damit die Gruppe weiß, wohin sie zahlen soll.",

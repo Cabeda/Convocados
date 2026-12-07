@@ -968,7 +968,7 @@ export const openApiSpec = {
     },
     "/api/events/{id}/payments/payer": {
       get: {
-        summary: "Who is collecting for the current game, and what the viewer may do",
+        summary: "Who is collecting for the current game, and what the viewer may do (owner/admin also get canManage + the roster candidates)",
         tags: ["Payments"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Payer state" }, ...errorResponses },
