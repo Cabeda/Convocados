@@ -7,6 +7,7 @@ import { canReadEventFinances } from "~/lib/eventReadAccess.server";
 
 import { activeParticipantsWhere } from "~/lib/activeParticipants.server";
 import { resolvePaymentDetails } from "~/lib/paymentDetailsResolve.server";
+import { payerPaymentDetailsPath } from "~/lib/paymentDetailsLink";
 
 /**
  * GET /api/events/[id]/payments/payer
@@ -70,7 +71,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       select: { paymentDetails: true, sharePaymentDetails: true },
     });
     if (!profile?.sharePaymentDetails || !profile.paymentDetails) {
-      payerDetailsUrl = `/users/${userId}#payment-details`;
+      payerDetailsUrl = payerPaymentDetailsPath(userId);
     }
   }
 

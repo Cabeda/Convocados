@@ -23,6 +23,7 @@ vi.mock("~/lib/webhook.server", () => ({
 import { fireWebhooks } from "~/lib/webhook.server";
 import { getOutstandingBalance } from "~/lib/balance.server";
 import { resolvePaymentDetails } from "~/lib/paymentDetailsResolve.server";
+import { payerPaymentDetailsPath } from "~/lib/paymentDetailsLink";
 
 import {
   syncGamePayments,
@@ -1316,6 +1317,9 @@ describe("game_payer_set webhook (#1359)", () => {
     const payload = JSON.parse(job!.payload);
     expect(payload.recipientUserIds).toEqual(["user-ana-notified"]);
     expect(payload.key).toBe("payerAssignedBody");
+    // The push must carry the same link the payer card uses, or the two can
+    // drift and the tap lands nowhere (#1722).
+    expect(payload.url).toBe(payerPaymentDetailsPath("user-ana-notified"));
   });
 
   it("tells the displaced payer who took over", async () => {

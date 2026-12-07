@@ -191,6 +191,73 @@ class DeepLinkTest {
         )
     }
 
+    // ── payer nudge lands on the payment-details card (GH #1722) ─────────────
+
+    @Test
+    fun `deepLinkToRoute resolves a user profile url over https and the scheme`() {
+        assertEquals(
+            "user/user-abc",
+            DeepLink.deepLinkToRoute("https://convocados.cabeda.dev/users/user-abc"),
+        )
+        assertEquals("user/user-abc", DeepLink.deepLinkToRoute("convocados://users/user-abc"))
+    }
+
+    @Test
+    fun `deepLinkToRoute ignores the payment-details fragment when reading the user id`() {
+        assertEquals(
+            "user/user-abc",
+            DeepLink.deepLinkToRoute("https://convocados.cabeda.dev/users/user-abc#payment-details"),
+        )
+        assertEquals(
+            "user/user-abc",
+            DeepLink.deepLinkToRoute("/users/user-abc#payment-details"),
+        )
+    }
+
+    @Test
+    fun `user id parsing does not swallow invites, events or the oauth callback`() {
+        assertNull(DeepLink.userId("convocados://invite/tok-123"))
+        assertNull(DeepLink.userId("convocados://events/evt-abc"))
+        assertNull(DeepLink.userId("convocados://auth?code=abc"))
+    }
+
+    @Test
+    fun `payment details links are recognized so the tap opens the web card`() {
+        assertTrue(DeepLink.isPaymentDetailsLink("/users/user-abc#payment-details"))
+        assertTrue(
+            DeepLink.isPaymentDetailsLink("https://convocados.cabeda.dev/users/user-abc#payment-details"),
+        )
+        assertTrue(DeepLink.isPaymentDetailsLink("convocados://users/user-abc#payment-details"))
+        assertFalse(DeepLink.isPaymentDetailsLink("/users/user-abc"))
+        assertFalse(DeepLink.isPaymentDetailsLink("convocados://events/evt-abc#payment-details"))
+    }
+
+    @Test
+    fun `payment details link becomes an absolute Custom Tab url on the configured server`() {
+        assertEquals(
+            "https://staging.example/users/user-abc#payment-details",
+            DeepLink.paymentDetailsWebUrl(
+                "/users/user-abc#payment-details",
+                "https://staging.example/",
+            ),
+        )
+        assertEquals(
+            "https://convocados.cabeda.dev/users/user-abc#payment-details",
+            DeepLink.paymentDetailsWebUrl(
+                "https://convocados.cabeda.dev/users/user-abc#payment-details",
+                "https://staging.example",
+            ),
+        )
+        assertEquals(
+            "https://staging.example/users/user-abc#payment-details",
+            DeepLink.paymentDetailsWebUrl(
+                "convocados://users/user-abc#payment-details",
+                "https://staging.example",
+            ),
+        )
+        assertNull(DeepLink.paymentDetailsWebUrl("/users/user-abc", "https://staging.example"))
+    }
+
     // ── invite link survives sign-in ─────────────────────────────────────────
 
     @Test
