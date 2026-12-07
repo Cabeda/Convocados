@@ -51,6 +51,8 @@ export interface GamePayerSeed {
  * The previous Game's paymentMode travels with the seed, so an untracked
  * occurrence stays untracked and a cancelled Game does not silently flip mode.
  */
+type PayerSeedClient = Pick<typeof prisma, "game" | "gameParticipant" | "eventPlayer">;
+
 export async function seedGamePayer(
   event: {
     id: string;
@@ -58,20 +60,21 @@ export async function seedGamePayer(
     defaultPayerExternalName: string | null;
   },
   previousGameId: string | null,
+  db: PayerSeedClient = prisma,
 ): Promise<GamePayerSeed> {
   let paymentMode: PaymentMode | null = null;
   let payerEventPlayerId: string | null = null;
   let payerExternalName: string | null = null;
 
   if (previousGameId) {
-    const previous = await prisma.game.findUnique({
+    const previous = await db.game.findUnique({
       where: { id: previousGameId },
       select: { paymentMode: true, payerEventPlayerId: true, payerExternalName: true },
     });
     paymentMode = (previous?.paymentMode as PaymentMode | null) ?? null;
 
     if (previous?.payerEventPlayerId) {
-      const payerStillActive = await prisma.gameParticipant.findFirst({
+      const payerStillActive = await db.gameParticipant.findFirst({
         where: {
           ...activeParticipantsWhere(previousGameId),
           eventPlayerId: previous.payerEventPlayerId,
@@ -87,7 +90,7 @@ export async function seedGamePayer(
 
   if (!payerEventPlayerId && !payerExternalName) {
     if (event.defaultPayerEventPlayerId) {
-      const defaultPlayer = await prisma.eventPlayer.findFirst({
+      const defaultPlayer = await db.eventPlayer.findFirst({
         where: { id: event.defaultPayerEventPlayerId, eventId: event.id },
         select: { id: true },
       });

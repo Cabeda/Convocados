@@ -1052,6 +1052,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    query: {
+      token?: string;
+    };
   };
   "GET /api/events/{id}/calendar.ics": {
     params: {

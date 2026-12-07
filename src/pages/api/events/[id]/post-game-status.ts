@@ -7,7 +7,9 @@ import { computePostGameStatus } from "../../../../lib/postgame.server";
  * Returns the post-game completion status for an event:
  * - gameEnded: whether dateTime + durationMinutes is in the past
  * - hasScore: whether the most recent GameHistory has scoreOne/scoreTwo set
- * - hasCost: whether an EventCost record exists with totalAmount > 0
+ * - hasCost: whether the recapped occurrence has a cost configured (the same
+ *   EventCost the price line reads); after a reset the EventCost belongs to the
+ *   next game, so it does not count for the past one
  * - allPaid: whether all payments are paid (or no cost set)
  * - allComplete: hasScore && allPaid && myMvpComplete (viewer-scoped dismissal)
  * - isParticipant: whether the current user is involved in settling the game
