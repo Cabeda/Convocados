@@ -26,6 +26,7 @@ import ProfilePhotoDialog from "./ProfilePhotoDialog";
 import { useT } from "~/lib/useT";
 import { detectLocale } from "~/lib/i18n";
 import { dateFormatTag } from "~/lib/timezones";
+import { PAYMENT_DETAILS_HASH } from "~/lib/paymentDetailsLink";
 import { GameCard, type GameSummary } from "./GameCard";
 import { authClient } from "~/lib/auth.client";
 import { apiFetch, apiRequest, ApiError } from "~/lib/api/client";
@@ -757,6 +758,16 @@ export default function UserProfilePage({ userId }: { userId: string }) {
   }, [userId]);
 
   useEffect(() => { fetchProfile(); }, [fetchProfile]);
+
+  // This page is client:only, so the browser's own fragment scroll runs before
+  // the payment card exists. Scroll again once the profile (and card) mounts.
+  useEffect(() => {
+    if (isLoading || !data?.isOwnProfile) return;
+    if (window.location.hash !== `#${PAYMENT_DETAILS_HASH}`) return;
+    document
+      .getElementById(PAYMENT_DETAILS_HASH)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [isLoading, data]);
 
   if (isLoading) {
     return (
