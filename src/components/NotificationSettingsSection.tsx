@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import {
   Paper, Typography, Stack, Switch, FormControlLabel,
-  Divider, Snackbar, CircularProgress,
+  Divider, Snackbar, CircularProgress, TextField,
 } from "@mui/material";
 import NotificationsIcon from "@mui/icons-material/Notifications";
 import { useT } from "~/lib/useT";
@@ -14,6 +14,8 @@ type Prefs = typeof DEFAULTS;
 export function NotificationSettingsSection() {
   const t = useT();
   const [prefs, setPrefs] = useState<Prefs>(DEFAULTS);
+  const [digestTime, setDigestTime] = useState("09:00");
+  const [savingDigestTime, setSavingDigestTime] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [snackbar, setSnackbar] = useState<string | null>(null);
@@ -26,6 +28,7 @@ export function NotificationSettingsSection() {
         for (const key of Object.keys(DEFAULTS) as (keyof Prefs)[]) {
           if (typeof data[key] === "boolean") merged[key] = data[key] as boolean;
         }
+        if (typeof data.digestTime === "string") setDigestTime(data.digestTime);
         setPrefs(merged);
       })
       .catch(() => {})
@@ -48,6 +51,20 @@ export function NotificationSettingsSection() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const saveDigestTime = async (value: string) => {
+    if (value === digestTime) return;
+    const previous = digestTime;
+    setDigestTime(value);
+    setSavingDigestTime(true);
+    try {
+      await apiRequest("PUT /api/me/notification-preferences", { body: { digestTime: value } });
+      setSnackbar(t("notificationsSaved"));
+    } catch {
+      setDigestTime(previous);
+      setSnackbar(t("notificationsSaveError"));
+    } finally { setSavingDigestTime(false); }
   };
 
   if (loading) {
@@ -174,6 +191,22 @@ export function NotificationSettingsSection() {
               label={t("reminder1hLabel")}
             />
           </Stack>
+
+          <Divider />
+
+          {/* Organizer digest (ADR 0018) */}
+          <FormControlLabel
+            control={<Switch checked={prefs.digestMode} onChange={() => toggle("digestMode")} disabled={saving} size="small" />}
+            label={t("digestMode")}
+          />
+          {prefs.digestMode && (
+            <TextField
+              type="time" size="small" label={t("digestTime")} value={digestTime}
+              onChange={(e) => setDigestTime(e.target.value)}
+              onBlur={(e) => saveDigestTime(e.target.value)}
+              disabled={savingDigestTime} sx={{ maxWidth: 180 }} slotProps={{ inputLabel: { shrink: true } }}
+            />
+          )}
         </Stack>
       </Paper>
 

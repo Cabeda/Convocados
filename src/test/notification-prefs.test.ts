@@ -111,6 +111,8 @@ describe("GET /api/me/notification-preferences", () => {
     expect(body.reminder24h).toBe(true);
     expect(body.reminder2h).toBe(true);
     expect(body.reminder1h).toBe(false);
+    expect(body.digestMode).toBe(false);
+    expect(body.digestTime).toBe("09:00");
   });
 
   it("returns stored preferences when they exist", async () => {
@@ -229,6 +231,34 @@ describe("PUT /api/me/notification-preferences", () => {
     expect(body.emailEnabled).toBe(true);
     expect(body.weeklySummaryEmail).toBe(false);
   });
+
+  // ADR 0018: digestMode/digestTime were read by organizerDigest.server.ts and
+  // the reminders cron, but no writer accepted them, so the digest scanned zero
+  // rows forever. The preferences route is the writer.
+  it("stores digestMode and digestTime", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+
+    const res = await PUT(putCtx({ digestMode: true, digestTime: "18:30" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.digestMode).toBe(true);
+    expect(body.digestTime).toBe("18:30");
+
+    const stored = await testPrisma.notificationPreferences.findUnique({ where: { userId: user.id } });
+    expect(stored!.digestMode).toBe(true);
+    expect(stored!.digestTime).toBe("18:30");
+  });
+
+  it("rejects a digestTime that is not HH:MM", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+
+    for (const digestTime of ["25:00", "9:00", "18:60", "evening", 930]) {
+      const res = await PUT(putCtx({ digestTime }));
+      expect(res.status, `digestTime=${digestTime}`).toBe(400);
+    }
+  });
 });
 
 // ─── Helper functions (pure logic) ─────────────────────────────────────────
@@ -248,6 +278,7 @@ describe("notificationPrefs helpers", () => {
     paymentReminderEmail: true,
     paymentReminderPush: true,
     invitesEnabled: true,
+    digestMode: false,
     reminder24h: true,
     reminder2h: true,
     reminder1h: true,
@@ -267,6 +298,7 @@ describe("notificationPrefs helpers", () => {
     paymentReminderEmail: false,
     paymentReminderPush: false,
     invitesEnabled: false,
+    digestMode: false,
     reminder24h: false,
     reminder2h: false,
     reminder1h: false,
@@ -348,6 +380,7 @@ describe("wantsPushWithOverrides", () => {
     eventDetailsPush: true, postGamePush: true, weeklySummaryEmail: true,
     paymentReminderEmail: true, paymentReminderPush: true,
     invitesEnabled: true,
+    digestMode: false,
     reminder24h: true, reminder2h: true, reminder1h: true,
   };
 

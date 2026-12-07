@@ -159,6 +159,7 @@
 | Toggle Visibility | ✅ | ✅ | ❌ |
 | Toggle Elo | ✅ | ✅ | ❌ |
 | Hide Elo In Teams | ✅ | ✅ | ❌ |
+| Auto Confirm Regulars | ✅ | ❌ | ❌ |
 | Split Costs Toggle | ✅ | ✅ | ❌ |
 | Password Protection | ✅ | ✅ | ❌ |
 | Archive Event | ✅ | ✅ | ❌ |
@@ -181,6 +182,7 @@
 | Fcm Push | ❌ | ✅ | ❌ |
 | In App Feed | ✅ | ✅ | ❌ |
 | Notification Preferences | ✅ | ✅ | ❌ |
+| Organizer Digest | ✅ | ❌ | ❌ |
 
 ### Sharing
 

@@ -107,6 +107,15 @@ export interface ApiOperations {
       allowManualRating?: boolean;
     };
   };
+  "PUT /api/events/{id}/auto-confirm": {
+    params: {
+      id: string;
+    };
+    body: {
+      autoConfirmEnabled?: boolean;
+      autoConfirmThreshold?: number;
+    };
+  };
   "PUT /api/events/{id}/mvp-enabled": {
     params: {
       id: string;
@@ -1230,6 +1239,8 @@ export interface ApiOperations {
       reminder24h?: boolean;
       reminder2h?: boolean;
       reminder1h?: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
     };
   };
   "GET /api/me/payment-details": Record<string, never>;

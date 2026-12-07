@@ -225,6 +225,15 @@ export const openApiSpec = {
         responses: { "200": { description: "Manual rating updated" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/auto-confirm": {
+      put: {
+        summary: "Toggle auto-confirm for regulars",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { autoConfirmEnabled: { type: "boolean" }, autoConfirmThreshold: { type: "integer", minimum: 2, maximum: 5 } } } } } },
+        responses: { "200": { description: "Auto-confirm updated" }, ...errorResponses },
+      },
+    },
     "/api/events/{id}/mvp-enabled": {
       put: {
         summary: "Toggle MVP voting",
@@ -1968,9 +1977,12 @@ export const openApiSpec = {
             "application/json": {
               schema: {
                 type: "object",
-                properties: Object.fromEntries(
-                  ["emailEnabled", "pushEnabled", "gameInviteEmail", "gameInvitePush", "gameReminderEmail", "gameReminderPush", "playerActivityPush", "eventDetailsPush", "postGamePush", "weeklySummaryEmail", "paymentReminderEmail", "paymentReminderPush", "invitesEnabled", "reminder24h", "reminder2h", "reminder1h"].map((name) => [name, { type: "boolean" }]),
-                ),
+                properties: {
+                  ...Object.fromEntries(
+                    ["emailEnabled", "pushEnabled", "gameInviteEmail", "gameInvitePush", "gameReminderEmail", "gameReminderPush", "playerActivityPush", "eventDetailsPush", "postGamePush", "weeklySummaryEmail", "paymentReminderEmail", "paymentReminderPush", "invitesEnabled", "reminder24h", "reminder2h", "reminder1h", "digestMode"].map((name) => [name, { type: "boolean" }]),
+                  ),
+                  digestTime: { type: "string", description: "Digest time, HH:MM" },
+                },
               },
             },
           },

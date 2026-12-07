@@ -2,11 +2,16 @@ import type { APIRoute } from "astro";
 import { prisma } from "~/lib/db.server";
 import { getSession } from "~/lib/auth.helpers.server";
 import { DEFAULTS } from "~/lib/notificationPrefs.server";
+import type { NotificationPrefs } from "~/lib/notificationPrefs.server";
 import { createLogger } from "~/lib/logger.server";
 
 const log = createLogger("notification-prefs");
 
 const BOOLEAN_FIELDS = Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[];
+
+/** ADR 0018: the organizer digest fires at a wall-clock time, not a boolean. */
+const TIME_FIELDS = ["digestTime"] as const;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** GET /api/me/notification-preferences — get current user's notification preferences */
 export const GET: APIRoute = async ({ request }) => {
@@ -19,7 +24,7 @@ export const GET: APIRoute = async ({ request }) => {
     where: { userId: session.user.id },
   });
 
-  return Response.json(prefs ?? { ...DEFAULTS, userId: session.user.id });
+  return Response.json(prefs ?? { ...DEFAULTS, digestTime: "09:00", userId: session.user.id });
 };
 
 /** PUT /api/me/notification-preferences — update notification preferences */
@@ -36,7 +41,7 @@ export const PUT: APIRoute = async ({ request }) => {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const data: Record<string, boolean> = {};
+  const data: Partial<Record<keyof NotificationPrefs, boolean>> = {};
   for (const field of BOOLEAN_FIELDS) {
     if (field in body) {
       if (typeof body[field] !== "boolean") {
@@ -46,17 +51,32 @@ export const PUT: APIRoute = async ({ request }) => {
     }
   }
 
-  if (Object.keys(data).length === 0) {
+  let digestTime: string | undefined;
+  for (const field of TIME_FIELDS) {
+    if (field in body) {
+      const value = body[field];
+      if (typeof value !== "string" || !TIME_PATTERN.test(value)) {
+        return Response.json({ error: `Field "${field}" must be HH:MM` }, { status: 400 });
+      }
+      digestTime = value;
+    }
+  }
+
+  const timeData = digestTime ? { digestTime } : {};
+  if (Object.keys(data).length === 0 && !digestTime) {
     return Response.json({ error: "No valid fields provided" }, { status: 400 });
   }
 
   const prefs = await prisma.notificationPreferences.upsert({
     where: { userId: session.user.id },
-    create: { userId: session.user.id, ...DEFAULTS, ...data },
-    update: data,
+    create: { userId: session.user.id, ...DEFAULTS, ...data, ...timeData },
+    update: { ...data, ...timeData },
   });
 
-  log.info({ userId: session.user.id, fields: Object.keys(data) }, "Notification preferences updated");
+  log.info(
+    { userId: session.user.id, fields: [...Object.keys(data), ...(digestTime ? ["digestTime"] : [])] },
+    "Notification preferences updated",
+  );
 
   return Response.json(prefs);
 };
