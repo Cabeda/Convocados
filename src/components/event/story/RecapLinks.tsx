@@ -10,8 +10,8 @@ import { tappable } from "./styles";
 import { typo } from "./typeScale";
 
 /**
- * Where the Ranking tile goes. The recap says "+143 points this season" in one plain line; the tile is
- * where the why lives. When this game moved the viewer's points that is the rank explainer filled in with
+ * Where the Ranking tile goes. The recap says "+3 points this season" in one plain line; the tile is
+ * where the why lives. When this game counted for the viewer that is the rank explainer filled in with
  * this game's numbers (the page the "your rank changed" push opens, and the one the Season page links to);
  * otherwise the rankings page.
  */
@@ -21,7 +21,7 @@ export function rankingHref(eventId: string, status: PostGameStatus): string {
   const teamOne = outcomeFromScore(status.scoreOne, status.scoreTwo);
   // `outcomeFromScore` is team one's point of view; the explainer reads the viewer's.
   const outcome: RankOutcome = status.viewerTeam === 0 ? teamOne : teamOne === 1 ? 0 : teamOne === 0 ? 1 : 0.5;
-  return buildRankExplainerHref(eventId, { seasonId: move.seasonId, rank: move.after, delta: move.delta, outcome });
+  return buildRankExplainerHref(eventId, { seasonId: move.seasonId, rank: move.after, delta: move.delta, outcome, place: move.place });
 }
 
 /** Where the rest of the last game lives: its details, its money, the ranking. Every tile says what it holds. */
@@ -29,6 +29,9 @@ export function RecapLinks({ eventId, status, showPayments }: { eventId: string;
   const t = useT();
   const paid = summarizePayments(status.gamePayments ?? []);
   const played = status.lastGamePlayerCount;
+  // When this game counted for the viewer the tile says where it left them: "Place 2 · 12 RP".
+  const move = status.seasonRank;
+  const rankingSub = move?.counted && move.place ? t("recapLinkRankingSubPlace", { place: move.place, points: move.after }) : t("recapLinkRankingSub");
   const tiles = [
     {
       key: "game", label: t("recapLinkGame"), icon: <GroupsIcon fontSize="small" />, href: `/events/${eventId}/history`,
@@ -38,7 +41,7 @@ export function RecapLinks({ eventId, status, showPayments }: { eventId: string;
       key: "payments", label: t("recapLinkPayments"), icon: <PaymentsIcon fontSize="small" />, href: `/events/${eventId}/payments`,
       sub: status.gamePayments?.length ? t("recapLinkPaymentsSub", { paid: paid.paidCount, total: paid.totalCount }) : "\u00a0",
     }] : []),
-    { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: rankingHref(eventId, status), sub: t("recapLinkRankingSub") },
+    { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: rankingHref(eventId, status), sub: rankingSub },
   ];
   return (
     <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
