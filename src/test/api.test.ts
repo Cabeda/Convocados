@@ -332,6 +332,29 @@ describe("GET /api/events/[id]", () => {
     expect(body.postGameStatus.isParticipant).toBe(true);
   });
 
+  it("carries the active Season so the post-game Ranking tile can open it", async () => {
+    const id = await seedEvent();
+    const read = async () => (await (await getEvent(ctx({ id }))).json()).activeSeason;
+    expect(await read()).toBeNull();
+
+    const now = Date.now();
+    const season = await prisma.season.create({
+      data: {
+        eventId: id, name: "Spring Season", status: "active",
+        registrationOpensAt: new Date(now - 86400_000), registrationClosesAt: new Date(now + 86400_000),
+      },
+    });
+    // Neither of these is an active Season covering today: one is future registration, one is completed.
+    await prisma.season.createMany({
+      data: [
+        { eventId: id, name: "Future Season", status: "registration", registrationOpensAt: new Date(now + 30 * 86400_000), registrationClosesAt: new Date(now + 60 * 86400_000) },
+        { eventId: id, name: "Completed", status: "completed", registrationOpensAt: new Date(now - 86400_000), registrationClosesAt: new Date(now + 86400_000) },
+      ],
+    });
+
+    expect(await read()).toEqual({ id: season.id, name: "Spring Season" });
+  });
+
   it("tells even a signed-out viewer whether there is a last game to recap", async () => {
     const id = await seedEvent();
     const read = async () => (await (await getEvent(ctx({ id }))).json()).hasLastGame;

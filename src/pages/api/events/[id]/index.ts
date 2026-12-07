@@ -4,6 +4,7 @@ import { advanceDueRecurringEvent } from "../../../../lib/advanceOccurrence.serv
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
+import { findActiveSeason } from "../../../../lib/seasonSetup.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
@@ -318,6 +319,10 @@ export const GET: APIRoute = async ({ params, request }) => {
     ? await computePostGameStatus(params.id!, request)
     : null;
 
+  // The Season whose period contains today, for everyone (signed out too): the post-game
+  // recap's Ranking tile opens it instead of the Skill Rating page.
+  const activeSeason = await findActiveSeason(event.id);
+
   // Whether a last game exists to recap, for everyone (signed out too): the page reserves the recap's
   // place only when there is one, so a brand-new weekly game does not jump when it turns out to have none.
   const latestHistory = await prisma.gameHistory.findFirst({
@@ -329,6 +334,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     ...event,
     hasLastGame: hasRecappableGame(latestHistory),
     postGameStatus,
+    activeSeason,
     teamResults: filteredTeamResults,
     teamBalance,
     gameId: event.currentGameId ?? null,

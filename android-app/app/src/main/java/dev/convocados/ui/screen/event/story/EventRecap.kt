@@ -182,6 +182,13 @@ fun EventRecap(
     val dismissKey = pg.latestHistoryId ?: pg.rankStanding?.seasonId ?: pg.seasonRank?.seasonId ?: ""
     val rankVisible = dismissKey.isNotEmpty() && dismissKey !in dismissedRanks && (pg.seasonRank?.counted == true || pg.rankStanding != null)
     val serverUrl = remember { viewModel.serverUrl() }
+    // The Ranking row follows the live Season: open it when there is one; otherwise the
+    // Skill Rating page, only for the owner/admin it answers; otherwise no row at all.
+    val rankingLink = when (val target = recapRankingTarget(ev.activeSeason?.id, ev.eloEnabled, canManage)) {
+        is RecapRankingTarget.Season -> RecapLink(res.getString(R.string.season), onClick = { onViewSeason(target.id) })
+        RecapRankingTarget.Rankings -> RecapLink(res.getString(R.string.story_link_ranking), onClick = onOpenRanking)
+        null -> null
+    }
 
     LastGameRecap(
         state = LastGameRecapState(
@@ -199,7 +206,7 @@ fun EventRecap(
         onSaveScore = onSaveScore,
         onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); justCompleted = true } },
         onPaid = onPaid,
-        onOpenPayments = onOpenPayments, onOpenRanking = onOpenRanking, onOpenHistory = onOpenHistory,
+        onOpenPayments = onOpenPayments, rankingLink = rankingLink, onOpenHistory = onOpenHistory,
         modifier = modifier.testTag("event-recap"),
         rankContent = {
             if (rankVisible) {

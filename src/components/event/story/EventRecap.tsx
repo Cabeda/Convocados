@@ -20,6 +20,10 @@ export interface EventRecapProps {
   isAuthenticated: boolean;
   /** Owner or event admin. */
   canManage: boolean;
+  /** The Season whose period contains today; the Ranking tile opens it. */
+  activeSeason: { id: string; name: string } | null;
+  /** Skill ratings are on for this event: the Ranking fallback. */
+  rankingOn: boolean;
   isRecurring: boolean;
   /** The payload says a played game exists to recap, so the card's place can be held while it loads. */
   hasLastGame?: boolean;
@@ -204,6 +208,7 @@ export function EventRecap(p: EventRecapProps) {
           eventId={p.eventId} status={status} expanded={expanded} canCollapse={pending === 0}
           onToggle={onToggle} dateLabel={dateLabel} role={role} viewerName={p.viewerName} viewerNames={status.viewerNames}
           tasks={tasks} summary={summary} outcome={outcome} onChanged={refresh}
+          activeSeason={p.activeSeason} rankingOn={p.rankingOn} canViewRanking={p.canManage}
           onOptimistic={onOptimistic} onRollback={onRollback} onCompleted={() => setJustCompleted(true)}
           autoOpenScore={p.deepLinkAction === "add-score" && addScoreTarget === "inline"} highlightPay={p.deepLinkAction === "pay"}
         />
