@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from "@mui/material";
+import {
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, MenuItem,
+  Select, Stack, Typography,
+} from "@mui/material";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import { useT } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
@@ -14,6 +17,9 @@ interface PayerState {
   canClaim?: boolean;
   payerDetailsUrl?: string | null;
   vacant: boolean;
+  /** Owner/admin: may put any roster player in the role. */
+  canManage?: boolean;
+  candidates?: Array<{ eventPlayerId: string; name: string }>;
 }
 
 /**
@@ -21,6 +27,8 @@ interface PayerState {
  *
  * The role is a chore, not a privilege: a roster player can take it, and whoever
  * holds it can withdraw for one Game, which leaves it Vacant for anyone else.
+ * An owner or admin can also name the collector, so the role never depends on
+ * the right player finding the button themselves.
  */
 export function PayerCard({ eventId }: { eventId: string }) {
   const t = useT();
@@ -28,6 +36,8 @@ export function PayerCard({ eventId }: { eventId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [takeoverOpen, setTakeoverOpen] = useState(false);
+  const [chooseOpen, setChooseOpen] = useState(false);
+  const [chosenId, setChosenId] = useState("");
 
   const load = useCallback(
     () =>
@@ -50,6 +60,24 @@ export function PayerCard({ eventId }: { eventId: string }) {
       } else {
         await apiRequest("POST /api/events/{id}/payments/payer/stand-down", { params: { id: eventId }, body: {} });
       }
+      await load();
+    } catch {
+      setError(t("payerCardError"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assign = async () => {
+    if (!state?.gameId || !chosenId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiRequest("PATCH /api/events/{id}/payments/config", {
+        params: { id: eventId },
+        body: { gameId: state.gameId, mode: "tracked", payerEventPlayerId: chosenId },
+      });
+      setChooseOpen(false);
       await load();
     } catch {
       setError(t("payerCardError"));
@@ -111,8 +139,38 @@ export function PayerCard({ eventId }: { eventId: string }) {
             )}
           </>
         )}
+        {state.canManage && (state.candidates?.length ?? 0) > 0 && (
+          <Button size="small" onClick={() => setChooseOpen(true)} disabled={busy} sx={{ minHeight: 44 }}>
+            {t("payerCardChoose")}
+          </Button>
+        )}
       </Stack>
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+
+      <Dialog open={chooseOpen} onClose={() => setChooseOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>{t("payerCardChoose")}</DialogTitle>
+        <DialogContent>
+          <FormControl fullWidth sx={{ mt: 1 }}>
+            <InputLabel id="payer-choose-label">{t("payerCardChooseLabel")}</InputLabel>
+            <Select
+              labelId="payer-choose-label"
+              value={chosenId}
+              label={t("payerCardChooseLabel")}
+              onChange={(e) => setChosenId(e.target.value as string)}
+            >
+              {(state.candidates ?? []).map((c) => (
+                <MenuItem key={c.eventPlayerId} value={c.eventPlayerId}>{c.name}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setChooseOpen(false)} disabled={busy}>{t("payerCardCancel")}</Button>
+          <Button variant="contained" disabled={busy || !chosenId} onClick={() => void assign()}>
+            {t("paymentsSave")}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={takeoverOpen} onClose={() => setTakeoverOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>{t("payerCardTakeOverTitle")}</DialogTitle>

@@ -1623,6 +1623,8 @@ statsGoals: "Golos",
   payerCardTakeOverBody: "{name} está a cobrar. Assumir?",
   payerCardTakeOverConfirm: "Assumir",
   payerCardCancel: "Cancelar",
+  payerCardChoose: "Escolher quem recebe",
+  payerCardChooseLabel: "Quem recebe?",
   payerVacantBody: "Ainda ninguém está a cobrar por {title}. Abre o jogo para assumir.",
   // ADR 0055 — payer notifications
   payerAssignedBody: "Estás a receber para {title}. Adiciona os teus dados de pagamento (pelo menos um número MB WAY) e ativa a partilha para o grupo saber onde pagar.",
