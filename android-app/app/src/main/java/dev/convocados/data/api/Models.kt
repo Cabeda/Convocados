@@ -139,7 +139,7 @@ data class RosterPlayer(
 )
 
 @Serializable
-data class EloUpdate(val name: String, val delta: Int)
+data class EloUpdate(val name: String, val delta: Double)
 
 @Serializable
 data class SetScore(
@@ -350,7 +350,8 @@ data class HomeRosterAdd(
 data class PlayerRating(
     val id: String,
     val name: String,
-    val rating: Int,
+    /** Skill Rating, a float since the OpenSkill swap; round only for display. */
+    val rating: Double,
     val initialRating: Int? = null,
     val gamesPlayed: Int = 0,
     val wins: Int = 0,
@@ -754,7 +755,7 @@ data class PaymentConfigRequest(
 @Serializable
 data class SetInitialRatingResponse(
     val ok: Boolean = true,
-    val rating: Int? = null,
+    val rating: Double? = null,
     val initialRating: Int? = null,
     val needsRecalculate: Boolean = false,
 )

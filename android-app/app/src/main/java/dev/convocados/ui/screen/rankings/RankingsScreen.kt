@@ -56,10 +56,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 data class RankingRow(
     val name: String,
-    val rating: Int?,
+    val rating: Double?,
     val gamesPlayed: Int,
     val wins: Int,
     val draws: Int,
@@ -393,7 +394,7 @@ fun RankingsScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     if (r.rating != null) {
-                                        Text("${r.rating}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                        Text("${r.rating.roundToInt()}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                                         if (r.initialRating != null) Text(stringResource(R.string.initial_rating) + " ${r.initialRating}", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall)
                                     } else {
                                         Text("\u2014", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.titleMedium)
@@ -405,7 +406,7 @@ fun RankingsScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (canClaim) IconButton(onClick = { claimTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.HowToReg, stringResource(R.string.claim_as_me), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
-                                    if (canEdit && r.rating != null) IconButton(onClick = { editTarget = r; editValue = (r.initialRating ?: r.rating).toString() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Edit, stringResource(R.string.set_initial_rating), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
+                                    if (canEdit && r.rating != null) IconButton(onClick = { editTarget = r; editValue = (r.initialRating ?: r.rating.roundToInt()).toString() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Edit, stringResource(R.string.set_initial_rating), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
                                     if (canManage) IconButton(onClick = { purgeTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Delete, stringResource(R.string.purge_player), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
                                 }
                             }

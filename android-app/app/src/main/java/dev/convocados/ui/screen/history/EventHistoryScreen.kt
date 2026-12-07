@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @HiltViewModel
 class EventHistoryViewModel @Inject constructor(private val api: ConvocadosApi) : ViewModel() {
@@ -119,7 +120,7 @@ fun EventHistoryScreen(
                         h.eloUpdates?.takeIf { it.isNotEmpty() }?.let { updates ->
                             Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 updates.take(4).forEach { eu ->
-                                    Text("${eu.name} ${if (eu.delta > 0) "+" else ""}${eu.delta}",
+                                    Text("${eu.name} ${if (eu.delta > 0) "+" else ""}${eu.delta.roundToInt()}",
                                         color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                 }

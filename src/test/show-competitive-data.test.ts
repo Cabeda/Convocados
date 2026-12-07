@@ -51,6 +51,7 @@ beforeEach(async () => {
   await prisma.gameHistory.deleteMany();
   await prisma.teamResult.deleteMany();
   await prisma.player.deleteMany();
+  await prisma.eventAdmin.deleteMany();
   await prisma.session.deleteMany();
   await prisma.account.deleteMany();
   await prisma.event.deleteMany();
@@ -116,6 +117,26 @@ describe("GET /api/events/[id]/ratings with showCompetitiveData", () => {
     await prisma.playerRating.create({ data: { eventId: id, name: "Alice", rating: 1100 } });
     const res = await getRatings(ctx({ id }));
     expect(res.status).toBe(403);
+  });
+
+  it("returns ratings to the owner when showCompetitiveData is false", async () => {
+    const ownerId = await seedUser();
+    const id = await seedEvent({ ownerId, showCompetitiveData: false });
+    await prisma.playerRating.create({ data: { eventId: id, name: "Alice", rating: 1100 } });
+    vi.spyOn(auth.api, "getSession").mockResolvedValue({ user: { id: ownerId, name: "Test User" } } as any);
+    const res = await getRatings(ctx({ id }));
+    expect(res.status).toBe(200);
+  });
+
+  it("returns ratings to an event admin when showCompetitiveData is false", async () => {
+    const ownerId = await seedUser();
+    const adminId = await seedUser({ name: "Admin" });
+    const id = await seedEvent({ ownerId, showCompetitiveData: false });
+    await prisma.playerRating.create({ data: { eventId: id, name: "Alice", rating: 1100 } });
+    await prisma.eventAdmin.create({ data: { eventId: id, userId: adminId } });
+    vi.spyOn(auth.api, "getSession").mockResolvedValue({ user: { id: adminId, name: "Admin" } } as any);
+    const res = await getRatings(ctx({ id }));
+    expect(res.status).toBe(200);
   });
 
   it("returns 403 for an ownerless event (no owner/admin)", async () => {

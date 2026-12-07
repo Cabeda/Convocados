@@ -30,7 +30,7 @@ class RankingsViewModelTest {
     @Test
     fun `load fetches event and ratings`() = runTest {
         val event = EventDetail(id = "e1", title = "Game", dateTime = "2024-01-01T10:00:00Z", maxPlayers = 10)
-        val ratings = listOf(PlayerRating("r1", "Player1", 1200, null, 5, 3, 1, 1))
+        val ratings = listOf(PlayerRating("r1", "Player1", 1200.0, null, 5, 3, 1, 1))
         coEvery { api.fetchEvent("e1") } returns event
         coEvery { api.fetchRatings("e1", null) } returns PaginatedRatings(data = ratings)
 
@@ -48,7 +48,7 @@ class RankingsViewModelTest {
     @Test
     fun `recalculate calls api and reloads`() = runTest {
         val event = EventDetail(id = "e1", title = "Game", dateTime = "2024-01-01T10:00:00Z", maxPlayers = 10)
-        val ratings = listOf(PlayerRating("r1", "Player1", 1200, null, 5, 3, 1, 1))
+        val ratings = listOf(PlayerRating("r1", "Player1", 1200.0, null, 5, 3, 1, 1))
         coEvery { api.fetchEvent("e1") } returns event
         coEvery { api.fetchRatings("e1", null) } returns PaginatedRatings(data = ratings)
         coEvery { api.recalculateRatings("e1") } returns OkResponse()

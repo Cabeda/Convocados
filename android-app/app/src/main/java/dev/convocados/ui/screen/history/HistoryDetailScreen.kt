@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 data class TeamPlayer(val id: String, val name: String)
 data class PaymentEntry(
@@ -446,7 +447,7 @@ fun HistoryDetailScreen(
                         updates.forEach { eu ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(eu.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text("${if (eu.delta > 0) "+" else ""}${eu.delta}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                Text("${if (eu.delta > 0) "+" else ""}${eu.delta.roundToInt()}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                                     color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else if (eu.delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
                             }
                         }

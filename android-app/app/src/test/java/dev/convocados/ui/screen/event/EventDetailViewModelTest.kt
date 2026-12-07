@@ -76,8 +76,8 @@ class EventDetailViewModelTest {
         coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
         coEvery { api.fetchRatings(eventId, null) } returns PaginatedRatings(
             data = listOf(
-                PlayerRating("r1", "Alice", 1200),
-                PlayerRating("r2", "Bob", 980),
+                PlayerRating("r1", "Alice", 1200.0),
+                PlayerRating("r2", "Bob", 980.0),
             )
         )
 

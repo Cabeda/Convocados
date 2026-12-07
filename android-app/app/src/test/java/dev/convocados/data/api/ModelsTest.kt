@@ -69,6 +69,27 @@ class ModelsTest {
     }
 
     @Test
+    fun `decodes a fractional skill rating`() {
+        // OpenSkill projects rating as a float; the rankings response carries it
+        // unrounded (e.g. 1164.4829342503097). An Int model throws here and the
+        // rankings screen shows an error instead of the ladder.
+        val page = json.decodeFromString<PaginatedRatings>(
+            """{"data":[{"id":"r1","name":"Rodrigo","rating":1164.4829342503097,"initialRating":1000,"gamesPlayed":19,"wins":12,"draws":1,"losses":6,"mvpAwards":2}],"nextCursor":null,"hasMore":false}"""
+        )
+        assertEquals(1164.48, page.data[0].rating.toDouble(), 0.01)
+    }
+
+    @Test
+    fun `decodes fractional elo deltas`() {
+        // computeSkillUpdates returns a projected float delta on the PATCH
+        // response; an Int model throws and the save looks like it failed.
+        val history = json.decodeFromString<GameHistory>(
+            """{"id":"h1","dateTime":"","eloUpdates":[{"name":"Ana","delta":12.345}]}"""
+        )
+        assertEquals(12.345, history.eloUpdates!![0].delta, 0.001)
+    }
+
+    @Test
     fun `decodes the stored formation of a team`() {
         val team = json.decodeFromString<TeamResult>(
             """{"id":"t1","name":"Whites","formation":"2-2-2","members":[]}"""
