@@ -120,7 +120,12 @@ data class EventDetail(
     val gameStatus: String? = null,
     /** A played (not cancelled) game exists to recap: the page holds the recap's place. */
     val hasLastGame: Boolean = false,
+    /** The Season whose period contains today; the recap's Ranking row opens it. */
+    val activeSeason: ActiveSeason? = null,
 )
+
+@Serializable
+data class ActiveSeason(val id: String, val name: String)
 
 @Serializable
 data class LiveScore(val scoreOne: Int? = null, val scoreTwo: Int? = null)

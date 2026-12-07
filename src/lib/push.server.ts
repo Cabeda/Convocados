@@ -90,6 +90,7 @@ const CAPACITY_SUFFIX_POLICY: Record<NotificationJobType, CapacitySuffixPolicy> 
   payment_payer_check_in: "none",
   payer_assigned: "none",
   payer_changed: "none",
+  payer_collecting: "none",
   payer_vacant: "none",
   player_invited: "none",
   crew_captain_nominated: "none",

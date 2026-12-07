@@ -678,12 +678,12 @@ export interface PaymentConfig {
 }
 
 /**
- * Fire `game_payer_set` after a payer is assigned to a game that has already
- * ended (#1359). The payload answers "who do I pay, how, and how much": the
+ * Fire `game_payer_set` when a payer is assigned to a game (#1359), before or
+ * after it has been played. The payload answers "who do I pay, how, and how much": the
  * payer's display name, the event's effective payment methods (temp override
- * wins over the template), and the fixed per-player share. Best-effort — a
- * missing event/cost/payer name or a pre-game assignment fires nothing, and
- * errors never propagate into the caller's request.
+ * wins over the template), the fixed per-player share and whether the game has
+ * ended. Best-effort — a missing event/cost/payer name fires nothing, and errors
+ * never propagate into the caller's request.
  */
 async function fireGamePayerSet(
   eventId: string,
@@ -700,10 +700,11 @@ async function fireGamePayerSet(
   if (current?.payerStoodDownAt) return; // role is Vacant; never publish withdrawn details
 
   // A cancelled game never happened — never ask anyone to pay for it. "Ended"
-  // means played, or past kickoff + duration (and not cancelled).
+  // means played, or past kickoff + duration (and not cancelled). The announcement
+  // goes out either way — the group hears who is collecting as it happens — and
+  // `gameEnded` lets a subscriber hold the "pay now" instruction until it is true.
   if (game.status === "cancelled") return;
-  const ended = game.status === "played" || isGameEnded(game.dateTime, event.durationMinutes);
-  if (!ended) return;
+  const gameEnded = game.status === "played" || isGameEnded(game.dateTime, event.durationMinutes);
 
   let payerName: string | null = null;
   let payerUserId: string | null = null;
@@ -736,16 +737,19 @@ async function fireGamePayerSet(
     paymentMethods,
     amountPerPlayer: perPlayerShare(effective.total, effective.maxPlayers),
     currency: effective.currency,
+    gameEnded,
   }).catch(() => {});
 }
 
 
 /**
- * Tell the incoming and outgoing Payer, and nobody else (#1551). Best-effort: a
- * notification never fails the payment config change.
+ * Tell the incoming and outgoing Payer (#1551), and then everyone else on the
+ * roster who is collecting, as it happens. Best-effort: a notification never
+ * fails the payment config change.
  */
 async function notifyPayerChange(
   eventId: string,
+  gameId: string,
   previousEventPlayerId: string | null,
   nextEventPlayerId: string | null,
   nextExternalName: string | null,
@@ -791,6 +795,30 @@ async function notifyPayerChange(
       recipientUserIds: [outgoing.userId],
     });
   }
+
+  if (!incomingName) return;
+
+  // Everyone else on the roster. The actor made the change, and the two payers just got a message that says it
+  // for them. Mutes are applied at the drain.
+  const roster = await prisma.gameParticipant.findMany({
+    where: activeParticipantsWhere(gameId),
+    select: { eventPlayer: { select: { userId: true } } },
+  });
+  const told = new Set([actorUserId, incoming?.userId, outgoing?.userId].filter((id): id is string => !!id));
+  const candidates = [...new Set(roster.map((p) => p.eventPlayer.userId).filter((id): id is string => !!id))].filter(
+    (id) => !told.has(id),
+  );
+  if (candidates.length === 0) return;
+  await enqueueNotification(eventId, "payer_collecting", {
+    title: event.title,
+    key: "payerCollectingBody",
+    params: { name: incomingName, title: event.title },
+    url,
+    spotsLeft: 0,
+    recipientUserIds: candidates,
+    // Mutes (a person's own, the Event's default, a forced un-mute) are resolved by the audience seam at the drain.
+    applyMutes: true,
+  });
 }
 
 /**
@@ -898,15 +926,17 @@ export async function setPaymentConfig(
   });
 
   // #1359: only when a payer is newly set/changed (not on a no-op re-save), tell
-  // any subscriber about it. fireGamePayerSet itself gates on the game having ended.
+  // any subscriber about it. fireGamePayerSet announces before and after the game and
+  // reports which in `gameEnded`; it only holds back a cancelled game and a game with no cost.
   // Compare each payer space on its own so a roster id is never compared against
   // a typed external name.
   const nextEventPlayerId = config.payerEventPlayerId ?? null;
   const payerChanged =
     nextEventPlayerId !== (game.payerEventPlayerId ?? null) ||
     payerExternalName !== (game.payerExternalName ?? null);
-  if (payerChanged) {
-    await notifyPayerChange(eventId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
+  // A cancelled game never happened: nobody is told who is collecting for it.
+  if (payerChanged && game.status !== "cancelled") {
+    await notifyPayerChange(eventId, gameId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
       () => {},
     );
   }

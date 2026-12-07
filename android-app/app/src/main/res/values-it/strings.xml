@@ -509,6 +509,7 @@
     <string name="notify_admin_section_title">Come organizzatore ricevi anche:</string>
     <string name="notify_admin_section_desc">Conferme di pagamento dei giocatori, pagamenti autodichiarati che richiedono la tua approvazione e avvisi quando la tua partita ha bisogno di più giocatori.</string>
     <string name="added_player_confirm">%1$s aggiunto ✓</string>
+    <string name="season">Stagione</string>
     <string name="seasons">Stagioni</string>
     <string name="no_seasons">Nessuna stagione ancora.</string>
     <string name="start_new_season">Inizia una nuova stagione</string>

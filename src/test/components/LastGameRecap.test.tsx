@@ -46,7 +46,8 @@ const payTask: RecapTask = { kind: "pay", needsYou: true, amount: 5, payerName: 
 function props(over: Partial<LastGameRecapProps> = {}): LastGameRecapProps {
   return {
     eventId: "e1", status, expanded: true, canCollapse: false, onToggle: vi.fn(), dateLabel: "Wed 4 Mar",
-    role: "played", viewerName: "Ana", onChanged: vi.fn(), summary: "You won · +3 points this season",
+    role: "played", viewerName: "Ana", onChanged: vi.fn(), summary: "You won · +143 points this season",
+    activeSeason: null, rankingOn: true, canViewRanking: true,
     tasks: [mvpTask, payTask], ...over,
   };
 }
@@ -60,7 +61,7 @@ describe("LastGameRecap — full card", () => {
     expect(screen.getByText("Blue Lions")).toBeInTheDocument();
     expect(screen.getByTestId("score-one")).toHaveTextContent("5");
     expect(screen.getByTestId("score-two")).toHaveTextContent("3");
-    expect(screen.getByText("You won · +3 points this season")).toBeInTheDocument();
+    expect(screen.getByText("You won · +143 points this season")).toBeInTheDocument();
   });
 
   it("is a named region headed by an h2, like every other section of the page", () => {
@@ -102,8 +103,38 @@ describe("LastGameRecap — full card", () => {
     expect(screen.queryByRole("link", { name: /Lineup/ })).toBeNull();
   });
 
-  describe("the Ranking tile is where \"+3 points this season\" is explained", () => {
+  describe("the Ranking tile follows the live Season", () => {
+    it("opens the active Season and names it, instead of the Ranking page", () => {
+      show({ activeSeason: { id: "s9", name: "Spring Season" } });
+      const season = screen.getByRole("link", { name: /Season/ });
+      expect(season).toHaveAttribute("href", "/events/e1/seasons/s9");
+      expect(season).toHaveTextContent("Spring Season");
+      expect(screen.queryByRole("link", { name: /Ranking/ })).toBeNull();
+    });
+
+    it("keeps the Ranking tile when no Season is active and rankings are on", () => {
+      show();
+      expect(screen.getByRole("link", { name: /Ranking/ })).toHaveAttribute("href", "/events/e1/rankings");
+    });
+
+    it("shows no ranking tile when there is no Season and rankings are off", () => {
+      show({ rankingOn: false });
+      expect(screen.queryByRole("link", { name: /Ranking|Season/ })).toBeNull();
+    });
+
+    it("does not send a non-manager to the owner-only Ranking page", () => {
+      show({ canViewRanking: false });
+      expect(screen.queryByRole("link", { name: /Ranking/ })).toBeNull();
+    });
+  });
+
+  describe("the Ranking tile is where \"+143 points this season\" is explained", () => {
     const moved = { seasonId: "s1", seasonName: "Spring", counted: true, delta: 3, before: 9, after: 12, tierBefore: 2, tierAfter: 2, provisional: false, place: 2, placeBefore: 3, gamesThisSeason: 5, edges: [0, 3, 6, 10, 14, 18] };
+
+    it("says where the game left the viewer — Place and points — on the tile itself", () => {
+      show({ status: { ...status, seasonRank: moved } });
+      expect(screen.getByRole("link", { name: /Ranking/ })).toHaveTextContent("Place 2 · 12 points");
+    });
 
     it("opens the rank explainer for this game when the viewer's points moved", () => {
       show({ status: { ...status, seasonRank: moved } });
@@ -113,18 +144,19 @@ describe("LastGameRecap — full card", () => {
       expect(Object.fromEntries(url.searchParams)).toEqual({ seasonId: "s1", rank: "12", delta: "3", outcome: "1", place: "2" });
     });
 
+    it("still opens the explainer for a player who cannot open the Ranking page", () => {
+      show({ status: { ...status, seasonRank: moved }, canViewRanking: false });
+      const href = screen.getByRole("link", { name: /Ranking/ }).getAttribute("href")!;
+      expect(new URL(href, "http://x").pathname).toBe("/events/e1/rank-explainer");
+    });
+
     it("reads the outcome from the viewer's side: a loss for team two is a 0, a draw is 0.5", () => {
-      const { unmount } = show({ status: { ...status, viewerTeam: 1, seasonRank: { ...moved, delta: 0, after: 9 } } });
+      const { unmount } = show({ status: { ...status, viewerTeam: 1, seasonRank: { ...moved, delta: -12 } } });
       expect(new URL(screen.getByRole("link", { name: /Ranking/ }).getAttribute("href")!, "http://x").searchParams.get("outcome")).toBe("0");
       unmount();
       cleanup();
       show({ status: { ...status, viewerTeam: 0, scoreOne: 3, scoreTwo: 3, seasonRank: { ...moved, delta: 0 } } });
       expect(new URL(screen.getByRole("link", { name: /Ranking/ }).getAttribute("href")!, "http://x").searchParams.get("outcome")).toBe("0.5");
-    });
-
-    it("says where the game left the viewer — Place and points — on the tile itself", () => {
-      show({ status: { ...status, seasonRank: moved } });
-      expect(screen.getByRole("link", { name: /Ranking/ })).toHaveTextContent("Place 2 · 12 points");
     });
 
     it("stays on the rankings page when the game did not count for the viewer", () => {

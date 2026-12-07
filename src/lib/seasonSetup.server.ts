@@ -93,6 +93,20 @@ export function isSeasonCurrent(season: { status: string } & SeasonWindow, now =
 }
 
 /**
+ * The Season covering `at`: active, with today inside its window (date-only,
+ * the same rule `isCurrent` displays). Null when the Event has none.
+ */
+export async function findActiveSeason(eventId: string, at = new Date()): Promise<{ id: string; name: string } | null> {
+  const seasons = await prisma.season.findMany({
+    where: { eventId, status: "active" },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, name: true, status: true, registrationOpensAt: true, registrationClosesAt: true },
+  });
+  const season = seasons.find((candidate) => isSeasonCurrent(candidate, at));
+  return season ? { id: season.id, name: season.name } : null;
+}
+
+/**
  * Attendance window for season recommendations and candidate stats: the
  * season period up to now. Future games have not been played yet, so they
  * never count toward attendance.

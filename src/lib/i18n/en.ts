@@ -1691,6 +1691,7 @@ statsGoals: "Goals",
   // ADR 0055 — payer notifications
   payerAssignedBody: "You are collecting for {title}. Add your payment details (at least an MB WAY number) and turn on sharing so the group knows where to pay.",
   payerChangedBody: "{name} is collecting for {title} instead of you.",
+  payerCollectingBody: "{name} is collecting for {title}.",
   payNudgeStage1: "💸 You owe {amount} — tap to pay",
   payNudgeStage1Payer: "💸 You owe {amount} to {payer} — tap to pay",
   payNudgeStage2: "⏰ Still pending — {amount} for {title}",

@@ -455,6 +455,7 @@
     <string name="tier_down_title">The tier cut-offs moved</string>
     <string name="tier_down_body">The Season\'s length changed, so the cut-offs moved. You\'re in %1$s now — climb again.</string>
     <string name="continue_action">Continue</string>
+    <string name="season">Season</string>
     <string name="seasons">Seasons</string>
     <string name="no_seasons">No Seasons yet.</string>
     <string name="start_new_season">Start a new season</string>

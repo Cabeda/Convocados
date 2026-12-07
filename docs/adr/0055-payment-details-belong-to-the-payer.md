@@ -110,3 +110,20 @@ money.
 - Six locales. Web ships first; `:app` is a linked follow-up (#1566) rather than a silent
   gap, because it has no payer-setting UI to extend. `:wear` has no profile screen and no
   push channel, so there is nothing to bring into parity there.
+
+## Amendment (2026-12-07): the roster hears who is collecting, as it happens
+
+`game_payer_set` used to wait until the game had ended, so a player saying "I'm collecting"
+before kickoff reached nobody. It now fires on every change of Payer for a game that has a
+cost, and carries `gameEnded`: `true` only when the change itself is made after the game has
+ended, `false` for an announcement made ahead of it. It is not re-sent when the game ends. The
+post-game "pay now" ask is carried by `payment_nudge`, so a subscriber should render the
+instruction from `payment_nudge`, and treat a `game_payer_set` with `gameEnded: false` as "who
+is collecting", not as a request to pay. A subscriber that treated every `game_payer_set` as
+"pay now" must read `gameEnded`.
+
+In-app and push, a change of Payer tells three audiences, each once: the new Payer
+(`payer_assigned`), the displaced Payer (`payer_changed`), and every other active participant
+with an account (`payer_collecting`, "Ana is collecting for Tuesday"). The person who made the
+change is not told about their own action, and a participant who muted player activity on the
+Event keeps their mute. Stand-down still tells only the owner and admins (`payer_vacant`).

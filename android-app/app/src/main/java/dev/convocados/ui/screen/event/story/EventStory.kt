@@ -115,6 +115,22 @@ sealed interface RecapTask {
     data class Collect(override val needsYou: Boolean, val paidCount: Int, val totalCount: Int, val sentCount: Int) : RecapTask
 }
 
+/** What the recap's Ranking row opens: the active Season, the Skill Rating page, or nothing. */
+sealed interface RecapRankingTarget {
+    data class Season(val id: String) : RecapRankingTarget
+    data object Rankings : RecapRankingTarget
+}
+
+/**
+ * Active Season first; the Skill Rating page only when there is none and the viewer
+ * can use it (its API answers owners and admins alone); otherwise no row.
+ */
+fun recapRankingTarget(activeSeasonId: String?, eloEnabled: Boolean, canManage: Boolean): RecapRankingTarget? = when {
+    activeSeasonId != null -> RecapRankingTarget.Season(activeSeasonId)
+    eloEnabled && canManage -> RecapRankingTarget.Rankings
+    else -> null
+}
+
 /** Where the `add-score` deep link lands: the steppers on the recap, or the History page; null = nothing to do. */
 enum class AddScoreTarget { Inline, History }
 

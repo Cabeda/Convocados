@@ -412,6 +412,7 @@
     <string name="tier_down_title">Os limites dos níveis mudaram</string>
     <string name="tier_down_body">A duração da Época mudou e os limites também. Estás agora em %1$s — sobe outra vez.</string>
     <string name="continue_action">Continuar</string>
+    <string name="season">Época</string>
     <string name="seasons">Épocas</string>
     <string name="no_seasons">Ainda não há épocas.</string>
     <string name="start_new_season">Iniciar uma nova época</string>

@@ -1631,6 +1631,7 @@ statsGoals: "Tore",
   // ADR 0055 — payer notifications
   payerAssignedBody: "Du sammelst für {title} ein. Füge deine Zahlungsdaten hinzu (mindestens eine MB-Way-Nummer) und aktiviere die Freigabe, damit die Gruppe weiß, wohin sie zahlen soll.",
   payerChangedBody: "{name} sammelt für {title} statt dir ein.",
+  payerCollectingBody: "{name} sammelt für {title} ein.",
   payNudgeStage1: "💸 Du musst {amount} zahlen — tippe, um zu bezahlen",
   payNudgeStage1Payer: "💸 Du musst {amount} an {payer} zahlen — tippe, um zu bezahlen",
   payNudgeStage2: "⏰ Noch offen — {amount} für {title}",
