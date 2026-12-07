@@ -712,6 +712,16 @@ describe("notification dead-letter visibility (#1775)", () => {
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 2 });
   });
 
+  it("keeps the in-app notification when the provider cannot send the push", async () => {
+    await seedEvent(true);
+    await seedJob();
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+    // Push cannot land, so the inbox is the only channel left: the failed send
+    // must not leave the recipient with nothing to read.
+    const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
+    expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
+  });
+
   it("reports 24h NotificationJob dead-letters beside scheduler.failedJobs", async () => {
     const oldNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
@@ -748,5 +758,24 @@ describe("notification dead-letter visibility (#1775)", () => {
     expect(row?.failedAt?.getTime()).toBe(failedAt.getTime());
     expect(row?.deadLettered).toBe(true);
     expect(row?.source).toBe("notification");
+  });
+
+  it("counts a provider-accepted device send as delivered, not dead-lettered", async () => {
+    const { generateKeyPairSync } = await import("crypto");
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({ project_id: "test-project", client_email: "sa@test.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "tok", expires_in: 3600 }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ name: "projects/test/messages/1" }) });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await seedEvent(true);
+      await seedJob();
+      await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("fcm.googleapis.com"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+    }
   });
 });

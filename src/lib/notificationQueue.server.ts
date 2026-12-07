@@ -376,6 +376,8 @@ async function _doDrain(): Promise<DrainResult> {
             const audience = await resolveJobAudience(group.eventId, group.type, {
               excludeUserIds: group.senderClientId ? [group.senderClientId] : [],
             });
+            // Write the inbox once before the sent verdict; retries would duplicate it (#1775).
+            if (group.jobs.every((job) => job.retryCount === 0)) await createInAppNotifications(audience, group.type, group.payload);
             const pushResult = await sendPushToEvent(
               group.eventId,
               group.payload.title,
@@ -391,7 +393,6 @@ async function _doDrain(): Promise<DrainResult> {
             // A total provider failure is not a delivery: retry it so the
             // dead-letter readout can see it (#1775).
             if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
-            await createInAppNotifications(audience, group.type, group.payload);
             for (const job of group.jobs) {
               await markDelivered(job);
             }
@@ -434,6 +435,8 @@ async function _doDrain(): Promise<DrainResult> {
               ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
+            // Write the inbox once before the sent verdict; retries would duplicate it (#1775).
+            if (job.retryCount === 0) await createInAppNotifications(audience, type, payload);
             const pushResult = await sendPushToEvent(
               job.eventId,
               payload.title,
@@ -449,7 +452,6 @@ async function _doDrain(): Promise<DrainResult> {
             // A total provider failure is not a delivery: retry it so the
             // dead-letter readout can see it (#1775).
             if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
-            await createInAppNotifications(audience, type, payload);
             await markDelivered(job);
             delivered += 1;
           } catch (err: unknown) {

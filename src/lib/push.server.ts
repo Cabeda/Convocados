@@ -286,14 +286,10 @@ async function sendFcmMessage(token: string, title: string, body: string, data?:
 }
 
 /** Send FCM messages in batch, reporting what the provider actually accepted. */
-async function sendFcmBatch(
-  messages: { token: string; title: string; body: string; data?: Record<string, string> }[],
-): Promise<{ attempted: number; accepted: number }> {
+async function sendFcmBatch(messages: { token: string; title: string; body: string; data?: Record<string, string> }[]): Promise<{ attempted: number; accepted: number }> {
   if (messages.length === 0) return { attempted: 0, accepted: 0 };
   const limit = pLimit(PUSH_CONCURRENCY);
-  const results = await Promise.allSettled(
-    messages.map((m) => limit(() => sendFcmMessage(m.token, m.title, m.body, m.data))),
-  );
+  const results = await Promise.allSettled(messages.map((m) => limit(() => sendFcmMessage(m.token, m.title, m.body, m.data))));
   const accepted = results.filter((result) => result.status === "fulfilled" && result.value).length;
   return { attempted: messages.length, accepted };
 }
@@ -434,9 +430,7 @@ export async function sendPushToEvent(
   const prefsMap = new Map(prefsRows.map((p) => [p.userId, { ...DEFAULTS, ...p }]));
 
   // App push (FCM)
-  const appPush = sendAppPushToEventUsers(
-    recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType,
-  );
+  const appPush = sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType);
   const webPushAttempts: Promise<{ attempted: boolean; accepted: boolean }>[] = [];
 
   // Web push
@@ -459,12 +453,8 @@ export async function sendPushToEvent(
             if (!sub.userId) return { attempted: false, accepted: false };
             if (jobType) {
               const prefs = prefsMap.get(sub.userId) ?? DEFAULTS;
-              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) {
-                return { attempted: false, accepted: false };
-              }
-              if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) {
-                return { attempted: false, accepted: false };
-              }
+              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) return { attempted: false, accepted: false };
+              if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) return { attempted: false, accepted: false };
             }
 
             const t = createT((sub.locale as Locale) ?? "en");

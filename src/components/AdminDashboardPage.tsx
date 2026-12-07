@@ -439,7 +439,7 @@ export default function AdminDashboardPage() {
                               <TableCell>{f.type}</TableCell>
                               <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>{f.eventId ?? "—"}</TableCell>
                               <TableCell sx={{ whiteSpace: "nowrap", fontSize: 12 }}>
-                                {f.failedAt ? new Date(f.failedAt).toISOString().replace("T", " ").slice(0, 16) : "—"}
+                                {f.failedAt ? new Date(f.failedAt).toLocaleString(dateFormatTag(detectLocale())) : "—"}
                               </TableCell>
                               <TableCell>
                                 <Chip

@@ -84,9 +84,7 @@ export async function getAdminStats() {
 
   // Scheduler jobs that have recorded a failure reason — retrying and
   // dead-lettered — plus notification dead-letters, which carry no reason but
-  // are the same kind of "the app stopped telling people" signal. Admin-only
-  // (the public /api/health shows the counts only, and never echoes internal
-  // error text).
+  // mean the same thing: the app stopped telling people. Admin-only.
   const [scheduledFailures, notificationDeadLetters] = await Promise.all([
     getRecentJobFailures(),
     getRecentNotificationDeadLetters(),
