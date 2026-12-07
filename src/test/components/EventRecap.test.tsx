@@ -119,6 +119,19 @@ describe("EventRecap", () => {
     expect(await screen.findByRole("button", { name: "I've paid" })).toBeInTheDocument();
   });
 
+  it("shows the payments tile for a cost that was never split, without inventing a task (#1754)", async () => {
+    // The price is set but this game has no roll: there is nothing to settle, so
+    // no pay row and no amber dot — but the money surface still belongs on the page.
+    mount({
+      ...base, hasCost: true, gamePayments: [], allPaid: true, hasPendingPastPayments: false,
+      gameConfig: { gameId: "g1", mode: "tracked", payerName: null, payerIsPlayer: false },
+    });
+    await screen.findByTestId("last-game-recap");
+    expect(screen.getByRole("link", { name: /Payments/ })).toHaveAttribute("href", "/events/e1/payments");
+    expect(screen.queryByRole("button", { name: "I've paid" })).toBeNull();
+    expect(screen.queryByText(/You owe/)).toBeNull();
+  });
+
   it("does not show the amber dot for information the viewer cannot act on", async () => {
     mount({ ...base, gameConfig: { ...base.gameConfig, payerName: null } });
     expect(await screen.findByText("You owe €5")).toBeInTheDocument();
