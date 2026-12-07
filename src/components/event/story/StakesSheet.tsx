@@ -76,7 +76,7 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
               <Box component="li" key={p.name} sx={{ display: "flex", justifyContent: "space-between", gap: 1, minHeight: 32, alignItems: "center", ...typo.caption }}>
                 <span>{p.name}{crewOf(p.name) ? <Box component="span" sx={{ color: "text.secondary" }}> · {crewOf(p.name)}</Box> : null}</span>
                 <Box component="span" sx={{ color: "text.secondary", fontVariantNumeric: "tabular-nums", textAlign: "right" }}>
-                  {data.rankEnabled
+                  {data.rankEnabled && p.name === viewerName
                     ? t("stakesPreviewRow", { delta: signed(p.rpDelta), place: p.placeAfter })
                     : t("stakesPreviewPts", { n: stakeOf(p.name)?.contribution ?? p.contribution })}
                 </Box>

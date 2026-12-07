@@ -314,14 +314,21 @@ describe("Teams — what is at stake", () => {
   // preview says the RP, the shared Place and the Tier that would leave Jose in.
   const scenario = (outcome: string, pts: number, placeAfter: number, tierAfter: number) => ({
     outcome,
-    players: [{ name: "Jose Silva", side: "teamOne", crewId: "c1", crewName: "Sharks", contribution: pts, rpDelta: pts, rankBefore: 9, rankAfter: 9 + pts, tierBefore: 2, tierAfter, placeBefore: 2, placeAfter }],
+    players: [
+      { name: "Jose Silva", side: "teamOne", crewId: "c1", crewName: "Sharks", contribution: pts, rpDelta: pts, rankBefore: 9, rankAfter: 9 + pts, tierBefore: 2, tierAfter, placeBefore: 2, placeAfter },
+      // The server strips every non-viewer's private movement (rpDelta 0, placeAfter = placeBefore) and keeps only the public points.
+      { name: "Ana Costa", side: "teamOne", crewId: "c1", crewName: "Sharks", contribution: pts, rpDelta: 0, rankBefore: 5, rankAfter: 5, tierBefore: 1, tierAfter: 1, placeBefore: 4, placeAfter: 4 },
+    ],
     crews: [{ crewId: "c1", name: "Sharks", roundScore: pts, membersInLineup: 1, positionBefore: 2, positionAfter: 1, passed: 1 }],
   });
   const active = (s: ReturnType<typeof fakeServer>) => s.on("POST", "/stakes-preview", () => ({
     active: true,
     preview: {
       seasonId: "s1", seasonName: "Autumn", rankEnabled: true, roundAvailable: true, roundsCounted: 2, viewerName: "Jose Silva",
-      lineup: [{ name: "Jose Silva", side: "teamOne", crewId: "c1", crewName: "Sharks", participant: true }],
+      lineup: [
+        { name: "Jose Silva", side: "teamOne", crewId: "c1", crewName: "Sharks", participant: true },
+        { name: "Ana Costa", side: "teamOne", crewId: "c1", crewName: "Sharks", participant: true },
+      ],
       scenarios: [scenario("teamOne", 3, 1, 3), scenario("draw", 1, 2, 2), scenario("teamTwo", 0, 3, 2)],
     },
   }));
@@ -354,6 +361,19 @@ describe("Teams — what is at stake", () => {
     await user.click(within(dialog).getAllByRole("button", { name: /win$/ })[1]);
     expect(you()).toHaveTextContent("+0 RP → 9 RP · Place 3 · Gold");
     expect(dialog.textContent).not.toMatch(/provisional|unlocks at/i);
+  });
+
+  it("shows a teammate's public points, never the zeroed private movement the server withholds", async () => {
+    const user = userEvent.setup();
+    renderPage(game(), active);
+    await user.click(await screen.findByRole("button", { name: "What's at stake" }));
+    const dialog = await screen.findByRole("dialog", { name: "What's at stake" });
+    const ana = () => within(dialog).getByText("Ana Costa").closest("li") as HTMLElement;
+    await waitFor(() => expect(ana()).toHaveTextContent("3 pts"));
+    expect(ana()).not.toHaveTextContent(/RP|Place/);
+    expect(within(dialog).getByText("Jose Silva").closest("li")).toHaveTextContent("+3 RP · Place 1");
+    await user.click(within(dialog).getByRole("button", { name: "Draw" }));
+    expect(ana()).toHaveTextContent("1 pts");
   });
 
   it("opens a sheet that traps focus, answers to Escape, and hands focus back to the button", async () => {
