@@ -1444,6 +1444,59 @@ describe("PUT /api/events/[id]/sport", () => {
     expect(debits).toHaveLength(10);
     expect(debits.every((d) => d.amountCents === 600)).toBe(true);
   });
+
+  it("re-prices the payer's credit when a sport change rewrites the share (#1746)", async () => {
+    // The payer fronts the whole cost including their own share, so the charge
+    // debit needs a matching credit. A reprice must move both legs or the payer
+    // shows the difference as outstanding debt and the join gate blocks them.
+    const event = await prisma.event.create({
+      data: {
+        title: "Sport reprice with payer", location: "Court",
+        dateTime: new Date(Date.now() + 86400_000),
+        sport: "futsal", maxPlayers: 10,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() + 86400_000), status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.eventCost.create({ data: { eventId: event.id, totalAmount: 60, currency: "EUR" } });
+    const eventPlayers = [];
+    for (let i = 0; i < 10; i++) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: `Player ${i}` } });
+      eventPlayers.push(ep);
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep.id, order: i, status: "active" },
+      });
+    }
+    await prisma.game.update({ where: { id: game.id }, data: { payerEventPlayerId: eventPlayers[0].id } });
+    await syncGamePayments(game.id, event.id);
+
+    const creditBefore = await prisma.walletTransaction.findFirstOrThrow({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "payment_received", direction: "credit" },
+    });
+    expect(creditBefore.amountCents).toBe(600);
+
+    const res = await updateSport(putCtx({ id: event.id }, { sport: "padel" }));
+    expect(res.status).toBe(200);
+
+    const payerDebit = await prisma.walletTransaction.findFirstOrThrow({
+      where: {
+        eventId: event.id, eventInstanceId: game.id, reason: "per_game_share",
+        direction: "debit", userId: creditBefore.userId,
+      },
+    });
+    expect(payerDebit.amountCents).toBe(1500);
+    const creditAfter = await prisma.walletTransaction.findFirstOrThrow({
+      where: {
+        eventId: event.id, eventInstanceId: game.id, reason: "payment_received",
+        direction: "credit", userId: creditBefore.userId,
+      },
+    });
+    expect(creditAfter.amountCents).toBe(1500);
+    // The payer fronted the venue and their own share is covered: net zero.
+    expect(payerDebit.amountCents - creditAfter.amountCents).toBe(0);
+  });
 });
 
 // ─── GET /api/events/public ─────────────────────────────────────────────────

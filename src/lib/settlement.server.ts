@@ -419,21 +419,37 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
       });
       if (payerRow && payerRow.amount > 0) {
         const userId = payerRow.eventPlayer.userId ?? (await ensureSystemUserId(eventId, payerRow.eventPlayer.name, db));
-        await postLedgerEntry(
-          {
-            eventId,
-            userId,
-            amountCents: Math.round(payerRow.amount * 100),
-            currency: effective.currency,
-            direction: "credit",
-            reason: "payment_received",
-            statusAfter: "paid",
-            eventInstanceId: gameId,
-            markedById: "payer-auto",
-            idempotencyKey: ledgerKey("received", eventId, userId, gameId),
-          },
-          db,
-        );
+        const amountCents = Math.round(payerRow.amount * 100);
+        const receivedKey = ledgerKey("received", eventId, userId, gameId);
+        // A reprice moves the payer's share after the credit was first posted.
+        // postLedgerEntry dedupes on the stable key, so rewrite the existing
+        // credit instead of leaving the old amount; otherwise the payer carries
+        // the difference as debt and the join gate blocks them.
+        const existingCredit = await db.walletTransaction.findUnique({
+          where: { idempotencyKey: receivedKey },
+          select: { id: true, amountCents: true },
+        });
+        if (existingCredit) {
+          if (existingCredit.amountCents !== amountCents) {
+            await db.walletTransaction.update({ where: { id: existingCredit.id }, data: { amountCents } });
+          }
+        } else {
+          await postLedgerEntry(
+            {
+              eventId,
+              userId,
+              amountCents,
+              currency: effective.currency,
+              direction: "credit",
+              reason: "payment_received",
+              statusAfter: "paid",
+              eventInstanceId: gameId,
+              markedById: "payer-auto",
+              idempotencyKey: receivedKey,
+            },
+            db,
+          );
+        }
       }
     }
   };
