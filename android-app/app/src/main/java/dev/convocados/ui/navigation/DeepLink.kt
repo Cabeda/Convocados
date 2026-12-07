@@ -4,6 +4,26 @@ import android.content.Intent
 import android.net.Uri
 
 /**
+ * What [AppNavigation] does with a deep link once authentication allows it.
+ *
+ * [replacesLoginWall] travels with the action so a caller cannot apply it
+ * without first leaving Login — a payment link opens outside the nav graph.
+ */
+sealed interface DeepLinkAction {
+    val replacesLoginWall: Boolean
+
+    data class Navigate(
+        val route: String,
+        override val replacesLoginWall: Boolean,
+    ) : DeepLinkAction
+
+    data class OpenWebPaymentDetails(
+        val url: String,
+        override val replacesLoginWall: Boolean,
+    ) : DeepLinkAction
+}
+
+/**
  * Deep-link entry point for the Android app.
  *
  * Two consumers share the `Intent` delivered to [MainActivity]:
@@ -95,6 +115,25 @@ object DeepLink {
         val id = userId(url) ?: return null
         val fragment = uri.fragment ?: PAYMENT_DETAILS_FRAGMENT
         return "${serverUrl.trimEnd('/')}/users/$id#$fragment"
+    }
+
+    /**
+     * Resolve [url] to what [AppNavigation] does once authentication allows it,
+     * or null when the URL is not handled (OAuth callback, unknown host).
+     * [onLogin] is carried into [DeepLinkAction.replacesLoginWall] so the
+     * payment branch is reached only after the Login wall is replaced (#1722).
+     */
+    fun actionFor(url: String, serverUrl: String, onLogin: Boolean): DeepLinkAction? {
+        paymentDetailsWebUrl(url, serverUrl)?.let {
+            return DeepLinkAction.OpenWebPaymentDetails(it, replacesLoginWall = onLogin)
+        }
+        if (eventId(url) != null) {
+            // No dashboard on Android — event pushes land on Games, which
+            // selects the event from the unchanged deep link.
+            return DeepLinkAction.Navigate(Route.Games.route, replacesLoginWall = onLogin)
+        }
+        val route = deepLinkToRoute(url) ?: return null
+        return DeepLinkAction.Navigate(route, replacesLoginWall = onLogin)
     }
 
     /** Return whether an event deep link requests the payment prompt. */

@@ -92,31 +92,24 @@ fun AppNavigation(
     LaunchedEffect(deepLink, isAuthenticated) {
         if (deepLink == null) return@LaunchedEffect
         if (!isAuthenticated && !(dev.convocados.BuildConfig.DEBUG && deepLink.contains("/demo"))) return@LaunchedEffect
-        // Android has no payment editor; open the web card the push points at
-        // rather than landing on a profile screen that cannot submit it (#1722).
-        if (DeepLink.isPaymentDetailsLink(deepLink)) {
-            DeepLink.paymentDetailsWebUrl(deepLink, serverUrl)?.let(context::openInCustomTab)
-            return@LaunchedEffect
-        }
-        val route = DeepLink.deepLinkToRoute(deepLink) ?: return@LaunchedEffect
-        val eventId = DeepLink.eventId(deepLink)
         // Arriving from sign-in: replace the Login wall with Games first, so
         // Back from the deep-linked screen returns to the app, not sign-in.
+        // This runs before the payment branch, which leaves the nav graph —
+        // otherwise a signed-out payer stays on an authenticated Login (#1722).
         val onLogin = navController.currentBackStackEntry?.destination?.route == Route.Login.route
-        if (eventId != null) {
-            navController.navigate(Route.Games.route) {
-                launchSingleTop = true
-                if (onLogin) popUpTo(Route.Login.route) { inclusive = true }
-            }
-            return@LaunchedEffect
-        }
-        if (onLogin) {
+        val action = DeepLink.actionFor(deepLink, serverUrl, onLogin) ?: return@LaunchedEffect
+        if (action.replacesLoginWall) {
             navController.navigate(Route.Games.route) {
                 popUpTo(Route.Login.route) { inclusive = true }
                 launchSingleTop = true
             }
         }
-        navController.navigate(route) { launchSingleTop = true }
+        when (action) {
+            is DeepLinkAction.Navigate -> navController.navigate(action.route) { launchSingleTop = true }
+            // Android has no payment editor; open the web card the push points at
+            // rather than landing on a profile screen that cannot submit it (#1722).
+            is DeepLinkAction.OpenWebPaymentDetails -> context.openInCustomTab(action.url)
+        }
     }
 
     // Navigate to games when auth completes (after processingAuth flips to false)

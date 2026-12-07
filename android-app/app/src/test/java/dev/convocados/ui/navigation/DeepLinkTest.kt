@@ -258,6 +258,61 @@ class DeepLinkTest {
         assertNull(DeepLink.paymentDetailsWebUrl("/users/user-abc", "https://staging.example"))
     }
 
+    // A signed-out payer who signs in from the nudge must not stay on Login (#1722).
+    @Test
+    fun `payment details deep link replaces the login wall before opening the card`() {
+        assertEquals(
+            DeepLinkAction.OpenWebPaymentDetails(
+                "https://staging.example/users/user-abc#payment-details",
+                replacesLoginWall = true,
+            ),
+            DeepLink.actionFor(
+                "/users/user-abc#payment-details",
+                serverUrl = "https://staging.example",
+                onLogin = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `payment details deep link opened while signed in does not reset navigation`() {
+        assertEquals(
+            DeepLinkAction.OpenWebPaymentDetails(
+                "https://convocados.cabeda.dev/users/user-abc#payment-details",
+                replacesLoginWall = false,
+            ),
+            DeepLink.actionFor(
+                "https://convocados.cabeda.dev/users/user-abc#payment-details",
+                serverUrl = "https://convocados.cabeda.dev",
+                onLogin = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `profile and event links keep their post-auth destination`() {
+        assertEquals(
+            DeepLinkAction.Navigate("user/user-abc", replacesLoginWall = true),
+            DeepLink.actionFor("/users/user-abc", "https://staging.example", onLogin = true),
+        )
+        assertEquals(
+            DeepLinkAction.Navigate("games", replacesLoginWall = false),
+            DeepLink.actionFor("convocados://events/evt-abc", "https://staging.example", onLogin = false),
+        )
+    }
+
+    @Test
+    fun `unhandled links have no post-auth action`() {
+        assertNull(DeepLink.actionFor("convocados://auth?code=abc", "https://staging.example", onLogin = true))
+        assertNull(
+            DeepLink.actionFor(
+                "https://convocados.cabeda.dev/unknown",
+                "https://staging.example",
+                onLogin = true,
+            ),
+        )
+    }
+
     // ── invite link survives sign-in ─────────────────────────────────────────
 
     @Test
