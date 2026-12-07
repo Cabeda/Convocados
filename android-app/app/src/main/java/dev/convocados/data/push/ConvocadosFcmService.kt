@@ -164,7 +164,7 @@ class ConvocadosFcmService : FirebaseMessagingService() {
             "post_game" -> CHANNEL_POST_GAME
             "payment_confirmed", "payment_self_reported",
             "payment_payer_check_in",
-            "payer_assigned", "payer_changed" -> CHANNEL_PAYMENT_REMINDERS
+            "payer_assigned", "payer_changed", "payer_collecting" -> CHANNEL_PAYMENT_REMINDERS
             // Tier 1 — Event-level
             "game_cancelled" -> CHANNEL_EVENT_UPDATES
             "game_invite" -> CHANNEL_EVENT_UPDATES

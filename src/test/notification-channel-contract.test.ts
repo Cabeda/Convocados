@@ -49,6 +49,7 @@ const EXPECTED_CHANNEL: Record<NotificationJobType, AndroidChannel> = {
   payment_payer_check_in: "CHANNEL_PAYMENT_REMINDERS",
   payer_assigned: "CHANNEL_PAYMENT_REMINDERS",
   payer_changed: "CHANNEL_PAYMENT_REMINDERS",
+  payer_collecting: "CHANNEL_PAYMENT_REMINDERS",
   payer_vacant: "CHANNEL_EVENT_UPDATES",
   crew_captain_nominated: "CHANNEL_EVENT_UPDATES",
   crew_captain_accepted: "CHANNEL_EVENT_UPDATES",

@@ -1581,6 +1581,7 @@ statsGoals: "Goles",
   // ADR 0055 — payer notifications
   payerAssignedBody: "Estás cobrando para {title}. Añade tus datos de pago (al menos un número MB Way) y activa la compartición para que el grupo sepa dónde pagar.",
   payerChangedBody: "{name} está cobrando para {title} en tu lugar.",
+  payerCollectingBody: "{name} está cobrando para {title}.",
   payNudgeStage1: "💸 Debes {amount} — toca para pagar",
   payNudgeStage1Payer: "💸 Le debes {amount} a {payer} — toca para pagar",
   payNudgeStage2: "⏰ Sigue pendiente — {amount} para {title}",

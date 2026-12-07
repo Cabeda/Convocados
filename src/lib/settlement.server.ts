@@ -678,12 +678,12 @@ export interface PaymentConfig {
 }
 
 /**
- * Fire `game_payer_set` after a payer is assigned to a game that has already
- * ended (#1359). The payload answers "who do I pay, how, and how much": the
+ * Fire `game_payer_set` when a payer is assigned to a game (#1359), before or
+ * after it has been played. The payload answers "who do I pay, how, and how much": the
  * payer's display name, the event's effective payment methods (temp override
- * wins over the template), and the fixed per-player share. Best-effort — a
- * missing event/cost/payer name or a pre-game assignment fires nothing, and
- * errors never propagate into the caller's request.
+ * wins over the template), the fixed per-player share and whether the game has
+ * ended. Best-effort — a missing event/cost/payer name fires nothing, and errors
+ * never propagate into the caller's request.
  */
 async function fireGamePayerSet(
   eventId: string,
@@ -700,10 +700,11 @@ async function fireGamePayerSet(
   if (current?.payerStoodDownAt) return; // role is Vacant; never publish withdrawn details
 
   // A cancelled game never happened — never ask anyone to pay for it. "Ended"
-  // means played, or past kickoff + duration (and not cancelled).
+  // means played, or past kickoff + duration (and not cancelled). The announcement
+  // goes out either way — the group hears who is collecting as it happens — and
+  // `gameEnded` lets a subscriber hold the "pay now" instruction until it is true.
   if (game.status === "cancelled") return;
-  const ended = game.status === "played" || isGameEnded(game.dateTime, event.durationMinutes);
-  if (!ended) return;
+  const gameEnded = game.status === "played" || isGameEnded(game.dateTime, event.durationMinutes);
 
   let payerName: string | null = null;
   let payerUserId: string | null = null;
@@ -736,16 +737,19 @@ async function fireGamePayerSet(
     paymentMethods,
     amountPerPlayer: perPlayerShare(effective.total, effective.maxPlayers),
     currency: effective.currency,
+    gameEnded,
   }).catch(() => {});
 }
 
 
 /**
- * Tell the incoming and outgoing Payer, and nobody else (#1551). Best-effort: a
- * notification never fails the payment config change.
+ * Tell the incoming and outgoing Payer (#1551), and then everyone else on the
+ * roster who is collecting, as it happens. Best-effort: a notification never
+ * fails the payment config change.
  */
 async function notifyPayerChange(
   eventId: string,
+  gameId: string,
   previousEventPlayerId: string | null,
   nextEventPlayerId: string | null,
   nextExternalName: string | null,
@@ -791,6 +795,35 @@ async function notifyPayerChange(
       recipientUserIds: [outgoing.userId],
     });
   }
+
+  if (!incomingName) return;
+
+  // Everyone else on the roster. The actor made the change, and the two payers just got a message that says it
+  // for them. Players who muted player activity on this event keep their mute.
+  const roster = await prisma.gameParticipant.findMany({
+    where: activeParticipantsWhere(gameId),
+    select: { eventPlayer: { select: { userId: true } } },
+  });
+  const told = new Set([actorUserId, incoming?.userId, outgoing?.userId].filter((id): id is string => !!id));
+  const candidates = [...new Set(roster.map((p) => p.eventPlayer.userId).filter((id): id is string => !!id))].filter(
+    (id) => !told.has(id),
+  );
+  if (candidates.length === 0) return;
+  const muted = await prisma.eventFollow.findMany({
+    where: { eventId, userId: { in: candidates }, mutePlayerActivity: true },
+    select: { userId: true },
+  });
+  const mutedIds = new Set(muted.map((m) => m.userId));
+  const recipientUserIds = candidates.filter((id) => !mutedIds.has(id));
+  if (recipientUserIds.length === 0) return;
+  await enqueueNotification(eventId, "payer_collecting", {
+    title: event.title,
+    key: "payerCollectingBody",
+    params: { name: incomingName, title: event.title },
+    url,
+    spotsLeft: 0,
+    recipientUserIds,
+  });
 }
 
 /**
@@ -906,7 +939,7 @@ export async function setPaymentConfig(
     nextEventPlayerId !== (game.payerEventPlayerId ?? null) ||
     payerExternalName !== (game.payerExternalName ?? null);
   if (payerChanged) {
-    await notifyPayerChange(eventId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
+    await notifyPayerChange(eventId, gameId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
       () => {},
     );
   }

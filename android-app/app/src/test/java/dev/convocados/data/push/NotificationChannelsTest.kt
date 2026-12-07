@@ -47,7 +47,7 @@ class NotificationChannelsTest {
     fun `payment types route to payment channel`() {
         for (type in listOf(
             "payment_confirmed", "payment_self_reported", "payment_payer_check_in",
-            "payer_assigned", "payer_changed",
+            "payer_assigned", "payer_changed", "payer_collecting",
         )) {
             assertEquals(type, ConvocadosFcmService.CHANNEL_PAYMENT_REMINDERS, ConvocadosFcmService.channelIdFor(type))
         }

@@ -43,6 +43,7 @@ export type NotificationJobType =
   | "payment_payer_check_in"
   | "payer_assigned"
   | "payer_changed"
+  | "payer_collecting"
   | "payer_vacant"
   | "recruitment"
   | "few_spots_left"
