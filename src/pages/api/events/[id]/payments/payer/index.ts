@@ -28,7 +28,8 @@ const NO_GAME = {
  * (ADR 0055). Deliberately small: the payments screen does not need the whole
  * settlement roll to render one name and two buttons.
  *
- * An Owner or Admin also gets `canManage` and the roster `candidates`, so they
+ * Whoever may mutate the Event (Owner, Admin, or the link holder of an ownerless
+ * unlisted Event, the same set `PATCH /payments/config` accepts) also gets `canManage` and the roster `candidates`, so they
  * can put someone else in the role (a player who cannot claim it themselves, or
  * a Vacant role nobody has picked up). Players never see the roster here.
  */

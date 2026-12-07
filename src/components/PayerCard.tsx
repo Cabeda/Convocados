@@ -30,7 +30,14 @@ interface PayerState {
  * An owner or admin can also name the collector, so the role never depends on
  * the right player finding the button themselves.
  */
-export function PayerCard({ eventId }: { eventId: string }) {
+export function PayerCard({
+  eventId, openChooser = false, onChooserOpened,
+}: {
+  eventId: string;
+  /** Open the "choose who collects" dialog as soon as the viewer is known to be allowed to (a link from the event page). */
+  openChooser?: boolean;
+  onChooserOpened?: () => void;
+}) {
   const t = useT();
   const [state, setState] = useState<PayerState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,6 +58,13 @@ export function PayerCard({ eventId }: { eventId: string }) {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!openChooser || !state) return;
+    if (state.canManage && (state.candidates?.length ?? 0) > 0) setChooseOpen(true);
+    onChooserOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openChooser, state]);
+
   const act = async (action: "claim" | "stand-down") => {
     setBusy(true);
     setError(null);
@@ -68,6 +82,12 @@ export function PayerCard({ eventId }: { eventId: string }) {
     }
   };
 
+  const closeChoose = () => {
+    setChooseOpen(false);
+    setChosenId("");
+    setError(null);
+  };
+
   const assign = async () => {
     if (!state?.gameId || !chosenId) return;
     setBusy(true);
@@ -77,7 +97,7 @@ export function PayerCard({ eventId }: { eventId: string }) {
         params: { id: eventId },
         body: { gameId: state.gameId, mode: "tracked", payerEventPlayerId: chosenId },
       });
-      setChooseOpen(false);
+      closeChoose();
       await load();
     } catch {
       setError(t("payerCardError"));
@@ -145,9 +165,9 @@ export function PayerCard({ eventId }: { eventId: string }) {
           </Button>
         )}
       </Stack>
-      {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      {error && !chooseOpen && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
 
-      <Dialog open={chooseOpen} onClose={() => setChooseOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog open={chooseOpen} onClose={closeChoose} maxWidth="xs" fullWidth>
         <DialogTitle>{t("payerCardChoose")}</DialogTitle>
         <DialogContent>
           <FormControl fullWidth sx={{ mt: 1 }}>
@@ -163,9 +183,10 @@ export function PayerCard({ eventId }: { eventId: string }) {
               ))}
             </Select>
           </FormControl>
+          {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setChooseOpen(false)} disabled={busy}>{t("payerCardCancel")}</Button>
+          <Button onClick={closeChoose} disabled={busy}>{t("payerCardCancel")}</Button>
           <Button variant="contained" disabled={busy || !chosenId} onClick={() => void assign()}>
             {t("paymentsSave")}
           </Button>
