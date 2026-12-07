@@ -519,6 +519,7 @@
     <string name="notify_admin_section_title">Als Organisator erhältst du außerdem:</string>
     <string name="notify_admin_section_desc">Zahlungsbestätigungen von Spielern, selbst gemeldete Zahlungen, die deine Bestätigung brauchen, und Hinweise, wenn deinem Spiel Spieler fehlen.</string>
     <string name="added_player_confirm">%1$s hinzugefügt ✓</string>
+    <string name="season">Saison</string>
     <string name="seasons">Saisons</string>
     <string name="no_seasons">Noch keine Saisons.</string>
     <string name="start_new_season">Neue Saison starten</string>

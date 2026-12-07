@@ -10,25 +10,48 @@ import { tappable } from "./styles";
 import { typo } from "./typeScale";
 
 /**
- * Where the Ranking tile goes. The recap says "+143 points this season" in one plain line; the tile is
- * where the why lives. When this game moved the viewer's points that is the rank explainer filled in with
- * this game's numbers (the page the "your rank changed" push opens, and the one the Season page links to);
- * otherwise the rankings page.
+ * Where the Ranking tile goes when no Season is active. The recap says "+143 points this season" in
+ * one plain line; the tile is where the why lives. When this game moved the viewer's points that is
+ * the rank explainer filled in with this game's numbers (the page the "your rank changed" push opens,
+ * and the one the Season page links to). Otherwise the rankings page, which answers owners and admins
+ * alone: null for everyone else so the tile is not a dead end.
  */
-export function rankingHref(eventId: string, status: PostGameStatus): string {
+export function rankingHref(eventId: string, status: PostGameStatus, canViewRanking: boolean): string | null {
   const move = status.seasonRank;
-  if (!move?.counted || status.viewerTeam === null || status.viewerTeam === undefined) return `/events/${eventId}/rankings`;
-  const teamOne = outcomeFromScore(status.scoreOne, status.scoreTwo);
-  // `outcomeFromScore` is team one's point of view; the explainer reads the viewer's.
-  const outcome: RankOutcome = status.viewerTeam === 0 ? teamOne : teamOne === 1 ? 0 : teamOne === 0 ? 1 : 0.5;
-  return buildRankExplainerHref(eventId, { seasonId: move.seasonId, rank: move.after, delta: move.delta, outcome });
+  if (move?.counted && status.viewerTeam !== null && status.viewerTeam !== undefined) {
+    const teamOne = outcomeFromScore(status.scoreOne, status.scoreTwo);
+    // `outcomeFromScore` is team one's point of view; the explainer reads the viewer's.
+    const outcome: RankOutcome = status.viewerTeam === 0 ? teamOne : teamOne === 1 ? 0 : teamOne === 0 ? 1 : 0.5;
+    return buildRankExplainerHref(eventId, { seasonId: move.seasonId, rank: move.after, delta: move.delta, outcome });
+  }
+  return canViewRanking ? `/events/${eventId}/rankings` : null;
+}
+
+export interface RecapLinksProps {
+  eventId: string;
+  status: PostGameStatus;
+  showPayments: boolean;
+  /** The Season whose period contains today; the Ranking tile opens it. */
+  activeSeason: { id: string; name: string } | null;
+  /** Skill ratings are on for this event: the Ranking fallback. */
+  rankingOn: boolean;
+  /** The viewer is an owner or event admin, the only people the Skill Rating page answers. */
+  canViewRanking: boolean;
 }
 
 /** Where the rest of the last game lives: its details, its money, the ranking. Every tile says what it holds. */
-export function RecapLinks({ eventId, status, showPayments }: { eventId: string; status: PostGameStatus; showPayments: boolean }) {
+export function RecapLinks({ eventId, status, showPayments, activeSeason, rankingOn, canViewRanking }: RecapLinksProps) {
   const t = useT();
   const paid = summarizePayments(status.gamePayments ?? []);
   const played = status.lastGamePlayerCount;
+  // The active Season first; the Skill Rating page only when there is none and the viewer
+  // can actually use it (its API answers owners and admins alone); otherwise no tile.
+  const fallbackHref = rankingHref(eventId, status, canViewRanking);
+  const ranking = activeSeason
+    ? { key: "ranking", label: t("season"), icon: <LeaderboardIcon fontSize="small" />, href: `/events/${eventId}/seasons/${activeSeason.id}`, sub: activeSeason.name }
+    : rankingOn && fallbackHref
+      ? { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: fallbackHref, sub: t("recapLinkRankingSub") }
+      : null;
   const tiles = [
     {
       key: "game", label: t("recapLinkGame"), icon: <GroupsIcon fontSize="small" />, href: `/events/${eventId}/history`,
@@ -38,7 +61,7 @@ export function RecapLinks({ eventId, status, showPayments }: { eventId: string;
       key: "payments", label: t("recapLinkPayments"), icon: <PaymentsIcon fontSize="small" />, href: `/events/${eventId}/payments`,
       sub: status.gamePayments?.length ? t("recapLinkPaymentsSub", { paid: paid.paidCount, total: paid.totalCount }) : "\u00a0",
     }] : []),
-    { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: rankingHref(eventId, status), sub: t("recapLinkRankingSub") },
+    ...(ranking ? [ranking] : []),
   ];
   return (
     <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
