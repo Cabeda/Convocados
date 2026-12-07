@@ -71,12 +71,32 @@ fun crewChips(scenario: StakesScenario, liveScore: Map<String, Double>): List<Li
         }
     }
 
-/** What the selected result means for one person: their points, and (theirs alone) the Rank movement. */
-data class PlayerStakeView(val contribution: Int, val rpDelta: Int, val provisional: Boolean)
+/**
+ * What the selected result means for one person (theirs alone): their points and the exact RP it pays (+3 win, +1 draw,
+ * +0 loss, ADR 0058), the RP they would have then, and the Tier and shared Place that RP would give. [tierAfter] and
+ * [placeAfter] are null while the lineup has moved since the server's answer: the delta and the RP are known at once,
+ * the Tier and Place wait for the next answer rather than guessing.
+ */
+data class PlayerStakeView(
+    val contribution: Int,
+    val rpDelta: Int,
+    val rankAfter: Int? = null,
+    val tierAfter: Int? = null,
+    val placeAfter: Int? = null,
+)
 
 /** Per-name stakes for the selected result, with the live contribution where the lineup moved since the answer. */
 fun stakeMap(scenario: StakesScenario, livePoints: Map<String, Int>): Map<String, PlayerStakeView> =
-    scenario.players.associate { p -> p.name to PlayerStakeView(livePoints[p.name] ?: p.contribution, p.rpDelta, p.provisional) }
+    scenario.players.associate { p ->
+        val live = livePoints[p.name] ?: p.contribution
+        // RP is the Season's points, so the delta of a result IS the contribution of the side the person is on now.
+        val answered = live == p.contribution
+        p.name to if (answered) {
+            PlayerStakeView(live, p.rpDelta, p.rankAfter, p.tierAfter, p.placeAfter.takeIf { it > 0 })
+        } else {
+            PlayerStakeView(live, live, p.rankBefore + live, null, null)
+        }
+    }
 
 /** The lineups that go to the server: both sides need someone, in the order shown. */
 fun stakesLineups(teamOne: List<String>, teamTwo: List<String>): Pair<List<String>, List<String>>? =

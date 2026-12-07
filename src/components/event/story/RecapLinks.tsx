@@ -22,7 +22,7 @@ export function rankingHref(eventId: string, status: PostGameStatus, canViewRank
     const teamOne = outcomeFromScore(status.scoreOne, status.scoreTwo);
     // `outcomeFromScore` is team one's point of view; the explainer reads the viewer's.
     const outcome: RankOutcome = status.viewerTeam === 0 ? teamOne : teamOne === 1 ? 0 : teamOne === 0 ? 1 : 0.5;
-    return buildRankExplainerHref(eventId, { seasonId: move.seasonId, rank: move.after, delta: move.delta, outcome });
+    return buildRankExplainerHref(eventId, { seasonId: move.seasonId, rank: move.after, delta: move.delta, outcome, place: move.place });
   }
   return canViewRanking ? `/events/${eventId}/rankings` : null;
 }
@@ -47,10 +47,13 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
   // The active Season first; the Skill Rating page only when there is none and the viewer
   // can actually use it (its API answers owners and admins alone); otherwise no tile.
   const fallbackHref = rankingHref(eventId, status, canViewRanking);
+  // When this game counted for the viewer the fallback tile says where it left them: "Place 2 · 12 points".
+  const move = status.seasonRank;
+  const rankingSub = move?.counted && move.place ? t("recapLinkRankingSubPlace", { place: move.place, points: move.after }) : t("recapLinkRankingSub");
   const ranking = activeSeason
     ? { key: "ranking", label: t("season"), icon: <LeaderboardIcon fontSize="small" />, href: `/events/${eventId}/seasons/${activeSeason.id}`, sub: activeSeason.name }
     : rankingOn && fallbackHref
-      ? { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: fallbackHref, sub: t("recapLinkRankingSub") }
+      ? { key: "ranking", label: t("recapLinkRanking"), icon: <LeaderboardIcon fontSize="small" />, href: fallbackHref, sub: rankingSub }
       : null;
   const tiles = [
     {

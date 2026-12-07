@@ -128,7 +128,12 @@ export function useTeamsState({ event, refetch, notify, failed }: Input) {
   const stakeMap = useMemo(() => {
     if (!scenario) return undefined;
     const map: Record<string, PlayerStake> = {};
-    for (const p of scenario.players) map[p.name] = { contribution: livePoints?.[p.name] ?? p.contribution, rpDelta: p.rpDelta, passed: p.passed, provisional: p.provisional };
+    for (const p of scenario.players) {
+      map[p.name] = {
+        contribution: livePoints?.[p.name] ?? p.contribution, rpDelta: p.rpDelta, rankAfter: p.rankAfter,
+        placeAfter: p.placeAfter, tierBefore: p.tierBefore, tierAfter: p.tierAfter,
+      };
+    }
     return map;
   }, [scenario, livePoints]);
   const crewChips = useMemo<CrewHeaderChip[][] | undefined>(() => {

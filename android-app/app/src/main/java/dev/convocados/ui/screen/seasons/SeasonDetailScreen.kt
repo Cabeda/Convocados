@@ -27,7 +27,9 @@ import dev.convocados.data.api.CrewProposal
 import dev.convocados.data.api.CrewProposalCandidate
 import dev.convocados.data.api.CrewDraftInput
 import dev.convocados.data.api.SeasonDetail
+import dev.convocados.data.api.SeasonRankPayload
 import dev.convocados.data.api.SeasonMemberCandidate
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -39,6 +41,9 @@ class SeasonDetailViewModel @Inject constructor(
 ) : ViewModel() {
     private val _season = MutableStateFlow<SeasonDetail?>(null)
     val season: StateFlow<SeasonDetail?> = _season
+    /** Place, Tier and RP for every member (ungated); the table's stats come from the season's embedded leaderboard. */
+    private val _rank = MutableStateFlow<SeasonRankPayload?>(null)
+    val rank: StateFlow<SeasonRankPayload?> = _rank
     private val _canManage = MutableStateFlow(false)
     val canManage: StateFlow<Boolean> = _canManage
     private val _loading = MutableStateFlow(true)
@@ -74,8 +79,24 @@ class SeasonDetailViewModel @Inject constructor(
             runCatching { api.fetchSeasonDetail(eventId, seasonId) }
                 .onSuccess { _season.value = it.season }
                 .onFailure { _message.value = if (it is ApiException && it.code == 403) null else it.message }
+            runCatching { api.fetchSeasonRank(eventId, seasonId) }.onSuccess { _rank.value = it }
             loadProposals(eventId, seasonId)
             _loading.value = false
+        }
+    }
+
+    private var tableJob: Job? = null
+
+    /**
+     * The 15 s refresh while the screen is resumed: refetches the season (its embedded leaderboard) and its ranks only,
+     * with no spinner, no error toast and no reload of the crew proposals. A tick that lands while the last is in
+     * flight is dropped, and a failure keeps the last good table.
+     */
+    fun refreshTable(eventId: String, seasonId: String) {
+        if (tableJob?.isActive == true) return
+        tableJob = viewModelScope.launch {
+            runCatching { api.fetchSeasonDetail(eventId, seasonId) }.onSuccess { _season.value = it.season }
+            runCatching { api.fetchSeasonRank(eventId, seasonId) }.onSuccess { _rank.value = it }
         }
     }
 
@@ -194,6 +215,7 @@ fun SeasonDetailScreen(
     viewModel: SeasonDetailViewModel = hiltViewModel(),
 ) {
     val season by viewModel.season.collectAsStateWithLifecycle()
+    val seasonRank by viewModel.rank.collectAsStateWithLifecycle()
     val canManage by viewModel.canManage.collectAsStateWithLifecycle()
     val crewDrafts by viewModel.crewDrafts.collectAsStateWithLifecycle()
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
@@ -221,6 +243,8 @@ fun SeasonDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(eventId, seasonId) { viewModel.load(eventId, seasonId) }
+    // A running Season's table follows the games: refetch it every ~15 s while this screen is resumed.
+    PollWhileResumed(enabled = season?.status == "active" || season?.status == "review") { viewModel.refreshTable(eventId, seasonId) }
     LaunchedEffect(message) {
         message?.let { snackbarHostState.showSnackbar(it); viewModel.clearMessage() }
     }
@@ -375,6 +399,13 @@ fun SeasonDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(stringResource(if (isMember) R.string.season_leave else R.string.season_join)) }
                     }
+                }
+
+                // Player table (ADR 0058): shared Places, Tier, RP, stats and per-game results.
+                val playerTable = buildSeasonTable(seasonRank, s.leaderboard)
+                if (playerTable.rows.isNotEmpty() && s.status != "registration") {
+                    item { Text(stringResource(R.string.season_standings), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                    item { Card(Modifier.fillMaxWidth()) { SeasonPlayerTable(table = playerTable, youName = seasonRank?.youName, modifier = Modifier.padding(12.dp)) } }
                 }
 
                 // Crew league

@@ -50,16 +50,16 @@ function PlayerStandingsTable({ rows, label }: { rows: PlayerStanding[]; label: 
       <Table size="small" aria-label={label}>
         <TableHead>
           <TableRow>
-            <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
+            <TableCell sx={{ fontWeight: 700 }} title={t("seasonRankColPlace")}>#</TableCell>
             <TableCell sx={{ fontWeight: 700, minWidth: 140 }}>{label}</TableCell>
             <StatHeader label={t("leaderboardPoints")} title={t("leaderboardPoints")} />
             <StatHeader label={t("leaderboardPlayed")} title={t("leaderboardPlayed")} />
             <StatHeader label={t("leaderboardWins")} title={t("leaderboardWins")} />
             <StatHeader label={t("leaderboardDraws")} title={t("leaderboardDraws")} />
             <StatHeader label={t("leaderboardLosses")} title={t("leaderboardLosses")} />
-            <StatHeader label={t("leaderboardGoalsFor")} title={t("leaderboardGoalsFor")} />
-            <StatHeader label={t("leaderboardGoalsAgainst")} title={t("leaderboardGoalsAgainst")} />
-            <StatHeader label={t("leaderboardGoalDifference")} title={t("leaderboardGoalDifference")} />
+            <StatHeader label={t("leaderboardGoalsFor")} title={t("seasonRankTeamGoalsTitle", { name: t("seasonRankColGoalsFor") })} />
+            <StatHeader label={t("leaderboardGoalsAgainst")} title={t("seasonRankTeamGoalsTitle", { name: t("seasonRankColGoalsAgainst") })} />
+            <StatHeader label={t("leaderboardGoalDifference")} title={t("seasonRankTeamGoalsTitle", { name: t("seasonRankColGoalDifference") })} />
           </TableRow>
         </TableHead>
         <TableBody>
