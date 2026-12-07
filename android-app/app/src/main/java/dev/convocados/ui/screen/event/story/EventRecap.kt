@@ -32,7 +32,6 @@ import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.formatMoney
 import dev.convocados.util.openInCustomTab
-import dev.convocados.util.outcomeFromScore
 import java.time.Instant
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -218,7 +217,6 @@ fun EventRecap(
                         context.openInCustomTab(
                             buildRankExplainerUrl(
                                 serverUrl = serverUrl, eventId = eventId, seasonId = rank?.seasonId ?: seasonId,
-                                rank = rank?.after, delta = rank?.delta, outcome = outcomeFromScore(pg.scoreOne, pg.scoreTwo),
                             ),
                         )
                     },

@@ -4,7 +4,11 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { authorizeSeasonRequest, getSeasonForEvent } from "~/lib/seasonSetup.server";
 import { getSeasonRankPayload } from "~/lib/seasonRank.server";
 
-/** GET /api/events/:id/seasons/:seasonId/rank — Season Rank for Event members. */
+/**
+ * GET /api/events/:id/seasons/:seasonId/rank — Season Rank for Event members:
+ * each player's RP, Tier and shared Place in official order, the Season's scaled
+ * Tier edges and expected games. See ADR 0058.
+ */
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
   const seasonId = params.seasonId ?? "";
@@ -24,9 +28,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     ? (await prisma.eventPlayer.findFirst({ where: { eventId, userId: session.user.id }, select: { name: true } }))?.name ?? null
     : null;
 
-  // Per-game deltas are the viewer's private contribution — strip them from
-  // the shared player list; the post-game status exposes only the viewer's own.
-  const players = payload.players.map(({ deltas: _deltas, ...rest }) => rest);
-
-  return Response.json({ ...payload, players, youName });
+  // Ungated by `showCompetitiveData`, as before: RP, Tier and Place only. Per-game
+  // results and goals live on the (gated) leaderboard payload.
+  return Response.json({ ...payload, youName });
 };

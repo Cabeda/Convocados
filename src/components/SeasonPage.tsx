@@ -23,6 +23,7 @@ import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 import CrewProposalPanel from "./CrewProposalPanel";
 import { LeaderboardTables, type LeaderboardPayload } from "./LeaderboardTables";
 import { SeasonRankTable } from "./SeasonRankTable";
+import { useLiveRefresh } from "./useLiveRefresh";
 
 interface Member {
   membershipId: string;
@@ -139,6 +140,17 @@ export default function SeasonPage({ eventId, seasonId, crewInviteToken }: { eve
   }, [crewInviteToken, eventId, seasonId, t]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Live (ADR 0058): while the Season can still change, refetch the standings every 15 s (and on focus).
+  // Only the leaderboard is replaced, so a Crew draft or an open form is never reset by a poll.
+  const refreshLeaderboard = useCallback(async () => {
+    const data = (await apiRequest("GET /api/events/{id}/seasons/{seasonId}", {
+      params: { id: eventId, seasonId },
+    })) as { season: SeasonPayload };
+    setLeaderboard(data.season.leaderboard ?? null);
+  }, [eventId, seasonId]);
+  const seasonIsMoving = season?.status === "active" || season?.status === "review";
+  useLiveRefresh(refreshLeaderboard, { enabled: seasonIsMoving });
 
   useEffect(() => {
     if (!crewInviteToken || inviteClaimAttemptedRef.current) return;
@@ -659,7 +671,12 @@ export default function SeasonPage({ eventId, seasonId, crewInviteToken }: { eve
                     {t("seasonRankHowItWorks")}
                   </Button>
                 </Box>
-                <SeasonRankTable eventId={eventId} seasonId={seasonId} standings={leaderboard?.players} />
+                <SeasonRankTable
+                  eventId={eventId}
+                  seasonId={seasonId}
+                  standings={leaderboard && !leaderboard.hidden ? leaderboard.players : undefined}
+                  live={seasonIsMoving}
+                />
               </Box>
             )}
 

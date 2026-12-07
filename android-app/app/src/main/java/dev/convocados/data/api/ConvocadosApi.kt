@@ -59,6 +59,15 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun fetchSeasonRank(eventId: String, seasonId: String): SeasonRankPayload =
         client.get("/api/events/$eventId/seasons/$seasonId/rank")
 
+    /**
+     * The Season player table with every player's results: Place, RP, W-D-L, team goals, own goals/assists/MVP and
+     * per-game rows. Mirrors the web route; `hidden` is true when the viewer may not see competitive data.
+     */
+    suspend fun fetchLeaderboard(eventId: String, seasonId: String? = null): LeaderboardPayload {
+        val qs = if (seasonId.isNullOrBlank()) "" else "?seasonId=${java.net.URLEncoder.encode(seasonId, "UTF-8")}"
+        return client.get("/api/events/$eventId/history/leaderboard$qs")
+    }
+
     // ── Seasons & Crews ──────────────────────────────────────────────────
     suspend fun fetchSeasonDetail(eventId: String, seasonId: String): SeasonDetailResponse =
         client.get("/api/events/$eventId/seasons/$seasonId")

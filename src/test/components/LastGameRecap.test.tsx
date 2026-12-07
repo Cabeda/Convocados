@@ -129,14 +129,19 @@ describe("LastGameRecap — full card", () => {
   });
 
   describe("the Ranking tile is where \"+143 points this season\" is explained", () => {
-    const moved = { seasonId: "s1", seasonName: "Spring", counted: true, delta: 32, before: 1688, after: 1720, tierBefore: 2, tierAfter: 2, provisional: false, gamesThisSeason: 9, edges: [] };
+    const moved = { seasonId: "s1", seasonName: "Spring", counted: true, delta: 3, before: 9, after: 12, tierBefore: 2, tierAfter: 2, provisional: false, place: 2, placeBefore: 3, gamesThisSeason: 5, edges: [0, 3, 6, 10, 14, 18] };
+
+    it("says where the game left the viewer — Place and points — on the tile itself", () => {
+      show({ status: { ...status, seasonRank: moved } });
+      expect(screen.getByRole("link", { name: /Ranking/ })).toHaveTextContent("Place 2 · 12 points");
+    });
 
     it("opens the rank explainer for this game when the viewer's points moved", () => {
       show({ status: { ...status, seasonRank: moved } });
       const href = screen.getByRole("link", { name: /Ranking/ }).getAttribute("href")!;
       const url = new URL(href, "http://x");
       expect(url.pathname).toBe("/events/e1/rank-explainer");
-      expect(Object.fromEntries(url.searchParams)).toEqual({ seasonId: "s1", rank: "1720", delta: "32", outcome: "1" });
+      expect(Object.fromEntries(url.searchParams)).toEqual({ seasonId: "s1", rank: "12", delta: "3", outcome: "1", place: "2" });
     });
 
     it("still opens the explainer for a player who cannot open the Ranking page", () => {

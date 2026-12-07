@@ -455,6 +455,9 @@ model Season {
   cancelledAt           DateTime?
   cancellationReason    String?
   ruleVersion           String    @default("season-v1")
+  /// Games the Season is expected to hold (ADR 0058): the Event's recurrence rule over the
+  /// window, floor 4, 8 without a rule. Sets the Tier cut-offs; null until first computed.
+  expectedGames         Int?
   createdByUserId       String?
   createdByUser         User?     @relation("SeasonCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   createdAt             DateTime  @default(now())

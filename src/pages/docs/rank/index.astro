@@ -25,7 +25,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td>Audience</td><td>Organizer, matchmaking</td><td>Every player</td></tr>
       <tr><td>Visibility</td><td>Hidden (admin only)</td><td>Visible to members</td></tr>
       <tr><td>Horizon</td><td>Lifetime; never resets</td><td>Per Season; soft-resets</td></tr>
-      <tr><td>Engine</td><td>Glicko-2 / OpenSkill</td><td>Transparent point payouts</td></tr>
+      <tr><td>Engine</td><td>Glicko-2 / OpenSkill</td><td>Season points: win 3, draw 1, loss 0</td></tr>
       <tr><td>Failure to avoid</td><td>Unfair teams</td><td>"+0 after a win"</td></tr>
     </tbody>
   </table>
@@ -35,7 +35,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <li><a href="/docs/rank/elo"><strong>Elo in one game</strong></a> — expected score, the update rule, and what K controls.</li>
     <li><a href="/docs/rank/uncertainty"><strong>The cost of certainty</strong></a> — Glicko's rating deviation, volatility, and rating teams.</li>
     <li><a href="/docs/rank/payout"><strong>Pricing a win</strong></a> — floors, clamps, and the unit you count in.</li>
-    <li><a href="/docs/rank/redesign"><strong>The redesign</strong></a> — choosing an engine, the Season Rank blueprint, and a season simulator.</li>
+    <li><a href="/docs/rank/redesign"><strong>The redesign</strong></a> — choosing an engine and the Season Rank blueprint: a win is 3, a draw 1, a loss 0.</li>
   </ol>
 
   <p>See the <a href="/docs/rank/glossary">glossary</a> for the canonical terms used across these pages.</p>
