@@ -4,7 +4,7 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { authorizeSeasonRequest, getSeasonForEvent, requireSeasonAdmin, seasonWindowsOverlapByDay, isSeasonCurrent } from "~/lib/seasonSetup.server";
 import { computeLeaderboardPayload } from "~/lib/leaderboard.server";
-import { clearSeasonRankSnapshot, snapshotSeasonRank } from "~/lib/seasonRank.server";
+import { clearSeasonRankSnapshot, computeSeasonExpectedGames, snapshotSeasonRank } from "~/lib/seasonRank.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -156,6 +156,7 @@ export const GET: APIRoute = async ({ params, request }) => {
 };
 
 const TERMINAL_STATUSES = ["completed", "cancelled"];
+const LIVE_STATUSES = ["active", "review"];
 
 /**
  * Update a Season's name and/or registration period (admin-only, non-terminal
@@ -170,7 +171,7 @@ async function updateSeasonDetails(
     return Response.json({ error: "Completed Seasons are read-only." }, { status: 409 });
   }
 
-  const data: { name?: string; registrationOpensAt?: Date; registrationClosesAt?: Date } = {};
+  const data: { name?: string; registrationOpensAt?: Date; registrationClosesAt?: Date; expectedGames?: number } = {};
   if (body.name !== undefined) {
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!name || name.length > 100) {
@@ -210,6 +211,11 @@ async function updateSeasonDetails(
     }
     data.registrationOpensAt = opensAt;
     data.registrationClosesAt = closesAt;
+    // A running Season's Tier cut-offs follow its window (ADR 0058). A Season
+    // still in registration computes them when it is activated.
+    if (LIVE_STATUSES.includes(season.status)) {
+      data.expectedGames = await computeSeasonExpectedGames(season.eventId, { registrationOpensAt: opensAt, registrationClosesAt: closesAt });
+    }
   }
   if (Object.keys(data).length === 0) {
     return Response.json({ error: "Nothing to update." }, { status: 400 });
@@ -346,6 +352,10 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     }, { status: 409 });
   }
 
+  // The Tier cut-offs scale with the games the Season is expected to hold; fixed
+  // here so they do not move mid-Season.
+  const expectedGames = await computeSeasonExpectedGames(season.eventId, season);
+
   const qualifyingIds = new Set(qualifyingCrews.map((crew) => crew.id));
   const nonQualifyingCrewIds = crews.filter((crew) => !qualifyingIds.has(crew.id)).map((crew) => crew.id);
 
@@ -367,7 +377,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     });
     return tx.season.update({
       where: { id: seasonId },
-      data: { status: "active", activatedAt: new Date() },
+      data: { status: "active", activatedAt: new Date(), expectedGames },
     });
   });
 

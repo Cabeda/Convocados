@@ -127,11 +127,45 @@ describe("GET /api/events/:id/seasons/:seasonId/rank", () => {
     mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
     mockAuthorize.mockResolvedValue({ allowed: true });
     mockGetSession.mockResolvedValue({ user: { id: user.id } });
-    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [], edges: [0], anchor: 0, gamesCount: 0, enabled: true });
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [], edges: [0], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 0, enabled: true });
     const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.youName).toBe("Viewer");
+  });
+
+  it("serves the Season-points contract: Place, decidedBy, Tier name, scaled edges, expected games", async () => {
+    const event = await seedEvent();
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue(null);
+    const player = { name: "Ana", hidden: 6, display: 6, tier: 2, tierName: "Gold", games: 2, provisional: false, seeded: true, place: 1, decidedBy: "rp" };
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [player], edges: [0, 2, 5, 8, 11, 14], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 2, enabled: true });
+
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    const body = await res.json();
+
+    expect(body).toEqual({
+      seasonId: "s",
+      players: [player],
+      edges: [0, 2, 5, 8, 11, 14],
+      expectedGames: 8,
+      maxPoints: 24,
+      anchor: 0,
+      gamesCount: 2,
+      enabled: true,
+      youName: null,
+    });
+  });
+
+  it("404s when the Season has no Rank payload", async () => {
+    const event = await seedEvent();
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue(null);
+    mockGetSeasonRankPayload.mockResolvedValue(null);
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    expect(res.status).toBe(404);
   });
 });
 
