@@ -24,7 +24,6 @@ done < <(find src/pages/api -name "*.ts" \
   | grep -v "src/pages/api/auth/" \
   | grep -v "src/pages/api/admin/" \
   | grep -v "src/pages/api/cron/" \
-  | grep -v "src/pages/api/oauth-callback" \
   | grep -v "src/pages/api/openapi" \
   | grep -v "src/pages/api/me/api-keys" \
   | grep -v "src/pages/api/me/calendar-token" \

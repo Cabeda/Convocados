@@ -118,14 +118,6 @@ POST /api/auth/oauth2/revoke
   &client_secret=<secret>
 ```
 
-## Local callback endpoint (testing only)
-
-`GET /api/oauth-callback` returns the authorization code as JSON instead of redirecting. This is used by Bruno CLI tests to capture the code without a browser.
-
-```json
-{ "code": "abc123", "state": "xyz" }
-```
-
 ## Environment variables
 
 | Variable | Description |
