@@ -99,6 +99,13 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
 
   for (const occurrence of openEvents) {
     const event = { ...occurrence, id: occurrence.eventId, title: occurrence.eventTitle, currentGameId: occurrence.gameId };
+    // The debt belongs to this ended Game, not to whatever Event.currentGameId
+    // points at by the time the webhook is delivered: the advance sweep may roll
+    // the Event forward between the debt read and the fire-and-forget send.
+    const occurrenceFields = {
+      gameId: occurrence.gameId,
+      dateTime: occurrence.gameDateTime.toISOString(),
+    };
     const hoursSinceEnd = (now.getTime() - event.gameEnd.getTime()) / (60 * 60 * 1000);
     const gamePayments = event.payments;
     // Per-Game override → EventCost template → EUR (settlement's rule).
@@ -163,6 +170,7 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
       const fireNudgeWebhook = (stage: 1 | 2 | 3) => {
         if (selfReported) return;
         return fireWebhooks(event.id, "payment_nudge", {
+          ...occurrenceFields,
           stage,
           amountCents: Math.round(owed * 100),
           currency,
@@ -233,6 +241,7 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
     // event still tells the owner to confirm receipt.
     if (eventOrganizerAlerts.length > 0) {
       fireWebhooks(event.id, "payment_organizer_alert", {
+        ...occurrenceFields,
         unpaidCount: eventDebtorNames.length,
         ...(event.showDebtorNames ? { unpaidNames: eventDebtorNames } : {}),
         // Additive, and only when a payer actually self-reported: a debtor-only
