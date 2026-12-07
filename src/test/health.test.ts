@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET, resetHealthCache, resetHealthProvenanceLog } from "~/pages/api/health";
+import { drainNotificationQueue } from "~/lib/notificationQueue.server";
+import { getAdminStats } from "~/lib/admin.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
@@ -27,6 +29,10 @@ beforeEach(async () => {
   );
   await prisma.schedulerHeartbeat.deleteMany();
   await prisma.scheduledJob.deleteMany();
+  await prisma.notificationJob.deleteMany();
+  await prisma.inAppNotification.deleteMany();
+  await prisma.appPushToken.deleteMany();
+  await prisma.eventFollow.deleteMany();
   await prisma.player.deleteMany();
   await prisma.event.deleteMany();
   await prisma.session.deleteMany();
@@ -637,5 +643,110 @@ describe("GET /api/health", () => {
       process.env.NODE_ENV = oldNodeEnv;
       vi.doUnmock("node:child_process");
     }
+  });
+});
+
+/**
+ * #1775 — a notification that exhausts its retries must leave a readout, and a
+ * provider failure must not be reported as a delivery. The seam is the drain's
+ * public result, GET /api/health, and the admin stats payload.
+ */
+describe("notification dead-letter visibility (#1775)", () => {
+  const EVENT_ID = "evt-dead-letter-visibility";
+  const USER_ID = "u-dead-letter";
+
+  async function seedEvent(withDevice: boolean) {
+    await prisma.event.create({
+      data: { id: EVENT_ID, title: "Dead Letter", location: "Pitch", dateTime: new Date(Date.now() + 86_400_000), maxPlayers: 10 },
+    });
+    await prisma.user.create({ data: { id: USER_ID, name: "Ana", email: "ana@test.com", emailVerified: true } });
+    await prisma.player.create({ data: { eventId: EVENT_ID, name: "Ana", userId: USER_ID, order: 0 } });
+    await prisma.eventFollow.create({ data: { eventId: EVENT_ID, userId: USER_ID } });
+    if (withDevice) {
+      await prisma.appPushToken.create({ data: { userId: USER_ID, token: "device-token", platform: "android" } });
+    }
+  }
+
+  function seedJob(retryCount = 0, failedAt?: Date) {
+    return prisma.notificationJob.create({
+      data: {
+        eventId: EVENT_ID,
+        type: "player_joined",
+        payload: JSON.stringify({ title: "Dead Letter", key: "notifyPlayerJoined", params: { name: "Ana" }, url: `/events/${EVENT_ID}`, spotsLeft: 3 }),
+        retryCount,
+        ...(failedAt ? { failedAt } : {}),
+      },
+    });
+  }
+
+  beforeEach(() => {
+    delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+    delete process.env.VAPID_PUBLIC_KEY;
+    delete process.env.VAPID_PRIVATE_KEY;
+  });
+
+  it("does not count a provider failure as delivered, and dead-letters at the retry budget", async () => {
+    await seedEvent(true);
+    const job = await seedJob(2);
+
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
+
+    const failed = await prisma.notificationJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(failed.failedAt).not.toBeNull();
+    expect(failed.processedAt).toBeNull();
+  });
+
+  it("counts every job in a collapsed player-activity batch", async () => {
+    await seedEvent(false);
+    await seedJob();
+    await seedJob();
+
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 2, deadLettered: 0 });
+  });
+
+  it("dead-letters every job in a collapsed batch when the provider fails", async () => {
+    await seedEvent(true);
+    await seedJob(2);
+    await seedJob(2);
+
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 2 });
+  });
+
+  it("reports 24h NotificationJob dead-letters beside scheduler.failedJobs", async () => {
+    const oldNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await seedEvent(false);
+      await seedJob(2, new Date());
+      await prisma.schedulerHeartbeat.upsert({
+        where: { id: "scheduler" },
+        create: { id: "scheduler", lastSeenAt: new Date() },
+        update: { lastSeenAt: new Date() },
+      });
+
+      const res = await GET(ctx());
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.scheduler.failedJobs).toBe(0);
+      expect(body.scheduler.notificationDeadLetters).toBe(1);
+    } finally {
+      process.env.NODE_ENV = oldNodeEnv;
+    }
+  });
+
+  it("lists notification dead-letters with type, event and failedAt in admin", async () => {
+    await seedEvent(false);
+    const failedAt = new Date();
+    const job = await seedJob(2, failedAt);
+
+    const stats = await getAdminStats();
+
+    const row = stats.jobFailures.find((failure) => failure.id === job.id);
+    expect(row).toBeDefined();
+    expect(row?.type).toBe("player_joined");
+    expect(row?.eventId).toBe(EVENT_ID);
+    expect(row?.failedAt?.getTime()).toBe(failedAt.getTime());
+    expect(row?.deadLettered).toBe(true);
+    expect(row?.source).toBe("notification");
   });
 });

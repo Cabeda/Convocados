@@ -178,8 +178,9 @@ let _drainAgain = false;
 /**
  * What one drain actually did, split so a fully dead-lettered batch cannot
  * report the same "drained" number as a clean one (#1775). `delivered` means
- * the send completed and the row was marked processed — not a per-device
- * receipt; a provider rejection is logged by the push layer, not thrown here.
+ * the push layer accepted at least one send (or had no device to push to) and
+ * the row was marked processed; a provider outage that rejects every attempted
+ * send is not delivered, so it takes the retry path and can dead-letter.
  */
 export interface DrainResult {
   delivered: number;
@@ -375,7 +376,7 @@ async function _doDrain(): Promise<DrainResult> {
             const audience = await resolveJobAudience(group.eventId, group.type, {
               excludeUserIds: group.senderClientId ? [group.senderClientId] : [],
             });
-            await sendPushToEvent(
+            const pushResult = await sendPushToEvent(
               group.eventId,
               group.payload.title,
               group.payload.key,
@@ -387,6 +388,9 @@ async function _doDrain(): Promise<DrainResult> {
               undefined,
               audience,
             );
+            // A total provider failure is not a delivery: retry it so the
+            // dead-letter readout can see it (#1775).
+            if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
             await createInAppNotifications(audience, group.type, group.payload);
             for (const job of group.jobs) {
               await markDelivered(job);
@@ -430,7 +434,7 @@ async function _doDrain(): Promise<DrainResult> {
               ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
-            await sendPushToEvent(
+            const pushResult = await sendPushToEvent(
               job.eventId,
               payload.title,
               payload.key,
@@ -442,6 +446,9 @@ async function _doDrain(): Promise<DrainResult> {
               payload.reminderType,
               audience,
             );
+            // A total provider failure is not a delivery: retry it so the
+            // dead-letter readout can see it (#1775).
+            if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
             await createInAppNotifications(audience, type, payload);
             await markDelivered(job);
             delivered += 1;
