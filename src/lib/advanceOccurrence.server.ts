@@ -35,9 +35,11 @@ export type EventForAdvance = Prisma.EventGetPayload<{
  *
  * The current Game row is the live instant for the home pay prompt, the
  * invitation inbox, invite expiry, payer instructions and the history mirror,
- * so a moved occurrence must move it too. A played or cancelled Game records a
- * past occurrence — rewriting its date would break the history mirror match
- * and the ELO/season windows — so the mirror skips those statuses.
+ * so a moved occurrence must move it too. Played is revivable — an explicit
+ * edit re-times the Game and derives its phase from the new clock (#2002) —
+ * but a cancellation is terminal: the cancelled Game and the GameHistory
+ * snapshot taken at cancel time record a skipped occurrence, so neither date
+ * moves.
  */
 export async function syncOccurrenceTime(
   event: {
@@ -56,22 +58,6 @@ export async function syncOccurrenceTime(
     dateTime.getTime() !== event.dateTime.getTime() ||
     durationMinutes !== event.durationMinutes;
 
-  if (changes.dateTime && timeChanged) {
-    const currentGameId =
-      event.currentGameId !== undefined
-        ? event.currentGameId
-        : (await prisma.event.findUnique({
-            where: { id: event.id },
-            select: { currentGameId: true },
-          }))?.currentGameId;
-    if (currentGameId) {
-      await prisma.game.updateMany({
-        where: { id: currentGameId, status: { notIn: ["played", "cancelled"] } },
-        data: { dateTime },
-      });
-    }
-  }
-
   if (event.isRecurring) {
     const nextResetAt = new Date(dateTime.getTime() + durationMinutes * 60_000);
     await prisma.event.update({ where: { id: event.id }, data: { nextResetAt } });
@@ -85,15 +71,14 @@ export async function syncOccurrenceTime(
         where: { id: event.currentGameId },
         select: { id: true, status: true },
       });
-      if (game) {
+      // A cancelled Game records the occurrence that was skipped: re-timing it
+      // would detach the GameHistory snapshot taken at cancel time from its
+      // mirror match and rewrite a result nobody can play. Leave it alone.
+      if (game && game.status !== "cancelled") {
         // An explicit edit re-times the Game, so classify from the new clock
         // rather than the reader's sticky "played": a Game moved into the live
-        // window (or extended past now) must become visible again. Only a
-        // cancellation is terminal.
-        const phase =
-          game.status === "cancelled"
-            ? "cancelled"
-            : gamePhase({ dateTime, status: null }, durationMinutes);
+        // window (or extended past now) must become visible again.
+        const phase = gamePhase({ dateTime, status: null }, durationMinutes);
         await prisma.game.update({
           where: { id: game.id },
           data: { dateTime, status: phase },

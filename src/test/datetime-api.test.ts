@@ -278,39 +278,43 @@ describe("PUT /api/events/[id]/datetime", () => {
     expect(mirrored?.dateTime.toISOString()).toBe(new Date(newDate).toISOString());
   });
 
-  it("does not mirror onto a played or cancelled current Game", async () => {
-    for (const status of ["played", "cancelled"] as const) {
-      const event = await prisma.event.create({
-        data: {
-          title: `Game ${status}`,
-          location: "Pitch A",
-          dateTime: new Date(Date.now() + 86400_000),
-          isRecurring: true,
-        },
-      });
-      const game = await prisma.game.create({
-        data: { eventId: event.id, dateTime: event.dateTime, status },
-      });
-      const history = await prisma.gameHistory.create({
-        data: {
-          eventId: event.id,
-          dateTime: event.dateTime,
-          status,
-          teamOneName: "A",
-          teamTwoName: "B",
-        },
-      });
-      await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+  it("does not re-time a cancelled current Game or its cancelled history", async () => {
+    // #2002 keeps the played-current-game revival: an explicit edit re-times a
+    // played Game and derives its phase from the new clock. A cancellation is
+    // terminal, though — the cancelled Game and the GameHistory snapshot taken
+    // at cancel time record an occurrence that was skipped, so moving either
+    // date would break the history mirror match.
+    const event = await prisma.event.create({
+      data: {
+        title: "Cancelled Game",
+        location: "Pitch A",
+        dateTime: new Date(Date.now() + 86400_000),
+        isRecurring: true,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "cancelled" },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: event.dateTime,
+        status: "cancelled",
+        teamOneName: "A",
+        teamTwoName: "B",
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
 
-      const newDate = new Date(Date.now() + 9 * 86400_000).toISOString();
-      const res = await updateDateTime(putCtx({ id: event.id }, { dateTime: newDate }));
-      expect(res.status).toBe(200);
+    const newDate = new Date(Date.now() + 9 * 86400_000).toISOString();
+    const res = await updateDateTime(putCtx({ id: event.id }, { dateTime: newDate }));
+    expect(res.status).toBe(200);
 
-      const untouchedGame = await prisma.game.findUnique({ where: { id: game.id } });
-      expect(untouchedGame?.dateTime.toISOString()).toBe(game.dateTime.toISOString());
-      const untouchedHistory = await prisma.gameHistory.findUnique({ where: { id: history.id } });
-      expect(untouchedHistory?.dateTime.toISOString()).toBe(history.dateTime.toISOString());
-    }
+    const untouchedGame = await prisma.game.findUnique({ where: { id: game.id } });
+    expect(untouchedGame?.dateTime.toISOString()).toBe(game.dateTime.toISOString());
+    expect(untouchedGame?.status).toBe("cancelled");
+    const untouchedHistory = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(untouchedHistory?.dateTime.toISOString()).toBe(history.dateTime.toISOString());
   });
 
   it("drops a pay_share before the new kickoff after a move-later reschedule", async () => {
