@@ -210,6 +210,54 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `a dropped player sends the whole order with them at the dropped place`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(
+                Player("p1", "Alice", 0),
+                Player("p2", "Bob", 1),
+                Player("p3", "Caio", 2),
+            ),
+        )
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+
+            viewModel.movePlayerTo(eventId, "p1", 2)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { api.reorderPlayers(eventId, listOf("p2", "p3", "p1")) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a drop on the place the player already has sends nothing`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(Player("p1", "Alice", 0), Player("p2", "Bob", 1)),
+        )
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+
+            viewModel.movePlayerTo(eventId, "p2", 1)
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { api.reorderPlayers(any(), any()) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `a failed reorder surfaces the server error`() = runTest {
         val rosterEvent = mockEvent.copy(
             players = listOf(

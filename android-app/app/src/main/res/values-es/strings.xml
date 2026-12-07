@@ -755,6 +755,7 @@
     <string name="story_ng_manage_error">No se pudo guardar el cambio. Comprueba la conexión e inténtalo de nuevo.</string>
     <string name="story_ng_manage_move_up">Subir a %1$s</string>
     <string name="story_ng_manage_move_down">Bajar a %1$s</string>
+    <string name="story_ng_manage_drag">Mover a %1$s arrastrando</string>
     <string name="story_ng_youre_out">Te has bajado</string>
     <string name="story_ng_stay_out">Seguir fuera</string>
     <string name="story_ng_rsvp_error">No se pudo guardar tu respuesta. Comprueba la conexión e inténtalo de nuevo.</string>

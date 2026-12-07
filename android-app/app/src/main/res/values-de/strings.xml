@@ -755,6 +755,7 @@
     <string name="story_ng_manage_error">Die Änderung konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es noch einmal.</string>
     <string name="story_ng_manage_move_up">%1$s nach oben</string>
     <string name="story_ng_manage_move_down">%1$s nach unten</string>
+    <string name="story_ng_manage_drag">%1$s durch Ziehen verschieben</string>
     <string name="story_ng_youre_out">Du bist nicht dabei</string>
     <string name="story_ng_stay_out">Nicht mitspielen</string>
     <string name="story_ng_rsvp_error">Deine Antwort konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es noch einmal.</string>

@@ -152,6 +152,7 @@ import dev.convocados.ui.screen.event.story.mapsUri
 import dev.convocados.ui.screen.event.story.menuGroups
 import dev.convocados.ui.screen.event.story.without
 import dev.convocados.ui.screen.event.story.nextGamePhaseOf
+import dev.convocados.ui.screen.event.story.reorderedIds
 import dev.convocados.ui.screen.event.story.rosterOpen
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
@@ -1023,6 +1024,15 @@ class EventDetailViewModel @Inject constructor(
         ids.removeAt(idx)
         ids.add(idx + 1, playerId)
         reorderPlayers(eventId, ids)
+    }
+
+    /** The organizer dragged a player to a place in the list: send the whole order, with that player moved there. */
+    fun movePlayerTo(eventId: String, playerId: String, index: Int) {
+        val ids = state.value.event?.players?.map { it.id } ?: return
+        val from = ids.indexOf(playerId)
+        if (from < 0) return
+        val next = reorderedIds(ids, from, index)
+        if (next != ids) reorderPlayers(eventId, next)
     }
 
     fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
@@ -2024,6 +2034,9 @@ fun EventDetailScreen(
                             }
                         },
                         onUndoReset = { viewModel.undoResetOrder(eventId) },
+                        onMoveTo = { p, index -> viewModel.movePlayerTo(eventId, p.id, index) },
+                        removedName = state.undoData?.name,
+                        onUndoRemove = { viewModel.undoRemove(eventId) },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -2617,7 +2630,7 @@ private fun OfflineStaleBanner() {
 }
 
 @Composable fun PlayerAvatar(name:String,image:String?,isMe:Boolean,onClick:()->Unit,modifier:Modifier=Modifier){ val bg=if(isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant; val fg=if(isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant; Box(modifier.size(24.dp).clip(CircleShape).background(bg).clickable(onClick=onClick), Alignment.Center){ if(image!=null) SubcomposeAsyncImage(model=image, contentDescription=name, modifier=Modifier.fillMaxSize(), loading={ InitialAvatar(name, fg) }, error={ InitialAvatar(name, fg) }) else InitialAvatar(name, fg) } }
-@Composable fun PlayerRow(player: Player, isMe:Boolean=false, isBench:Boolean=false, canRemove:Boolean=false, onRemove:()->Unit={}, onUserClick:()->Unit={}, canEditPosition:Boolean=false, onPositionChange:(String?)->Unit={}, canReorder:Boolean=false, onMoveUp:()->Unit={}, onMoveDown:()->Unit={}){ ListItem(headlineContent={ Text("${player.name}${if(isMe) stringResource(R.string.you_suffix) else ""}", color=if(isBench) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface, fontWeight=if(isMe) FontWeight.SemiBold else FontWeight.Normal, style=MaterialTheme.typography.bodyMedium)}, leadingContent={ if(player.userId!=null) PlayerAvatar(player.name, player.image, isMe, onUserClick) else Icon(Icons.Outlined.Person, stringResource(R.string.anonymous_player), tint=MaterialTheme.colorScheme.outline, modifier=Modifier.size(20.dp))}, trailingContent={
+@Composable fun PlayerRow(player: Player, isMe:Boolean=false, isBench:Boolean=false, canRemove:Boolean=false, onRemove:()->Unit={}, onUserClick:()->Unit={}, canEditPosition:Boolean=false, onPositionChange:(String?)->Unit={}, canReorder:Boolean=false, onMoveUp:()->Unit={}, onMoveDown:()->Unit={}, dimmed:Boolean=false, dragHandle:(@Composable ()->Unit)?=null){ ListItem(headlineContent={ Text("${player.name}${if(isMe) stringResource(R.string.you_suffix) else ""}", color=if(isBench) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface, fontWeight=if(isMe) FontWeight.SemiBold else FontWeight.Normal, style=MaterialTheme.typography.bodyMedium)}, leadingContent={ if(player.userId!=null) PlayerAvatar(player.name, player.image, isMe, onUserClick) else Icon(Icons.Outlined.Person, stringResource(R.string.anonymous_player), tint=MaterialTheme.colorScheme.outline, modifier=Modifier.size(20.dp))}, trailingContent={
     Row(verticalAlignment = Alignment.CenterVertically) {
         // A row with no position renders exactly as before: no chip, no gap.
         player.position?.let { set ->
@@ -2642,9 +2655,10 @@ private fun OfflineStaleBanner() {
             IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.story_ng_manage_move_up, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
             IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
+        dragHandle?.invoke()
         if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }
-}, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp)) }
+}, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp).alpha(if (dimmed) 0.4f else 1f)) }
 
 /** GK/DEF/MID/FWD label, or the "none" dash. */
 @Composable private fun positionLabel(position: String?): String = when (position) {
