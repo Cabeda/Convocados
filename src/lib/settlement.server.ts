@@ -931,7 +931,8 @@ export async function setPaymentConfig(
   });
 
   // #1359: only when a payer is newly set/changed (not on a no-op re-save), tell
-  // any subscriber about it. fireGamePayerSet itself gates on the game having ended.
+  // any subscriber about it. fireGamePayerSet announces before and after the game and
+  // reports which in `gameEnded`; it only holds back a cancelled game and a game with no cost.
   // Compare each payer space on its own so a roster id is never compared against
   // a typed external name.
   const nextEventPlayerId = config.payerEventPlayerId ?? null;

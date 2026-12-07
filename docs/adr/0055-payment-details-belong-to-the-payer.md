@@ -115,8 +115,12 @@ money.
 
 `game_payer_set` used to wait until the game had ended, so a player saying "I'm collecting"
 before kickoff reached nobody. It now fires on every change of Payer for a game that has a
-cost, and carries `gameEnded` so a subscriber can hold the "pay now" instruction until it is
-true. A subscriber that treated every `game_payer_set` as "pay now" must read `gameEnded`.
+cost, and carries `gameEnded`: `true` only when the change itself is made after the game has
+ended, `false` for an announcement made ahead of it. It is not re-sent when the game ends. The
+post-game "pay now" ask is carried by `payment_nudge`, so a subscriber should render the
+instruction from `payment_nudge`, and treat a `game_payer_set` with `gameEnded: false` as "who
+is collecting", not as a request to pay. A subscriber that treated every `game_payer_set` as
+"pay now" must read `gameEnded`.
 
 In-app and push, a change of Payer tells three audiences, each once: the new Payer
 (`payer_assigned`), the displaced Payer (`payer_changed`), and every other active participant
