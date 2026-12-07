@@ -1,6 +1,8 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getScoringType } from "../../../../lib/scoring";
+import { checkOwnership, getSession } from "../../../../lib/auth.helpers.server";
+import { hasEventPasswordAccess } from "../../../../lib/eventAuthz.server";
 
 interface Tally {
   name: string;
@@ -15,11 +17,37 @@ interface Tally {
  * GET — the per-player scorer table for an Event, replayed from its Match
  * Events (ADR 0039). No denormalized counters: the timeline is the source.
  */
-export const GET: APIRoute = async ({ params }) => {
+export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: params.id } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
-  if (getScoringType(event.sport) === "tennis") {
+  const scoringType = getScoringType(event.sport) === "tennis" ? "tennis" : "standard";
+
+  // Same gates as the Event's other reads: the password protects the Event
+  // itself, and showCompetitiveData hides the table from everyone but the
+  // owner and admins.
+  let isOwner = false;
+  let isAdmin = false;
+  if (event.accessPassword || (!event.showCompetitiveData && event.ownerId)) {
+    const session = await getSession(request);
+    ({ isOwner, isAdmin } = await checkOwnership(
+      request,
+      event.ownerId,
+      session ?? undefined,
+      event.id,
+    ));
+    if (event.accessPassword && !isOwner && !isAdmin) {
+      if (!(await hasEventPasswordAccess(request, event, session))) {
+        return Response.json({ error: "Event access required." }, { status: 403 });
+      }
+    }
+  }
+
+  if (!event.showCompetitiveData && event.ownerId && !isOwner && !isAdmin) {
+    return Response.json({ scorers: [], scoringType });
+  }
+
+  if (scoringType === "tennis") {
     return Response.json({ scorers: [], scoringType: "tennis" });
   }
 
@@ -62,5 +90,5 @@ export const GET: APIRoute = async ({ params }) => {
   const scorers = Array.from(byKey.values())
     .sort((a, b) => b.goals - a.goals || b.assists - a.assists || a.name.localeCompare(b.name));
 
-  return Response.json({ scorers, scoringType: "standard" });
+  return Response.json({ scorers, scoringType });
 };
