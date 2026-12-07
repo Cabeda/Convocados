@@ -1581,6 +1581,7 @@ statsGoals: "Buts",
   // ADR 0055 — payer notifications
   payerAssignedBody: "Tu encaisses pour {title}. Ajoute tes coordonnées de paiement (au moins un numéro MB Way) et active le partage pour que le groupe sache où payer.",
   payerChangedBody: "{name} encaisse pour {title} à ta place.",
+  payerCollectingBody: "{name} encaisse pour {title}.",
   payNudgeStage1: "💸 Tu dois {amount} — appuie pour payer",
   payNudgeStage1Payer: "💸 Tu dois {amount} à {payer} — appuie pour payer",
   payNudgeStage2: "⏰ Toujours en attente — {amount} pour {title}",
