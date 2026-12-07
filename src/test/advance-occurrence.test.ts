@@ -300,6 +300,53 @@ describe("persistGamePhase guards", () => {
   });
 });
 
+describe("advanceDueRecurringEvent — atomic occurrence advance (#1759)", () => {
+  const TRIGGER = "test_fail_game_insert_1759";
+
+  afterEach(async () => {
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${TRIGGER}`);
+  });
+
+  it("rolls back the claim when game.create throws, so a retry advances", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    // A live occurrence, so syncCurrentGamePhase leaves the Game alone and the
+    // only status write under test is the advance's "played".
+    const startedAt = new Date(Date.now() - 10 * 60_000);
+    await prisma.event.update({
+      where: { id: seeded.id },
+      data: { dateTime: startedAt, nextResetAt: new Date(Date.now() - 5 * 60_000) },
+    });
+    await prisma.game.update({
+      where: { id: game.id },
+      data: { dateTime: startedAt, status: "in_progress" },
+    });
+    const before = (await load(seeded.id))!;
+    const resetBefore = before.nextResetAt!.getTime();
+
+    // A real DB-level failure at game.create, not a mocked client.
+    await prisma.$executeRawUnsafe(
+      `CREATE TRIGGER ${TRIGGER} BEFORE INSERT ON Game BEGIN SELECT RAISE(ABORT, 'injected game.create failure'); END;`,
+    );
+
+    // The adapter relabels a trigger's RAISE, so match the failing call.
+    await expect(advanceDueRecurringEvent(before)).rejects.toThrow(/game\.create/);
+
+    const afterFailure = await prisma.event.findUniqueOrThrow({ where: { id: seeded.id } });
+    expect(afterFailure.nextResetAt!.getTime()).toBe(resetBefore);
+    expect(afterFailure.currentGameId).toBe(game.id);
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe(
+      "in_progress",
+    );
+    // Webhooks fire only after commit, never from a rolled-back advance.
+    expect(fireWebhooks).not.toHaveBeenCalledWith(seeded.id, "game_reset", expect.anything());
+
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${TRIGGER}`);
+
+    const retry = (await load(seeded.id))!;
+    expect(await advanceDueRecurringEvent(retry)).toBe("advanced");
+  });
+});
+
 describe("POST /api/cron/advance-recurring", () => {
   function ctx(secret?: string) {
     return {
