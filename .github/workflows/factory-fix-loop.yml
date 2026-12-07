@@ -436,15 +436,17 @@ jobs:
           # the round's work stranded on a stray branch after its Attempt was
           # spent. Move the Change's branch to HEAD, but only as a fast-forward.
           bash scripts/factory/sync-round-branch.sh "$branch"
+          # A round that only rewrote the Change body has nothing to push, and
+          # moving the head to publish it would spend a fresh signed review on a
+          # tree nobody changed. The push job publishes the body against the
+          # head the ledger captured, so only the validation result travels
+          # beside it.
+          if [ "${{ steps.validation.outcome }}" = "success" ]; then
+            printf 'validated\n' > .factory-handoff/validated
+          fi
           if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
-            if [ "${{ steps.validation.outcome }}" = "success" ] && [ -f .factory-handoff/pr-body.md ]; then
-              git -c user.name="convocarados-factory[bot]" -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
-                commit --allow-empty -m "factory: refresh repair description for PR #${{ needs.ledger.outputs.pr }}"
-              bash scripts/factory/sync-round-branch.sh "$branch"
-            else
-              echo "Round made no commits on $branch."
-              exit 0
-            fi
+            echo "Round made no commits on $branch."
+            exit 0
           fi
           # Name the ref. A range bundle (`origin/$branch..HEAD`) stores the tip
           # as `HEAD` and no other ref, so the push job's fetch of
@@ -471,6 +473,10 @@ jobs:
     if: >-
       always() &&
       needs.ledger.outputs.run == 'true'
+    # Set when the round published a new description without moving the head.
+    # The recheck job starts the review that the missing push event would have.
+    outputs:
+      recheck: ${{ steps.publish.outputs.recheck }}
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 15
@@ -499,6 +505,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","issues":"write","pull_requests":"write"}'
       - name: Push the round and post its reply
+        id: publish
         env:
           GH_TOKEN: ${{ steps.push-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
@@ -539,12 +546,18 @@ jobs:
             *) echo "Refusing a branch that is not factory/*: $BRANCH" >&2; exit 1 ;;
           esac
 
+          # Publish the body against the head the ledger captured, before any
+          # push. A body-only round therefore updates the Change without moving
+          # the head, so no reviewer pays to read a tree that did not change.
+          if [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/pr-body.md" ]; then
+            node scripts/factory/round-publication.ts publish-body
+          fi
+
           pushed=0
           if [ -f "$HANDOFF_DIR/round.bundle" ]; then
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then
-              node scripts/factory/round-publication.ts publish-body
               gh auth setup-git
               git push origin "$BRANCH"
               pushed=1
@@ -559,4 +572,28 @@ jobs:
             bash scripts/factory/retire-stray-round-prs.sh "$BRANCH" \
               || echo "::warning title=Stray round PR::could not retire the action's own PR"
           fi
+          # No head moved, so no push event will start the next review. Ask for
+          # one: the description is what the reviewer judges for honesty, and a
+          # body-only repair must not leave a standing refusal on the same tree.
+          if [ "$pushed" = "0" ] && [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/pr-body.md" ]; then
+            echo "recheck=true" >> "$GITHUB_OUTPUT"
+          fi
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/reply.md"
+
+  # A description-only round moves no head, so the push event that normally
+  # starts the next review never happens. This starts it, with `actions: write`
+  # on its own token — the same scope the reviewer's `relay` job uses — instead
+  # of widening the App token that pushes code.
+  recheck:
+    needs: [ledger, push]
+    if: needs.push.outputs.recheck == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Start a review of the unchanged head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+        run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"
