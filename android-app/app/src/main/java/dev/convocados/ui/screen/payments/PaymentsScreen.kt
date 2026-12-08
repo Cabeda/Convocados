@@ -155,7 +155,7 @@ fun PaymentsScreen(eventId: String, onBack: () -> Unit, viewModel: PaymentsViewM
 }
 
 @Composable
-private fun SettlementGameCard(g: SettlementGame, isManager: Boolean, busy: Boolean, onMarkPaid: (String) -> Unit, onSettleAll: () -> Unit, onReportSent: (String) -> Unit, viewerEventPlayerId: String?) {
+internal fun SettlementGameCard(g: SettlementGame, isManager: Boolean, busy: Boolean, onMarkPaid: (String) -> Unit, onSettleAll: () -> Unit, onReportSent: (String) -> Unit, viewerEventPlayerId: String?) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -175,7 +175,7 @@ private fun SettlementGameCard(g: SettlementGame, isManager: Boolean, busy: Bool
                     when (r.status) {
                         "sent" -> Text(stringResource(R.string.payments_status_sent), color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
                         else -> {
-                            if (isManager) {
+                            if (isManager || g.viewerIsPayer) {
                                 TextButton(onClick = { onMarkPaid(r.eventPlayerId) }, enabled = !busy) { Text(stringResource(R.string.payments_mark_paid)) }
                             } else if (r.eventPlayerId == viewerEventPlayerId) {
                                 TextButton(onClick = { onReportSent(r.eventPlayerId) }, enabled = !busy) { Text(stringResource(R.string.payments_report_sent)) }

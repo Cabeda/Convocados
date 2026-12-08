@@ -82,6 +82,48 @@ describe("PaymentsPage settle-all affordance (#1236)", () => {
     expect(screen.queryByRole("button", { name: /mark all paid/i })).not.toBeInTheDocument();
   });
 
+  it("lets a non-manager payer see who has not paid and settle each share", async () => {
+    const rows = [
+      { eventPlayerId: "ep-b", name: "Bob", amount: 6, status: "pending", isPayer: false },
+      { eventPlayerId: "ep-c", name: "Cara", amount: 6, status: "sent", isPayer: false },
+    ];
+    mockFetch({
+      [SETTLEMENT_URL]: summary({ games: [unsettledGame({ viewerIsPayer: true, debtorNames: ["Bob", "Cara"], rows })] }),
+    });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(screen.getByText("Cara")).toBeInTheDocument();
+
+    const bobRow = screen.getByText("Bob").closest("li") as HTMLElement;
+    fireEvent.click(within(bobRow).getByRole("button", { name: /mark paid/i }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        SETTLEMENT_URL,
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ gameId: "g1", eventPlayerId: "ep-b" }),
+        }),
+      ),
+    );
+  });
+
+  it("does not list other players' rows for a player who is not the payer", async () => {
+    mockFetch({
+      [SETTLEMENT_URL]: summary({
+        games: [unsettledGame({
+          viewerIsPayer: false,
+          rows: [{ eventPlayerId: "ep-ana", name: "Ana", amount: 6, status: "pending", isPayer: false }],
+        })],
+      }),
+    });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    await screen.findByRole("heading", { name: /unsettled games/i });
+    expect(screen.queryByRole("button", { name: /^mark paid$/i })).not.toBeInTheDocument();
+  });
+
   it("offers Undo after mark-all-paid and reverts each share", async () => {
     const requests: Array<{ url: string; method?: string; body?: string }> = [];
     vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
