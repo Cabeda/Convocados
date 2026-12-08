@@ -94,6 +94,11 @@ class SeasonRankStringsParityTest {
         "season_table_record",
         "season_table_team_gd",
         "season_col_name",
+        // ADR 0058 retired the decay / inactive-rank settings; the phone must not keep asking the organizer.
+        "rank_decay",
+        "inactive_rank_behavior",
+        "inactive_rank_freeze",
+        "inactive_rank_reset",
     )
 
     @Test
@@ -107,7 +112,7 @@ class SeasonRankStringsParityTest {
     }
 
     @Test
-    fun `the provisional copy is gone from all locales`() {
+    fun `the retired copy is gone from all locales`() {
         for (suffix in listOf("", "-pt", "-es", "-fr", "-de", "-it")) {
             val parsed = parseResources(readStringsFile(suffix))
             for (key in removedKeys) {
