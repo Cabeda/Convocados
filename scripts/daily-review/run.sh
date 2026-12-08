@@ -1,145 +1,105 @@
 #!/usr/bin/env bash
-# Daily senior review runner.
+# Daily senior review dispatcher: the review runs in factory-daily.yml, so a
+# local run consumes the workflow's pinned runtime, lenses, policy preflight,
+# trusted publisher and completion contract. This script only locks, logs and
+# dispatches; it never selects a global `opencode` or publishes an Issue.
 #
-# One OpenCode session per day, unattended. It loads the `daily-review` agent,
-# which dispatches the six read-only lenses and files only findings that clear
-# the bar. Logs live under ~/.local/state/convocados/daily-review/.
-#
-# Manual run:   scripts/daily-review/run.sh
-# Dry run:      scripts/daily-review/run.sh --dry-run
-# Installed by: scripts/daily-review/install.sh (systemd user timer)
+# Manual: scripts/daily-review/run.sh · Dry: --dry-run · Status: --status
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/convocados/daily-review"
-DATE="$(date +%F)"
+DATE="${DAILY_REVIEW_DATE:-$(date -u +%F)}"
+WORKFLOW="factory-daily.yml"
 LOG="$STATE_DIR/$DATE.log"
 LOCK="$STATE_DIR/run.lock"
 PREFLIGHT="$STATE_DIR/preflight.txt"
 mkdir -p "$STATE_DIR"
 
-export PATH="$HOME/.opencode/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+DRY_RUN=false; STATUS_ONLY=false
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=true ;;
+    --status) STATUS_ONLY=true ;;
+    *) echo "daily review: unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+for cmd in gh flock; do
+  command -v "$cmd" >/dev/null 2>&1 || { echo "daily review: missing required command: $cmd" >&2; exit 3; }
+done
+
+cd "$REPO_ROOT"
+REPO="${DAILY_REVIEW_REPO:-${GITHUB_REPOSITORY:-}}"
+REPO_ARGS=(); if [[ -n "$REPO" ]]; then REPO_ARGS=(--repo "$REPO"); fi
+REF="${DAILY_REVIEW_REF:-}"; GH_AUTH=false
+if gh auth status >/dev/null 2>&1; then GH_AUTH=true; fi
+if [[ -z "$REF" && "$GH_AUTH" == true ]]; then
+  REF="$(gh repo view "${REPO_ARGS[@]}" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null || true)"
+fi
+REF="${REF:-main}"
+
+if [[ "$STATUS_ONLY" == true ]]; then
+  echo "daily review status ($DATE): repo=${REPO:-<from git remote>} ref=$REF"
+  command -v systemctl >/dev/null 2>&1 \
+    && systemctl --user list-timers convocados-daily-review.timer --no-pager 2>/dev/null | sed 's/^/  timer: /' \
+    || echo "  timer: not installed (or no user systemd session)"
+  gh run list --workflow "$WORKFLOW" --created ">=$DATE" --limit 10 "${REPO_ARGS[@]}" | sed 's/^/  run: /'
+  exit 0
+fi
 
 # One run at a time. A second timer tick (or a manual run) exits quietly.
 exec 9>"$LOCK"
-if ! flock -n 9; then
-  echo "daily review already running; exiting" >&2
-  exit 0
-fi
+if ! flock -n 9; then echo "daily review already running; exiting" >&2; exit 0; fi
 
-DRY_RUN=false
-if [[ "${1:-}" == "--dry-run" ]]; then DRY_RUN=true; fi
-
-for cmd in opencode gh git flock; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "daily review: missing required command: $cmd" >&2
-    exit 3
-  fi
-done
-
-# ── Skills preflight ─────────────────────────────────────────────────────────
-# The agents rely on the global skills installed by dotfiles/install-skills.sh.
-# A missing skill is a warning, not a stop: the repo still carries the review
-# contract, but the digest should say the run was degraded.
 {
-  echo "date=$DATE"
-  echo "repo=$REPO_ROOT"
-  for root in "$HOME/.agents/skills" "$HOME/.config/opencode/skills"; do
-    if [[ -d "$root" ]]; then
-      count="$(find -L "$root" -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ')"
-      echo "skills_root=$root count=$count"
-    else
-      echo "skills_root=$root MISSING"
-    fi
-  done
-  if [[ -f "$HOME/.agents/.skill-lock.json" ]] && command -v jq >/dev/null 2>&1; then
-    missing=0
-    while IFS= read -r id; do
-      [[ -e "$HOME/.agents/skills/$id" ]] || { echo "missing_skill=$id"; missing=$((missing + 1)); }
-    done < <(jq -r '.skills | keys[]' "$HOME/.agents/.skill-lock.json" 2>/dev/null || true)
-    echo "missing_skills=$missing"
-  fi
-  gh auth status >/dev/null 2>&1 && echo "gh_auth=ok" || echo "gh_auth=FAILED"
+  echo "date=$DATE"; echo "repo=${REPO:-<from git remote>}"; echo "ref=$REF"; echo "workflow=$WORKFLOW"
+  if [[ "$GH_AUTH" == true ]]; then echo "gh_auth=ok"; else echo "gh_auth=FAILED"; fi
 } >"$PREFLIGHT" 2>&1
 
+# A dry run may preview without authentication; a real dispatch cannot.
+if [[ "$DRY_RUN" != true && "$GH_AUTH" != true ]]; then
+  echo "daily review: gh is not authenticated; run 'gh auth login'" >&2; exit 3
+fi
+
+# Active or already-successful runs today are the duplicate; a failed run may be
+# retried, and the publisher deduplicates fingerprints either way.
+duplicate=false
+if [[ "$GH_AUTH" == true ]]; then
+  duplicate="$(gh run list --workflow "$WORKFLOW" --created ">=$DATE" --limit 20 "${REPO_ARGS[@]}" \
+    --json status,conclusion,createdAt \
+    --jq '[.[] | select((.createdAt | startswith("'"$DATE"'")) and (.status != "completed" or .conclusion == "success"))] | length > 0')"
+fi
+if [[ "$duplicate" == true ]]; then
+  echo "status=skipped reason=already-dispatched-today workflow=$WORKFLOW date=$DATE" >"$LOG"
+  echo "daily review: a run already exists for $DATE; see $LOG"; exit 0
+fi
 if [[ "$DRY_RUN" == true ]]; then
-  echo "daily review dry run"
-  echo "  repo: $REPO_ROOT"
-  echo "  date: $DATE"
-  echo "  log:  $LOG"
-  echo "  model: ${DAILY_REVIEW_MODEL:-<opencode default>}"
-  echo "  skills:"
-  sed 's/^/    /' "$PREFLIGHT"
-  exit 0
+  echo "status=would-dispatch command=gh workflow run $WORKFLOW --ref $REF ${REPO_ARGS[*]-}" >"$LOG"
+  echo "daily review dry run: gh workflow run $WORKFLOW --ref $REF ${REPO_ARGS[*]-}"; exit 0
 fi
 
-# ── Context refresh ──────────────────────────────────────────────────────────
-# Offline is not fatal: the lenses can review the local checkout, and the digest
-# should say the fetch failed.
-if ! timeout 60 git -C "$REPO_ROOT" fetch --quiet origin; then
-  echo "daily review: git fetch failed; continuing with the local checkout" | tee -a "$LOG" >&2
-fi
-
-PROMPT="$(cat <<EOF
-Run the daily senior review for $DATE.
-
-Repository: $REPO_ROOT
-Follow .opencode/agents/daily-review.md and the daily-review skill exactly.
-
-The six lenses are subagents: daily/ux, daily/architecture, daily/qa,
-daily/security, daily/sre, daily/product.
-
-Build one shared brief from the last 36 hours of origin/main, open Changes and
-open issues, then dispatch the lenses with that brief. File only findings that
-pass the bar, through scripts/daily-review/file-issue.mjs. Post the digest
-through scripts/daily-review/digest.mjs.
-
-Preflight notes are in $PREFLIGHT. If a skill root is missing or the lock file
-shows missing_skills > 0, say so in the digest as "degraded: skills".
-
-Do not ask questions. Do not edit or commit code. Do not merge or deploy.
-Stop after the digest.
-EOF
-)"
-
-MODEL_ARGS=()
-if [[ -n "${DAILY_REVIEW_MODEL:-}" ]]; then
-  MODEL_ARGS=(--model "$DAILY_REVIEW_MODEL")
-fi
-
-TITLE="Daily review $DATE"
 set +e
-opencode run \
-  --standalone \
-  --agent daily-review \
-  --auto \
-  --format json \
-  "${MODEL_ARGS[@]}" \
-  --title "$TITLE" \
-  "$PROMPT" >"$LOG" 2>&1
-STATUS=$?
+output="$(gh workflow run "$WORKFLOW" --ref "$REF" "${REPO_ARGS[@]}" 2>&1)"; STATUS=$?
 set -e
-
+echo "$output" >>"$LOG"
+RUN_ID="$(sed -n 's#.*/actions/runs/\([0-9][0-9]*\).*#\1#p' <<<"$output" | head -n 1)"
+if [[ $STATUS -eq 0 && -z "$RUN_ID" ]]; then
+  RUN_ID="$(gh run list --workflow "$WORKFLOW" --created ">=$DATE" --limit 1 "${REPO_ARGS[@]}" \
+    --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)"
+  [[ -n "$RUN_ID" ]] || { echo "dispatched, but could not resolve the run id" >>"$LOG"; STATUS=1; }
+fi
+if [[ $STATUS -eq 0 ]]; then
+  set +e; gh run watch "$RUN_ID" --exit-status --compact "${REPO_ARGS[@]}" >>"$LOG" 2>&1; STATUS=$?; set -e
+fi
 if [[ $STATUS -ne 0 ]]; then
   {
-    echo "date=$DATE"
-    echo "status=failed"
-    echo "exit=$STATUS"
-    echo "finished=$(date -Is)"
-    echo "--- tail ---"
-    tail -40 "$LOG" 2>/dev/null || true
+    echo "date=$DATE"; echo "status=failed"; echo "exit=$STATUS"; echo "finished=$(date -Is)"
+    echo "--- tail ---"; tail -40 "$LOG" 2>/dev/null || true
   } >"$STATE_DIR/last-failure.txt"
-  echo "daily review failed (exit $STATUS); see $LOG" >&2
-  exit "$STATUS"
+  echo "daily review failed (exit $STATUS); see $LOG" >&2; exit "$STATUS"
 fi
 
 rm -f "$STATE_DIR/last-failure.txt"
-{
-  echo "date=$DATE"
-  echo "status=ok"
-  echo "finished=$(date -Is)"
-} >"$STATE_DIR/last-run.txt"
-
-# Keep a month of logs; the digest is the durable record.
+{ echo "date=$DATE"; echo "status=ok"; echo "finished=$(date -Is)"; } >"$STATE_DIR/last-run.txt"
 find "$STATE_DIR" -maxdepth 1 -name '*.log' -mtime +30 -delete 2>/dev/null || true
-echo "daily review complete: $LOG"
+echo "daily review dispatched: run $RUN_ID; see $LOG"
