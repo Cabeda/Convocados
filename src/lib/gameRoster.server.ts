@@ -136,14 +136,7 @@ const LINEUP_SELECT = {
  */
 export async function loadReplayGames(
   eventId: string,
-  occurrences: ReadonlyArray<{
-    id: string;
-    dateTime: Date;
-    status: string;
-    isFriendly: boolean;
-    scoreOne: number | null;
-    scoreTwo: number | null;
-  }>,
+  occurrences: ReadonlyArray<{ id: string; dateTime: Date; status: string; isFriendly: boolean; scoreOne: number | null; scoreTwo: number | null }>,
   db: LineupDb = prisma,
 ): Promise<LeaderboardGame[]> {
   if (occurrences.length === 0) return [];
@@ -210,7 +203,6 @@ export async function loadGameLineupNames(
   for (const row of rows) {
     out.set(row.gameId, new Set([...(out.get(row.gameId) ?? []), row.eventPlayer.name]));
   }
-
   const unresolved = games.filter((game) => !out.has(game.id));
   if (unresolved.length) {
     const times = unresolved.map((game) => game.dateTime);
