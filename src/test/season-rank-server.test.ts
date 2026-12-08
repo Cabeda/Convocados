@@ -43,6 +43,18 @@ function history(day: number, one: string[], two: string[], s1: number, s2: numb
   };
 }
 
+async function mirrorGame(eventId: string, row: ReturnType<typeof history>) {
+  const teams = JSON.parse(row.teamsSnapshot) as Array<{ team: string; players: { name: string }[] }>;
+  const game = await prisma.game.create({
+    data: { eventId, dateTime: row.dateTime, status: row.status, isFriendly: row.isFriendly, scoreOne: row.scoreOne, scoreTwo: row.scoreTwo, teamOneName: row.teamOneName, teamTwoName: row.teamTwoName },
+  });
+  for (const team of teams) for (const [slot, player] of team.players.entries()) {
+    const ep = await prisma.eventPlayer.upsert({ where: { eventId_name: { eventId, name: player.name } }, create: { eventId, name: player.name }, update: {} });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: slot, slot, team: team.team } });
+  }
+  return game;
+}
+
 async function seed(eventExtra: Record<string, unknown> = {}, seasonExtra: Record<string, unknown> = {}) {
   const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "owner@test" } });
   const event = await prisma.event.create({
@@ -63,6 +75,8 @@ async function seed(eventExtra: Record<string, unknown> = {}, seasonExtra: Recor
   }
   await prisma.gameHistory.create({ data: { eventId: event.id, ...history(2, ["A"], ["B"], 1, 0) } });
   await prisma.gameHistory.create({ data: { eventId: event.id, ...history(3, ["A"], ["C"], 1, 0) } });
+  await mirrorGame(event.id, history(2, ["A"], ["B"], 1, 0));
+  await mirrorGame(event.id, history(3, ["A"], ["C"], 1, 0));
   return { event, season };
 }
 
@@ -294,7 +308,6 @@ describe("getViewerGameRank", () => {
     expect(await getViewerGameRank(event.id, { ...finalGame, isFriendly: true }, "A")).toBeNull();
     expect(await getViewerGameRank(event.id, { ...finalGame, status: "scheduled" }, "A")).toBeNull();
     expect(await getViewerGameRank(event.id, { ...finalGame, scoreOne: null }, "A")).toBeNull();
-    expect(await getViewerGameRank(event.id, { ...finalGame, teamsSnapshot: null }, "A")).toBeNull();
   });
 
   it("returns null when no Season covers the game or the game is not in the Season's table", async () => {
@@ -335,7 +348,6 @@ describe("getViewerRankStanding", () => {
     const { event, season } = await seed();
     expect(await getViewerRankStanding(event.id, { ...game(["A", "C"]), isFriendly: true }, "A")).toBeNull();
     expect(await getViewerRankStanding(event.id, game(["A", "C"]), "D")).toBeNull();
-    expect(await getViewerRankStanding(event.id, { ...game(["A", "C"]), teamsSnapshot: null }, "A")).toBeNull();
     expect(await getViewerRankStanding(event.id, game(["Guest", "C"]), "Guest")).toBeNull();
     await prisma.season.update({ where: { id: season.id }, data: { status: "completed" } });
     expect(await getViewerRankStanding(event.id, game(["A", "C"]), "A")).toBeNull();
@@ -372,6 +384,7 @@ describe("Crew standing on the viewer's cards", () => {
   it("reports no payout while the game is not in the Season's games", async () => {
     const { event, season } = await seed();
     await putInCrews(season.id);
+    await mirrorGame(event.id, history(20, ["A"], ["C"], 1, 0));
     const unscored = { ...aVsC, dateTime: new Date("2026-01-20T00:00:00Z") };
     const standing = await getViewerRankStanding(event.id, unscored, "A");
     expect(standing!.crew).toMatchObject({ name: "Red", pointsDelta: null });
@@ -380,7 +393,8 @@ describe("Crew standing on the viewer's cards", () => {
   it("keeps a Crew at 0 points when its members have not scored", async () => {
     const { event, season } = await seed();
     await putInCrews(season.id);
-    const standing = await getViewerRankStanding(event.id, { ...aVsC, teamsSnapshot: JSON.stringify([{ team: "T1", players: [{ name: "D", order: 0 }] }, { team: "T2", players: [{ name: "Z", order: 0 }] }]) }, "D");
+    await mirrorGame(event.id, history(20, ["D"], ["Z"], 1, 0));
+    const standing = await getViewerRankStanding(event.id, { ...aVsC, dateTime: new Date("2026-01-20T00:00:00Z") }, "D");
     expect(standing!.crew).toMatchObject({ name: "Blue", points: 0 });
   });
 });

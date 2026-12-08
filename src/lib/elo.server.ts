@@ -9,6 +9,7 @@ import {
   type SkillUpdate,
 } from "./skill";
 import { MVP_ELO_BONUS } from "./mvp.constants";
+import { loadReplayGames } from "./gameRoster.server";
 
 interface TeamSnapshot {
   team: string;
@@ -26,7 +27,7 @@ interface TeamSnapshot {
 export async function processGame(
   eventId: string,
   historyId: string,
-  teamsSnapshot: TeamSnapshot[],
+  lineups: TeamSnapshot[],
   scoreOne: number,
   scoreTwo: number,
 ): Promise<SkillUpdate[]> {
@@ -36,10 +37,10 @@ export async function processGame(
     select: { isFriendly: true, eloProcessed: true },
   });
   if (entry?.isFriendly || entry?.eloProcessed) return [];
-  if (teamsSnapshot.length !== 2) return [];
+  if (lineups.length !== 2) return [];
 
-  const teamOnePlayers = teamsSnapshot[0].players.map((p) => p.name);
-  const teamTwoPlayers = teamsSnapshot[1].players.map((p) => p.name);
+  const teamOnePlayers = lineups[0].players.map((p) => p.name);
+  const teamTwoPlayers = lineups[1].players.map((p) => p.name);
   const allNames = [...teamOnePlayers, ...teamTwoPlayers];
 
   // Get or create the OpenSkill posterior for all players.
@@ -71,7 +72,7 @@ export async function processGame(
       mu: r.ratingMu ?? undefined,
       sigma: r.ratingSigma ?? undefined,
     })),
-    teamsSnapshot,
+    lineups,
     scoreOne,
     scoreTwo,
   );
@@ -216,7 +217,8 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     });
   }
 
-  // Process all played, non-friendly games with scores in chronological order
+  // Replay the durable Game lineups. The history row still keys Match Events,
+  // MVP votes and the processed flags, but who played comes from the Game.
   const games = await prisma.gameHistory.findMany({
     where: {
       eventId,
@@ -224,16 +226,23 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
       isFriendly: false,
       scoreOne: { not: null },
       scoreTwo: { not: null },
-      teamsSnapshot: { not: null },
     },
     orderBy: { dateTime: "asc" },
   });
+  const replay = new Map(
+    (await loadReplayGames(eventId, games)).map((game) => [game.id, game]),
+  );
 
   let processed = 0;
   for (const game of games) {
-    if (game.teamsSnapshot === null || game.scoreOne === null || game.scoreTwo === null) continue;
-    const snapshot: TeamSnapshot[] = JSON.parse(game.teamsSnapshot);
-    await processGame(eventId, game.id, snapshot, game.scoreOne, game.scoreTwo);
+    if (game.scoreOne === null || game.scoreTwo === null) continue;
+    const occurrence = replay.get(game.id);
+    if (!occurrence) continue;
+    const lineups: TeamSnapshot[] = occurrence.teams.map((team) => ({
+      team: team.name,
+      players: team.players.map((name, order) => ({ name, order })),
+    }));
+    await processGame(eventId, game.id, lineups, game.scoreOne, game.scoreTwo);
     processed++;
   }
 

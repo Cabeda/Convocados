@@ -5,12 +5,11 @@ import {
   filterLeaderboardGames,
   normalizeName,
   type GameStatsByGame,
-  type LeaderboardGame,
   type PlayerGameStats,
   type SeasonMember,
 } from "./leaderboard";
 import { seasonCompetitiveWindow } from "./seasonSetup.server";
-import { toLeaderboardGame } from "./gameSnapshot";
+import { loadReplayGames } from "./gameRoster.server";
 
 export interface LeaderboardScope {
   type: "event" | "season";
@@ -138,13 +137,10 @@ export async function computeLeaderboardPayload(
     prisma.season.findMany({ where: { eventId, status: { not: "cancelled" } }, include: { memberships: { include: { eventPlayer: true, crew: true } } }, orderBy: { registrationOpensAt: "desc" } }),
   ]);
 
-  // GameHistory is the only immutable source of the teams that actually played.
-  // Live Game rows keep participants but not team assignments, so using the
-  // event's current teamResults would silently rewrite older matches.
-  const allGames = history
-    .map(toLeaderboardGame)
-    .filter((game): game is LeaderboardGame => game !== null)
-    .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+  // Game is the one occurrence record. Its durable participants carry the
+  // lineups; a Game whose teams were never drawn is filtered out exactly as a
+  // null frozen snapshot was (see `loadReplayGames`).
+  const allGames = await loadReplayGames(eventId, history);
   const eligibleGames = filterLeaderboardGames(allGames);
   const latestGameTime = eligibleGames.length ? new Date(eligibleGames[eligibleGames.length - 1].dateTime).getTime() : null;
 
