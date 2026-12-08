@@ -60,7 +60,7 @@ A bounded, optional competition within an **Event**. Account-linked **EventPlaye
 
 The Season window is **day-granular**: the opening and closing calendar days count in full, so a Game on either boundary day qualifies regardless of kickoff time. Standings, **Crew** scores, and **Season Rank** are pure replays over the current window, membership, and Crew assignment — editing any of those recomputes immediately, with no separate recalculation step. A completed Season stays frozen until an audited reopen.
 
-A Season moves through registration, active competition, result review, and completion, or is cancelled. It soft-resets each participant's **Season Rank** and resets its own standings and awards, but never resets the Event's long-lived **Skill Rating**, which continues to support team balancing across Seasons. An Event has at most one live Season (`active` or `review`) plus any number of `registration` Seasons with non-overlapping windows (past recording, future prep); at most one window contains a given day. `status` is the lifecycle source of truth; `isCurrent` (today in window, never when cancelled) is derived for display only.
+A Season moves through registration, active competition, result review, and completion, or is cancelled. It starts every participant's **Rank Points** at zero and resets its own standings and awards, but never resets the Event's long-lived **Skill Rating**, which continues to support team balancing across Seasons. An Event has at most one live Season (`active` or `review`) plus any number of `registration` Seasons with non-overlapping windows (past recording, future prep); at most one window contains a given day. `status` is the lifecycle source of truth; `isCurrent` (today in window, never when cancelled) is derived for display only.
 _Avoid_: league (a possible competition format, not the time boundary), Skill Rating season
 
 ## Crew
@@ -82,31 +82,35 @@ The arithmetic mean of all Season Contributions earned by one **Crew** in a **Se
 _Avoid_: team score (the Game's goals or sets), Crew Rank
 
 ## Skill Rating
-The hidden, per-Event Elo value (`EventPlayer.rating`, today backed by the legacy `PlayerRating` store) that estimates a player's long-run skill. Seeded at 1000, symmetric (K=48 under six games, 32 after), unbounded, and never reset. Drives team balancing; never feeds **Season Rank**'s expected-score math or any matchmaking.
+The hidden, per-Event Elo value (`EventPlayer.rating`, today backed by the legacy `PlayerRating` store) that estimates a player's long-run skill. Seeded at 1000, symmetric (K=48 under six games, 32 after), unbounded, and never reset. Drives team balancing only: it never feeds **Season Rank**, **Rank Points**, **Tier** cut-offs or the **Stakes Preview**.
 _Avoid_: ELO (the formula's name, not the value), MMR, Season Rank
 
+## Rank Point (RP)
+A player's score in one **Season**: 3 for each win, 1 for each draw, 0 for each loss, counted over the Season's qualifying Games from zero at the start of every Season. The same 3/1/0 scoring the **Crew** league uses for each member, so there is one rule. Exact from the first Game, whole numbers, never negative, and independent of **Skill Rating**.
+_Avoid_: Points (the Crew league's score), Elo, rating, Rank (the table, not the number)
+
 ## Season Rank
-The visible, 0-based progression number a player earns within a **Season**, displayed floored at 0 and grouped into **Tiers**. Seeded from **Skill Rating**, moves by `K × (outcome − expected)` against opponents' Skill Rating, and soft-resets each Season toward the player's Skill Rating baseline.
-_Avoid_: ELO, MMR, rating, points
+The visible table of a **Season**'s players, ordered by **Rank Points**, then fewer Games played, then goal difference, goals for and wins. Rows level on every criterion share one **Place** (1, 2, 2, 4); the name only orders the display and never splits a Place. Every member has a Place and a **Tier** from the first Game, and every criterion is a visible column, so the order can be re-derived by reading the table. Goals, assists and MVP awards are shown but never decide a Place.
+_Avoid_: ELO, MMR, rating, points, leaderboard position
+
+## Place
+A row's numbered spot in a **Season** table. Rows level on every ranking criterion share one Place. Members with no Games share a Place with each other.
+_Avoid_: position (a pitch role), rank (that is **Season Rank**)
 
 ## Tier
-A named band of **Season Rank**: Bronze, Silver, Gold, Platinum, Diamond, Master. Bands are absolute, fixed at launch, and the top band is open-ended.
+A named band of **Rank Points**: Bronze, Silver, Gold, Platinum, Diamond, Master. Its cut-offs are fixed shares of the most RP a **Season** can award (3 × the Season's expected Games): 0, 10, 20, 32, 45 and 60 %, rounded and strictly increasing. Expected Games is the Event's recurrence rule over the Season window, at least 4, and 8 when the Event does not recur; it is stored on the Season (`expectedGames`) when the Season activates, so the cut-offs do not move mid-Season. A Tier is a pure function of RP: more RP never gives a lower Tier.
 _Avoid_: rank, division, league, medal
 
-## Provisional
-A player's first three **Season Rounds**, during which no **Tier** is shown because the **Season Rank** is still calibrating.
-_Avoid_: placement, calibration, unranked
-
 ## Rank Standing
-Where a player sits in a **Season**'s **Rank** right now — the value shown before a Game's score lands, and what the **Season Rank** settles to after that Game counts. Rendered on the post-game card as "Rank Standing" whenever the wrap-up Game has no score yet, with a cue that scoring is what moves it.
+Where a player sits in a **Season**'s **Rank** right now — their RP, **Place** and **Tier** — the value shown before a Game's score lands, and what the **Season Rank** settles to after that Game counts. Rendered on the post-game card as "Rank Standing" whenever the wrap-up Game has no score yet, with a cue that scoring is what moves it.
 _Avoid_: current rank, leaderboard position, MMR
 
 ## Rank Movement
-The before → after change in **Season Rank** caused by one counted Game: the RP delta pill, the tier-bar movement, and the count-up on the post-game card. Rendered as "Rank Updated" only once the Game has a score. Absent while the Game is unscored — then only **Rank Standing** shows.
-_Avoid_: rank change, Elo swing, MMR delta
+The before → after change in **Season Rank** caused by one counted Game: exactly +3, +1 or +0 RP, the Place and Tier it left the player in, and the count-up on the post-game card. A loss pays +0 and is shown as such. Rendered as "Rank Updated" only once the Game has a score. Absent while the Game is unscored — then only **Rank Standing** shows.
+_Avoid_: rank change, Elo swing, MMR delta, provisional (retired: RP is exact from Game one)
 
 ## Stakes Preview
-The projected Season outcome of the current, unplayed **Game**, shown to **Season** participants on the team view during team formation: each lineup player's **Crew** association, their **Season Contribution** under each side result, each **Crew**'s resulting **Crew Round Score**, and the per-scenario **Season Rank** movement and Crew standings position. Shown only while the Season still has an available **Season Round**; tournament points display as whole numbers.
+The exact Season outcome of the current, unplayed **Game** under each of the three results, shown to **Season** participants on the team view during team formation: each lineup player's **Crew** association, their **Season Contribution** and **Rank Points** (+3 / +1 / +0), the **Place** and **Tier** each would give (Place assumes the narrowest scoreline, since goals can still move players level on RP and Games), each **Crew**'s resulting **Crew Round Score**, and the Crew standings position. Shown only while the Season still has an available **Season Round**; tournament points display as whole numbers.
 _Avoid_: prediction, forecast (implies certainty), odds
 
 

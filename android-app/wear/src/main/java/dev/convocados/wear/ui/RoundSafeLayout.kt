@@ -1,5 +1,6 @@
 package dev.convocados.wear.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -139,6 +140,19 @@ fun Modifier.scoreEdgePadding(
     padding: androidx.compose.foundation.layout.PaddingValues,
 ): Modifier =
     if (LocalConfiguration.current.isScreenRound) this else padding(padding)
+
+/**
+ * Horizontal padding for a control that also carries [roundListInset].
+ *
+ * On round displays [roundListInset] owns the horizontal budget, so this is a
+ * no-op there. Square displays keep the [horizontal] term the screen had before
+ * the list inset was introduced: [roundListInset] is a no-op on square, so
+ * dropping a square-era side padding in favour of the inset alone would widen
+ * the control by that much.
+ */
+@Composable
+fun Modifier.squareHorizontalPadding(horizontal: Dp): Modifier =
+    if (LocalConfiguration.current.isScreenRound) this else padding(horizontal = horizontal)
 
 /**
  * Horizontal inset for full-width rows on round displays. Applied to list
@@ -364,7 +378,7 @@ fun Modifier.roundBezelClip(): Modifier =
  */
 @Composable
 fun Modifier.scoreContentPadding(
-    padding: androidx.compose.foundation.layout.PaddingValues,
+    padding: PaddingValues,
 ): Modifier =
     if (LocalConfiguration.current.isScreenRound) {
         padding(
@@ -375,4 +389,28 @@ fun Modifier.scoreContentPadding(
         )
     } else {
         padding(padding)
+    }
+
+/**
+ * The [ScreenScaffold] content padding a list screen hands to its scrolling
+ * list. On round displays the scaffold's horizontal term is dropped, exactly as
+ * [scoreContentPadding] does for the score screen, so [roundListInset] owns the
+ * whole horizontal budget; on square displays the padding is unchanged.
+ *
+ * The scaffold's horizontal padding and the list inset used to be paid by every
+ * row, one on top of the other. Once [roundListInset] became position-aware the
+ * equator row was still capped by the scaffold term, leaving the widest part of
+ * the circle unused.
+ */
+@Composable
+fun roundListContentPadding(padding: PaddingValues): PaddingValues =
+    if (LocalConfiguration.current.isScreenRound) {
+        PaddingValues(
+            start = 0.dp,
+            end = 0.dp,
+            top = padding.calculateTopPadding(),
+            bottom = padding.calculateBottomPadding(),
+        )
+    } else {
+        padding
     }

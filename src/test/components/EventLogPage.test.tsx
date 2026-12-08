@@ -89,7 +89,7 @@ describe("EventMenuSheet — invite token", () => {
         inviteToken="invite-abc"
         onCancelGame={() => {}}
         onOpenNotifications={() => {}}
-        following={null}
+        following={false}
         onFollow={() => {}}
         onEdit={() => {}}
         onTransfer={() => {}}

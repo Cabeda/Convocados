@@ -205,9 +205,11 @@ export async function computePostGameStatus(
       allPaid = summarizePayments(snapshot).allPaid;
     } catch { /* ignore parse errors */ }
   } else {
-    // No Game and no snapshot: a one-off that hasn't reset still surfaces the
-    // EventCost template (cost configured, nothing charged yet).
-    hasCost = !latestHistory && (eventCost?.totalAmount ?? 0) > 0;
+    // No Game and no snapshot: EventCost is still the one answer the price line
+    // and the wrap-up share — but only for the occurrence it belongs to. A game
+    // that has ended without a roll still has a cost; after a reset the EventCost
+    // belongs to the next game, so it must not fabricate one for the past game.
+    hasCost = !hasResetOccurred && (eventCost?.totalAmount ?? 0) > 0;
   }
 
   // ─── Session-dependent flags (needed before the MVP block below) ──────

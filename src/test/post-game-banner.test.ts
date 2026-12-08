@@ -418,6 +418,49 @@ describe("GET /api/events/:id/post-game-status", () => {
     expect(json.hasCost).toBe(true);
   });
 
+  it("keeps hasCost when the price is set but the settled game has no payment roll (#1754)", async () => {
+    // The price line reads EventCost; the wrap-up must report the same cost even
+    // though this game was never split. A missing roll is "nothing outstanding",
+    // not "no cost set".
+    const event = await prisma.event.create({
+      data: {
+        title: "Just Ended",
+        location: "Pitch",
+        dateTime: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        teamOneName: "A",
+        teamTwoName: "B",
+        durationMinutes: 60,
+        recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1 }),
+      },
+    });
+    await prisma.eventCost.create({
+      data: { eventId: event.id, totalAmount: 60, currency: "EUR" },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "played", scoreOne: 6, scoreTwo: 0 },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: event.dateTime,
+        status: "played",
+        scoreOne: 6,
+        scoreTwo: 0,
+        teamOneName: "A",
+        teamTwoName: "B",
+      },
+    });
+
+    const res = await getPostGameStatus(ctx({ id: event.id }));
+    const json = await res.json();
+    expect(json.hasCost).toBe(true);
+    // No roll was ever split, so nothing is outstanding and nothing is left to settle.
+    expect(json.allPaid).toBe(true);
+    expect(json.gamePayments).toBeNull();
+    expect(json.costAmount).toBe(60);
+  });
+
   it("returns isParticipant=false for anonymous users", async () => {
     const event = await prisma.event.create({
       data: {
@@ -1463,18 +1506,18 @@ describe("buildRankExplainerHref", () => {
     expect(outcomeFromScore(2, null)).toBe(0.5);
   });
 
-  it("pre-fills season, rank, delta and outcome", () => {
-    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 1720, delta: 32, outcome: 1 });
-    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=1720&delta=32&outcome=1");
+  it("pre-fills season, rank, delta, outcome and place", () => {
+    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 17, delta: 3, outcome: 1, place: 2 });
+    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=17&delta=3&outcome=1&place=2");
   });
 
-  it("omits absent params and keeps negative deltas", () => {
-    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 1500, delta: -12, outcome: 0 });
-    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=1500&delta=-12&outcome=0");
-    expect(href).not.toContain("opponentAvg");
+  it("omits absent params and keeps a 0 RP loss", () => {
+    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 15, delta: 0, outcome: 0 });
+    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=15&delta=0&outcome=0");
+    expect(href).not.toContain("place");
   });
 
   it("rounds a fractional rank", () => {
-    expect(buildRankExplainerHref("evt1", { rank: 1720.6 })).toBe("/events/evt1/rank-explainer?rank=1721");
+    expect(buildRankExplainerHref("evt1", { rank: 17.6 })).toBe("/events/evt1/rank-explainer?rank=18");
   });
 });

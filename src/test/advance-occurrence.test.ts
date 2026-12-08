@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { advanceDueRecurringEvent } from "~/lib/advanceOccurrence.server";
+import { persistGamePhase } from "~/lib/gameStatus.server";
 import { applyRosterChange } from "~/lib/applyRosterChange.server";
 import { POST as cronAdvance } from "~/pages/api/cron/advance-recurring";
 import { deliverReminder, markReminderSent } from "~/lib/reminders.server";
@@ -145,6 +146,16 @@ describe("advanceDueRecurringEvent", () => {
     expect(await prisma.reminderLog.count({ where: { eventId: seeded.id, type: "24h" } })).toBe(1);
   });
 
+  it.each([{ existing: false }, { existing: true }, { existing: true, saved: { scoreOne: 2, scoreTwo: 2 } }])("freezes the live score into the occurrence's history snapshot (%o)", async ({ existing, saved }) => {
+    const { event: seeded, game } = await seedRecurring();
+    await prisma.game.update({ where: { id: game.id }, data: { scoreOne: 4, scoreTwo: 1 } });
+    if (existing) await prisma.gameHistory.create({ data: { eventId: seeded.id, dateTime: seeded.dateTime, teamOneName: "A", teamTwoName: "B", ...saved } });
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
+    const history = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: seeded.id } });
+    expect(history).toMatchObject(saved ?? { scoreOne: 4, scoreTwo: 1 });
+    expect(await prisma.gameHistory.count({ where: { eventId: seeded.id } })).toBe(1);
+  });
+
   it("re-arms the few-spots nudge on the new occurrence", async () => {
     const { event: seeded } = await seedRecurring();
     expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
@@ -258,6 +269,81 @@ describe("advanceDueRecurringEvent", () => {
     expect([a, b].sort()).toEqual(["advanced", "concurrent"]);
     expect(await prisma.gameHistory.count({ where: { eventId: seeded.id } })).toBe(1);
     expect(await prisma.game.count({ where: { eventId: seeded.id } })).toBe(2);
+  });
+});
+
+describe("advanceDueRecurringEvent — lazy phase persist", () => {
+  it("persists a stale Game forward from the occurrence clock", async () => {
+    const live = await seedRecurring({ due: false });
+    const liveAt = new Date(Date.now() - 10 * 60_000);
+    await prisma.event.update({ where: { id: live.event.id }, data: { dateTime: liveAt } });
+    await prisma.game.update({ where: { id: live.game.id }, data: { dateTime: liveAt } });
+    expect(await advanceDueRecurringEvent((await load(live.event.id))!)).toBe("not-due");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: live.game.id } })).status).toBe("in_progress");
+
+    const past = await seedRecurring();
+    await prisma.event.update({ where: { id: past.event.id }, data: { isRecurring: false } });
+    expect(await advanceDueRecurringEvent((await load(past.event.id))!)).toBe("not-due");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: past.game.id } })).status).toBe("played");
+  });
+});
+
+describe("persistGamePhase guards", () => {
+  it("leaves cancelled alone and never rewinds played", async () => {
+    const { game } = await seedRecurring();
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+    await persistGamePhase(game.id, "cancelled", "played");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("cancelled");
+    await prisma.game.update({ where: { id: game.id }, data: { status: "played" } });
+    await persistGamePhase(game.id, "played", "in_progress");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("played");
+  });
+});
+
+describe("advanceDueRecurringEvent — atomic occurrence advance (#1759)", () => {
+  const TRIGGER = "test_fail_game_insert_1759";
+
+  afterEach(async () => {
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${TRIGGER}`);
+  });
+
+  it("rolls back the claim when game.create throws, so a retry advances", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    // A live occurrence, so syncCurrentGamePhase leaves the Game alone and the
+    // only status write under test is the advance's "played".
+    const startedAt = new Date(Date.now() - 10 * 60_000);
+    await prisma.event.update({
+      where: { id: seeded.id },
+      data: { dateTime: startedAt, nextResetAt: new Date(Date.now() - 5 * 60_000) },
+    });
+    await prisma.game.update({
+      where: { id: game.id },
+      data: { dateTime: startedAt, status: "in_progress" },
+    });
+    const before = (await load(seeded.id))!;
+    const resetBefore = before.nextResetAt!.getTime();
+
+    // A real DB-level failure at game.create, not a mocked client.
+    await prisma.$executeRawUnsafe(
+      `CREATE TRIGGER ${TRIGGER} BEFORE INSERT ON Game BEGIN SELECT RAISE(ABORT, 'injected game.create failure'); END;`,
+    );
+
+    // The adapter relabels a trigger's RAISE, so match the failing call.
+    await expect(advanceDueRecurringEvent(before)).rejects.toThrow(/game\.create/);
+
+    const afterFailure = await prisma.event.findUniqueOrThrow({ where: { id: seeded.id } });
+    expect(afterFailure.nextResetAt!.getTime()).toBe(resetBefore);
+    expect(afterFailure.currentGameId).toBe(game.id);
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe(
+      "in_progress",
+    );
+    // Webhooks fire only after commit, never from a rolled-back advance.
+    expect(fireWebhooks).not.toHaveBeenCalledWith(seeded.id, "game_reset", expect.anything());
+
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${TRIGGER}`);
+
+    const retry = (await load(seeded.id))!;
+    expect(await advanceDueRecurringEvent(retry)).toBe("advanced");
   });
 });
 

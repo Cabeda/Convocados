@@ -16,6 +16,8 @@ data class EventSummary(
     val archivedAt: String? = null,
     val teamOneName: String = "",
     val teamTwoName: String = "",
+    /** The Event's configured game length, the clock Home phases from. */
+    val durationMinutes: Int = 60,
 )
 
 @Serializable
@@ -185,5 +187,4 @@ data class SeasonRankMovement(
     val counted: Boolean = false,
     val tierBefore: Int = 0,
     val tierAfter: Int = 0,
-    val provisional: Boolean = false,
 )

@@ -43,6 +43,7 @@ import dev.convocados.wear.ui.theme.expressiveTokens
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeWidth
 import dev.convocados.wear.ui.roundBezelClip
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.util.GameListTimeState
 import dev.convocados.wear.util.PullToRefreshProgress
 import dev.convocados.wear.util.formatRelativeTime
@@ -210,7 +211,7 @@ fun GamesScreen(
                 else -> {
                     TransformingLazyColumn(
                         state = columnState,
-                        contentPadding = contentPadding,
+                        contentPadding = roundListContentPadding(contentPadding),
                         modifier = Modifier.fillMaxSize().nestedScroll(pullToRefresh),
                     ) {
                         item {
@@ -306,6 +307,50 @@ fun GamesScreen(
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
                                     textAlign = TextAlign.Center
                                 )
+                            }
+                        }
+
+                        if (state.stuckCount > 0) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.stuck_actions, state.stuckCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    if (state.confirmingDiscard) {
+                                        Text(
+                                            text = stringResource(R.string.discard_stuck_confirm),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        TextButton(onClick = { viewModel.cancelDiscardStuck() }) {
+                                            Text(text = stringResource(R.string.cancel))
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (state.confirmingDiscard) viewModel.discardStuck()
+                                            else viewModel.requestDiscardStuck()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.filledTonalButtonColors(),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (state.confirmingDiscard) R.string.discard_stuck_confirm_action
+                                                else R.string.discard_stuck
+                                            ),
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -412,8 +457,8 @@ internal fun GameChip(
     nowOverride: java.time.Instant? = null,
 ) {
     val now = nowOverride ?: Instant.now()
-    val timeState = remember(game.dateTime, game.sport, now) {
-        gameListTimeState(game.dateTime, game.sport, now)
+    val timeState = remember(game.dateTime, game.sport, game.durationMinutes, now) {
+        gameListTimeState(game.dateTime, game.sport, now, game.durationMinutes)
     }
     val timeLabel = when (timeState) {
         GameListTimeState.LIVE -> stringResource(R.string.in_progress)

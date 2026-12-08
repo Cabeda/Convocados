@@ -1,6 +1,25 @@
 package dev.convocados.util
 
 object Money {
+    private val decimalInput = Regex("""\d+(?:[.,]\d{1,2})?""")
+    private val groupedInput = Regex("""[1-9]\d{0,2}([., \u00a0\u202f])\d{3}(?:\1\d{3})*""")
+    private val groupedDecimalInput = Regex("""(.+)([.,])(\d{1,2})""")
+
+    /** A dot or comma with one/two trailing digits means cents; grouping must use full triples. */
+    fun parseAmount(raw: String): Double? {
+        val text = raw.trim()
+        val normalized = when {
+            decimalInput.matches(text) -> text.replace(',', '.')
+            groupedInput.matches(text) -> text.filter(Char::isDigit)
+            else -> {
+                val parts = groupedDecimalInput.matchEntire(text)?.groupValues ?: return null
+                if (!groupedInput.matches(parts[1]) || parts[1].contains(parts[2])) return null
+                "${parts[1].filter(Char::isDigit)}.${parts[3]}"
+            }
+        }
+        return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
     private val symbols = mapOf(
         "EUR" to "€",
         "USD" to "$",

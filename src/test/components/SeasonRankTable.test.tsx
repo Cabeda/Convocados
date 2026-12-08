@@ -1,0 +1,278 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { renderWithTheme } from "../render";
+import { SeasonRankTable } from "~/components/SeasonRankTable";
+import type { PlayerGameResult, PlayerStanding, TieBreakKey } from "~/lib/leaderboard";
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+function rankPlayer(name: string, place: number, rp: number, tier: number, games: number, decidedBy: TieBreakKey | null) {
+  return { name, hidden: rp, display: rp, tier, tierName: ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Master"][tier], games, provisional: false, seeded: true, place, decidedBy };
+}
+
+function game(gameId: string, day: number, result: "W" | "D" | "L", own: number, opp: number, extra: Partial<PlayerGameResult> = {}): PlayerGameResult {
+  return { gameId, dateTime: `2026-03-${String(day).padStart(2, "0")}T19:00:00.000Z`, side: 1, ownScore: own, opponentScore: opp, result, rp: result === "W" ? 3 : result === "D" ? 1 : 0, goals: 0, assists: 0, mvp: false, ...extra };
+}
+
+function standing(name: string, rank: number, partial: Partial<PlayerStanding>): PlayerStanding {
+  return { rank, name, crewName: null, points: 0, played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, decidedBy: null, goals: 0, assists: 0, mvp: 0, games: [], ...partial };
+}
+
+// Cut-offs for 10 expected games (30 RP): 0 / 3 / 6 / 10 / 14 / 18.
+const rankPayload = {
+  seasonId: "s1",
+  players: [
+    rankPlayer("Alice", 1, 9, 2, 3, "rp"),
+    rankPlayer("Bob", 2, 4, 1, 2, null),
+    rankPlayer("Cara", 2, 4, 1, 2, "goalDifference"),
+    rankPlayer("Eve", 4, 4, 1, 2, "rp"),
+    rankPlayer("Dan", 5, 0, 0, 0, null),
+  ],
+  edges: [0, 3, 6, 10, 14, 18],
+  expectedGames: 10,
+  maxPoints: 30,
+  anchor: 0,
+  gamesCount: 4,
+  enabled: true,
+  youName: "Bob",
+};
+
+const standings: PlayerStanding[] = [
+  standing("Alice", 1, { points: 9, played: 3, wins: 3, goalsFor: 8, goalsAgainst: 2, goalDifference: 6, goals: 4, assists: 1, mvp: 2, decidedBy: "rp", crewName: "Sharks", games: [game("g1", 1, "W", 2, 0), game("g2", 8, "W", 3, 1, { goals: 2, assists: 1, mvp: true }), game("g3", 15, "W", 3, 1)] }),
+  standing("Bob", 2, { points: 4, played: 2, wins: 1, draws: 1, goalsFor: 4, goalsAgainst: 2, goalDifference: 2, games: [game("g2", 8, "W", 3, 1), game("g4", 22, "D", 1, 1)] }),
+  standing("Cara", 2, { points: 4, played: 2, wins: 1, draws: 1, goalsFor: 4, goalsAgainst: 2, goalDifference: 2, decidedBy: "goalDifference", games: [game("g2", 8, "W", 3, 1), game("g4", 22, "D", 1, 1)] }),
+  standing("Eve", 4, { points: 4, played: 2, wins: 1, draws: 1, goalsFor: 3, goalsAgainst: 2, goalDifference: 1, decidedBy: "rp", games: [game("g5", 9, "W", 2, 1), game("g6", 16, "D", 1, 1)] }),
+  standing("Dan", 5, {}),
+];
+
+function mockRank(payload: unknown = rankPayload) {
+  vi.mocked(fetch).mockImplementation(() => Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: JSON_HEADERS })));
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn());
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const bodyRows = () => within(screen.getByRole("table")).getAllByRole("row").slice(1).filter((r) => r.querySelector("td"));
+const nameOrder = () => bodyRows().map((r) => ["Alice", "Bob", "Cara", "Eve", "Dan"].find((n) => within(r).queryByText(n)) ?? "?").filter((n) => n !== "?");
+
+async function renderTable(props: Partial<React.ComponentProps<typeof SeasonRankTable>> = {}) {
+  mockRank();
+  const view = renderWithTheme(<SeasonRankTable eventId="e1" seasonId="s1" showTransition={false} standings={standings} {...props} />);
+  await screen.findByRole("table");
+  return view;
+}
+
+describe("SeasonRankTable — the one player table", () => {
+  it("states how the order is decided, in the caption under the title", async () => {
+    await renderTable();
+    expect(screen.getByText("Ranked by RP, then fewer games, goal difference, goals for, wins")).toBeInTheDocument();
+    expect(screen.getByText(/win 3 RP, draw 1, loss 0/)).toBeInTheDocument();
+  });
+
+  it("shows the official Place, with a '=' on rows that share one, and never 'provisional'", async () => {
+    await renderTable();
+    const rows = bodyRows();
+    expect(rows).toHaveLength(5);
+    const placeOf = (name: string) => within(rows.find((r) => within(r).queryByText(name))!).getAllByRole("cell")[1].textContent;
+    expect(placeOf("Alice")).toBe("1");
+    // "=" is the visual marker; a screen reader hears "Shared Place 2".
+    expect(placeOf("Bob")).toBe("=Shared Place 2");
+    expect(placeOf("Cara")).toBe("=Shared Place 2");
+    expect(placeOf("Eve")).toBe("4");
+    expect(placeOf("Dan")).toBe("5");
+    expect(document.body.textContent).not.toMatch(/provisional/i);
+  });
+
+  it("keeps the screen-reader-only Place label 1px wide (MUI reads a bare width: 1 as 100%)", async () => {
+    await renderTable();
+    const label = screen.getAllByText("Shared Place", { exact: false })[0];
+    const style = getComputedStyle(label);
+    expect(style.width).toBe("1px");
+    expect(style.position).toBe("absolute");
+  });
+
+  it("shows tier, bold RP, games, W-D-L, team goals, own goals/assists/MVP and the RP to the next tier", async () => {
+    await renderTable();
+    const alice = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    expect(within(alice).getByText("Sharks")).toBeInTheDocument(); // Crew chip
+    expect(within(alice).getByText("Gold")).toBeInTheDocument();
+    expect(within(alice).getByText("9")).toBeInTheDocument();
+    expect(within(alice).getByText("3-0-0")).toBeInTheDocument();
+    expect(within(alice).getByText("+6")).toBeInTheDocument();
+    expect(within(alice).getByText("1 RP to Platinum")).toBeInTheDocument();
+    // Goals / assists / MVP are optional columns; present because somebody has them.
+    expect(screen.getByRole("columnheader", { name: /Goals$/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /MVP awards/ })).toBeInTheDocument();
+  });
+
+  it("labels the goal columns as TEAM goals while on the pitch", async () => {
+    await renderTable();
+    expect(screen.getByRole("columnheader", { name: /Team goals for \(while on the pitch\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Team goals against \(while on the pitch\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Team goal difference \(while on the pitch\)/ })).toBeInTheDocument();
+  });
+
+  it("hides the goals/assists/MVP columns when nobody has any recorded", async () => {
+    await renderTable({ standings: standings.map((s) => ({ ...s, goals: 0, assists: 0, mvp: 0 })) });
+    expect(screen.queryByRole("columnheader", { name: /MVP awards/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /Assists/ })).not.toBeInTheDocument();
+  });
+
+  it("shows only the ungated RP table, with no expander, when the detail is hidden", async () => {
+    await renderTable({ standings: undefined });
+    expect(bodyRows()).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: /Show details/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /Team goals/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Place/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /RP/ })).toBeInTheDocument();
+  });
+
+  it("renders nothing when the Season rank is off", async () => {
+    mockRank({ ...rankPayload, enabled: false });
+    const { container } = renderWithTheme(<SeasonRankTable eventId="e1" seasonId="s1" showTransition={false} />);
+    await act(async () => {});
+    expect(container.querySelector("table")).toBeNull();
+  });
+});
+
+describe("SeasonRankTable — sorting", () => {
+  it("marks the official order on the Place header and lets the Place column ignore any other sort", async () => {
+    await renderTable();
+    expect(screen.getByRole("columnheader", { name: /Place/ })).toHaveAttribute("aria-sort", "ascending");
+
+    fireEvent.click(within(screen.getByRole("columnheader", { name: /Wins/ })).getByRole("button"));
+    expect(screen.getByRole("columnheader", { name: /Wins/ })).toHaveAttribute("aria-sort", "descending");
+    expect(screen.getByRole("columnheader", { name: /Place/ })).not.toHaveAttribute("aria-sort", "ascending");
+
+    // Alice first (3 wins), Dan (0 wins) last — and each row still carries its OFFICIAL place.
+    expect(nameOrder()[0]).toBe("Alice");
+    expect(nameOrder().at(-1)).toBe("Dan");
+    const dan = bodyRows().find((r) => within(r).queryByText("Dan"))!;
+    expect(within(dan).getAllByRole("cell")[1]).toHaveTextContent("5");
+    const eve = bodyRows().find((r) => within(r).queryByText("Eve"))!;
+    expect(within(eve).getAllByRole("cell")[1]).toHaveTextContent("4");
+  });
+
+  it("flips the caption while sorted by something else, and Reset returns to the official order", async () => {
+    await renderTable();
+    fireEvent.click(within(screen.getByRole("columnheader", { name: /Player/ })).getByRole("button"));
+    expect(screen.getByText("Sorted by Player (official order: RP)")).toBeInTheDocument();
+    expect(screen.queryByText(/Ranked by RP, then/)).not.toBeInTheDocument();
+    expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Dan", "Eve"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText(/Ranked by RP, then/)).toBeInTheDocument();
+    expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
+  });
+
+  it("toggles direction on a second click", async () => {
+    await renderTable();
+    const header = () => screen.getByRole("columnheader", { name: /Team goal difference/ });
+    fireEvent.click(within(header()).getByRole("button"));
+    expect(header()).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(within(header()).getByRole("button"));
+    expect(header()).toHaveAttribute("aria-sort", "ascending");
+  });
+});
+
+describe("SeasonRankTable — expandable row", () => {
+  it("opens a real button's panel with every stat and the per-game list linking to each game", async () => {
+    await renderTable();
+    const button = screen.getByRole("button", { name: "Show details for Alice" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "Hide details for Alice" })).toHaveAttribute("aria-expanded", "true");
+
+    const panel = screen.getByRole("region", { name: /Alice/ });
+    const games = within(panel).getAllByRole("listitem").filter((li) => li.querySelector("a"));
+    expect(games).toHaveLength(3);
+    // Newest first; every game links to its page.
+    expect(within(games[0]).getByRole("link")).toHaveAttribute("href", "/events/e1/games/g3");
+    expect(within(games[1]).getByRole("link")).toHaveAttribute("href", "/events/e1/games/g2");
+    expect(within(games[1]).getByText("3–1")).toBeInTheDocument();
+    expect(within(games[1]).getByText("+3 RP")).toBeInTheDocument();
+    expect(within(games[1]).getByText("W")).toBeInTheDocument();
+    expect(within(games[1]).getByText(/2 G/)).toBeInTheDocument();
+    expect(within(games[1]).getByText("MVP")).toBeInTheDocument();
+    expect(within(panel).getAllByText("Team 1")).toHaveLength(3);
+  });
+
+  it("explains why a row is above the one below it, with both rows' numbers", async () => {
+    await renderTable();
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Alice" }));
+    expect(screen.getByText("Ahead of Bob on RP (9 vs 4)")).toBeInTheDocument();
+  });
+
+  it("explains a goal-difference decision and the row's own deficit", async () => {
+    await renderTable();
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Cara" }));
+    // Cara (+2) is level with Bob and ahead of Eve (+1) on team goal difference.
+    expect(screen.getByText("Level with Bob on every criterion — shared Place")).toBeInTheDocument();
+    expect(screen.getByText("Ahead of Eve on team goal difference (+2 vs +1)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Eve" }));
+    expect(screen.getByText("Behind Cara on team goal difference (+1 vs +2)")).toBeInTheDocument();
+  });
+
+  it("explains fewer games and shared last Place for a member with no games", async () => {
+    await renderTable();
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Dan" }));
+    expect(screen.getByText("No games yet — shares the last Place.")).toBeInTheDocument();
+    expect(screen.getByText("Behind Eve on RP (0 vs 4)")).toBeInTheDocument();
+  });
+
+  it("keeps only one row open at a time and can be operated from the keyboard", async () => {
+    await renderTable();
+    const alice = screen.getByRole("button", { name: "Show details for Alice" });
+    alice.focus();
+    fireEvent.click(alice); // a real <button>: Enter/Space fire click
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Bob" }));
+    expect(screen.getByRole("button", { name: "Show details for Alice" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Hide details for Bob" })).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("SeasonRankTable — live", () => {
+  it("refetches /rank every 15 seconds while the tab is visible, keeping the rows on screen", async () => {
+    vi.useFakeTimers();
+    mockRank();
+    renderWithTheme(<SeasonRankTable eventId="e1" seasonId="s1" showTransition={false} standings={standings} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    mockRank({ ...rankPayload, players: rankPayload.players.map((p) => (p.name === "Dan" ? { ...p, display: 3, hidden: 3, games: 1 } : p)) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    const dan = bodyRows().find((r) => within(r).queryByText("Dan"))!;
+    expect(within(dan).getByText("3")).toBeInTheDocument();
+  });
+
+  it("stops polling when unmounted", async () => {
+    vi.useFakeTimers();
+    mockRank();
+    const { unmount } = renderWithTheme(<SeasonRankTable eventId="e1" seasonId="s1" showTransition={false} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not poll when told the Season is no longer moving", async () => {
+    vi.useFakeTimers();
+    mockRank();
+    renderWithTheme(<SeasonRankTable eventId="e1" seasonId="s1" showTransition={false} live={false} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

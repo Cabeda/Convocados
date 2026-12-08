@@ -4,9 +4,11 @@ import { advanceDueRecurringEvent } from "../../../../lib/advanceOccurrence.serv
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
+import { findActiveSeason } from "../../../../lib/seasonSetup.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
+import { teamBalanceView } from "../../../../lib/teamBalance";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({
@@ -151,14 +153,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     }));
   }
 
-  // ADR 0016: include current game status for the UI
+  // ADR 0016: include current game status and live score for the UI
   let gameStatus: string | null = null;
+  let gameScoreOne: number | null = null;
+  let gameScoreTwo: number | null = null;
   if (event.currentGameId) {
     const currentGame = await prisma.game.findUnique({
       where: { id: event.currentGameId },
-      select: { status: true },
+      select: { status: true, scoreOne: true, scoreTwo: true },
     });
     gameStatus = currentGame?.status ?? null;
+    gameScoreOne = currentGame?.scoreOne ?? null;
+    gameScoreTwo = currentGame?.scoreTwo ?? null;
   }
 
   // ADR 0025: declined roster (rsvp=no on the current game) + pending invitees —
@@ -290,15 +296,32 @@ export const GET: APIRoute = async ({ params, request }) => {
     }))
     .filter((tr) => tr.members.length > 0);
 
+  const viewerSession = await getSession(request).catch(() => null);
+  // How even the drawn teams are, as each side's win chance. It carries no
+  // single player's rating, so `hideEloInTeams` (per-player numbers) does not
+  // apply; it is competitive data, so players see it only when the event shows
+  // competitive data. Organizers always see it. Gated here, not in the UI,
+  // because this payload is public.
+  const viewerManages = isAdmin || (!!event.ownerId && viewerSession?.user?.id === event.ownerId);
+  let teamBalance = null;
+  if (event.eloEnabled && filteredTeamResults.length === 2 && (event.showCompetitiveData || viewerManages)) {
+    const names = filteredTeamResults.flatMap((tr) => tr.members.map((m) => m.name));
+    const rows = await prisma.playerRating.findMany({ where: { eventId: event.id, name: { in: names } }, select: { name: true, rating: true } });
+    teamBalance = teamBalanceView(filteredTeamResults, new Map(rows.map((r) => [r.name, r.rating])));
+  }
+
   // Post-game wrap-up status rides the initial payload so the UI can decide
   // whether to render the post-game banner without flashing it and hiding it
   // after a client-side fetch resolves. Only computed for authenticated
   // viewers — anonymous visitors never see the banner (isParticipant=false),
   // so the extra queries would be wasted on every public/crawler request.
-  const viewerSession = await getSession(request).catch(() => null);
   const postGameStatus = viewerSession?.user
     ? await computePostGameStatus(params.id!, request)
     : null;
+
+  // The Season whose period contains today, for everyone (signed out too): the post-game
+  // recap's Ranking tile opens it instead of the Skill Rating page.
+  const activeSeason = await findActiveSeason(event.id);
 
   // Whether a last game exists to recap, for everyone (signed out too): the page reserves the recap's
   // place only when there is one, so a brand-new weekly game does not jump when it turns out to have none.
@@ -311,9 +334,13 @@ export const GET: APIRoute = async ({ params, request }) => {
     ...event,
     hasLastGame: hasRecappableGame(latestHistory),
     postGameStatus,
+    activeSeason,
     teamResults: filteredTeamResults,
+    teamBalance,
     gameId: event.currentGameId ?? null,
     gameStatus,
+    gameScoreOne,
+    gameScoreTwo,
     accessPassword: undefined, // never expose the hash
     hasPassword: !!event.accessPassword,
     ownerId: event.ownerId ?? null,

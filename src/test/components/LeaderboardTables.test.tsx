@@ -11,7 +11,7 @@ afterEach(() => {
 const data: LeaderboardPayload = {
   scope: { type: "season", seasonId: "season-1", name: "Spring League", startsAt: null, endsAt: null },
   gamesCount: 4,
-  players: [{ rank: 1, name: "Alice", crewName: "Red", points: 10, played: 4, wins: 3, draws: 1, losses: 0, goalsFor: 12, goalsAgainst: 4, goalDifference: 8 }],
+  players: [{ rank: 1, name: "Alice", crewName: "Red", points: 10, played: 4, wins: 3, draws: 1, losses: 0, goalsFor: 12, goalsAgainst: 4, goalDifference: 8, decidedBy: null, goals: 0, assists: 0, mvp: 0, games: [] }],
   crews: [{
     rank: 1,
     name: "Red",
@@ -45,6 +45,13 @@ describe("LeaderboardTables", () => {
     // Player league shows each player's Crew next to the name; "Red" also
     // appears as the Crew league row, so expect at least two occurrences.
     expect(screen.getAllByText("Red").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("labels the goal columns as TEAM goals while the player was on the pitch", () => {
+    renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByTitle("Team goals for (while on the pitch)")).toBeInTheDocument();
+    expect(screen.getByTitle("Team goals against (while on the pitch)")).toBeInTheDocument();
+    expect(screen.getByTitle("Team goal difference (while on the pitch)")).toBeInTheDocument();
   });
 
   it("links crew game-score chips to the single game page when eventId is provided", () => {

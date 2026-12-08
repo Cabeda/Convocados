@@ -32,7 +32,6 @@ import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.formatMoney
 import dev.convocados.util.openInCustomTab
-import dev.convocados.util.outcomeFromScore
 import java.time.Instant
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -67,6 +66,9 @@ fun EventRecap(
     onOpenHistory: () -> Unit,
     onViewSeason: (String) -> Unit,
     onShownChange: (Boolean) -> Unit = {},
+    /** The recap is showing the viewer's own pay row: `?action=pay` lands there instead of opening a dialog. */
+    onPayRowShown: (Boolean) -> Unit = {},
+    highlightPay: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val pg = state.postGame
@@ -127,6 +129,8 @@ fun EventRecap(
     val showing = pg != null && lastGame != null && (phase == RecapPhase.Full || phase == RecapPhase.Strip)
     val reminderShown = pg != null && lastGame != null && phase == RecapPhase.Reminder && (payTask != null || reported != null || scoreTask != null)
     LaunchedEffect(showing || reminderShown) { onShownChange(showing || reminderShown) }
+    val payRowShown = (showing || reminderShown) && payTask != null
+    LaunchedEffect(payRowShown) { onPayRowShown(payRowShown) }
     LaunchedEffect(showing, phase, seenKey) { if (showing && phase == RecapPhase.Full && gameKey.isNotEmpty()) viewModel.markRecapSeen(seenKey) }
 
     val hasScore = pg?.scoreOne != null && pg.scoreTwo != null
@@ -158,7 +162,7 @@ fun EventRecap(
                 reported = res.getString(R.string.story_pay_reported, money(task.amount), task.payerName)
             }, reported = reported,
                 how = payTask?.let { payHowOf(pg.payerPaymentMethods, it.hasPaymentDetails, it.amount, pg.costCurrency) },
-                onOpenPayments = onOpenPayments)
+                onOpenPayments = onOpenPayments, highlight = highlightPay)
         }
         return
     }
@@ -177,6 +181,13 @@ fun EventRecap(
     val dismissKey = pg.latestHistoryId ?: pg.rankStanding?.seasonId ?: pg.seasonRank?.seasonId ?: ""
     val rankVisible = dismissKey.isNotEmpty() && dismissKey !in dismissedRanks && (pg.seasonRank?.counted == true || pg.rankStanding != null)
     val serverUrl = remember { viewModel.serverUrl() }
+    // The Ranking row follows the live Season: open it when there is one; otherwise the
+    // Skill Rating page, only for the owner/admin it answers; otherwise no row at all.
+    val rankingLink = when (val target = recapRankingTarget(ev.activeSeason?.id, ev.eloEnabled, canManage)) {
+        is RecapRankingTarget.Season -> RecapLink(res.getString(R.string.season), onClick = { onViewSeason(target.id) })
+        RecapRankingTarget.Rankings -> RecapLink(res.getString(R.string.story_link_ranking), onClick = onOpenRanking)
+        null -> null
+    }
 
     LastGameRecap(
         state = LastGameRecapState(
@@ -186,7 +197,7 @@ fun EventRecap(
             stripOutcome = stripOutcome(pg.viewerTeam, outcome),
             role = role, tasks = tasks, canCollapse = pending == 0, hasCost = pg.hasCost, mvpWinners = mvpWinners,
             mvpCandidates = ev.players.filter { it.name.trim().lowercase() !in selfNames }.map { MvpCandidateUi(it.id, it.name) },
-            payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency,
+            payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency, highlightPay = highlightPay,
         ),
         expanded = expanded,
         onToggle = { if (expanded) { open = false; justCompleted = false } else open = true },
@@ -194,7 +205,7 @@ fun EventRecap(
         onSaveScore = onSaveScore,
         onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); justCompleted = true } },
         onPaid = onPaid,
-        onOpenPayments = onOpenPayments, onOpenRanking = onOpenRanking, onOpenHistory = onOpenHistory,
+        onOpenPayments = onOpenPayments, rankingLink = rankingLink, onOpenHistory = onOpenHistory,
         modifier = modifier.testTag("event-recap"),
         rankContent = {
             if (rankVisible) {
@@ -206,7 +217,6 @@ fun EventRecap(
                         context.openInCustomTab(
                             buildRankExplainerUrl(
                                 serverUrl = serverUrl, eventId = eventId, seasonId = rank?.seasonId ?: seasonId,
-                                rank = rank?.after, delta = rank?.delta, outcome = outcomeFromScore(pg.scoreOne, pg.scoreTwo),
                             ),
                         )
                     },

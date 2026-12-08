@@ -1,11 +1,35 @@
 import { createHmac, randomUUID } from "crypto";
 import { prisma } from "./db.server";
 import { createLogger } from "./logger.server";
+import { isOccurrenceScoped } from "./webhookEvents";
 import type { WebhookEventType } from "./webhookEvents";
 
 export type { WebhookEventType };
 
 const log = createLogger("webhook");
+
+export type WebhookOccurrence = {
+  gameId: string | null;
+  dateTime: string | null;
+};
+
+/**
+ * The one occurrence resolver (ADR 0051): an Event's payloads name the Game
+ * currently on the roster and its start. `syncOccurrenceTime` keeps that Game's
+ * dateTime in step with Event.dateTime, so a rescheduled occurrence has one
+ * start. Emitters that know a different occurrence — the cancelled Game, an
+ * ended Game's debt — pass it explicitly and win over this default.
+ */
+export async function resolveWebhookOccurrence(eventId: string): Promise<WebhookOccurrence> {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { currentGameId: true, dateTime: true },
+  });
+  return {
+    gameId: event?.currentGameId ?? null,
+    dateTime: event ? event.dateTime.toISOString() : null,
+  };
+}
 
 const MAX_ATTEMPTS = 5;
 const TIMEOUT_MS = 5000;
@@ -30,6 +54,9 @@ interface WebhookPayloadData {
   actor?: string;
   viaInvite?: boolean;
   inviteUrl?: string;
+  /** The occurrence this fact describes (ADR 0051). */
+  gameId?: string | null;
+  dateTime?: string | null;
   [key: string]: unknown;
 }
 
@@ -50,13 +77,20 @@ export async function fireWebhooks(
 
   if (matching.length === 0) return;
 
+  // Occurrence-scoped facts carry the resolver's default unless the emitter
+  // named a specific occurrence (game_cancelled keeps the cancelled Game; an
+  // ended Game's debt names itself).
+  const webhookData = isOccurrenceScoped(eventType)
+    ? { ...(await resolveWebhookOccurrence(eventId)), ...data }
+    : data;
+
   const deliveryId = randomUUID();
   const payload = JSON.stringify({
     event: eventType,
     eventId,
     deliveryId,
     timestamp: new Date().toISOString(),
-    data,
+    data: webhookData,
   });
 
   await Promise.allSettled(

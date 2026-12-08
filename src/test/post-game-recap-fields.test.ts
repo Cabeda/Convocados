@@ -43,7 +43,7 @@ beforeEach(async () => {
   mockGetSession.mockResolvedValue(null);
   await resetRateLimitStore();
   await resetApiRateLimitStore();
-  for (const m of ["mvpVote", "gamePayment", "gameParticipant", "game", "eventPlayer", "playerPayment", "eventCost", "gameHistory", "teamResult", "player", "event", "user"] as const) {
+  for (const m of ["seasonRankSnapshot", "seasonMembership", "crew", "season", "mvpVote", "gamePayment", "gameParticipant", "game", "eventPlayer", "playerPayment", "eventCost", "gameHistory", "teamResult", "player", "event", "user"] as const) {
     await (prisma[m] as any).deleteMany();
   }
 });
@@ -196,4 +196,58 @@ describe("post-game-status: recap fields", () => {
     const event = await seedLastGame();
     expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).lastGamePlayerCount).toBe(2);
   });
+
+describe("post-game-status: Season Rank (RP are Season points)", () => {
+  async function seedSeason(eventId: string) {
+    const season = await prisma.season.create({
+      data: {
+        eventId,
+        name: "Spring",
+        status: "active",
+        registrationOpensAt: new Date(Date.now() - 30 * 86_400_000),
+        registrationClosesAt: new Date(Date.now() + 30 * 86_400_000),
+      },
+    });
+    for (const [id, name] of [["u-ana", "Ana"], ["u-rui", "Rui"]] as const) {
+      await prisma.user.create({ data: { id, name, email: `${id}@example.com` } });
+      const player = await prisma.eventPlayer.create({ data: { eventId, name, userId: id } });
+      await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: player.id, userId: id, status: "active" } });
+    }
+    return season;
+  }
+
+  it("reports the winner's exact +3 RP, Place and standing", async () => {
+    const event = await seedLastGame();
+    const season = await seedSeason(event.id);
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+
+    expect(json.seasonRank).toMatchObject({
+      seasonId: season.id,
+      counted: true,
+      delta: 3,
+      before: 0,
+      after: 3,
+      place: 1,
+      placeBefore: 1,
+      provisional: false,
+      gamesThisSeason: 1,
+    });
+    expect(json.rankStanding).toMatchObject({ seasonId: season.id, rank: 3, place: 1, provisional: false, gamesThisSeason: 1 });
+  });
+
+  it("reports a loss as 0 RP and the Place it left the player in", async () => {
+    const event = await seedLastGame();
+    await seedSeason(event.id);
+    mockGetSession.mockResolvedValue({ user: { id: "u-rui", name: "Rui" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+
+    expect(json.seasonRank).toMatchObject({ delta: 0, before: 0, after: 0, place: 2 });
+    expect(json.rankStanding).toMatchObject({ rank: 0, place: 2 });
+  });
+});
 });

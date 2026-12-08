@@ -10,7 +10,6 @@ import { useLargeText } from "./story/useLargeText";
 import { menuGroups } from "~/lib/eventHeader";
 import type { EventData, Player } from "./types";
 import { MyNotificationsDialog } from "./MyNotificationsDialog";
-import { SignInModal } from "../SignInModal";
 import { EventEditForm, type EditField, type EventEdits } from "./story/EventEditForm";
 import { EventInfoLines } from "./story/EventInfoLines";
 import { EventMenuSheet } from "./story/EventMenuSheet";
@@ -46,8 +45,6 @@ interface Props {
   onClaimOwnership: () => Promise<void>;
   onTransferOwnership: (targetUserId: string) => Promise<void>;
   onCancelGame: () => void;
-  /** After an in-place sign-in from "Sign in to follow". */
-  onSignedIn?: () => void;
 }
 
 /**
@@ -57,7 +54,7 @@ interface Props {
  */
 export function EventHeader({
   eventId, event, sport, gameDate, canEditSettings, isOwner, isAuthenticated, isOwnerless, hasTeams, gameStatus, inviteToken,
-  onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onTransferOwnership, onCancelGame, onSignedIn,
+  onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onTransferOwnership, onCancelGame,
 }: Props) {
   const { t } = useLocale();
   const isMobile = useMediaQuery(useTheme().breakpoints.down("sm"));
@@ -66,7 +63,6 @@ export function EventHeader({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [claimFailed, setClaimFailed] = useState(false);
-  const [signInOpen, setSignInOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTo, setTransferTo] = useState<Player | null>(null);
   const [transferBusy, setTransferBusy] = useState(false);
@@ -134,6 +130,7 @@ export function EventHeader({
     canEdit: canEditSettings, isOwner, isOwnerless, isAuthenticated,
     ratingsOn: event.eloEnabled ?? true,
     calendarOpen: !cancelled && !gameEnded,
+    lineupOpen: !gameEnded,
     showAttendance: gameDate < new Date() || !!event.isRecurring,
     canWatch: isMobile && hasTeams,
     isCancelled: cancelled, canFollow,
@@ -146,8 +143,9 @@ export function EventHeader({
   });
 
   const largeText = useLargeText();
-  const follow = useFollow(eventId, isAuthenticated && canFollow, setToast);
-  const callbackURL = typeof window !== "undefined" ? window.location.pathname : `/events/${eventId}`;
+  // Signed-out visitors follow too, through the signed device cookie; only a
+  // signed-in account can subscribe the device to push (split 2).
+  const follow = useFollow(eventId, canFollow, setToast, isAuthenticated);
 
   return (
     <Box component="header">
@@ -184,7 +182,7 @@ export function EventHeader({
               maxPlayers={event.maxPlayers} playerCount={event.players.length} onToast={setToast}
             />
           )}
-          {canFollow && <FollowButton follow={isAuthenticated ? follow : null} onSignIn={() => setSignInOpen(true)} />}
+          {canFollow && <FollowButton follow={follow} />}
           <Tooltip title={t("moreActions")}>
             <Button
               aria-label={t("moreActions")} aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls={menuOpen ? MENU_ID : undefined}
@@ -220,8 +218,8 @@ export function EventHeader({
         open={menuOpen} onClose={() => setMenuOpen(false)} groups={groups} eventId={eventId} menuId={MENU_ID}
         owner={event.ownerId && event.ownerName ? { id: event.ownerId, name: event.ownerName } : null}
         googleCalendarHref={googleCalendarHref} inviteToken={inviteToken} onCancelGame={onCancelGame} onOpenNotifications={() => setNotificationsOpen(true)}
-        following={isAuthenticated ? follow.following : null}
-        onFollow={isAuthenticated ? () => void follow.toggle() : () => setSignInOpen(true)} onEdit={() => setEditing(true)}
+        following={follow.following}
+        onFollow={() => void follow.toggle()} onEdit={() => setEditing(true)}
         onTransfer={() => setTransferOpen(true)}
       />
       <Dialog open={transferOpen} onClose={() => { if (!transferBusy) closeTransfer(); }} aria-labelledby="transfer-title">
@@ -255,7 +253,6 @@ export function EventHeader({
           {transferTo && <Button onClick={handOver} disabled={transferBusy}>{t("transferOwnership")}</Button>}
         </DialogActions>
       </Dialog>
-      <SignInModal open={signInOpen} onClose={() => setSignInOpen(false)} callbackURL={callbackURL} onSuccess={() => { setSignInOpen(false); onSignedIn?.(); }} />
       <MyNotificationsDialog eventId={eventId} open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <HeaderToast queue={queue} onDone={next} />
     </Box>

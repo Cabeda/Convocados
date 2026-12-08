@@ -184,4 +184,21 @@ class ApiClientRefreshTest {
         assertNotNull("Tokens must survive a network failure during refresh", tokens)
         assertEquals("still_valid_refresh", tokens?.refreshToken)
     }
+
+    @Test
+    fun event_password_cookie_is_replayed_on_the_claim_request() = runTest {
+        var cookie: String? = null
+        val engine = MockEngine { request ->
+            val verify = request.url.encodedPath.endsWith("/access/verify")
+            if (!verify) cookie = request.headers[HttpHeaders.Cookie]
+            respond("""{"ok":true}""", HttpStatusCode.OK, if (verify) headersOf(
+                HttpHeaders.ContentType to listOf("application/json"),
+                HttpHeaders.SetCookie to listOf("ev_access=t; Path=/; HttpOnly"),
+            ) else headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val api = ConvocadosApi(client(engine, FakeTokenStore(OAuthTokens("a", "r", System.currentTimeMillis() + 3_600_000))))
+        api.verifyEventPassword("e1", "secret")
+        api.claimPlayer("e1", "p1")
+        assertTrue(cookie?.contains("ev_access=t") == true)
+    }
 }

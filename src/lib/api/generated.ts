@@ -2,7 +2,7 @@
 
 /**
  * Every operation in the API description, keyed "METHOD /path".
- * Response shapes are `unknown` until the description declares a schema.
+ * A response shape is present only when the description declares a JSON schema.
  */
 export interface ApiOperations {
   "GET /api/health": Record<string, never>;
@@ -174,6 +174,32 @@ export interface ApiOperations {
     params: {
       id: string;
       seasonId: string;
+    };
+    response: {
+      seasonId: string;
+      players: { name: string; hidden: number; display: number; tier: number; tierName: string; games: number; provisional: false; seeded?: true; place: number; decidedBy: "rp" | "games" | "goalDifference" | "goalsFor" | "wins" | null }[];
+      edges: number[];
+      expectedGames: number;
+      maxPoints: number;
+      anchor: 0;
+      gamesCount: number;
+      enabled: boolean;
+      youName?: string | null;
+    };
+  };
+  "GET /api/events/{id}/history/leaderboard": {
+    params: {
+      id: string;
+    };
+    query: {
+      seasonId?: string;
+    };
+    response: {
+      scope: { type?: "event" | "season"; seasonId?: string | null; name?: string | null; startsAt?: string | null; endsAt?: string | null };
+      players: { rank: number; name: string; crewName?: string | null; points: number; played: number; wins: number; draws: number; losses: number; goalsFor: number; goalsAgainst: number; goalDifference: number; decidedBy: "rp" | "games" | "goalDifference" | "goalsFor" | "wins" | null; goals: number; assists: number; mvp: number; games: { gameId: string; dateTime: string; side: 1 | 2; ownScore: number; opponentScore: number; result: "W" | "D" | "L"; rp: 3 | 1 | 0; goals: number; assists: number; mvp: boolean }[] }[];
+      crews: Record<string, unknown>[];
+      gamesCount: number;
+      hidden?: boolean;
     };
   };
   "GET /api/events/{id}/seasons/{seasonId}": {
@@ -838,6 +864,21 @@ export interface ApiOperations {
       id: string;
     };
   };
+  "GET /api/events/{id}/live-score": {
+    params: {
+      id: string;
+    };
+  };
+  "POST /api/events/{id}/live-score": {
+    params: {
+      id: string;
+    };
+    body: {
+      side: "one" | "two";
+      delta?: number;
+      score?: number;
+    };
+  };
   "POST /api/events/{id}/players": {
     params: {
       id: string;
@@ -885,6 +926,7 @@ export interface ApiOperations {
     };
     body: {
       playerId: string;
+      inviteToken?: string;
     };
   };
   "POST /api/events/{id}/merge-player": {
@@ -1030,6 +1072,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    query: {
+      token?: string;
+    };
   };
   "GET /api/events/{id}/calendar.ics": {
     params: {
@@ -1069,8 +1114,18 @@ export interface ApiOperations {
       endpoint: string;
     };
   };
-  "GET /api/push/vapid-public-key": Record<string, never>;
-  "POST /api/push/test": Record<string, never>;
+  "GET /api/push/vapid-public-key": {
+    response: {
+      publicKey: string;
+    };
+  };
+  "POST /api/push/test": {
+    response: {
+      ok: boolean;
+      delivered: number;
+      total: number;
+    };
+  };
   "GET /api/events/{id}/webhooks": {
     params: {
       id: string;
@@ -1201,7 +1256,7 @@ export interface ApiOperations {
   "PUT /api/me/payment-details": {
     body: {
       phone?: string;
-      paymentDetails?: { type: "phone" | "mbway" | "revolut_tag" | "revolut_link" | "cash" | "other"; value: string; label?: string }[];
+      paymentDetails?: { type: "phone" | "mbway" | "revolut_tag" | "revolut_link" | "iban" | "cash" | "other"; value: string; label?: string }[];
       sharePaymentDetails?: boolean;
     };
   };
@@ -1331,7 +1386,33 @@ export interface ApiOperations {
       params?: Record<string, unknown>;
     };
   };
-  "GET /api/admin/check": Record<string, never>;
+  "GET /api/standing-teams": Record<string, never>;
+  "POST /api/standing-teams": {
+    body: {
+      name: string;
+      memberUserIds?: string[];
+    };
+  };
+  "GET /api/standing-teams/{teamId}": {
+    params: {
+      teamId: string;
+    };
+  };
+  "PATCH /api/standing-teams/{teamId}": {
+    params: {
+      teamId: string;
+    };
+    body: {
+      action: "rename" | "add" | "remove" | "leave" | "handoff" | "claim";
+      name?: string;
+      userId?: string;
+    };
+  };
+  "GET /api/admin/check": {
+    response: {
+      isAdmin: boolean;
+    };
+  };
   "GET /api/admin/stats": Record<string, never>;
   "GET /api/admin/growth": {
     query: {

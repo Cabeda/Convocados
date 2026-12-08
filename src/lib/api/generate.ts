@@ -1,8 +1,9 @@
 /**
- * Renders the typed operation map from the OpenAPI description. Only declared
- * path/query params and request bodies reach the output; response shapes stay
- * `unknown` because inventing them would be a new contract, not a generated one.
- * Lives here, not in the script, so output and staleness check are testable.
+ * Renders the typed operation map from the OpenAPI description. Declared
+ * path/query params, request bodies and JSON response schemas reach the output.
+ * An operation without a declared response schema stays `unknown`: the client
+ * owns a shape only when the description states it. Lives here, not in the
+ * script, so output and staleness check are testable.
  */
 import { openApiSpec } from "../openapi";
 
@@ -25,9 +26,14 @@ interface Parameter {
   schema?: Schema;
 }
 
+interface ResponseObject {
+  content?: Record<string, { schema?: Schema }>;
+}
+
 interface Operation {
   parameters?: readonly Parameter[];
   requestBody?: { content?: Record<string, { schema?: Schema }> };
+  responses?: Record<string, ResponseObject>;
 }
 
 export interface ApiSpec {
@@ -86,6 +92,27 @@ function renderFields(fields: readonly string[], indent: string): string {
   return `{\n${fields.map((field) => `${indent}  ${field};`).join("\n")}\n${indent}}`;
 }
 
+/** An object schema rendered field-by-field, or any other schema rendered inline. */
+function schemaType(schema: Schema, indent: string): string {
+  if (Array.isArray(schema.type) || schema.type === "array") return tsType(schema);
+  return schema.type === "object" || schema.properties ? objectType(schema, indent) : tsType(schema);
+}
+
+/**
+ * The JSON schema of the lowest declared 2xx response. A 204 or a text response
+ * declares no body, so the operation's response stays `unknown`.
+ */
+function responseSchema(operation: Operation): Schema | undefined {
+  const statuses = Object.keys(operation.responses ?? {})
+    .filter((status) => /^2\d\d$/.test(status))
+    .sort((a, b) => Number(a) - Number(b));
+  for (const status of statuses) {
+    const schema = operation.responses?.[status]?.content?.["application/json"]?.schema;
+    if (schema) return schema;
+  }
+  return undefined;
+}
+
 function renderOperation(key: string, operation: Operation): string {
   const parameters = operation.parameters ?? [];
   const sections: string[] = [];
@@ -109,9 +136,12 @@ function renderOperation(key: string, operation: Operation): string {
 
   const body = operation.requestBody?.content?.["application/json"]?.schema;
   if (body) {
-    const bodyType =
-      body.type === "object" || body.properties ? objectType(body, "    ") : tsType(body);
-    sections.push(`body: ${bodyType}`);
+    sections.push(`body: ${schemaType(body, "    ")}`);
+  }
+
+  const response = responseSchema(operation);
+  if (response) {
+    sections.push(`response: ${schemaType(response, "    ")}`);
   }
 
   return `  ${JSON.stringify(key)}: ${renderFields(sections, "  ")};`;
@@ -126,7 +156,7 @@ export function renderApiClient(spec: ApiSpec = openApiSpec as unknown as ApiSpe
       entries.push(renderOperation(`${method.toUpperCase()} ${path}`, operation as Operation));
     }
   }
-  return `${HEADER}\n/**\n * Every operation in the API description, keyed "METHOD /path".\n * Response shapes are \`unknown\` until the description declares a schema.\n */\nexport interface ApiOperations {\n${entries.join("\n")}\n}\n`;
+  return `${HEADER}\n/**\n * Every operation in the API description, keyed "METHOD /path".\n * A response shape is present only when the description declares a JSON schema.\n */\nexport interface ApiOperations {\n${entries.join("\n")}\n}\n`;
 }
 
 /** Returns a human-readable failure, or null when the committed output is current. */

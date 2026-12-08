@@ -22,6 +22,7 @@ import dev.convocados.wear.ui.WearChoiceRow
 import dev.convocados.wear.ui.WearStepButton
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundBezelClip
+import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundSafeWidth
 
 @Composable
@@ -46,7 +47,7 @@ fun QuickSetupScreen(
         ScreenScaffold(scrollState = columnState) { contentPadding ->
             TransformingLazyColumn(
                 state = columnState,
-                contentPadding = contentPadding,
+                contentPadding = roundListContentPadding(contentPadding),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item {

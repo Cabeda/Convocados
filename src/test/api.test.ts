@@ -332,6 +332,29 @@ describe("GET /api/events/[id]", () => {
     expect(body.postGameStatus.isParticipant).toBe(true);
   });
 
+  it("carries the active Season so the post-game Ranking tile can open it", async () => {
+    const id = await seedEvent();
+    const read = async () => (await (await getEvent(ctx({ id }))).json()).activeSeason;
+    expect(await read()).toBeNull();
+
+    const now = Date.now();
+    const season = await prisma.season.create({
+      data: {
+        eventId: id, name: "Spring Season", status: "active",
+        registrationOpensAt: new Date(now - 86400_000), registrationClosesAt: new Date(now + 86400_000),
+      },
+    });
+    // Neither of these is an active Season covering today: one is future registration, one is completed.
+    await prisma.season.createMany({
+      data: [
+        { eventId: id, name: "Future Season", status: "registration", registrationOpensAt: new Date(now + 30 * 86400_000), registrationClosesAt: new Date(now + 60 * 86400_000) },
+        { eventId: id, name: "Completed", status: "completed", registrationOpensAt: new Date(now - 86400_000), registrationClosesAt: new Date(now + 86400_000) },
+      ],
+    });
+
+    expect(await read()).toEqual({ id: season.id, name: "Spring Season" });
+  });
+
   it("tells even a signed-out viewer whether there is a last game to recap", async () => {
     const id = await seedEvent();
     const read = async () => (await (await getEvent(ctx({ id }))).json()).hasLastGame;
@@ -1046,6 +1069,16 @@ describe("GET /api/events/[id]/known-players", () => {
     });
   }
 
+  // Account-linked identities (userId, image, followers) are visible only to the
+  // owner, an admin or an invitee, even on an unlocked Event.
+  async function asEventOwner(eventId: string) {
+    await prisma.user.create({
+      data: { id: "kp-owner", name: "kp-owner", email: "kp-owner@test.com", emailVerified: true },
+    });
+    await prisma.event.update({ where: { id: eventId }, data: { ownerId: "kp-owner" } });
+    mockGetSession.mockResolvedValue({ user: { id: "kp-owner", name: "" } } as any);
+  }
+
   it("returns 404 for unknown event", async () => {
     const res = await getKnownPlayers(ctx({ id: "nonexistent" }));
     expect(res.status).toBe(404);
@@ -1135,6 +1168,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("annotates suggestions with userId when name matches a registered user", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-goncalo", name: "Gonçalo", email: "g-base@t.com", emailVerified: true },
     });
@@ -1149,6 +1183,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("matches user accounts accent- and case-insensitively for userId annotation", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-g", name: "Gonçalo", email: "g-acc@t.com", emailVerified: true },
     });
@@ -1177,6 +1212,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("annotates suggestions with profile image for linked EventPlayers", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-kp", name: "Gonçalo", email: "kp-img@t.com", emailVerified: true, image: "https://example.com/goncalo.jpg" },
     });
@@ -1197,6 +1233,7 @@ describe("GET /api/events/[id]/known-players", () => {
 
   it("annotates suggestions with profile image for follower-derived names", async () => {
     const id = await seedEvent();
+    await asEventOwner(id);
     await prisma.user.create({
       data: { id: "u-fol", name: "Follower", email: "fol-img@t.com", emailVerified: true, image: "https://example.com/follower.jpg" },
     });
@@ -1554,5 +1591,75 @@ describe("GET /api/events/public", () => {
     const res = await getPublicEvents(ctx({}));
     const body = await res.json();
     expect(body.data.map((e: { title: string }) => e.title)).toEqual(["Sooner", "Later"]);
+  });
+});
+
+describe("GET /api/events/[id] — team balance", () => {
+  function assertNoPrivateRatings(value: unknown): void {
+    if (Array.isArray(value)) {
+      value.forEach(assertNoPrivateRatings);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, nested] of Object.entries(value)) {
+        expect(key.toLowerCase()).not.toMatch(/^(elo|rating)$/);
+        assertNoPrivateRatings(nested);
+      }
+    } else if (typeof value === "number" || typeof value === "string") {
+      // Ratings may leak as numbers or numeric strings. CUID substrings are
+      // identifiers, so searching the complete serialized JSON is incorrect.
+      expect([1300, 1000]).not.toContain(Number(value));
+    }
+  }
+
+  async function seedDrawn(eloEnabled: boolean, extra: { id?: string; showCompetitiveData?: boolean; hideEloInTeams?: boolean; ownerId?: string } = {}) {
+    const event = await prisma.event.create({
+      data: { title: "Drawn", location: "Pitch", dateTime: new Date(Date.now() + 86400_000), eloEnabled, ...extra },
+    });
+    await prisma.player.createMany({ data: [{ name: "Strong", eventId: event.id, order: 0 }, { name: "Weak", eventId: event.id, order: 1 }] });
+    await prisma.playerRating.createMany({ data: [{ eventId: event.id, name: "Strong", rating: 1300 }, { eventId: event.id, name: "Weak", rating: 1000 }] });
+    await prisma.teamResult.create({ data: { name: "Ninjas", eventId: event.id, members: { create: [{ name: "Strong", order: 0 }] } } });
+    await prisma.teamResult.create({ data: { name: "Gunas", eventId: event.id, members: { create: [{ name: "Weak", order: 0 }] } } });
+    return event;
+  }
+
+  it("reports each side's win chance without exposing any player's rating", async () => {
+    const event = await seedDrawn(true, { id: "balance-1300-1000" });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
+    expect(body.teamBalance.percent[0]).toBeGreaterThan(80); // 300-point gap
+    expect(body.teamBalance.balanced).toBe(false);
+    expect(body.id).toBe("balance-1300-1000");
+    assertNoPrivateRatings(body);
+  });
+
+  it.each([1300, 1000, "1300", "1000", { elo: 1200 }, { nested: [{ rating: 1200 }] }, { nested: [{ hidden: 1300 }] }])(
+    "the privacy assertion rejects actual rating data %j", value => {
+      expect(() => assertNoPrivateRatings(value)).toThrow();
+    },
+  );
+
+  it("still shows when per-player ratings are hidden in teams: it carries no single rating", async () => {
+    const event = await seedDrawn(true, { hideEloInTeams: true });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).not.toBeNull();
+  });
+
+  it("is hidden from players when the event hides competitive data", async () => {
+    const event = await seedDrawn(true, { showCompetitiveData: false });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).toBeNull();
+  });
+
+  it("is still shown to the organizer when competitive data is hidden", async () => {
+    const owner = await prisma.user.create({ data: { id: "u-balance-owner", name: "Org", email: "org-balance@test" } });
+    const event = await seedDrawn(true, { showCompetitiveData: false, ownerId: owner.id });
+    mockGetSession.mockResolvedValue({ user: { id: owner.id, name: "Org" } });
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).not.toBeNull();
+  });
+
+  it("is null when ratings are not tracked for the event", async () => {
+    const event = await seedDrawn(false);
+    const body = await (await getEvent(ctx({ id: event.id }))).json();
+    expect(body.teamBalance).toBeNull();
   });
 });

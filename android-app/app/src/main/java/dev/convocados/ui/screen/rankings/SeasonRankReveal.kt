@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
@@ -28,10 +27,11 @@ import androidx.compose.ui.unit.sp
 import dev.convocados.R
 import dev.convocados.data.api.SeasonRankMovement
 import dev.convocados.data.api.SeasonRankStanding
+import dev.convocados.ui.screen.seasons.formatRpDelta
 import dev.convocados.util.jsNumber
+import kotlin.math.roundToInt
 
 private const val COUNT_MS = 900
-private const val UNLOCK_TOTAL = 3
 
 /**
  * The viewer's Season Rank section for the just-played Game, in two states:
@@ -45,6 +45,7 @@ private const val UNLOCK_TOTAL = 3
  * Season page. Mirrors the web `SeasonRankReveal`. [inline] strips the card
  * chrome so it can share its parent's result card.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SeasonRankReveal(
     rank: SeasonRankMovement?,
@@ -65,23 +66,19 @@ fun SeasonRankReveal(
     val dismissLabel = stringResource(R.string.post_game_rank_dismiss)
     val seasonName = (if (counted) rank.seasonName else standing?.seasonName).orEmpty()
     val viewSeasonAria = stringResource(R.string.post_game_rank_view_season_aria, seasonName)
-    val provisional = if (counted) requireNotNull(rank).provisional else requireNotNull(standing).provisional
-    val gamesThisSeason = if (counted) requireNotNull(rank).gamesThisSeason else requireNotNull(standing).gamesThisSeason
     val edges = if (counted) requireNotNull(rank).edges else requireNotNull(standing).edges
     val tier = if (counted) requireNotNull(rank).tierAfter else requireNotNull(standing).tier
     val settledRank = if (counted) requireNotNull(rank).after else requireNotNull(standing).rank
     val tierName = RankTierNames.getOrElse(tier) { RankTierNames.first() }
     val tierColor = RankTierColors.getOrElse(tier) { RankTierColors.first() }
+    val place = if (counted) requireNotNull(rank).place else requireNotNull(standing).place
+    val placeBefore = if (counted) rank.placeBefore else null
     val crew = standing?.crew
 
+    // RP are the Season's points: a game pays exactly +3, +1 or +0, and never takes any away.
     val positive = counted && rank.delta > 0
-    val negative = counted && rank.delta < 0
-    val deltaColor = when {
-        positive -> MaterialTheme.colorScheme.primary
-        negative -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val deltaLabel = (if (positive) "+" else "") + jsNumber(rank?.delta ?: 0.0)
+    val deltaColor = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val deltaLabel = formatRpDelta((rank?.delta ?: 0.0).roundToInt())
 
     // Count-up from before -> after on first view. A standing never animates:
     // there is no movement to feel, and counting up would imply one.
@@ -119,107 +116,100 @@ fun SeasonRankReveal(
             }
         }
 
-        if (provisional) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    stringResource(R.string.season_rank_provisional),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                jsNumber(shownRank.toDouble()),
+                fontSize = 32.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = tierColor,
+                modifier = Modifier.testTag("season_rank_value"),
+            )
+            if (counted) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deltaColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, deltaColor.copy(alpha = 0.4f)),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (positive) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.TrendingUp,
+                                null,
+                                tint = deltaColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.post_game_rank_delta, deltaLabel),
+                            color = deltaColor,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+            }
+            AssistChip(
+                onClick = {},
+                label = { Text(tierName, fontWeight = FontWeight.ExtraBold, color = tierColor) },
+            )
+        }
+
+        // The shared Place (1, 2, 2, 4): where the RP put the viewer in the table.
+        if (place > 0) {
+            Text(
+                if (placeBefore != null && placeBefore > 0 && placeBefore != place) {
+                    stringResource(R.string.post_game_rank_place_move, placeBefore, place)
+                } else {
+                    stringResource(R.string.post_game_rank_place, place)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("season_rank_place"),
+            )
+        }
+
+        if (counted && rank.tierAfter > rank.tierBefore) {
+            Text(
+                stringResource(R.string.post_game_rank_tier_up, tierName),
+                style = MaterialTheme.typography.labelMedium,
+                color = tierColor,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        // Tier bar only means something while there is a tier ahead: at the
+        // top tier it would sit at 100% forever, a meter that never moves.
+        if (hi != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LinearProgressIndicator(
-                    progress = { (gamesThisSeason.coerceAtMost(UNLOCK_TOTAL).toFloat() / UNLOCK_TOTAL) },
+                    progress = { shownProgress },
                     color = tierColor,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).testTag("season_rank_progress"),
                 )
                 Text(
-                    stringResource(R.string.post_game_rank_unlock, gamesThisSeason),
+                    stringResource(
+                        R.string.post_game_rank_to_next,
+                        jsNumber(hi - settledRank),
+                        RankTierNames.getOrElse(tier + 1) { "" },
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    jsNumber(shownRank.toDouble()),
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = tierColor,
-                    modifier = Modifier.testTag("season_rank_value"),
-                )
-                if (counted) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = deltaColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, deltaColor.copy(alpha = 0.4f)),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (positive || negative) {
-                                Icon(
-                                    if (positive) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Filled.TrendingDown,
-                                    null,
-                                    tint = deltaColor,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                            Text(
-                                stringResource(R.string.post_game_rank_delta, deltaLabel),
-                                color = deltaColor,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                    }
-                }
-                AssistChip(
-                    onClick = {},
-                    label = { Text(tierName, fontWeight = FontWeight.ExtraBold, color = tierColor) },
-                )
-            }
-
-            if (counted && rank.tierAfter > rank.tierBefore) {
-                Text(
-                    stringResource(R.string.post_game_rank_tier_up, tierName),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tierColor,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            // Tier bar only means something while there is a tier ahead: at the
-            // top tier it would sit at 100% forever, a meter that never moves.
-            if (hi != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LinearProgressIndicator(
-                        progress = { shownProgress },
-                        color = tierColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).testTag("season_rank_progress"),
-                    )
-                    Text(
-                        stringResource(
-                            R.string.post_game_rank_to_next,
-                            jsNumber(hi - settledRank),
-                            RankTierNames.getOrElse(tier + 1) { "" },
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                Text(
-                    stringResource(R.string.season_rank_top_tier),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                stringResource(R.string.season_rank_top_tier),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // Neutral notice, not a warning: the checklist right below owns the
@@ -234,57 +224,74 @@ fun SeasonRankReveal(
         }
 
         crew?.let { c ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // A fold cover screen is ~360dp wide: the crew line does not fit on
+            // one row once the name and the points-delta chip are both there, so
+            // let the place·points group wrap under the icon + "Crew" + name unit
+            // instead of crushing the chip into a column.
+            FlowRow(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().testTag("season_rank_crew"),
             ) {
-                Icon(Icons.Default.Groups, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    stringResource(R.string.post_game_rank_crew_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AssistChip(
-                    onClick = {},
-                    label = { Text(c.name, fontWeight = FontWeight.Bold) },
-                    modifier = Modifier.height(28.dp),
-                )
-                Text(
-                    stringResource(R.string.post_game_rank_crew_place, c.place, c.placeCount) +
-                        " · " +
-                        stringResource(R.string.post_game_rank_crew_points, jsNumber(c.points)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // Crews only ever earn points, so a payout chip means "up". Place
-                // is already shown as "#n of m" and rarely moves on its own.
-                val pointsDelta = c.pointsDelta
-                if (pointsDelta != null && pointsDelta > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.testTag("season_rank_crew_delta"),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("season_rank_crew_identity"),
+                ) {
+                    Icon(Icons.Default.Groups, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.post_game_rank_crew_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(c.name, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.height(28.dp),
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("season_rank_crew_place_points"),
+                ) {
+                    Text(
+                        stringResource(R.string.post_game_rank_crew_place, c.place, c.placeCount) +
+                            " · " +
+                            stringResource(R.string.post_game_rank_crew_points, jsNumber(c.points)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // Crews only ever earn points, so a payout chip means "up". Place
+                    // is already shown as "#n of m" and rarely moves on its own.
+                    val pointsDelta = c.pointsDelta
+                    if (pointsDelta != null && pointsDelta > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.testTag("season_rank_crew_delta"),
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.TrendingUp,
-                                null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                stringResource(R.string.post_game_rank_crew_points_delta, jsNumber(pointsDelta)),
-                                color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
+                            Row(
+                                Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.TrendingUp,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    stringResource(R.string.post_game_rank_crew_points_delta, jsNumber(pointsDelta)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
                         }
                     }
                 }

@@ -45,6 +45,7 @@ private fun methodLabel(method: PaymentMethod): String = stringResource(
         "mbway" -> R.string.story_pay_method_mbway
         "revolut_tag" -> R.string.story_pay_method_revolut_tag
         "revolut_link" -> R.string.story_pay_method_revolut_link
+        "iban" -> R.string.story_pay_method_iban
         "cash" -> R.string.story_pay_method_cash
         else -> R.string.story_pay_method_other
     },
@@ -67,7 +68,7 @@ fun PayHowBlock(how: PayHow, payerName: String, onOpenPayments: () -> Unit, modi
     }
 }
 
-/** Open Revolut with the amount filled in, call, or copy an MB Way number. Cash and free text are read, not tapped. */
+/** Open Revolut with the amount filled in, call, or copy an MB Way number or IBAN. Cash and free text are read, not tapped. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PayVia(items: List<PayViaItem>, modifier: Modifier = Modifier) {
@@ -88,7 +89,7 @@ fun PayVia(items: List<PayViaItem>, modifier: Modifier = Modifier) {
                 when (item) {
                     is PayViaItem.OpenRevolut -> PayLink(stringResource(R.string.story_pay_via_open, method) + item.note, key) { runCatching { uri.openUri(item.href) } }
                     is PayViaItem.Call -> PayLink(stringResource(R.string.story_pay_via_call, item.shown) + item.note, key) { runCatching { uri.openUri(item.href) } }
-                    is PayViaItem.CopyMbway -> {
+                    is PayViaItem.CopyValue -> {
                         Text(
                             "$method ${item.shown}${item.note}",
                             style = StoryTextRole.Caption.style(),

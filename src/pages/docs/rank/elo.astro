@@ -1,7 +1,6 @@
 ---
 export const prerender = true;
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import RankMathDemo from '../../../components/rank/RankMathDemo.tsx';
 ---
 
 <DocsLayout title="Elo in one game" description="Expected score, the Elo update rule, and why a win can pay nothing.">
@@ -42,7 +41,11 @@ import RankMathDemo from '../../../components/rank/RankMathDemo.tsx';
     under-performing loses. <code>K</code> sets how far one game can move you.
   </p>
 
-  <RankMathDemo client:visible />
+  <div class="callout callout-info">
+    <strong>Where Convocados uses this.</strong> Elo-style maths still drives the hidden
+    Skill Rating that balances teams. It no longer prices Season Rank: Rank Points are the
+    Season's points (a win is 3, a draw 1, a loss 0).
+  </div>
 
   <div class="callout callout-info">
     <strong>Why Convocados' "won twice, gained nothing" happens.</strong> At 1720 vs a 1000
@@ -58,8 +61,8 @@ import RankMathDemo from '../../../components/rank/RankMathDemo.tsx';
     K is a dial between two failure modes. Large K finds true skill fast but makes one
     lucky night swing the number. Small K is stable but leaves new and improving players
     stuck near their seed. Chess uses tiered K (higher for juniors and new players, lower
-    for masters). Convocados' Season Rank uses <code>K=64</code> for provisional players
-    and <code>32</code> after.
+    for masters). Convocados' Season Rank no longer uses a K at all — it
+    counts 3 / 1 / 0 points per result.
   </p>
 
   <h2>Check yourself</h2>

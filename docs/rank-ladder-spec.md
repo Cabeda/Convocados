@@ -1,7 +1,18 @@
 # Seasonal Rank Ladder — implementation spec
 
+> **Superseded by [ADR 0058](./adr/0058-season-rank-points-are-season-points.md).**
+> Rank Points are now the Season's points (win 3, draw 1, loss 0), Skill Rating no longer
+> feeds Season Rank, there is no provisional state, and Tier cut-offs are fixed shares of the
+> Season's maximum RP. The Elo pricing, K factor, clamp and equal-count Tier edges described
+> below are historical; the body is kept for the record.
+
 Companion to [ADR 0031](./adr/0031-seasonal-rank-ladder.md). Synthesises the wayfinder
 map for GH-939. This is the build plan: no open decisions remain.
+
+> **Superseded in part by [ADR 0056](./adr/0056-season-rank-is-earned-in-the-season.md).**
+> A game is priced team average against team average, every player starts a Season at 0
+> (no seed, no soft reset), the hidden Rank is floored at 0, and tier edges are derived
+> per Season. The rest of this spec stands.
 
 ## 1. Model
 

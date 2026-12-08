@@ -86,7 +86,7 @@ export function BottomClearance() {
   return <Box aria-hidden data-testid="bottom-clearance" data-banner={fixed ? "true" : undefined} sx={{ flex: "none", height: fixed ? "calc(6rem + env(safe-area-inset-bottom))" : "env(safe-area-inset-bottom)" }} />;
 }
 
-function UpdateBanner() {
+export function UpdateBanner() {
   const { t } = useLocale();
   const theme = useTheme();
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
@@ -116,12 +116,20 @@ function UpdateBanner() {
       };
       add(reg, "updatefound", onUpdateFound);
     });
-    // Reload once the new service worker takes control — the reliable signal
+    // Reload once the *new* service worker takes control — the reliable signal
     // that the update has activated (covers browsers where the per-worker
-    // statechange handler in handleUpdate doesn't fire as expected).
+    // statechange handler in handleUpdate doesn't fire as expected). The first
+    // worker to claim the page is what *installs* it, not what makes it stale,
+    // so that first claim only records the controller: reloading there drops
+    // whatever the visitor was doing (#1924). Any later change is an update.
+    let hadController = Boolean(navigator.serviceWorker.controller);
     let reloaded = false;
     add(navigator.serviceWorker, "controllerchange", () => {
       if (reloaded) return;
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
       reloaded = true;
       window.location.reload();
     });
@@ -372,7 +380,7 @@ export const ResponsiveLayout: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     if (!session?.user) { setIsAdminUser(false); return; }
-    apiRequest("GET /api/admin/check").then((d) => setIsAdminUser((d as { isAdmin: boolean }).isAdmin)).catch(() => {});
+    apiRequest("GET /api/admin/check").then((d) => setIsAdminUser(d.isAdmin)).catch(() => {});
   }, [session?.user]);
 
   const handleLangSelect = (code: Locale) => {

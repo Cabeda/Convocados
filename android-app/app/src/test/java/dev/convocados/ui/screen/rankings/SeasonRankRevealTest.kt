@@ -2,11 +2,13 @@ package dev.convocados.ui.screen.rankings
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import dev.convocados.data.api.SeasonRankMovement
 import dev.convocados.data.api.SeasonRankStanding
 import dev.convocados.data.api.ViewerCrewStanding
@@ -29,24 +31,25 @@ class SeasonRankRevealTest {
         seasonId = "s1",
         seasonName = "Spring Season",
         counted = true,
-        delta = 32.0,
-        before = 1500.0,
-        after = 1532.0,
+        delta = 3.0,
+        before = 9.0,
+        after = 12.0,
         tierBefore = 1,
         tierAfter = 1,
-        provisional = false,
+        place = 2,
+        placeBefore = 3,
         gamesThisSeason = 5,
-        edges = listOf(0.0, 1000.0, 1600.0, 2000.0, 2300.0, 2600.0),
+        edges = listOf(0.0, 2.0, 5.0, 8.0, 15.0, 18.0),
     )
 
     private val standing = SeasonRankStanding(
         seasonId = "s1",
         seasonName = "Spring Season",
-        rank = 1168.0,
-        tier = 4,
-        provisional = false,
+        rank = 12.0,
+        tier = 3,
+        place = 2,
         gamesThisSeason = 5,
-        edges = listOf(0.0, 200.0, 400.0, 800.0, 900.0, 1300.0),
+        edges = listOf(0.0, 2.0, 5.0, 8.0, 15.0, 18.0),
         crew = ViewerCrewStanding(
             crewId = "c1",
             name = "Vermelhos",
@@ -73,8 +76,8 @@ class SeasonRankRevealTest {
             }
         }
         composeRule.onNodeWithText("RANK UPDATED").assertIsDisplayed()
-        composeRule.onNodeWithText("1532").assertIsDisplayed()
-        composeRule.onNodeWithText("+32 RP").assertIsDisplayed()
+        composeRule.onNodeWithText("12").assertIsDisplayed()
+        composeRule.onNodeWithText("+3 RP").assertIsDisplayed()
         composeRule.onNodeWithText("Silver", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("How rank works").performClick()
         assertTrue(clicked)
@@ -100,20 +103,37 @@ class SeasonRankRevealTest {
     }
 
     @Test
-    fun `shows the unlock counter instead of progress when provisional`() {
+    fun `a counted game shows the Place it moved to and the exact RP it paid, never an unlock counter`() {
         composeRule.setContent {
             MaterialTheme {
-                SeasonRankReveal(
-                    rank = rank.copy(provisional = true, before = 868.0, after = 900.0, tierAfter = 0, gamesThisSeason = 2),
-                    standing = null,
-                    onWhyClick = {},
-                    onViewSeason = {},
-                    onDismiss = {},
-                    animate = false,
-                )
+                SeasonRankReveal(rank = rank, standing = null, onWhyClick = {}, onViewSeason = {}, onDismiss = {}, animate = false)
             }
         }
-        composeRule.onNodeWithText("Rank unlocks at 3 games — 2/3").assertIsDisplayed()
+        composeRule.onNodeWithTag("season_rank_place").assertIsDisplayed()
+        composeRule.onNodeWithText("Place 3 → 2").assertIsDisplayed()
+        composeRule.onNodeWithText("+3 RP").assertIsDisplayed()
+        composeRule.onNodeWithText("Provisional").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a draw and a loss read plus one and plus zero`() {
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(rank = rank.copy(delta = 0.0, before = 12.0, after = 12.0, placeBefore = 2), standing = null, onWhyClick = {}, onViewSeason = {}, onDismiss = {}, animate = false)
+            }
+        }
+        composeRule.onNodeWithText("+0 RP").assertIsDisplayed()
+        composeRule.onNodeWithText("Place 2").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a standing shows its Place`() {
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(rank = null, standing = standing, onWhyClick = {}, onViewSeason = {}, onDismiss = {}, animate = false)
+            }
+        }
+        composeRule.onNodeWithText("Place 2").assertIsDisplayed()
     }
 
     @Test
@@ -132,8 +152,8 @@ class SeasonRankRevealTest {
         }
         composeRule.onNodeWithTag("season_rank_reveal").assertIsDisplayed()
         composeRule.onNodeWithText("RANK STANDING").assertIsDisplayed()
-        composeRule.onNodeWithText("1168").assertIsDisplayed()
-        composeRule.onNodeWithText("+32 RP").assertDoesNotExist()
+        composeRule.onNodeWithText("12").assertIsDisplayed()
+        composeRule.onNodeWithText("+3 RP").assertDoesNotExist()
         composeRule.onNodeWithTag("season_rank_cue").assertIsDisplayed()
         composeRule.onNodeWithText("This game updates your Rank — enter the score first").assertIsDisplayed()
         composeRule.onNodeWithText("View season").assertIsDisplayed()
@@ -145,7 +165,7 @@ class SeasonRankRevealTest {
             MaterialTheme {
                 SeasonRankReveal(
                     rank = null,
-                    standing = standing.copy(edges = listOf(0.0, 200.0, 400.0, 800.0, 900.0, 1300.0), tier = 5, rank = 1344.0),
+                    standing = standing.copy(tier = 5, rank = 20.0),
                     onWhyClick = {},
                     onViewSeason = {},
                     onDismiss = {},
@@ -172,7 +192,7 @@ class SeasonRankRevealTest {
             }
         }
         composeRule.onNodeWithTag("season_rank_progress").assertIsDisplayed()
-        composeRule.onNodeWithText("132 RP to Master").assertIsDisplayed()
+        composeRule.onNodeWithText("3 RP to Diamond").assertIsDisplayed()
     }
 
     @Test
@@ -194,6 +214,70 @@ class SeasonRankRevealTest {
         composeRule.onNodeWithText("#1 of 2", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("10 pts", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("+3 pts", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp")
+    fun `the crew delta chip stays on one line on a narrow fold cover screen`() {
+        val narrow = standing.copy(
+            crew = ViewerCrewStanding(
+                crewId = "c1",
+                name = "old bones",
+                place = 3,
+                placeCount = 3,
+                points = 10.25,
+                pointsDelta = 10.25,
+            ),
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(
+                    rank = rank,
+                    standing = narrow,
+                    onWhyClick = {},
+                    onViewSeason = {},
+                    onDismiss = {},
+                    animate = false,
+                )
+            }
+        }
+        composeRule.onNodeWithText("+10.25 pts", useUnmergedTree = true).assertIsDisplayed()
+        val chip = composeRule.onNodeWithTag("season_rank_crew_delta").getBoundsInRoot()
+        assertTrue("the delta chip was squeezed to ${chip.right - chip.left}", chip.right - chip.left >= 48.dp)
+        assertTrue("the delta chip wrapped to ${chip.bottom - chip.top}", chip.bottom - chip.top <= 40.dp)
+
+        val label = composeRule.onNodeWithText("Crew", useUnmergedTree = true).getBoundsInRoot()
+        val name = composeRule.onNodeWithText("old bones", useUnmergedTree = true).getBoundsInRoot()
+        val labelCenter = (label.top.value + label.bottom.value) / 2f
+        val nameCenter = (name.top.value + name.bottom.value) / 2f
+        assertTrue(
+            "the crew label and name split across lines (label center $labelCenter, name center $nameCenter)",
+            kotlin.math.abs(labelCenter - nameCenter) <= 8f,
+        )
+    }
+
+    @Test
+    fun `the crew identity and place groups stay centred on the same line at default width`() {
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(
+                    rank = rank,
+                    standing = standing,
+                    onWhyClick = {},
+                    onViewSeason = {},
+                    onDismiss = {},
+                    animate = false,
+                )
+            }
+        }
+        val identity = composeRule.onNodeWithTag("season_rank_crew_identity", useUnmergedTree = true).getBoundsInRoot()
+        val placePoints = composeRule.onNodeWithTag("season_rank_crew_place_points", useUnmergedTree = true).getBoundsInRoot()
+        val identityCenter = (identity.top.value + identity.bottom.value) / 2f
+        val placePointsCenter = (placePoints.top.value + placePoints.bottom.value) / 2f
+        assertTrue(
+            "the crew identity and place groups are not centre-aligned (identity center $identityCenter, place center $placePointsCenter)",
+            kotlin.math.abs(identityCenter - placePointsCenter) <= 1.5f,
+        )
     }
 
     @Test

@@ -52,6 +52,8 @@ export interface EventData {
   ownerName: string | null;
   players: Player[];
   teamResults: TeamResult[];
+  /** Each side's win chance (whole %) and whether it is within the balance band; null without two drawn teams. */
+  teamBalance?: { percent: [number, number]; balanced: boolean } | null;
   wasReset?: boolean;
   /** A played game exists to recap (known for signed-out viewers too). */
   hasLastGame?: boolean;
@@ -63,9 +65,14 @@ export interface EventData {
   longitude?: number | null;
   gameStatus?: string | null;
   gameId?: string | null;
+  /** The current Game's live score (null until somebody scores). */
+  gameScoreOne?: number | null;
+  gameScoreTwo?: number | null;
   /** Post-game wrap-up status delivered with the initial payload so the
    *  banner visibility is decided on load, not after a client fetch. */
   postGameStatus?: PostGameStatus | null;
+  /** The Season whose period contains today; the post-game Ranking tile opens it. */
+  activeSeason?: { id: string; name: string } | null;
   /** ADR 0025: players who declined (rsvp=no) the current game. Server-gated —
    *  only participants/owner/admins receive a non-empty array. */
   declined?: Array<{ id: string; name: string; userId: string | null; image: string | null }>;

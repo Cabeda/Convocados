@@ -1,7 +1,6 @@
 ---
 export const prerender = true;
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import PayoutDemo from '../../../components/rank/PayoutDemo.tsx';
 ---
 
 <DocsLayout title="Pricing a win" description="Floors, clamps, and the unit you count in when designing a rank payout.">
@@ -41,14 +40,14 @@ import PayoutDemo from '../../../components/rank/PayoutDemo.tsx';
   </div>
 
   <h2>2 · Design a payout</h2>
-  <PayoutDemo client:visible />
-
-  <p>
-    At the Convocados case (<code>1720 vs 1000</code>, K=32), watch the win cell:
-    <code>none</code> pays <strong>0</strong>; the <code>0.90</code> clamp lifts it;
-    <code>×10</code> turns the whole ladder into <em>Rank Points</em> and the floor becomes
-    a satisfying <strong>+30 RP</strong>.
-  </p>
+  <div class="callout callout-info">
+    <strong>Superseded.</strong> Convocados no longer prices a win from ratings at all. Season
+    Rank Points are fixed — a win is 3, a draw 1, a loss 0
+    (<a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0058-season-rank-points-are-season-points.md">ADR 0058</a>) —
+    so the levers on this page describe a design that was considered and dropped. At the
+    Convocados case (<code>1720 vs 1000</code>, K=32) a win used to round to <strong>+0</strong>;
+    a fixed payout makes that impossible by construction.
+  </div>
 
   <h2>3 · What a floor costs</h2>
   <p>

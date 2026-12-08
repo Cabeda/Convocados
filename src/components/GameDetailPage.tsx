@@ -12,7 +12,6 @@ import type { EventData } from "./event/types";
 import { HistoryCardFull, type HistoryCardFullEntry } from "./HistoryCardFull";
 import { MatchEventsTimeline, type MatchEventDraft, type MatchEventSummary } from "./MatchEventsTimeline";
 import { deriveEventPermissions } from "~/lib/eventView";
-import { isNameInTeamsSnapshot, isNameInPaymentsSnapshot } from "~/lib/snapshotParticipants";
 
 /** Parse `teamsSnapshot` into the two sides with their player names. */
 function parseTeams(snapshot: string | null | undefined): { name: string; players: string[] }[] {
@@ -158,14 +157,9 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     }
   }, [eventId, historyId, refreshMatchEvents, reloadEntry, t]);
 
-  // Logging goals mirrors the API's rule: owner/admin, or a participant of
-  // this game (on its teams or payment roll).
-  const userName = session?.user?.name ?? null;
-  const isParticipantInGame = isOwner || isAdmin
-    || (!!userName && entry ? (
-      isNameInTeamsSnapshot(entry.teamsSnapshot, userName)
-      || isNameInPaymentsSnapshot(entry.paymentsSnapshot, userName)
-    ) : false);
+  // Logging goals mirrors the API's rule, which the server already answered as
+  // viewerCanEdit (linked rows count even when names differ).
+  const isParticipantInGame = isOwner || isAdmin || !!entry?.viewerCanEdit;
   const canEditEvents = !!entry && entry.status === "played" && entry.scoringType !== "tennis" && isParticipantInGame;
 
   if (loading) return (

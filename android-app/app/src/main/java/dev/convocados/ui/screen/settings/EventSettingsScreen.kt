@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,6 +32,7 @@ import dev.convocados.R
 import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.Player
 import dev.convocados.ui.screen.create.SPORT_PRESETS
 import dev.convocados.ui.screen.event.SectionTitle
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,9 +51,16 @@ class EventSettingsViewModel @Inject constructor(
     val loading: StateFlow<Boolean> = _loading
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
+    private val _viewerId = MutableStateFlow<String?>(null)
+    /** The signed-in viewer, so handing the game over stays the owner's alone. */
+    val viewerId: StateFlow<String?> = _viewerId
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    fun loadViewer() {
+        viewModelScope.launch { runCatching { _viewerId.value = api.fetchUserInfo().id } }
     }
 
     fun load(id: String) {
@@ -119,9 +128,10 @@ fun EventSettingsScreen(
     val event by viewModel.event.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
+    val viewerId by viewModel.viewerId.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(eventId) { viewModel.load(eventId) }
+    LaunchedEffect(eventId) { viewModel.load(eventId); viewModel.loadViewer() }
     LaunchedEffect(message) {
         message?.let {
             snackbarHostState.showSnackbar(it)
@@ -287,40 +297,12 @@ fun EventSettingsScreen(
             SectionTitle(stringResource(R.string.danger_zone))
 
             // Transfer Ownership (owner only)
-            if (ev.ownerId != null) {
-                var showTransfer by remember { mutableStateOf(false) }
-                val candidates = ev.players.filter { it.userId != null && it.userId != ev.ownerId }
-
-                Button(
-                    onClick = { showTransfer = true },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                    enabled = candidates.isNotEmpty(),
-                ) { Text(stringResource(R.string.transfer_ownership), color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold) }
-
-                if (showTransfer) {
-                    AlertDialog(
-                        onDismissRequest = { showTransfer = false },
-                        title = { Text(stringResource(R.string.transfer_ownership)) },
-                        text = {
-                            Column {
-                                Text(stringResource(R.string.select_transfer_player), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                                Spacer(Modifier.height(8.dp))
-                                candidates.forEach { player ->
-                                    TextButton(onClick = {
-                                        player.userId?.let { viewModel.transferOwnership(eventId, it) }
-                                        showTransfer = false
-                                    }, modifier = Modifier.fillMaxWidth()) {
-                                        Text(player.name, color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {},
-                        dismissButton = { TextButton(onClick = { showTransfer = false }) { Text(stringResource(R.string.cancel)) } },
-                    )
-                }
-            }
+            TransferOwnershipSection(
+                ownerId = ev.ownerId,
+                viewerId = viewerId,
+                players = ev.players,
+                onTransfer = { viewModel.transferOwnership(eventId, it) },
+            )
 
             Button(
                 onClick = { if (ev.archivedAt != null) viewModel.unarchive(eventId) else { viewModel.archive(eventId); onBack() } },
@@ -335,6 +317,71 @@ fun EventSettingsScreen(
             NavButton(stringResource(R.string.attendance_stats), Icons.Default.CalendarMonth, onAttendance)
             Spacer(Modifier.height(40.dp))
         }
+    }
+}
+
+/**
+ * Handing the game over, in the Danger zone. The owner alone sees it: an admin can manage the
+ * game but cannot give it away. Choosing a person names them once, and only the confirm sends.
+ */
+@Composable
+internal fun TransferOwnershipSection(
+    ownerId: String?,
+    viewerId: String?,
+    players: List<Player>,
+    onTransfer: (String) -> Unit,
+) {
+    if (ownerId == null || viewerId == null || viewerId != ownerId) return
+    val candidates = players.filter { it.userId != null && it.userId != ownerId }
+    var open by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Player?>(null) }
+    val close = { open = false; selected = null }
+
+    Button(
+        onClick = { open = true },
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("transfer-open"),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        enabled = candidates.isNotEmpty(),
+    ) { Text(stringResource(R.string.transfer_ownership), color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold) }
+
+    if (open) {
+        AlertDialog(
+            onDismissRequest = close,
+            modifier = Modifier.testTag("transfer-dialog"),
+            title = { Text(stringResource(R.string.transfer_ownership)) },
+            text = {
+                Column {
+                    if (selected == null) {
+                        Text(stringResource(R.string.select_transfer_player), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(8.dp))
+                        candidates.forEach { player ->
+                            TextButton(
+                                onClick = { selected = player },
+                                modifier = Modifier.fillMaxWidth().testTag("transfer-candidate-${player.id}"),
+                            ) { Text(player.name, color = MaterialTheme.colorScheme.onSurface) }
+                        }
+                    } else {
+                        Text(selected!!.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.transfer_ownership_confirm), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            },
+            confirmButton = {
+                if (selected != null) {
+                    TextButton(
+                        onClick = { selected?.userId?.let(onTransfer); close() },
+                        modifier = Modifier.testTag("transfer-confirm"),
+                    ) { Text(stringResource(R.string.transfer_ownership)) }
+                }
+            },
+            dismissButton = {
+                if (selected != null) {
+                    TextButton(onClick = { selected = null }, modifier = Modifier.testTag("transfer-back")) { Text(stringResource(R.string.back)) }
+                } else {
+                    TextButton(onClick = close, modifier = Modifier.testTag("transfer-cancel")) { Text(stringResource(R.string.cancel)) }
+                }
+            },
+        )
     }
 }
 

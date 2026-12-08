@@ -12,6 +12,7 @@ const gameSelect = {
   dateTime: true,
   timezone: true,
   sport: true,
+  durationMinutes: true,
   maxPlayers: true,
   archivedAt: true,
   isRecurring: true,

@@ -316,10 +316,154 @@ export const openApiSpec = {
     },
     "/api/events/{id}/seasons/{seasonId}/rank": {
       get: {
-        summary: "Get the Season Rank ladder for an event Season",
+        summary: "Get the Season Rank table for an event Season (RP, Place and Tier per player)",
+        description:
+          "Rank Points (RP) are the Season's points: 3 per win, 1 per draw, 0 per loss, from 0 every Season. " +
+          "Players come in official order (Place ascending, then name); rows level on every ranking criterion " +
+          "share one Place. Tier cut-offs (`edges`) are fixed shares of `maxPoints` = 3 x `expectedGames`. " +
+          "`hidden`, `provisional`, `seeded` and `anchor` are kept for old clients: `hidden` equals `display`, " +
+          "`provisional` is always false, `seeded` always true, `anchor` always 0.",
         tags: ["Seasons"],
         parameters: [eventIdParam, seasonIdParam],
-        responses: { "200": { description: "Season Rank ladder" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "Season Rank table",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["seasonId", "players", "edges", "expectedGames", "maxPoints", "anchor", "gamesCount", "enabled"],
+                  properties: {
+                    seasonId: { type: "string" },
+                    players: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["name", "hidden", "display", "tier", "tierName", "games", "provisional", "place", "decidedBy"],
+                        properties: {
+                          name: { type: "string" },
+                          hidden: { type: "number", description: "Equal to display (RP). Kept for old clients." },
+                          display: { type: "number", description: "Rank Points: the player's Season points." },
+                          tier: { type: "integer", description: "Index into Bronze, Silver, Gold, Platinum, Diamond, Master." },
+                          tierName: { type: "string" },
+                          games: { type: "integer" },
+                          provisional: { type: "boolean", enum: [false], description: "Always false. Kept for old clients." },
+                          seeded: { type: "boolean", enum: [true], description: "Always true. Kept for old clients." },
+                          place: { type: "integer", description: "Shared Place (1, 2, 2, 4)." },
+                          decidedBy: {
+                            type: ["string", "null"],
+                            enum: ["rp", "games", "goalDifference", "goalsFor", "wins", null],
+                            description: "First criterion separating this row from the row below; null for the last row or a row level with it.",
+                          },
+                        },
+                      },
+                    },
+                    edges: { type: "array", items: { type: "number" }, description: "Six Tier cut-offs scaled to the Season; the first is 0." },
+                    expectedGames: { type: "integer", description: "Games the Season is expected to hold (floor 4, 8 without a recurrence rule)." },
+                    maxPoints: { type: "integer", description: "3 x expectedGames." },
+                    anchor: { type: "number", enum: [0], description: "Retired; always 0." },
+                    gamesCount: { type: "integer" },
+                    enabled: { type: "boolean" },
+                    youName: { type: ["string", "null"] },
+                  },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    "/api/events/{id}/history/leaderboard": {
+      get: {
+        summary: "Get the player and Crew standings for an event or one of its Seasons",
+        description:
+          "Players are ordered by RP, then fewer games played, goal difference, goals for and wins; `rank` is the " +
+          "shared Place. `goalsFor`, `goalsAgainst` and `goalDifference` are TEAM goals while the player was on the " +
+          "pitch. `goals`, `assists` and `mvp` are the player's own season-scoped numbers (0 when none are recorded) " +
+          "and never affect the order. `games` lists every counted game with the RP it paid. Hidden (`hidden: true`, " +
+          "empty lists) from non-admins when the event hides competitive data.",
+        tags: ["Seasons"],
+        parameters: [
+          eventIdParam,
+          { name: "seasonId", in: "query", schema: { type: "string" }, description: "A Season id, or `all` for event-wide standings" },
+        ],
+        responses: {
+          "200": {
+            description: "Standings",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["scope", "players", "crews", "gamesCount"],
+                  properties: {
+                    scope: {
+                      type: "object",
+                      properties: {
+                        type: { type: "string", enum: ["event", "season"] },
+                        seasonId: { type: ["string", "null"] },
+                        name: { type: ["string", "null"] },
+                        startsAt: { type: ["string", "null"] },
+                        endsAt: { type: ["string", "null"] },
+                      },
+                    },
+                    players: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["rank", "name", "points", "played", "wins", "draws", "losses", "goalsFor", "goalsAgainst", "goalDifference", "decidedBy", "goals", "assists", "mvp", "games"],
+                        properties: {
+                          rank: { type: "integer", description: "Shared Place (1, 2, 2, 4)." },
+                          name: { type: "string" },
+                          crewName: { type: ["string", "null"] },
+                          points: { type: "integer", description: "Rank Points: 3 per win, 1 per draw." },
+                          played: { type: "integer" },
+                          wins: { type: "integer" },
+                          draws: { type: "integer" },
+                          losses: { type: "integer" },
+                          goalsFor: { type: "integer", description: "TEAM goals while the player was on the pitch." },
+                          goalsAgainst: { type: "integer" },
+                          goalDifference: { type: "integer" },
+                          decidedBy: {
+                            type: ["string", "null"],
+                            enum: ["rp", "games", "goalDifference", "goalsFor", "wins", null],
+                          },
+                          goals: { type: "integer", description: "The player's own goals this Season." },
+                          assists: { type: "integer" },
+                          mvp: { type: "integer", description: "MVP awards this Season." },
+                          games: {
+                            type: "array",
+                            description: "Per-game results, oldest first.",
+                            items: {
+                              type: "object",
+                              required: ["gameId", "dateTime", "side", "ownScore", "opponentScore", "result", "rp", "goals", "assists", "mvp"],
+                              properties: {
+                                gameId: { type: "string" },
+                                dateTime: { type: "string" },
+                                side: { type: "integer", enum: [1, 2] },
+                                ownScore: { type: "integer" },
+                                opponentScore: { type: "integer" },
+                                result: { type: "string", enum: ["W", "D", "L"] },
+                                rp: { type: "integer", enum: [3, 1, 0] },
+                                goals: { type: "integer" },
+                                assists: { type: "integer" },
+                                mvp: { type: "boolean" },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    crews: { type: "array", items: { type: "object" } },
+                    gamesCount: { type: "integer" },
+                    hidden: { type: "boolean" },
+                  },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
       },
     },
     "/api/events/{id}/seasons/{seasonId}": {
@@ -930,7 +1074,7 @@ export const openApiSpec = {
     },
     "/api/events/{id}/payments/payer": {
       get: {
-        summary: "Who is collecting for the current game, and what the viewer may do",
+        summary: "Who is collecting for the current game, and what the viewer may do (owner/admin also get canManage + the roster candidates)",
         tags: ["Payments"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Payer state" }, ...errorResponses },
@@ -1156,9 +1300,14 @@ export const openApiSpec = {
     "/api/events/{id}/match-stats": {
       get: {
         summary: "Get the per-player scorer table for an event, replayed from its match events",
+        description: "Returns an empty scorers list when the Event hides competitive data from the caller. A password-locked Event requires the event password.",
         tags: ["Events"],
         parameters: [eventIdParam],
-        responses: { "200": { description: "Top scorers" }, "404": { description: "Event not found" } },
+        responses: {
+          "200": { description: "Top scorers, or an empty list when competitive data is hidden from the caller" },
+          "403": { description: "Event is password-locked and the caller has no access" },
+          "404": { description: "Event not found" },
+        },
       },
     },
     "/api/users/{id}/stats": {
@@ -1223,6 +1372,16 @@ export const openApiSpec = {
         security: anonymous,
         parameters: [eventIdParam],
         responses: { "200": { description: "Event status" } },
+      },
+    },
+    "/api/events/{id}/live-score": {
+      get: { summary: "Get the current Game's live score", tags: ["Events"], parameters: [eventIdParam], responses: { "200": { description: "Live score" }, ...errorResponses } },
+      post: {
+        summary: "Score the current Game (+1 or a typed correction)",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["side"], properties: { side: { type: "string", enum: ["one", "two"] }, delta: { type: "integer", minimum: 1 }, score: { type: "integer", minimum: 0 } } } } } },
+        responses: { "200": { description: "Live score" }, ...errorResponses },
       },
     },
 
@@ -1299,7 +1458,21 @@ export const openApiSpec = {
         parameters: [eventIdParam],
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { playerId: { type: "string" } }, required: ["playerId"] } } },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  playerId: { type: "string" },
+                  inviteToken: {
+                    type: "string",
+                    description: "PlayerInvite token for this player; lets a locked Event's invitee claim their own settled history",
+                  },
+                },
+                required: ["playerId"],
+              },
+            },
+          },
         },
         responses: { "200": { description: "Player claimed" }, ...errorResponses },
       },
@@ -1425,7 +1598,7 @@ export const openApiSpec = {
         summary: "Get game history for an event",
         tags: ["History"],
         parameters: [eventIdParam, { name: "cursor", in: "query", required: false, schema: { type: "string" } }],
-        responses: { "200": { description: "Game history entries" } },
+        responses: { "200": { description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it" } },
       },
       post: {
         summary: "Add a historical (backfilled) game to an event",
@@ -1443,7 +1616,7 @@ export const openApiSpec = {
         summary: "Get a single history entry",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "History entry" }, ...errorResponses },
+        responses: { "200": { description: "History entry with viewerCanEdit, the viewer's right to edit it" }, ...errorResponses },
       },
       patch: {
         summary: "Update a history entry (score, status)",
@@ -1519,10 +1692,25 @@ export const openApiSpec = {
     "/api/events/{id}/calendar": {
       get: {
         summary: "Download .ics calendar file for an event",
+        description:
+          "Unlocked events answer anonymously. A password-locked event requires an owner/admin/invitee session, a valid ev_access cookie, or an event-scoped token.",
         tags: ["Calendar"],
         security: anonymous,
-        parameters: [eventIdParam],
-        responses: { "200": { description: "iCalendar file", content: { "text/calendar": {} } } },
+        parameters: [
+          eventIdParam,
+          {
+            name: "token",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+            description:
+              "Event-scoped CalendarToken; lets a locked event's subscriber download without a session or ev_access cookie.",
+          },
+        ],
+        responses: {
+          "200": { description: "iCalendar file", content: { "text/calendar": {} } },
+          "403": { description: "Event is password-locked and the caller has no valid access" },
+        },
       },
     },
     "/api/events/{id}/calendar.ics": {
@@ -1551,12 +1739,14 @@ export const openApiSpec = {
     "/api/events/{id}/push": {
       post: {
         summary: "Subscribe to push notifications for an event",
+        description: "Registers a user-scoped subscription and follow when signed in, or a device-scoped one for a signed-out caller carrying the signed device cookie.",
         tags: ["Push"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Subscribed" }, ...errorResponses },
       },
       delete: {
         summary: "Unsubscribe from push notifications",
+        description: "Removes the caller's subscription; a signed-out caller is resolved by the signed device cookie.",
         tags: ["Push"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Unsubscribed" } },
@@ -1565,12 +1755,14 @@ export const openApiSpec = {
     "/api/push/subscribe": {
       post: {
         summary: "Register this browser's web push subscription for the caller",
+        description: "Signed in, the subscription is user-scoped. Signed out, it is scoped to the HMAC-signed device cookie, which is minted on first use.",
         tags: ["Push"],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["endpoint", "keys"], properties: { endpoint: { type: "string" }, keys: { type: "object", required: ["p256dh", "auth"], properties: { p256dh: { type: "string" }, auth: { type: "string" } } }, locale: { type: "string", description: "BCP-47 browser language" } } } } } },
         responses: { "200": { description: "Subscription recorded" }, ...errorResponses },
       },
       delete: {
         summary: "Unregister a web push subscription for the caller",
+        description: "Removes the signed-in user's or the signed device's subscription; a cleared cookie makes the call idempotent.",
         tags: ["Push"],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["endpoint"], properties: { endpoint: { type: "string" } } } } } },
         responses: { "200": { description: "Subscription removed" }, ...errorResponses },
@@ -1581,7 +1773,16 @@ export const openApiSpec = {
         summary: "Get VAPID public key for push subscriptions",
         tags: ["Push"],
         security: anonymous,
-        responses: { "200": { description: "VAPID public key" } },
+        responses: {
+          "200": {
+            description: "VAPID public key",
+            content: { "application/json": { schema: {
+              type: "object",
+              required: ["publicKey"],
+              properties: { publicKey: { type: "string" } },
+            } } },
+          },
+        },
       },
     },
     "/api/push/test": {
@@ -1594,6 +1795,7 @@ export const openApiSpec = {
             description: "Test push sent",
             content: { "application/json": { schema: {
               type: "object",
+              required: ["ok", "delivered", "total"],
               properties: {
                 ok: { type: "boolean" },
                 delivered: { type: "integer", description: "Number of subscriptions that accepted the push" },
@@ -1913,7 +2115,7 @@ export const openApiSpec = {
                       properties: {
                         type: {
                           type: "string",
-                          enum: ["phone", "mbway", "revolut_tag", "revolut_link", "cash", "other"],
+                          enum: ["phone", "mbway", "revolut_tag", "revolut_link", "iban", "cash", "other"],
                         },
                         value: { type: "string" },
                         label: { type: "string" },
@@ -2188,6 +2390,11 @@ export const openApiSpec = {
     "/api/events/{id}/stakes-preview": {
       post: {
         summary: "Project the season stakes for the drawn lineups",
+        description:
+          "Exact scenarios for the three results: each lineup player's RP moves by exactly +3 (win), +1 (draw) " +
+          "or +0 (loss) (`rpDelta`, `rankAfter` = RP + delta), with the Tier (from the Season's own cut-offs) and " +
+          "shared Place (`placeAfter`, assuming the narrowest scoreline) each would give. Only the viewer's own " +
+          "movement is returned; other players' rows keep their current Place and Tier.",
         tags: ["Events"],
         parameters: [eventIdParam],
         requestBody: {
@@ -2303,12 +2510,51 @@ export const openApiSpec = {
         responses: { "405": { description: "Use POST with Mcp-Method header" } },
       },
     },
+    // ── Standing teams ──────────────────────────────────────────────────
+    "/api/standing-teams": {
+      get: {
+        summary: "List the standing teams the caller belongs to",
+        tags: ["Standing Teams"],
+        responses: { "200": { description: "Standing teams" }, ...errorResponses },
+      },
+      post: {
+        summary: "Create a standing team with the caller as captain",
+        tags: ["Standing Teams"],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 50 }, memberUserIds: { type: "array", items: { type: "string" } } } } } } },
+        responses: { "201": { description: "Standing team created" }, ...errorResponses },
+      },
+    },
+    "/api/standing-teams/{teamId}": {
+      get: {
+        summary: "Read a standing team the caller belongs to",
+        tags: ["Standing Teams"],
+        parameters: [{ name: "teamId", in: "path" as const, required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Standing team" }, ...errorResponses },
+      },
+      patch: {
+        summary: "Rename a standing team, manage members, or hand off/claim captaincy",
+        tags: ["Standing Teams"],
+        parameters: [{ name: "teamId", in: "path" as const, required: true, schema: { type: "string" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["rename", "add", "remove", "leave", "handoff", "claim"] }, name: { type: "string", minLength: 1, maxLength: 50 }, userId: { type: "string" } } } } } },
+        responses: { "200": { description: "Standing team updated" }, ...errorResponses },
+      },
+    },
     // ── Admin ───────────────────────────────────────────────────────────
     "/api/admin/check": {
       get: {
         summary: "Whether the caller is an admin",
         tags: ["Admin"],
-        responses: { "200": { description: "Admin flag" }, "401": { description: "Unauthorized" } },
+        responses: {
+          "200": {
+            description: "Admin flag",
+            content: { "application/json": { schema: {
+              type: "object",
+              required: ["isAdmin"],
+              properties: { isAdmin: { type: "boolean" } },
+            } } },
+          },
+          "401": { description: "Unauthorized" },
+        },
       },
     },
     "/api/admin/stats": {
@@ -2381,6 +2627,7 @@ export const openApiSpec = {
     { name: "Events", description: "Create and manage game events" },
     { name: "Players", description: "Add, remove, and manage players" },
     { name: "Teams", description: "Team assignments and randomization" },
+    { name: "Standing Teams", description: "Cross-season team identity, membership and captaincy" },
     { name: "History", description: "Game history and scores" },
     { name: "Ratings", description: "ELO player ratings" },
     { name: "Calendar", description: "iCal feeds and calendar integration" },

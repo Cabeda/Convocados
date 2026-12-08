@@ -37,6 +37,11 @@ describe("menuGroups", () => {
     expect(ids({ canEdit: false, isAuthenticated: true })).not.toContain("lineup");
   });
 
+  it("hides Manage lineup once the game has ended: the result is corrected in the history editor", () => {
+    expect(ids({ canEdit: true, lineupOpen: false })).not.toContain("lineup");
+    expect(ids({ canEdit: true, lineupOpen: true })).toContain("lineup");
+  });
+
   it("keeps Ratings off ownerless events and off events with ratings disabled", () => {
     expect(ids({ canEdit: true, isOwnerless: true })).not.toContain("ratings");
     expect(ids({ canEdit: true, ratingsOn: false })).not.toContain("ratings");

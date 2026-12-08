@@ -111,6 +111,8 @@ thirty minutes is worse than no Sweeper: it trains the human to ignore the label
 
 ## What an Issue contains
 
+- **the machine marker on the first line of the body**, `<!-- sweeper-pr: <number> -->`. The janitor
+  closes this Issue by that marker once the Change resolves, so the wording of the title is free;
 - the Change: number, title, URL, head branch, author, age, last activity;
 - the evidence: which checks failed, with their run URLs, and whether it is behind;
 - whether the head branch is out of date, and by how much, if you can tell cheaply;

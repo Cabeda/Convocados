@@ -1,8 +1,7 @@
 /* eslint-disable @eslint-react/set-state-in-effect, react-hooks/set-state-in-effect -- Async server data initializes local state. */
 import { useEffect, useMemo, useState } from "react";
 import {
-  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Container, IconButton,
-  Link, Stack, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Container, IconButton, Stack, Typography, alpha,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -10,23 +9,10 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
-import { EXPECTED_CLAMP, RANK_POINT_SCALE, TIER_NAMES } from "~/lib/seasonRank";
-import type { RankOutcome } from "~/lib/rankExplainer";
-import { RankMathDemo } from "./rank/RankMathDemo";
-import { PayoutDemo } from "./rank/PayoutDemo";
-
-interface RankApiPlayer {
-  name: string;
-  display: number;
-  tier: number;
-  provisional: boolean;
-}
-interface RankApiPayload {
-  players: RankApiPlayer[];
-  edges: number[];
-  anchor: number;
-  youName?: string | null;
-}
+import { TIER_COLORS, TIER_NAMES, TIER_SHARES } from "~/lib/seasonRank";
+import { TIE_BREAK_KEYS, TIE_BREAK_ORDER, type RankOutcome } from "~/lib/rankExplainer";
+import type { TranslationKey } from "~/lib/i18n";
+import type { SeasonRankPayload, SeasonRankPlayer } from "./SeasonRankTable";
 
 function readNumber(value: string | null): number | null {
   if (value === null || value.trim() === "") return null;
@@ -41,10 +27,21 @@ function readOutcome(value: string | null): RankOutcome | null {
   return null;
 }
 
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
+      <Typography variant="body2" color="text.secondary">{label}</Typography>
+      <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: "tabular-nums" }}>{value}</Typography>
+    </Box>
+  );
+}
+
+const rowDivider = <Box sx={{ borderTop: "1px dashed", borderColor: "divider" }} />;
+
 /**
- * Per-event, in-app explainer for a single Game's Rank movement. Pre-filled
- * from the query string (the banner's "Why?" link) so a shared URL reproduces
- * the exact calculation, and embeds the reusable demo widgets.
+ * Per-event, in-app explainer for Season Rank (ADR 0058). Pre-filled from the query string (the
+ * recap's "Ranking" link) so a shared URL reproduces what one game paid, and read from the
+ * Season's own /rank payload so the cut-offs shown are the ones this Season actually uses.
  */
 export default function RankExplainerPage({ eventId }: { eventId: string }) {
   const t = useT();
@@ -56,46 +53,40 @@ export default function RankExplainerPage({ eventId }: { eventId: string }) {
   const seasonId = params.get("seasonId");
   const rankParam = readNumber(params.get("rank")) ?? readNumber(params.get("after"));
   const deltaParam = readNumber(params.get("delta"));
-  const opponentParam = readNumber(params.get("opponentAvg"));
   const outcomeParam = readOutcome(params.get("outcome"));
 
-  const [viewer, setViewer] = useState<RankApiPlayer | null>(null);
+  const [rank, setRank] = useState<SeasonRankPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Opened without numbers (e.g. from the Season page): look the viewer up so
-  // the widgets still start from their real Rank.
+  // The Season's own numbers: cut-offs, expected games and the viewer's Place and Tier.
   useEffect(() => {
-    if (!seasonId || rankParam !== null) return;
+    if (!seasonId) return;
     const controller = new AbortController();
     setLoading(true);
     apiRequest("GET /api/events/{id}/seasons/{seasonId}/rank", {
       params: { id: eventId, seasonId },
       init: { signal: controller.signal },
     })
-      .then((payload) => {
-        const data = payload as RankApiPayload;
-        setViewer(data.players.find((p) => p.name === data.youName) ?? null);
-      })
-      .catch(() => { /* non-fatal: widgets fall back to defaults */ })
+      .then((payload) => setRank(payload as unknown as SeasonRankPayload))
+      .catch(() => { /* non-fatal: the rules still read without the Season's numbers */ })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [eventId, seasonId, rankParam]);
+  }, [eventId, seasonId]);
 
-  const rank = rankParam ?? viewer?.display ?? null;
-  const provisional = rankParam === null && !!viewer?.provisional;
+  const viewer: SeasonRankPlayer | null = rank?.players?.find((p) => p.name === rank.youName) ?? null;
+  const edges = Array.isArray(rank?.edges) && rank.edges.length > 0 ? rank.edges : null;
+  const rpAfter = rankParam ?? viewer?.display ?? null;
   const backHref = seasonId ? `/events/${eventId}/seasons/${seasonId}` : `/events/${eventId}`;
+  const sharedPlace = viewer ? (rank?.players ?? []).filter((p) => p.place === viewer.place).length > 1 : false;
+  const sharesText = TIER_SHARES.map((share) => `${Math.round(share * 100)} %`).join(", ");
 
-  const summary = [
-    rank !== null ? { label: t("rankExplainerRankAfter"), value: String(rank) } : null,
-    deltaParam !== null ? { label: t("rankExplainerDelta"), value: `${deltaParam > 0 ? "+" : ""}${deltaParam} RP` } : null,
+  const thisGame = [
     outcomeParam !== null
-      ? {
-          label: t("rankExplainerOutcome"),
-          value: outcomeParam === 1 ? t("rankExplainerOutcomeWin") : outcomeParam === 0 ? t("rankExplainerOutcomeLoss") : t("rankExplainerOutcomeDraw"),
-        }
+      ? { label: t("rankExplainerOutcome"), value: outcomeParam === 1 ? t("rankExplainerOutcomeWin") : outcomeParam === 0 ? t("rankExplainerOutcomeLoss") : t("rankExplainerOutcomeDraw") }
       : null,
-    opponentParam !== null ? { label: t("rankExplainerOpponent"), value: String(opponentParam) } : null,
+    deltaParam !== null ? { label: t("rankExplainerDelta"), value: `${deltaParam > 0 ? "+" : ""}${deltaParam} RP` } : null,
+    rpAfter !== null && (deltaParam !== null || outcomeParam !== null) ? { label: t("rankExplainerRankAfter"), value: `${rpAfter} RP` } : null,
   ].filter((row): row is { label: string; value: string } => row !== null);
 
   const copyLink = async () => {
@@ -105,6 +96,8 @@ export default function RankExplainerPage({ eventId }: { eventId: string }) {
       setTimeout(() => setCopied(false), 2000);
     } catch { /* clipboard unavailable */ }
   };
+
+  const order = TIE_BREAK_ORDER.map((key) => t(TIE_BREAK_KEYS[key].rule as TranslationKey));
 
   return (
     <ThemeModeProvider>
@@ -124,40 +117,84 @@ export default function RankExplainerPage({ eventId }: { eventId: string }) {
 
             {loading && <Box sx={{ textAlign: "center" }}><CircularProgress size={24} /></Box>}
 
-            {summary.length > 0 && (
+            {thisGame.length > 0 && (
               <Card variant="outlined">
                 <CardContent>
-                  <Typography variant="subtitle1" fontWeight={700} gutterBottom>
-                    {t("rankExplainerInputsTitle")}
-                  </Typography>
-                  <Stack divider={<Box sx={{ borderTop: "1px dashed", borderColor: "divider" }} />} spacing={1}>
-                    {summary.map((row) => (
-                      <Box key={row.label} sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
-                        <Typography variant="body2" color="text.secondary">{row.label}</Typography>
-                        <Typography variant="body2" fontWeight={700} sx={{ fontFamily: "ui-monospace, monospace" }}>{row.value}</Typography>
-                      </Box>
-                    ))}
+                  <Typography variant="subtitle1" component="h2" fontWeight={700} gutterBottom>{t("rankExplainerThisGameTitle")}</Typography>
+                  <Stack divider={rowDivider} spacing={1}>
+                    {thisGame.map((row) => <Row key={row.label} label={row.label} value={row.value} />)}
                   </Stack>
-                  {provisional && (
-                    <Chip size="small" variant="outlined" label={t("seasonRankProvisional")} sx={{ mt: 1.5, fontWeight: 700 }} />
-                  )}
-                  {rank !== null && <RankTierNote tier={viewer?.tier ?? null} />}
                 </CardContent>
               </Card>
             )}
 
-            <RankMathDemo
-              yourRating={rank ?? undefined}
-              opponentAvg={opponentParam ?? undefined}
-              outcome={outcomeParam ?? undefined}
-            />
+            {rank && viewer && (
+              <Card variant="outlined">
+                <CardContent>
+                  <Typography variant="subtitle1" component="h2" fontWeight={700} gutterBottom>{t("rankExplainerStandingTitle")}</Typography>
+                  <Stack divider={rowDivider} spacing={1}>
+                    <Row label={t("seasonRankColPlace")} value={`${sharedPlace ? "=" : ""}${viewer.place}`} />
+                    <Row label={t("seasonRankColRp")} value={String(viewer.display)} />
+                    <Row label={t("seasonRankTier")} value={viewer.tierName ?? TIER_NAMES[viewer.tier] ?? ""} />
+                    <Row label={t("seasonRankColPlayed")} value={String(viewer.games)} />
+                  </Stack>
+                  {edges && (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+                      {edges[viewer.tier + 1] === undefined
+                        ? t("seasonRankTopTier")
+                        : t("seasonRankToNext", { n: Math.max(0, edges[viewer.tier + 1] - viewer.display), tier: TIER_NAMES[viewer.tier + 1] })}
+                    </Typography>
+                  )}
+                </CardContent>
+              </Card>
+            )}
 
-            <PayoutDemo
-              yourRating={rank ?? undefined}
-              opponentAvg={opponentParam ?? undefined}
-              clamp={EXPECTED_CLAMP}
-              scale={RANK_POINT_SCALE}
-            />
+            {rank && edges && (
+              <Card variant="outlined">
+                <CardContent>
+                  <Typography variant="subtitle1" component="h2" fontWeight={700} gutterBottom>{t("rankExplainerCutoffsTitle")}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                    {t("rankExplainerCutoffsIntro", { games: rank.expectedGames, max: rank.maxPoints })}
+                  </Typography>
+                  <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
+                    {edges.map((from, tier) => {
+                      const next = edges[tier + 1];
+                      const mine = viewer?.tier === tier;
+                      return (
+                        <Box
+                          component="li"
+                          key={TIER_NAMES[tier] ?? `tier-${from}`}
+                          sx={{ display: "flex", alignItems: "center", gap: 1, py: 0.5, px: 1, borderRadius: 1, bgcolor: mine ? alpha(TIER_COLORS[tier], 0.14) : undefined }}
+                        >
+                          <Chip size="small" label={TIER_NAMES[tier]} sx={{ fontWeight: 700, color: TIER_COLORS[tier], bgcolor: alpha(TIER_COLORS[tier], 0.14), border: `1px solid ${alpha(TIER_COLORS[tier], 0.45)}` }} />
+                          <Typography variant="body2" sx={{ flex: 1, fontVariantNumeric: "tabular-nums" }}>
+                            {next === undefined ? t("rankExplainerCutoffOpen", { from }) : t("rankExplainerCutoffRange", { from, to: next - 1 })}
+                          </Typography>
+                          {mine && <Typography variant="caption" fontWeight={700}>{t("rankExplainerYouAreHere")}</Typography>}
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </CardContent>
+              </Card>
+            )}
+
+            <Card variant="outlined">
+              <CardContent>
+                <Typography id="rank-order-title" variant="subtitle1" component="h2" fontWeight={700} gutterBottom>{t("rankExplainerOrderTitle")}</Typography>
+                <Typography variant="body2" color="text.secondary">{t("rankExplainerOrderIntro")}</Typography>
+                <Box component="ol" aria-labelledby="rank-order-title" sx={{ mt: 1, mb: 0, pl: 2.5, typography: "body2" }}>
+                  {order.map((line) => <li key={line}>{line}</li>)}
+                </Box>
+              </CardContent>
+            </Card>
+
+            <Card variant="outlined">
+              <CardContent>
+                <Typography variant="subtitle1" component="h2" fontWeight={700} gutterBottom>{t("rankExplainerScaleTitle")}</Typography>
+                <Typography variant="body2">{t("rankExplainerScaleBody", { shares: sharesText })}</Typography>
+              </CardContent>
+            </Card>
 
             <Card variant="outlined">
               <CardContent>
@@ -171,25 +208,11 @@ export default function RankExplainerPage({ eventId }: { eventId: string }) {
                   </IconButton>
                 </Box>
                 {copied && <Alert severity="success" sx={{ mt: 1 }}>{t("linkCopied")}</Alert>}
-                <Box sx={{ mt: 1.5 }}>
-                  <Link href="/docs/rank" target="_blank" rel="noopener noreferrer">{t("rankExplainerDocsLink")}</Link>
-                </Box>
               </CardContent>
             </Card>
           </Stack>
         </Container>
       </ResponsiveLayout>
     </ThemeModeProvider>
-  );
-}
-
-function RankTierNote({ tier }: { tier: number | null }) {
-  const t = useT();
-  if (tier === null) return null;
-  const name = TIER_NAMES[tier] ?? TIER_NAMES[0];
-  return (
-    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
-      {t("rankExplainerTierNote", { tier: name })}
-    </Typography>
   );
 }

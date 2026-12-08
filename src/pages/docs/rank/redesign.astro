@@ -1,10 +1,9 @@
 ---
 export const prerender = true;
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import SeasonSimDemo from '../../../components/rank/SeasonSimDemo.tsx';
 ---
 
-<DocsLayout title="The redesign" description="Choosing a Skill Rating engine and the Season Rank blueprint, with an interactive season simulator.">
+<DocsLayout title="The redesign" description="Choosing a Skill Rating engine and the Season Rank blueprint: a win is 3, a draw 1, a loss 0.">
   <h1>The redesign: one product, two numbers, two jobs</h1>
   <p class="subtitle">Hidden Skill Rating for fairness. Visible Season Rank for motivation. Don't cross the wires.</p>
 
@@ -23,9 +22,9 @@ import SeasonSimDemo from '../../../components/rank/SeasonSimDemo.tsx';
       <tr><td>Job</td><td>Predict performance; balance teams</td><td>Make progress felt; give a goal</td></tr>
       <tr><td>Audience</td><td>Organizer, matchmaking</td><td>Every player</td></tr>
       <tr><td>Visibility</td><td>Hidden (admin only)</td><td>Visible to members</td></tr>
-      <tr><td>Horizon</td><td>Lifetime; never resets</td><td>Per Season; soft-resets</td></tr>
-      <tr><td>Engine</td><td>Glicko-2 / OpenSkill</td><td>Transparent point payouts</td></tr>
-      <tr><td>Failure to avoid</td><td>Unfair teams</td><td>"+0 after a win"</td></tr>
+      <tr><td>Horizon</td><td>Lifetime; never resets</td><td>Per Season; starts at 0</td></tr>
+      <tr><td>Engine</td><td>Glicko-2 / OpenSkill</td><td>Season points: win 3, draw 1, loss 0</td></tr>
+      <tr><td>Failure to avoid</td><td>Unfair teams</td><td>A table nobody can re-derive</td></tr>
     </tbody>
   </table>
 
@@ -55,56 +54,50 @@ import SeasonSimDemo from '../../../components/rank/SeasonSimDemo.tsx';
   </div>
 
   <h2>2 · The Season Rank blueprint</h2>
+  <div class="callout callout-info">
+    <strong>Settled in <a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0058-season-rank-points-are-season-points.md">ADR 0058</a>.</strong>
+    The Elo-priced payout this page once sketched was replaced: players could not re-derive it
+    from the table.
+  </div>
   <ul>
     <li>
-      <strong>Unit:</strong> Rank Points (RP), whole ladder ×10 — seeds, payouts, and tier
-      edges all in RP, so the maths is unchanged but the numbers are worth chasing.
+      <strong>Unit:</strong> Rank Points (RP) are the Season's points — a win is
+      <strong>3</strong>, a draw <strong>1</strong>, a loss <strong>0</strong>, counted from zero
+      in every Season. Skill Rating no longer feeds Season Rank at all.
     </li>
     <li>
-      <strong>Payout:</strong> <code>K · (S − clamp(E, 0.1, 0.9))</code>. A win always pays
-      at least <strong>+30 RP</strong>; even games pay most; upsets pay more.
+      <strong>Order:</strong> RP, then fewer games played, then team goal difference, team goals
+      for and wins. Rows level on all of them share one <strong>Place</strong>.
     </li>
     <li>
-      <strong>Provisional:</strong> an unlock counter (not a hard 3-game cliff), with the
-      fast-K window driven by evidence.
+      <strong>No provisional state:</strong> RP is exact from the first game, so every member has a
+      Place and a Tier from game one.
     </li>
     <li>
-      <strong>Seeding &amp; reset:</strong> seed from hidden Skill Rating; soft-reset 50%
-      between Seasons so a Season is a fresh race without discarding skill.
+      <strong>Tiers:</strong> fixed shares (0, 10, 20, 32, 45 and 60 %) of the most RP the Season
+      can award — 3 × the games it is expected to hold, worked out from how often the event repeats
+      over the Season's dates. A short Season and a long one ask for the same share, and the
+      cut-offs do not move mid-Season.
     </li>
     <li>
-      <strong>Tiers:</strong> percentile edges frozen at calibration, expressed in RP.
-    </li>
-    <li>
-      <strong>Feedback:</strong> a per-game Rank reveal at score time (before → after,
-      progress to next tier), plus the existing tier-transition modal.
+      <strong>Feedback:</strong> a per-game reveal at score time (+3, +1 or +0 RP, the new Place,
+      progress to the next Tier), a live table that refreshes itself, and the tier-transition modal.
     </li>
   </ul>
 
-  <h2>3 · Play a season</h2>
-  <SeasonSimDemo client:visible />
-
-  <p>
-    Switch between <em>current</em> and <em>Rank Points</em> and play a few seasons. Current
-    quietly pays the favourite almost nothing per win; Rank Points pays every game — which
-    is the entire motivation argument, made measurable.
-  </p>
-
-  <h2>4 · Does it answer the two failures?</h2>
+  <h2>3 · Does it answer the two failures?</h2>
   <ul>
     <li>
       <strong>"Static Elo is demoralizing."</strong> Skill Rating is hidden; the public ladder
-      is Season Rank, which soft-resets — everyone starts the race near each other, and
-      improvement is visible per game.
+      is Season Rank, which starts everyone at 0 — the race is level, and every result shows.
     </li>
     <li>
       <strong>"Two numbers confuse players."</strong> Players see exactly one: Season Rank
       (plus the Crew ladder). Skill Rating is an organizer tool.
     </li>
     <li>
-      <strong>Residual risk to watch:</strong> a skill-anchored reset still favours stronger
-      players over a Season. That is honest — the fix for feeling stuck is visible per-game
-      progress and tiers, not equalising ability.
+      <strong>Residual risk to watch:</strong> rewarding volume. The fewer-games tie-break and the
+      visible W-D-L are the answer; a Season is meant to reward showing up.
     </li>
   </ul>
 

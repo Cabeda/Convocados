@@ -44,6 +44,7 @@ import dev.convocados.wear.ui.screen.score.GameClock
 import dev.convocados.wear.ui.screen.score.GameEdgeProgress
 import dev.convocados.wear.ui.screen.score.LARGE_FONT_SCALE
 import dev.convocados.wear.ui.screen.score.MIN_DISPLAY_DP_FOR_SET_HISTORY
+import dev.convocados.wear.ui.screen.score.SCORE_HINT_TOP_INSET
 import dev.convocados.wear.ui.screen.score.TeamScoreButton
 import dev.convocados.wear.ui.screen.score.tennisNameStyle
 import dev.convocados.wear.ui.screen.score.TennisActionLabel
@@ -177,7 +178,8 @@ internal fun QuickScoreContent(
                 } else {
                     // The whole display is the control: left half scores team
                     // one, right half team two. The ring and the clock draw
-                    // over it, so nothing is reserved for them.
+                    // over it, so nothing is reserved for them. On square both
+                    // halves fill the display, so every point in a half taps.
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -191,7 +193,7 @@ internal fun QuickScoreContent(
                             onDecrement = onDecrementOne,
                             enabled = true,
                             modifier = Modifier.weight(1f),
-                shape = RectangleShape,
+                            shape = RectangleShape,
                         )
                         TeamScoreButton(
                             teamName = stringResource(R.string.team_default_2),
@@ -202,7 +204,7 @@ internal fun QuickScoreContent(
                             onDecrement = onDecrementTwo,
                             enabled = true,
                             modifier = Modifier.weight(1f),
-                shape = RectangleShape,
+                            shape = RectangleShape,
                         )
                     }
                 }
@@ -233,7 +235,7 @@ internal fun QuickScoreContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 20.dp)
+                        .padding(top = SCORE_HINT_TOP_INSET)
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surfaceContainer)
                         .padding(horizontal = 10.dp, vertical = 2.dp),

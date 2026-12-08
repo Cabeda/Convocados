@@ -14,11 +14,11 @@ actually walk. A finding without an impact statement is not a finding.
   search, JSON bodies, headers used in redirects.
 - Secrets and exfiltration paths: `.env*`, `auth.json`, CI logs, error responses, SSR data,
   prompt-injection reachable content.
-- Supply chain: `pnpm audit`, open CodeQL alerts, Dependabot advisories with a reachable path.
+- Supply chain: existing CI dependency-audit output, open CodeQL alerts, Dependabot advisories with a reachable path.
 - Browser controls: CSP, HSTS, cookies (SameSite/Secure/HttpOnly), CSRF, cache headers.
 
 Read `AGENTS.md` for the Hard Block categories. Do not test against production with destructive
-requests; a read-only `curl` or a local reproduction is enough.
+requests; use the bounded evidence helper or cite a precise local reproduction.
 
 ## Questions a senior asks
 

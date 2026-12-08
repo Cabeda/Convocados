@@ -159,7 +159,7 @@ class DeepLinkTest {
     @Test
     fun `deepLinkToRoute resolves create`() {
         val route = DeepLink.deepLinkToRoute("convocados://create")
-        assertEquals("create", route)
+        assertEquals("create?quick=false", route)
     }
 
     @Test
@@ -188,6 +188,128 @@ class DeepLinkTest {
         assertEquals(
             "event/evt-abc",
             DeepLink.deepLinkToRoute("convocados://events/evt-abc?action=payroll"),
+        )
+    }
+
+    // ── payer nudge lands on the payment-details card (GH #1722) ─────────────
+
+    @Test
+    fun `deepLinkToRoute resolves a user profile url over https and the scheme`() {
+        assertEquals(
+            "user/user-abc",
+            DeepLink.deepLinkToRoute("https://convocados.cabeda.dev/users/user-abc"),
+        )
+        assertEquals("user/user-abc", DeepLink.deepLinkToRoute("convocados://users/user-abc"))
+    }
+
+    @Test
+    fun `deepLinkToRoute ignores the payment-details fragment when reading the user id`() {
+        assertEquals(
+            "user/user-abc",
+            DeepLink.deepLinkToRoute("https://convocados.cabeda.dev/users/user-abc#payment-details"),
+        )
+        assertEquals(
+            "user/user-abc",
+            DeepLink.deepLinkToRoute("/users/user-abc#payment-details"),
+        )
+    }
+
+    @Test
+    fun `user id parsing does not swallow invites, events or the oauth callback`() {
+        assertNull(DeepLink.userId("convocados://invite/tok-123"))
+        assertNull(DeepLink.userId("convocados://events/evt-abc"))
+        assertNull(DeepLink.userId("convocados://auth?code=abc"))
+    }
+
+    @Test
+    fun `payment details links are recognized so the tap opens the web card`() {
+        assertTrue(DeepLink.isPaymentDetailsLink("/users/user-abc#payment-details"))
+        assertTrue(
+            DeepLink.isPaymentDetailsLink("https://convocados.cabeda.dev/users/user-abc#payment-details"),
+        )
+        assertTrue(DeepLink.isPaymentDetailsLink("convocados://users/user-abc#payment-details"))
+        assertFalse(DeepLink.isPaymentDetailsLink("/users/user-abc"))
+        assertFalse(DeepLink.isPaymentDetailsLink("convocados://events/evt-abc#payment-details"))
+    }
+
+    @Test
+    fun `payment details link becomes an absolute Custom Tab url on the configured server`() {
+        assertEquals(
+            "https://staging.example/users/user-abc#payment-details",
+            DeepLink.paymentDetailsWebUrl(
+                "/users/user-abc#payment-details",
+                "https://staging.example/",
+            ),
+        )
+        assertEquals(
+            "https://convocados.cabeda.dev/users/user-abc#payment-details",
+            DeepLink.paymentDetailsWebUrl(
+                "https://convocados.cabeda.dev/users/user-abc#payment-details",
+                "https://staging.example",
+            ),
+        )
+        assertEquals(
+            "https://staging.example/users/user-abc#payment-details",
+            DeepLink.paymentDetailsWebUrl(
+                "convocados://users/user-abc#payment-details",
+                "https://staging.example",
+            ),
+        )
+        assertNull(DeepLink.paymentDetailsWebUrl("/users/user-abc", "https://staging.example"))
+    }
+
+    // A signed-out payer who signs in from the nudge must not stay on Login (#1722).
+    @Test
+    fun `payment details deep link replaces the login wall before opening the card`() {
+        assertEquals(
+            DeepLinkAction.OpenWebPaymentDetails(
+                "https://staging.example/users/user-abc#payment-details",
+                replacesLoginWall = true,
+            ),
+            DeepLink.actionFor(
+                "/users/user-abc#payment-details",
+                serverUrl = "https://staging.example",
+                onLogin = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `payment details deep link opened while signed in does not reset navigation`() {
+        assertEquals(
+            DeepLinkAction.OpenWebPaymentDetails(
+                "https://convocados.cabeda.dev/users/user-abc#payment-details",
+                replacesLoginWall = false,
+            ),
+            DeepLink.actionFor(
+                "https://convocados.cabeda.dev/users/user-abc#payment-details",
+                serverUrl = "https://convocados.cabeda.dev",
+                onLogin = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `profile and event links keep their post-auth destination`() {
+        assertEquals(
+            DeepLinkAction.Navigate("user/user-abc", replacesLoginWall = true),
+            DeepLink.actionFor("/users/user-abc", "https://staging.example", onLogin = true),
+        )
+        assertEquals(
+            DeepLinkAction.Navigate("games", replacesLoginWall = false),
+            DeepLink.actionFor("convocados://events/evt-abc", "https://staging.example", onLogin = false),
+        )
+    }
+
+    @Test
+    fun `unhandled links have no post-auth action`() {
+        assertNull(DeepLink.actionFor("convocados://auth?code=abc", "https://staging.example", onLogin = true))
+        assertNull(
+            DeepLink.actionFor(
+                "https://convocados.cabeda.dev/unknown",
+                "https://staging.example",
+                onLogin = true,
+            ),
         )
     }
 
@@ -237,5 +359,20 @@ class DeepLinkTest {
             "convocados://auth?code=abc",
             DeepLink.nextDeepLink(null, "convocados://auth?code=abc"),
         )
+    }
+
+    // ── post-create destination (#1171) ──────────────────────────────────────
+
+    @Test
+    fun `quick create opens the share sheet and full create opens the plain event`() {
+        val quick = postCreateTarget("evt-1", quick = true)
+        assertEquals("event/evt-1?action=share", quick.route)
+        assertEquals(Route.CreateEvent.PATTERN, quick.popUpTo)
+        assertTrue(quick.inclusive)
+
+        val full = postCreateTarget("evt-2", quick = false)
+        assertEquals("event/evt-2", full.route)
+        assertEquals(Route.CreateEvent.PATTERN, full.popUpTo)
+        assertTrue(full.inclusive)
     }
 }

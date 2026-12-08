@@ -44,7 +44,10 @@ async function seedUser(id = "user-games-1") {
   });
 }
 
-async function seedEvent(ownerId?: string, overrides: Partial<{ title: string; archivedAt: Date }> = {}) {
+async function seedEvent(
+  ownerId?: string,
+  overrides: Partial<{ title: string; archivedAt: Date; durationMinutes: number }> = {},
+) {
   return prisma.event.create({
     data: {
       title: overrides.title ?? "Game",
@@ -53,6 +56,7 @@ async function seedEvent(ownerId?: string, overrides: Partial<{ title: string; a
       maxPlayers: 10,
       ownerId: ownerId ?? null,
       archivedAt: overrides.archivedAt ?? null,
+      ...(overrides.durationMinutes !== undefined ? { durationMinutes: overrides.durationMinutes } : {}),
     },
   });
 }
@@ -69,11 +73,13 @@ describe("GET /api/me/games", () => {
     const user = await seedUser();
     mockAuthenticateRequest.mockResolvedValue({ userId: user.id, clientId: "test", scopes: ["*"], authMethod: "oauth" as const });
     mockGetSession.mockResolvedValue(null);
-    await seedEvent(user.id);
+    await seedEvent(user.id, { durationMinutes: 45 });
     const res = await GET(ctx());
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.owned).toHaveLength(1);
+    // Wear phases with this duration, the same clock Home reads.
+    expect(body.owned[0].durationMinutes).toBe(45);
   });
 
   it("uses session cookie when OAuth is not available", async () => {

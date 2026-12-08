@@ -1,14 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET } from "~/pages/api/me/home";
+import { PUT as updateDateTime } from "~/pages/api/events/[id]/datetime";
 import { getSession } from "~/lib/auth.helpers.server";
 import { authenticateRequest } from "~/lib/authenticate.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
-vi.mock("~/lib/auth.helpers.server", () => ({
-  getSession: vi.fn(),
-}));
+vi.mock("~/lib/auth.helpers.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/lib/auth.helpers.server")>();
+  return { ...actual, getSession: vi.fn() };
+});
 
 vi.mock("~/lib/authenticate.server", () => ({
   authenticateRequest: vi.fn(),
@@ -63,6 +65,7 @@ interface SeedOpts {
   status?: string;
   maxPlayers?: number;
   sport?: string;
+  durationMinutes?: number;
   latitude?: number;
   longitude?: number;
 }
@@ -77,6 +80,7 @@ async function seedEvent(opts: SeedOpts = {}) {
       isPublic: opts.isPublic ?? false,
       ownerId: opts.ownerId ?? null,
       ...(opts.sport ? { sport: opts.sport } : {}),
+      ...(opts.durationMinutes !== undefined ? { durationMinutes: opts.durationMinutes } : {}),
       ...(opts.latitude !== undefined ? { latitude: opts.latitude } : {}),
       ...(opts.longitude !== undefined ? { longitude: opts.longitude } : {}),
     },
@@ -133,7 +137,7 @@ describe("GET /api/me/home", () => {
     expect(body.upNext).toEqual([]);
   });
 
-  it("pins in_progress games first, then orders by kickoff ascending", async () => {
+  it("pins a game that kicked off 10 minutes ago, then orders by kickoff ascending", async () => {
     const user = await seedUser();
     authAs(user.id);
     await seedEvent({ title: "Later", ownerId: user.id, dateTime: new Date(Date.now() + 3 * DAY) });
@@ -141,13 +145,52 @@ describe("GET /api/me/home", () => {
     await seedEvent({
       title: "Live",
       ownerId: user.id,
-      dateTime: new Date(Date.now() - HOUR),
-      status: "in_progress",
+      dateTime: new Date(Date.now() - 10 * 60 * 1000),
+      // A status a production write path can produce; the phase comes from
+      // kickoff + duration, not from a seeded "in_progress".
+      status: "upcoming",
     });
     const res = await GET(ctx());
     const body = await res.json();
     expect(body.upNext.map((g: { title: string }) => g.title)).toEqual(["Live", "Sooner", "Later"]);
     expect(body.upNext[0].status).toBe("in_progress");
+  });
+
+  it("records a game as played after kickoff + duration, even with no score", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const ended = await seedEvent({
+      title: "Finished",
+      ownerId: user.id,
+      dateTime: new Date(Date.now() - 2 * HOUR),
+      durationMinutes: 60,
+      status: "upcoming",
+    });
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: ended.id } });
+    expect(game.status).toBe("played");
+  });
+
+  it("keeps a rescheduled game Up next when its old Game clock is in the past", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({
+      title: "Postponed",
+      ownerId: user.id,
+      // The occurrence the organizer moved to, the clock the card shows.
+      dateTime: new Date(Date.now() + DAY),
+    });
+    // The current Game still points at the old, rained-out kickoff.
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() - 2 * HOUR), status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext.map((g: { title: string }) => g.title)).toContain("Postponed");
+    expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).status).toBe("upcoming");
   });
 
   it("caps upNext at 3", async () => {
@@ -339,6 +382,49 @@ describe("GET /api/me/home", () => {
     expect(body.invitations[0].eventTitle).toBe("Invited Me");
     expect(body.invitations[0].token).toBe("tok-invite-1");
     expect(body.invitations[0].invitedByName).toBe(owner.name);
+  });
+
+  it("keeps a pending invitation after the Event is moved later", async () => {
+    const user = await seedUser();
+    const owner = await seedUser("inviter-user");
+    authAs(user.id);
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { id: (await seedEvent({
+        title: "Invited Later",
+        ownerId: null,
+        dateTime: new Date(Date.now() - HOUR),
+        status: "upcoming",
+      })).id },
+    });
+    const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    await prisma.playerInvite.create({
+      data: {
+        gameId: event.currentGameId!,
+        eventPlayerId: ep.id,
+        invitedByUserId: owner.id,
+        token: "tok-moved",
+        status: "pending",
+      },
+    });
+
+    // The Game is still in the past, so the invite is hidden before the move.
+    expect((await (await GET(ctx())).json()).invitations).toHaveLength(0);
+
+    const moved = new Date(Date.now() + DAY).toISOString();
+    const res = await updateDateTime({
+      request: new Request("http://localhost/api/test", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dateTime: moved }),
+      }),
+      params: { id: event.id },
+    } as any);
+    expect(res.status).toBe(200);
+
+    const body = await (await GET(ctx())).json();
+    expect(body.invitations).toHaveLength(1);
+    expect(body.invitations[0].eventId).toBe(event.id);
+    expect(body.invitations[0].token).toBe("tok-moved");
   });
 
   it("omits invitations for other people and accepted ones", async () => {

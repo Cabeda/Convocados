@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -26,9 +27,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.convocados.data.api.TeamBalance
 import dev.convocados.data.api.TeamMember
 import dev.convocados.data.api.TeamResult
 import dev.convocados.ui.screen.event.story.DrawRow
+import dev.convocados.ui.screen.event.story.breaksMidWord
 import dev.convocados.ui.screen.event.story.TeamsSection
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.theme.ConvocadosTheme
@@ -131,6 +134,28 @@ class TeamsBlockUiTest {
         }
     }
 
+    @Test fun `at 320 dp a long name is never cut in the middle of a word, and its arrow still works`() {
+        val longNames = listOf("João Pedro Albuquerque Mendonça", "Marta Silva-Nogueira", "Maximiliano Vasconcelos")
+        val withLong = listOf(
+            TeamResult("t0", "Ninjas", longNames.take(2).mapIndexed { i, n -> TeamMember("a$i", n, i, slot = i) }),
+            TeamResult("t1", "Gunas", listOf(TeamMember("b0", longNames[2], 0, slot = 0), TeamMember("b1", "Zé", 1, slot = 1))),
+        )
+        var moved: String? = null
+        themed(content = section(ui(teams = withLong), onMove = { _, name, _ -> moved = name }))
+        longNames.forEach { full ->
+            val node = composeRule.onNode(hasText(full)).fetchSemanticsNode()
+            val results = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+            val layout = results.single()
+            val ends = (0 until layout.lineCount).map { layout.getLineEnd(it, visibleEnd = false) }
+            assertFalse("$full was cut in the middle of a word: $ends", breaksMidWord(full, ends))
+        }
+        composeRule.onNodeWithTag("team-player-move-${longNames[0]}").assertIsDisplayed().performClick()
+        assertEquals(longNames[0], moved)
+        // A short name keeps its arrow beside it, on one line.
+        composeRule.onNodeWithTag("team-player-move-Zé").assertIsDisplayed()
+    }
+
     @Test fun `the viewer's own row is announced as them and their team heading says so`() {
         themed(content = section(ui(viewerTeam = 0, viewerName = "Ana Silva")))
         composeRule.onNode(hasContentDescription("Team 1 (you)")).assertIsDisplayed()
@@ -157,6 +182,21 @@ class TeamsBlockUiTest {
     @Test fun `a rating and a position sit under the name when the game shows them`() {
         themed(content = section(ui(ratings = mapOf("Ana Silva" to 1203), positions = mapOf("Ana Silva" to "GK"))))
         composeRule.onNode(hasText("Goalkeeper · 1203")).assertIsDisplayed()
+    }
+
+    @Test fun `the win chance line shows both sides and says Balanced only inside the band`() {
+        themed(content = section(ui().copy(balance = TeamBalance(percent = listOf(52, 48), balanced = true))))
+        composeRule.onNodeWithTag("team-balance").assertTextEquals("Team 1 52% · 48% Team 2 · Balanced")
+    }
+
+    @Test fun `a lopsided draw shows the numbers without Balanced`() {
+        themed(content = section(ui().copy(balance = TeamBalance(percent = listOf(61, 39), balanced = false))))
+        composeRule.onNodeWithTag("team-balance").assertTextEquals("Team 1 61% · 39% Team 2")
+    }
+
+    @Test fun `no balance from the server shows no line`() {
+        themed(content = section(ui()))
+        composeRule.onNodeWithTag("team-balance").assertDoesNotExist()
     }
 
     @Test fun `a team drawn before the list was full says so`() {

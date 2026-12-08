@@ -1,16 +1,20 @@
 /**
- * Post-game Season Rank push (ADR 0031).
+ * Post-game Season Rank push (ADR 0031, ADR 0058).
  *
  * When a Game's score is first saved, every account-linked player who appeared
  * in that Game's teamsSnapshot gets a personalized push about their Rank Point
- * movement, deep-linking to the per-event explainer pre-filled with the exact
- * inputs behind that Game. Non-counting Games (friendly, no score) and players
- * without a viewer Rank produce nothing.
+ * movement (+3 for a win, +1 for a draw), deep-linking to the per-event
+ * explainer pre-filled with the exact inputs behind that Game. A loss pays 0 RP
+ * and moves nothing, so it pushes nothing. Non-counting Games (friendly, no
+ * score) and players without a viewer Rank produce nothing.
+ *
+ * The push also carries the plain fields `delta`, `rankAfter`, `place`,
+ * `tierAfter` and `tierName`, so a client can render its own wording.
  */
 import { prisma } from "./db.server";
 import { createLogger } from "./logger.server";
 import { createT, translations, type Locale } from "./i18n";
-import { buildRankExplainerHref, outcomeFromScore } from "./rankExplainer";
+import { buildRankExplainerHref } from "./rankExplainer";
 import { getViewerGameRank } from "./seasonRank.server";
 import { sendPushToUser } from "./push.server";
 import {
@@ -114,10 +118,10 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
     // Same locale source as the notification queue: the locale stored on each
     // push target. Fall back from web subscription to app token, then English.
     const localeMap = new Map<string, Locale>();
-    for (const sub of subs) if (!localeMap.has(sub.userId)) localeMap.set(sub.userId, toLocale(sub.locale));
+    for (const sub of subs) {
+      if (sub.userId && !localeMap.has(sub.userId)) localeMap.set(sub.userId, toLocale(sub.locale));
+    }
     for (const token of appTokens) if (!localeMap.has(token.userId)) localeMap.set(token.userId, toLocale(token.locale));
-
-    const outcome = outcomeFromScore(game.scoreOne, game.scoreTwo);
 
     await Promise.all(
       [...byUser].map(async ([userId, playerName]) => {
@@ -129,25 +133,33 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
           if (!wantsPushWithOverrides(prefs, "post_game", overrides, eventDefaults, true)) return;
 
           const rank = await getViewerGameRank(eventId, game, playerName);
+          // A loss pays 0 RP: nothing moved, so there is nothing to announce.
           if (!rank || !rank.counted || rank.delta === 0) return;
 
           const t = createT(localeMap.get(userId) ?? "en");
-          const delta = rank.delta > 0 ? `+${rank.delta}` : String(rank.delta);
-          const body = rank.provisional
-            ? t("notifySeasonRankProvisionalBody", { delta, n: String(rank.gamesThisSeason) })
-            : t("notifySeasonRankBody", {
-                delta,
-                rank: String(rank.after),
-                tier: TIER_NAMES[rank.tierAfter] ?? "",
-              });
+          const tierName = TIER_NAMES[rank.tierAfter] ?? "";
+          const body = t("notifySeasonRankBody", {
+            delta: `+${rank.delta}`,
+            rank: String(rank.after),
+            tier: tierName,
+          });
+          // The viewer's own result: a win is 3 RP, a draw 1.
           const url = buildRankExplainerHref(eventId, {
             seasonId: rank.seasonId,
             rank: rank.after,
             delta: rank.delta,
-            outcome,
+            outcome: rank.delta === 3 ? 1 : 0.5,
+            place: rank.place,
           });
 
-          await sendPushToUser(userId, t("notifySeasonRankTitle"), body, url, { type: "season_rank" });
+          await sendPushToUser(userId, t("notifySeasonRankTitle"), body, url, {
+            type: "season_rank",
+            delta: String(rank.delta),
+            rankAfter: String(rank.after),
+            place: String(rank.place),
+            tierAfter: String(rank.tierAfter),
+            tierName,
+          });
         } catch (err) {
           log.error({ eventId, userId, err }, "Failed to notify player of Season Rank change");
         }

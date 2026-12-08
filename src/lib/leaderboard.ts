@@ -1,3 +1,5 @@
+import { rankPointsFor } from "./seasonRank";
+
 export interface LeaderboardTeam {
   name: string;
   players: string[];
@@ -21,23 +23,66 @@ export interface SeasonMember {
   withdrawnAt: Date | string | null;
 }
 
+/** One player's own optional numbers in one game (entered after the game, never part of the order). */
+export interface PlayerGameStats {
+  goals: number;
+  assists: number;
+  mvp: boolean;
+}
+
+/** gameId -> normalized player name (see `normalizeName`) -> that player's stats in the game. */
+export type GameStatsByGame = ReadonlyMap<string, ReadonlyMap<string, PlayerGameStats>>;
+
 export interface LeaderboardOptions {
   startsAt?: Date | string | null;
   endsAt?: Date | string | null;
+  /** Optional per-game goals/assists/MVP, filled in by the server from Match Events and votes. */
+  gameStats?: GameStatsByGame;
+}
+
+/** The criteria that order the player table, in the order they are applied. */
+export type TieBreakKey = "rp" | "games" | "goalDifference" | "goalsFor" | "wins";
+
+/** What one qualifying game paid one player. */
+export interface PlayerGameResult {
+  gameId: string;
+  /** ISO timestamp of the game. */
+  dateTime: string;
+  side: 1 | 2;
+  ownScore: number;
+  opponentScore: number;
+  result: "W" | "D" | "L";
+  /** Rank Points the result paid. */
+  rp: 3 | 1 | 0;
+  /** The player's own goals in this game (0 when none recorded). */
+  goals: number;
+  assists: number;
+  mvp: boolean;
 }
 
 export interface PlayerStanding {
+  /** The shared Place (1, 2, 2, 4): rows level on every ranking criterion share it. */
   rank: number;
   name: string;
   crewName: string | null;
+  /** Rank Points: 3 per win, 1 per draw. */
   points: number;
   played: number;
   wins: number;
   draws: number;
   losses: number;
+  /** TEAM goals while the player was on the pitch — not the player's own goals. */
   goalsFor: number;
   goalsAgainst: number;
   goalDifference: number;
+  /** First criterion separating this row from the row below; null for the last row or a row level with it. */
+  decidedBy: TieBreakKey | null;
+  /** Season-scoped own goals, assists and MVP awards; 0 until the server fills them. */
+  goals: number;
+  assists: number;
+  mvp: number;
+  /** Per-game results, oldest first. */
+  games: PlayerGameResult[];
 }
 
 export interface CrewGameScore {
@@ -82,6 +127,10 @@ interface MutableStanding {
   losses: number;
   goalsFor: number;
   goalsAgainst: number;
+  goals: number;
+  assists: number;
+  mvp: number;
+  games: PlayerGameResult[];
 }
 
 interface MutableCrewStanding {
@@ -90,13 +139,8 @@ interface MutableCrewStanding {
   gameScores: CrewGameScore[];
 }
 
-function pointsFor(ownScore: number, opponentScore: number): number {
-  if (ownScore > opponentScore) return 3;
-  if (ownScore === opponentScore) return 1;
-  return 0;
-}
-
-function normalizeName(name: string): string {
+/** The key player names are matched on: trimmed, case-insensitive. */
+export function normalizeName(name: string): string {
   return name.trim().toLocaleLowerCase();
 }
 
@@ -150,33 +194,110 @@ function normalizeTeamPlayers(game: LeaderboardGame): NormalizedTeamPlayers | nu
 }
 
 function createStanding(name: string): MutableStanding {
-  return { name, points: 0, played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0 };
+  return {
+    name, points: 0, played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0,
+    goals: 0, assists: 0, mvp: 0, games: [],
+  };
 }
 
-function addResult(standing: MutableStanding, ownScore: number, opponentScore: number): void {
+function addResult(
+  standing: MutableStanding,
+  game: { id: string; dateTime: Date | string },
+  side: 1 | 2,
+  ownScore: number,
+  opponentScore: number,
+  stats: PlayerGameStats | undefined,
+): void {
+  const rp = rankPointsFor(ownScore, opponentScore);
   standing.played += 1;
   standing.goalsFor += ownScore;
   standing.goalsAgainst += opponentScore;
-  if (ownScore > opponentScore) {
-    standing.points += 3;
-    standing.wins += 1;
-  } else if (ownScore === opponentScore) {
-    standing.points += 1;
-    standing.draws += 1;
-  } else {
-    standing.losses += 1;
+  standing.points += rp;
+  if (rp === 3) standing.wins += 1;
+  else if (rp === 1) standing.draws += 1;
+  else standing.losses += 1;
+
+  const goals = stats?.goals ?? 0;
+  const assists = stats?.assists ?? 0;
+  const mvp = stats?.mvp ?? false;
+  standing.goals += goals;
+  standing.assists += assists;
+  if (mvp) standing.mvp += 1;
+  standing.games.push({
+    gameId: game.id,
+    dateTime: new Date(game.dateTime).toISOString(),
+    side,
+    ownScore,
+    opponentScore,
+    result: rp === 3 ? "W" : rp === 1 ? "D" : "L",
+    rp,
+    goals,
+    assists,
+    mvp,
+  });
+}
+
+/** The numbers the player table is ordered by. */
+export interface RankableRow {
+  name: string;
+  points: number;
+  played: number;
+  wins: number;
+  goalsFor: number;
+  goalsAgainst: number;
+}
+
+/** The ranking criteria in the order they are applied, each "higher is better" after sign. */
+const TIE_BREAKS: ReadonlyArray<readonly [TieBreakKey, (s: RankableRow) => number]> = [
+  ["rp", (s) => s.points],
+  // Fewer games played ranks higher, but a member who has not played at all
+  // never outranks one who has: sitting out is not an efficient record.
+  ["games", (s) => (s.played === 0 ? -1_000_000 : -s.played)],
+  ["goalDifference", (s) => s.goalsFor - s.goalsAgainst],
+  ["goalsFor", (s) => s.goalsFor],
+  ["wins", (s) => s.wins],
+];
+
+/** The first criterion on which `a` (ranked above) and `b` differ, or null when they are level. */
+function firstDifference(a: RankableRow, b: RankableRow): TieBreakKey | null {
+  for (const [key, value] of TIE_BREAKS) if (value(a) !== value(b)) return key;
+  return null;
+}
+
+/** Player order: RP, fewer games, goal difference, goals for, wins. The name only orders the display. */
+export function compareStandings(a: RankableRow, b: RankableRow): number {
+  for (const [, value] of TIE_BREAKS) {
+    const diff = value(b) - value(a);
+    if (diff !== 0) return diff;
   }
+  return a.name.localeCompare(b.name);
 }
 
-function compareStandings(a: MutableStanding, b: MutableStanding): number {
-  return b.points - a.points
-    || (b.goalsFor - b.goalsAgainst) - (a.goalsFor - a.goalsAgainst)
-    || b.goalsFor - a.goalsFor
-    || b.wins - a.wins
-    || a.name.localeCompare(b.name);
+/**
+ * Put rows in table order and give each its shared Place (1, 2, 2, 4) and the
+ * criterion that separates it from the row below. Shared by the Season table
+ * and the Stakes Preview so a projected Place is computed by the same rule.
+ */
+export function rankPlayers<T extends RankableRow>(
+  rows: readonly T[],
+): Array<{ row: T; place: number; decidedBy: TieBreakKey | null }> {
+  const ordered = [...rows].sort(compareStandings);
+  let place = 0;
+  return ordered.map((row, index) => {
+    const above = ordered[index - 1];
+    // Rows level on every criterion share the Place of the first of them.
+    if (!above || firstDifference(above, row) !== null) place = index + 1;
+    const below = ordered[index + 1];
+    return { row, place, decidedBy: below ? firstDifference(row, below) : null };
+  });
 }
 
-function finalizePlayer(standing: MutableStanding, rank: number, crewName: string | null): PlayerStanding {
+function finalizePlayer(
+  standing: MutableStanding,
+  rank: number,
+  crewName: string | null,
+  decidedBy: TieBreakKey | null,
+): PlayerStanding {
   return {
     rank,
     name: standing.name,
@@ -189,6 +310,11 @@ function finalizePlayer(standing: MutableStanding, rank: number, crewName: strin
     goalsFor: standing.goalsFor,
     goalsAgainst: standing.goalsAgainst,
     goalDifference: standing.goalsFor - standing.goalsAgainst,
+    decidedBy,
+    goals: standing.goals,
+    assists: standing.assists,
+    mvp: standing.mvp,
+    games: standing.games,
   };
 }
 
@@ -240,7 +366,7 @@ export function filterLeaderboardGames(
 }
 
 /**
- * Player standings use football scoring (win 3, draw 1, loss 0) aggregated
+ * Player standings are Rank Points (win 3, draw 1, loss 0) aggregated
  * from immutable match snapshots. Crew standings follow season-v1: each member
  * scores from their own side, a Crew's per-game score is the mean of its
  * participating members, and the Crew total counts its best six of eight
@@ -295,10 +421,17 @@ export function calculateLeaderboard(
         if (members !== undefined && (!member || !isMemberEligible(member, dateTime))) continue;
         const standing = playerStandings.get(key) ?? createStanding(displayName);
         playerStandings.set(key, standing);
-        addResult(standing, ownScore, opponentScore);
+        addResult(
+          standing,
+          game,
+          teamIndex === 0 ? 1 : 2,
+          ownScore,
+          opponentScore,
+          options.gameStats?.get(game.id)?.get(key),
+        );
         if (member?.crewId && member.crewName && crewStandings.has(member.crewId)) {
           const points = crewMemberPoints.get(member.crewId) ?? [];
-          points.push(pointsFor(ownScore, opponentScore));
+          points.push(rankPointsFor(ownScore, opponentScore));
           crewMemberPoints.set(member.crewId, points);
         }
       }
@@ -311,9 +444,11 @@ export function calculateLeaderboard(
     }
   }
 
-  const players = [...playerStandings.entries()]
-    .sort((a, b) => compareStandings(a[1], b[1]))
-    .map(([key, standing], index) => finalizePlayer(standing, index + 1, memberByName.get(key)?.crewName ?? null));
+  const crewNameByRow = new Map<MutableStanding, string | null>();
+  for (const [key, standing] of playerStandings) crewNameByRow.set(standing, memberByName.get(key)?.crewName ?? null);
+  const players = rankPlayers([...playerStandings.values()]).map(({ row, place, decidedBy }) =>
+    finalizePlayer(row, place, crewNameByRow.get(row) ?? null, decidedBy),
+  );
   const crews = [...crewStandings.values()]
     .filter((standing) => standing.gameScores.length > 0)
     .map((standing) => finalizeCrew(standing, 0))

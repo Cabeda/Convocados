@@ -1,6 +1,14 @@
 package dev.convocados.ui.screen.event.story
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawBehind
+import dev.convocados.designsystem.ExpressiveMotion
+import dev.convocados.ui.theme.expressiveMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -109,10 +117,22 @@ fun RecapTaskRow(
     done: Boolean = false,
     action: String? = null,
     onAction: (() -> Unit)? = null,
+    /** Scroll this row into view and light it once: where a link such as `?action=pay` lands. */
+    highlight: Boolean = false,
     content: @Composable (() -> Unit)? = null,
 ) {
     val amber = expressiveTokens().colorFor(ExpressiveSemanticRole.Warning)
-    Column(modifier.fillMaxWidth()) {
+    val requester = remember { BringIntoViewRequester() }
+    val pulse = remember { Animatable(0f) }
+    val reduced = expressiveMotion() == ExpressiveMotion.Reduced
+    val glow = MaterialTheme.colorScheme.secondaryContainer
+    LaunchedEffect(highlight) {
+        if (!highlight) return@LaunchedEffect
+        requester.bringIntoView()
+        // A person who asked for less motion gets the scroll and no flash.
+        if (!reduced) { pulse.animateTo(1f, tween(420)); pulse.animateTo(0f, tween(780)) }
+    }
+    Column(modifier.fillMaxWidth().bringIntoViewRequester(requester).drawBehind { drawRect(glow, alpha = pulse.value) }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             if (needsYou) Box(Modifier.width(5.dp).fillMaxHeight().background(amber)) else Spacer(Modifier.width(5.dp))
             if (done) Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp))
@@ -197,9 +217,14 @@ data class LastGameRecapState(
     /** How the collector can be paid (only what they shared), and the cost's currency code for the Revolut link. */
     val payerMethods: List<dev.convocados.data.api.PaymentMethod> = emptyList(),
     val currency: String? = null,
+    /** `?action=pay`: the pay row scrolls into view and lights up once. */
+    val highlightPay: Boolean = false,
 )
 
 private enum class Panel { Score, Mvp }
+
+/** One text link under the recap tasks: what it says, and where it goes. */
+data class RecapLink(val label: String, val onClick: () -> Unit)
 
 /**
  * The last game as the ONE card on the event page. Expanded: the scoreboard, one sentence, and only what is left
@@ -215,7 +240,8 @@ fun LastGameRecap(
     onVote: (MvpCandidateUi) -> Unit,
     onPaid: (RecapTask.Pay) -> Unit,
     onOpenPayments: () -> Unit,
-    onOpenRanking: () -> Unit,
+    /** The Ranking row, already resolved: the active Season, the Skill Rating page, or null to hide it. */
+    rankingLink: RecapLink?,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
     rankContent: @Composable () -> Unit = {},
@@ -307,6 +333,7 @@ fun LastGameRecap(
                                     sub = stringResource(R.string.story_pay_sub, task.payerName), needsYou = task.needsYou,
                                     action = stringResource(R.string.story_pay_action),
                                     onAction = { onPaid(task); done = done + ("pay" to reported) },
+                                    highlight = state.highlightPay,
                                 ) {
                                     PayHowBlock(
                                         how = payHowOf(state.payerMethods, task.hasPaymentDetails, task.amount, state.currency),
@@ -333,12 +360,16 @@ fun LastGameRecap(
                         RecapTaskRow(stringResource(R.string.story_all_done), done = true)
                     }
                     if (state.role == RecapRole.SignedOut) RecapTaskRow(stringResource(R.string.story_sign_in_row))
-                    Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (state.hasCost && state.role != RecapRole.SignedOut) TextButton(onClick = onOpenPayments, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(stringResource(R.string.story_link_payments), style = StoryTextRole.Label.style())
-                        }
-                        TextButton(onClick = onOpenRanking, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(stringResource(R.string.story_link_ranking), style = StoryTextRole.Label.style())
+                    if ((state.hasCost && state.role != RecapRole.SignedOut) || rankingLink != null) {
+                        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (state.hasCost && state.role != RecapRole.SignedOut) TextButton(onClick = onOpenPayments, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.story_link_payments), style = StoryTextRole.Label.style())
+                            }
+                            rankingLink?.let { link ->
+                                TextButton(onClick = link.onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text(link.label, style = StoryTextRole.Label.style())
+                                }
+                            }
                         }
                     }
                 }
@@ -367,6 +398,7 @@ fun RecapReminder(
     /** How to pay the collector, when the row has a payment to make. */
     how: PayHow? = null,
     onOpenPayments: () -> Unit = {},
+    highlight: Boolean = false,
 ) {
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = modifier.fillMaxWidth().testTag("recap-reminder")) {
         when {
@@ -375,6 +407,7 @@ fun RecapReminder(
                 stringResource(R.string.story_reminder_title, formatMoney(pay.amount)),
                 sub = stringResource(R.string.story_reminder_sub, pay.payerName), needsYou = true,
                 action = stringResource(R.string.story_pay_action), onAction = { onPaid(pay) },
+                highlight = highlight,
             ) {
                 if (how != null) PayHowBlock(how, pay.payerName, onOpenPayments, Modifier.padding(start = 17.dp, end = 16.dp))
             }

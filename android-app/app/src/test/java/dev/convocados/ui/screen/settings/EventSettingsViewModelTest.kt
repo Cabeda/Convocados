@@ -137,6 +137,45 @@ class EventSettingsViewModelTest {
     }
 
     @Test
+    fun `loadViewer exposes the signed-in viewer id so the owner alone can hand over`() = runTest {
+        coEvery { api.fetchUserInfo() } returns dev.convocados.data.api.UserProfile(
+            id = "owner-1", name = "Sam", email = "sam@example.com",
+        )
+
+        val viewModel = viewModel()
+        viewModel.loadViewer()
+        advanceUntilIdle()
+
+        assertEquals("owner-1", viewModel.viewerId.value)
+    }
+
+    @Test
+    fun `loadViewer leaves the viewer unknown when the session cannot be read`() = runTest {
+        coEvery { api.fetchUserInfo() } throws ApiException(401, "unauthorized")
+
+        val viewModel = viewModel()
+        viewModel.loadViewer()
+        advanceUntilIdle()
+
+        assertNull(viewModel.viewerId.value)
+    }
+
+    @Test
+    fun `transferOwnership posts the target then reloads the event`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.transferOwnership("e1", "user-2")
+        advanceUntilIdle()
+
+        coVerify { api.transferOwnership("e1", "user-2") }
+        coVerify(atLeast = 2) { api.fetchEvent("e1") }
+    }
+
+    @Test
     fun `competition lock 409 surfaces the server message`() = runTest {
         coEvery { api.fetchEvent("e1") } returns event()
         coEvery { api.updateCompetition("e1", any()) } throws

@@ -2,7 +2,7 @@
  * Speak up when a live `ready-for-agent` offer cannot be honoured.
  *
  * Runs on every `issues: labeled` event, so it must be quiet almost always:
- * ordinary triage labels things `dex:pending` all day, and a Factory that
+ * ordinary triage labels Issues all day, and a Factory that
  * comments on the whole backlog every thirty minutes trains a human to ignore
  * it. `declineNotice()` throws rather than produce text for that path.
  *

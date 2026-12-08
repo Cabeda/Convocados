@@ -25,6 +25,7 @@ const TIER_2_TYPES = new Set<NotificationJobType>([
   "payment_self_reported",
   "payer_assigned",
   "payer_changed",
+  "payer_collecting",
 ]);
 
 /** Returns true if this notification type is game-level (Tier 2) */
@@ -77,6 +78,7 @@ export function wantsPushForJobType(prefs: NotificationPrefs, type: Notification
     case "payment_self_reported":
     case "payer_assigned":
     case "payer_changed":
+    case "payer_collecting":
       return prefs.playerActivityPush;
     case "payer_vacant":
       return prefs.eventDetailsPush;
@@ -149,6 +151,7 @@ export function resolveMuteTier(
     case "payment_self_reported":
     case "payer_assigned":
     case "payer_changed":
+    case "payer_collecting":
       fieldName = "mutePlayerActivity";
       break;
     case "event_details":

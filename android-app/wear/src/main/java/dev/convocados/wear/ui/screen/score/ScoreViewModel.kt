@@ -95,11 +95,18 @@ class ScoreViewModel @Inject constructor(
 
             // Durable: a queued start blocked on an expired session still asks
             // for a sign-in after a process death or a screen re-entry.
-            val needsSignIn = repository.startNeedsSignIn(eventId)
             val game = repository.getGame(eventId)
             val scheduledKickoffMs = game?.dateTime?.let { parseInstant(it)?.toEpochMilli() }
             val durationMinutes = game?.let { sportDurationMinutes(it.sport) } ?: 60
             repository.refreshHistory(eventId)
+
+            // Observe the flag, not a one-shot read: a background sync that
+            // drains the queue must clear the sign-in message on its own.
+            viewModelScope.launch {
+                repository.observeStartNeedsSignIn(eventId).collect { needs ->
+                    _uiState.update { it.copy(signInRequired = needs) }
+                }
+            }
 
             combine(
                 repository.observeLatestHistoryForEvent(eventId),
@@ -155,7 +162,7 @@ class ScoreViewModel @Inject constructor(
                         nextAlarmFraction = nextAlarmFraction,
                         keepScreenOn = settings.keepScreenOn,
                         isLocalStart = history?.id?.startsWith(WearHistoryEntity.LOCAL_START_PREFIX) == true,
-                        signInRequired = needsSignIn || state.signInRequired,
+                        signInRequired = state.signInRequired,
                         isLoading = false,
                     )
                 }
@@ -359,13 +366,13 @@ class ScoreViewModel @Inject constructor(
     /**
      * ADR 0031 pilot: after a successful online submit, fetch the post-game
      * Season Rank movement and fire a one-shot haptic if the tier went UP —
-     * once per history record. Silent on same-tier, tier-down, provisional,
-     * or offline-queued submits (result is not success there).
+     * once per history record. Silent on same-tier, tier-down (RP only grow within
+     * a Season, ADR 0058), or offline-queued submits (result is not success there).
      */
     private suspend fun maybeEmitTierUp(historyId: String) {
         val movement = runCatching { client.getPostGameStatus(eventId) }
             .getOrNull()?.seasonRank ?: return
-        if (!movement.counted || movement.provisional || movement.tierAfter <= movement.tierBefore) return
+        if (!movement.counted || movement.tierAfter <= movement.tierBefore) return
         if (historyId in settingsStore.current(eventId).celebratedTierUp) return
         settingsStore.update(eventId) { it.copy(celebratedTierUp = it.celebratedTierUp + historyId) }
         _tierUp.tryEmit(Unit)

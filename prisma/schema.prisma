@@ -60,6 +60,7 @@ model User {
   authoredCrewNominations  CrewProposal[]      @relation("CrewProposalNominationAuthor")
   crewProposalInvitesSent  CrewProposalInvite[] @relation("CrewProposalInviteSender")
   claimedCrewProposalInvites CrewProposalInvite[] @relation("CrewProposalInviteClaimer")
+  standingTeamMemberships StandingTeamMember[]
 }
 
 model Session {
@@ -152,6 +153,7 @@ model Event {
   invites         EventInvite[]
   admins          EventAdmin[]
   followers        EventFollow[]
+  deviceFollowers  DeviceEventFollow[]
   notificationJobs NotificationJob[]
   inAppNotifications InAppNotification[] @relation("EventNotifications")
   monthlySubscriptions  MonthlySubscription[]
@@ -453,6 +455,9 @@ model Season {
   cancelledAt           DateTime?
   cancellationReason    String?
   ruleVersion           String    @default("season-v1")
+  /// Games the Season is expected to hold (ADR 0058): the Event's recurrence rule over the
+  /// window, floor 4, 8 without a rule. Sets the Tier cut-offs; null until first computed.
+  expectedGames         Int?
   createdByUserId       String?
   createdByUser         User?     @relation("SeasonCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   createdAt             DateTime  @default(now())
@@ -519,12 +524,41 @@ model Crew {
   captainMembership   SeasonMembership?   @relation("CrewCaptain", fields: [captainMembershipId], references: [id], onDelete: SetNull)
   approvedProposal CrewProposal? @relation("CrewProposalApprovedCrew")
   targetProposals  CrewProposal[] @relation("CrewProposalTarget")
+  // The standing team this crew is a snapshot of (#1481). Nullable, no backfill.
+  standingTeamId String?
+  standingTeam   StandingTeam? @relation(fields: [standingTeamId], references: [id], onDelete: SetNull)
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
 
   @@unique([seasonId, name])
   @@unique([seasonId, sortOrder])
   @@index([seasonId])
+  @@index([standingTeamId])
+}
+
+// A team that lives between seasons: its identity is the row (#1481).
+model StandingTeam {
+  id        String               @id @default(cuid())
+  name      String
+  members   StandingTeamMember[]
+  crews     Crew[]
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+}
+
+// Members key on User, not on per-season memberships, so they survive a season.
+model StandingTeamMember {
+  id             String       @id @default(cuid())
+  standingTeamId String
+  standingTeam   StandingTeam @relation(fields: [standingTeamId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Captaincy is a role; a vacant team is claimable. Enforced in application code.
+  captain        Boolean      @default(false)
+  joinedAt       DateTime     @default(now())
+
+  @@unique([standingTeamId, userId])
+  @@index([userId])
 }
 
 model CrewProposal {
@@ -631,8 +665,12 @@ model TeamMember {
 
 model PushSubscription {
   id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Exactly one of `userId` / `deviceId` is set — see the CHECK constraint in
+  /// the device-scoped push migration. A device is a signed-out visitor's
+  /// HMAC-signed cookie; a user is an authenticated subscriber.
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId  String?
   endpoint  String
   p256dh    String
   auth      String
@@ -640,6 +678,8 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   @@unique([userId, endpoint])
+  @@unique([deviceId, endpoint])
+  @@index([deviceId])
 }
 
 model WebhookSubscription {
@@ -1048,6 +1088,20 @@ model EventFollow {
   @@index([eventId])
 }
 
+// ── Device-scoped follows (anonymous visitors, no account) ────────────────
+
+model DeviceEventFollow {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  deviceId  String
+  createdAt DateTime @default(now())
+
+  @@unique([eventId, deviceId])
+  @@index([deviceId])
+  @@index([eventId])
+}
+
 // ── Payment reminder log ──────────────────────────────────────────────────────
 
 model PaymentReminderLog {
@@ -1291,6 +1345,8 @@ model OauthAccessToken {
   revoked                 DateTime?
   confirmation            String?
   scopes                  String?
+  /// PKCE S256 challenge for the mobile one-time code (RFC 7636). Never the verifier.
+  codeChallenge           String?
 
   @@index([clientId])
   @@index([userId])

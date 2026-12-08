@@ -388,7 +388,6 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 onSaveSport={handleSaveSport}
                 onClaimOwnership={handleClaimOwnership}
                 onTransferOwnership={handleTransferOwnership}
-                onSignedIn={() => { refetchSession?.(); fetchEvent(); }}
                 onCancelGame={() => setCancelConfirmOpen(true)}
               />
               <OfflineNotice since={offlineSince} />
@@ -404,6 +403,8 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 viewerName={session?.user?.name ?? null}
                 isAuthenticated={isAuthenticated}
                 canManage={isOwner || isAdmin}
+                activeSeason={event.activeSeason ?? null}
+                rankingOn={event.eloEnabled ?? true}
                 isRecurring={!!event.isRecurring}
                 hasLastGame={event.hasLastGame}
                 nextKickoff={event.dateTime}

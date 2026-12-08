@@ -5,7 +5,11 @@ sealed class Route(val route: String) {
     data object Games : Route("games")
     data object Stats : Route("stats")
     data object Profile : Route("profile")
-    data object CreateEvent : Route("create")
+    data object CreateEvent : Route("create?quick={quick}") {
+        const val PATTERN = "create?quick={quick}"
+        /** Same destination, two densities — quick-add never gets a screen of its own (#1171). */
+        fun create(quick: Boolean = false): String = "create?quick=$quick"
+    }
     data object PublicGames : Route("public-games")
     data object NotificationPrefs : Route("notification-prefs")
     data class MapPicker(val lat: Double? = null, val lng: Double? = null) : Route("map-picker?lat={lat}&lng={lng}") {
@@ -56,3 +60,11 @@ sealed class Route(val route: String) {
         companion object { fun create(token: String) = "invite/$token" }
     }
 }
+
+/** #1171 post-create: quick opens the share sheet; both replace the create entry. */
+data class PostCreateTarget(val route: String, val popUpTo: String, val inclusive: Boolean)
+fun postCreateTarget(eventId: String, quick: Boolean) = PostCreateTarget(
+    route = Route.EventDetail.create(eventId) + if (quick) "?action=share" else "",
+    popUpTo = Route.CreateEvent.PATTERN,
+    inclusive = true,
+)
