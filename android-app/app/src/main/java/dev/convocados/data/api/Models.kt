@@ -670,6 +670,8 @@ data class SettlementSummary(
     val viewerEventPlayerId: String? = null,
     val activePlayerCount: Int = 0,
     val maxPlayers: Int = 0,
+    /** The Event's currency; the amounts carry no symbol of their own. */
+    val currency: String = "EUR",
 )
 
 @Serializable

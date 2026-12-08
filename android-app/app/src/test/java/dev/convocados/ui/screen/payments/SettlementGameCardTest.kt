@@ -34,6 +34,7 @@ class SettlementGameCardTest {
         viewerIsPayer: Boolean,
         viewerEventPlayerId: String? = "ep-ana",
         onMarkPaid: (String) -> Unit = {},
+        currency: String = "EUR",
     ) {
         val game = SettlementGame(
             gameId = "g1", dateTime = "2026-08-01T20:00:00Z", payerName = "Ana", payerIsPlayer = true,
@@ -41,7 +42,7 @@ class SettlementGameCardTest {
         )
         composeRule.setContent {
             MaterialTheme {
-                SettlementGameCard(game, isManager, busy = false, onMarkPaid = onMarkPaid, onSettleAll = {}, onReportSent = {}, viewerEventPlayerId = viewerEventPlayerId)
+                SettlementGameCard(game, isManager, busy = false, onMarkPaid = onMarkPaid, onSettleAll = {}, onReportSent = {}, viewerEventPlayerId = viewerEventPlayerId, currency = currency)
             }
         }
     }
@@ -57,6 +58,12 @@ class SettlementGameCardTest {
 
         composeRule.onAllNodesWithText("Mark paid")[0].performClick()
         assertEquals(listOf("ep-bob"), marked)
+    }
+
+    @Test
+    fun `each unpaid share shows its amount in the Event currency`() {
+        show(isManager = false, viewerIsPayer = true, currency = "GBP")
+        composeRule.onAllNodesWithText("6.00£").assertCountEquals(2)
     }
 
     @Test
