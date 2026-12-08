@@ -56,7 +56,7 @@ private val NUMBER_W = 36.dp
 private val MVP_W = 44.dp
 private val RP_W = 44.dp
 private val ROW_MIN_H = 48.dp
-private val HEADER_H = 36.dp
+private val HEADER_H = 48.dp
 
 /** The digits of every cell line up whatever their values (tabular figures), so a column reads as a column. */
 private val TabularFigures = TextStyle(fontFeatureSettings = "tnum")
