@@ -265,6 +265,16 @@ describe("stakesPreview — Crew standings movement", () => {
     expect(position("season-v2", "b")).toBe(1);
   });
 
+  it("breaks an equal Season total on the all-games total", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19, total 21
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 3, 2] }, // 18 + 1 = 19, total 20
+    ];
+    const [scenario] = projectStakes(input({ crews, ruleVersion: "season-v2" }));
+    expect(scenario.crews.find((crew) => crew.crewId === "a")!.positionBefore).toBe(1);
+    expect(scenario.crews.find((crew) => crew.crewId === "b")!.positionBefore).toBe(2);
+  });
+
   it("shows a Crew passing another when the projected round score lifts its best six", () => {
     const scenarios = projectStakes(
       input({

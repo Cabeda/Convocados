@@ -249,6 +249,7 @@ const it: TranslationKeys = {
   continueAction: "Continua",
   crewBestSixTitle: "Migliori sei su otto punteggi di partita",
   crewRoundsTitle: "Partite conteggiate / partite rappresentate",
+  crewRoundsTitleV2: "Tutte le partite contano; le sei migliori contano interamente",
   crewGameScores: "Punteggi per partita",
   crewTieBreakTotal: "Totale di tutte le partite: {total}",
   crewScoreCounted: "Conta per i sei migliori",

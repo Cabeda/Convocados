@@ -166,8 +166,8 @@ function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewSt
               {Math.round(row.points)}
             </Typography>
           </Stack>
-          <Typography variant="caption" color="text.secondary" title={t("crewRoundsTitle")}>
-            {row.roundsCounted}/{row.roundsRepresented} {t("leaderboardRounds")}
+          <Typography variant="caption" color="text.secondary" title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")}>
+            {ruleVersion === "season-v2" ? row.roundsRepresented : `${row.roundsCounted}/${row.roundsRepresented}`} {t("leaderboardRounds")}
           </Typography>
           <Box sx={{ mt: 1 }}>
             <CrewScoreChips row={row} eventId={eventId} ruleVersion={ruleVersion} />
@@ -191,7 +191,7 @@ function CrewStandingsTable({ rows, label, eventId, ruleVersion }: { rows: CrewS
             <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
             <TableCell sx={{ fontWeight: 700, minWidth: 140 }}>{label}</TableCell>
             <StatHeader label={t("leaderboardPoints")} title={ruleVersion === "season-v2" ? t("crewPointsTitleV2") : t("crewBestSixTitle")} />
-            <StatHeader label={t("leaderboardRounds")} title={t("crewRoundsTitle")} />
+            <StatHeader label={t("leaderboardRounds")} title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")} />
             <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{t("crewGameScores")}</TableCell>
           </TableRow>
         </TableHead>
@@ -203,7 +203,7 @@ function CrewStandingsTable({ rows, label, eventId, ruleVersion }: { rows: CrewS
               <TableCell align="right" sx={{ fontWeight: 700 }} title={t("crewTieBreakTotal", { total: Math.round(row.tieBreakTotal) })}>
                 {Math.round(row.points)}
               </TableCell>
-              <TableCell align="right">{row.roundsCounted}/{row.roundsRepresented}</TableCell>
+              <TableCell align="right">{ruleVersion === "season-v2" ? row.roundsRepresented : `${row.roundsCounted}/${row.roundsRepresented}`}</TableCell>
               <TableCell sx={{ minWidth: 160 }}>
                 <Box sx={{ maxWidth: 220 }}>
                   <CrewScoreChips row={row} eventId={eventId} ruleVersion={ruleVersion} />

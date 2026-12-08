@@ -111,27 +111,33 @@ export interface CrewStanding {
   points: number;
   tieBreakTotal: number;
   roundsRepresented: number;
+  /** Rounds counted at full weight: the best six. Under season-v2 the rest still count at half. */
   roundsCounted: number;
   gameScores: CrewGameScore[];
 }
 
 /** Games a Crew's total counts at full weight. */
 export const CREW_BEST_OF = 6;
+/** Games beyond the best six that season-v2 still credits, at half weight (the pilot Season is eight rounds). */
+const CREW_HALF_ROUNDS = 2;
 /** Weight of the Games beyond the best six under season-v2. */
 const CREW_HALF_WEIGHT = 0.5;
 export const DEFAULT_RULE_VERSION = "season-v1";
+/** The rule new Seasons are created with. */
+export const CURRENT_RULE_VERSION = "season-v2";
 
 /**
  * A Crew's Season total from its per-Game scores. season-v1 sums the best six.
- * season-v2 sums the best six and credits the rest at half, so a Crew that
- * plays more Games together can always improve and missing one costs at most
- * half a win.
+ * season-v2 sums the best six and credits the next two at half, so a Crew that
+ * plays more Games together can never score less and can always improve.
+ * Beyond eight Games the total is capped, so extra Games cannot inflate it.
  */
 export function crewPoints(scores: readonly number[], ruleVersion: string = DEFAULT_RULE_VERSION): number {
   const sorted = [...scores].sort((a, b) => b - a);
   const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
-  const best = sum(sorted.slice(0, CREW_BEST_OF));
-  return ruleVersion === "season-v2" ? best + CREW_HALF_WEIGHT * sum(sorted.slice(CREW_BEST_OF)) : best;
+  if (ruleVersion !== "season-v2") return sum(sorted.slice(0, CREW_BEST_OF));
+  const scored = sorted.slice(0, CREW_BEST_OF + CREW_HALF_ROUNDS);
+  return sum(scored.slice(0, CREW_BEST_OF)) + CREW_HALF_WEIGHT * sum(scored.slice(CREW_BEST_OF));
 }
 
 export interface LeaderboardResult {

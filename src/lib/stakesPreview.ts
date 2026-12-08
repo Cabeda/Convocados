@@ -280,15 +280,15 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
       };
     });
 
-    const crewPoints = new Map<string, number[]>();
+    const crewRoundContributions = new Map<string, number[]>();
     for (const r of rows) {
       if (!r.p.crewId) continue;
-      const list = crewPoints.get(r.p.crewId) ?? [];
+      const list = crewRoundContributions.get(r.p.crewId) ?? [];
       list.push(r.contribution);
-      crewPoints.set(r.p.crewId, list);
+      crewRoundContributions.set(r.p.crewId, list);
     }
     const roundScoreOf = (crewId: string): number => {
-      const list = crewPoints.get(crewId) ?? [];
+      const list = crewRoundContributions.get(crewId) ?? [];
       return list.length ? total(list) / list.length : 0;
     };
 
@@ -308,7 +308,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
         crewId: c.crewId,
         name: c.name,
         roundScore: roundPoints(roundScoreOf(c.crewId)),
-        membersInLineup: (crewPoints.get(c.crewId) ?? []).length,
+        membersInLineup: (crewRoundContributions.get(c.crewId) ?? []).length,
         positionBefore: before,
         positionAfter: after,
         passed: before - after,

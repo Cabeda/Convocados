@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateLeaderboard, type LeaderboardGame, type SeasonMember } from "~/lib/leaderboard";
+import { projectStakes } from "~/lib/stakesPreview";
 
 /**
  * Spec: docs/friendly-competition-pilot.md
@@ -223,5 +224,36 @@ describe("crew scoring (season-v2 half credit)", () => {
     expect(result.crews.map((crew) => crew.name)).toEqual(["Red", "Blue"]);
     expect(result.crews[0].points).toBeCloseTo(21, 5);
     expect(result.crews[1].points).toBeCloseTo(18, 5);
+  });
+
+  it("caps the half credit at the pilot's eight Games", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 10 }, (_, index) =>
+      game(`g${index + 1}`, `2026-01-${String(index + 1).padStart(2, "0")}`, 1, 0, ["Alice"], ["X"]));
+    // Top eight: six at 3 plus two at 1.5 = 21. The ninth and tenth add nothing.
+    expect(crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2" }), "Red").points).toBeCloseTo(21, 5);
+  });
+
+  it("ranks the Stakes Preview the same way as the standings", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    const games = [
+      game("g1", "2026-01-01", 3, 0, ["Alice"], ["Bob"]),
+      game("g2", "2026-01-02", 1, 1, ["Alice"], ["Bob"]),
+      game("g3", "2026-01-03", 0, 2, ["Alice"], ["Bob"]),
+    ];
+    const standings = calculateLeaderboard(games, members, { ruleVersion: "season-v2" }).crews;
+    const [scenario] = projectStakes({
+      teamOne: { players: [] },
+      teamTwo: { players: [] },
+      players: [],
+      edges: [],
+      crews: standings.map((crew) => ({ crewId: crew.crewId, name: crew.name, scores: crew.gameScores.map((entry) => entry.score) })),
+      ruleVersion: "season-v2",
+    });
+    const projected = new Map(scenario.crews.map((crew) => [crew.crewId, crew.positionBefore]));
+    for (const crew of standings) expect(projected.get(crew.crewId)).toBe(crew.rank);
   });
 });

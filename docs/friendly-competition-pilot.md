@@ -36,11 +36,11 @@ The pilot must not pressure people to attend, expose weaker players, or make the
 - Team balance remains the first constraint. Team generation may keep at most two members of one Crew together only when both sides remain within a 45% to 55% expected win range.
 - The pilot lasts for the next eight eligible Games rather than a fixed calendar period. Cancellations and ineligible Games do not consume a round.
 - An eligible Game is marked Played, is non-friendly, and has two valid immutable team lineups. Eligibility is automatic, including a `0-0` draw. A Played Game without usable lineups does not consume a Season round.
-- Each Crew counts its best six Game scores from those eight Games. It may miss two Games without damage, and no individual member has a minimum attendance requirement.
+- Each Crew's Season total is its best six Game scores plus half of the remaining two. Playing more Games can never lower it, so a Crew may miss two Games and a full slate can beat stopping at six. No individual member has a minimum attendance requirement.
 - A player earns 3 points for a win, 1 for a draw, and 0 for a loss. A Crew's score for a Game is the arithmetic mean of every member who participated in that Game. A Crew with no participant scores 0 for that Game.
-- Every Crew remains ranked even when it has fewer than six represented Games; missing Game scores are 0. A tie on the best-six total uses the total across all eight Games, including dropped scores. Crews still equal after that share the position.
-- The public Season page shows Crew names, members, position, total, six counted scores, two dropped scores, and non-scoring highlights. It does not expose individual Season totals or member rankings.
-- Each participant privately sees their own result and contribution, the resulting Crew average, and whether that Game counts among the Crew's best six. Admins may inspect every contribution to audit the calculation.
+- Every Crew remains ranked even when it has fewer than six represented Games; missing Game scores are 0. A tie on the Season total uses the total across all eight Games, then the Crew name. Crews still equal after that share the position.
+- The public Season page shows Crew names, members, position, total, six full scores, two half scores, and non-scoring highlights. It does not expose individual Season totals or member rankings.
+- Each participant privately sees their own result and contribution, the resulting Crew average, and whether that Game counts fully or at half. Admins may inspect every contribution to audit the calculation.
 - Goal difference, MVP votes, pair wins, and ELO upsets never add Season points. They may appear only as non-scoring highlights.
 - Pilot success compares the eight-Game Season with the preceding eight eligible Games. Crew-pair co-attendance should increase by at least 20%, and at least 60% of co-attending Crew pairs should play on the same side without breaking the balance limit.
 - At least 70% of Season participants should opt into a second Season. Non-participant attendance must not decline; this is a safety guardrail rather than an engagement target.
@@ -82,9 +82,10 @@ The Captain model described above is the one shipped in #1442 (the nomination, a
 replacement and proposal flow). Where this document and `GLOSSARY.md` disagree, the glossary and
 the Issue win.
 
-Scoring has since moved to `season-v2` (#2238): the Games beyond a Crew's best six count at half
-weight instead of nothing, so playing all eight always beats stopping at six. Seasons created
-before that change keep `season-v1` and their frozen standings.
+Scoring has since moved to `season-v2` (#2238): the two Games beyond a Crew's best six
+count at half weight instead of nothing, so playing all eight never scores lower than
+stopping at six. Seasons created before that change keep `season-v1` and their frozen
+standings.
 
 ## Current product constraints
 

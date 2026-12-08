@@ -249,6 +249,7 @@ const fr: TranslationKeys = {
   continueAction: "Continuer",
   crewBestSixTitle: "Meilleurs six des huit scores de match",
   crewRoundsTitle: "Matchs comptabilisés / matchs représentés",
+  crewRoundsTitleV2: "Tous les matchs comptent ; les six meilleurs comptent entièrement",
   crewGameScores: "Scores par match",
   crewTieBreakTotal: "Total sur tous les matchs : {total}",
   crewScoreCounted: "Compte pour les six meilleurs",

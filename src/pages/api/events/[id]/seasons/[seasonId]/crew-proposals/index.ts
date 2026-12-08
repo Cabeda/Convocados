@@ -200,7 +200,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     return Response.json({ proposals: [], candidates: [], canPropose: false, canReview: false });
   }
 
-  const [proposals, candidates, assignedMemberships, seasonMemberships, eventPlayers, captainCrew, event] = await Promise.all([
+  const [proposals, candidates, assignedMemberships, seasonMemberships, eventPlayers, captainCrew, ratings] = await Promise.all([
     prisma.crewProposal.findMany({
       where: authz.isAdmin
         ? { seasonId: season.id }
@@ -249,21 +249,28 @@ export const GET: APIRoute = async ({ params, request }) => {
         },
       })
       : Promise.resolve(null),
-    // Individual ratings are competitive data: never send them when the Event hides them.
-    prisma.event.findUnique({ where: { id: season.eventId }, select: { showCompetitiveData: true } }),
+    // Raw Skill Rating is an owner/admin tool (see the ratings route), so only
+    // an admin receives candidate ratings here.
+    authz.isAdmin
+      ? prisma.playerRating.findMany({ where: { eventId: season.eventId }, select: { userId: true, name: true, rating: true } })
+      : Promise.resolve([]),
   ]);
-  const showRating = event?.showCompetitiveData ?? false;
+  const ratingByUserId = new Map(ratings.flatMap((rating) => rating.userId ? [[rating.userId, rating.rating] as const] : []));
+  const ratingByName = new Map(ratings.map((rating) => [rating.name, rating.rating]));
+  const ratingFor = (userId: string | null, name: string, fallback: number) =>
+    ratingByUserId.get(userId ?? "") ?? ratingByName.get(name) ?? fallback;
+  const showRating = authz.isAdmin;
   const assignedUserIds = new Set(assignedMemberships.map((membership) => membership.userId));
   const withdrawnUserIds = new Set(seasonMemberships.filter((membership) => membership.status === "withdrawn").map((membership) => membership.userId));
   const candidateUserIds = new Set(candidates.map((membership) => membership.eventPlayer.userId));
   const externalEventCandidates = eventPlayers
     .filter((player): player is typeof player & { userId: string } => !!player.userId && !assignedUserIds.has(player.userId) && !withdrawnUserIds.has(player.userId) && !candidateUserIds.has(player.userId))
-    .map((player) => ({ userId: player.userId, name: player.name, gamesPlayed: player.gamesPlayed, rating: showRating ? player.rating : undefined }));
+    .map((player) => ({ userId: player.userId, name: player.name, gamesPlayed: player.gamesPlayed, rating: showRating ? ratingFor(player.userId, player.name, player.rating) : undefined }));
 
   return Response.json({
     proposals: proposals.map((proposal) => serializeProposal(proposal, callerMembership?.id)),
     candidates: [
-      ...candidates.map((membership) => ({ membershipId: membership.id, eventPlayerId: membership.eventPlayer.id, userId: membership.eventPlayer.userId, name: membership.eventPlayer.name, rating: showRating ? membership.eventPlayer.rating : undefined })),
+      ...candidates.map((membership) => ({ membershipId: membership.id, eventPlayerId: membership.eventPlayer.id, userId: membership.eventPlayer.userId, name: membership.eventPlayer.name, rating: showRating ? ratingFor(membership.eventPlayer.userId ?? membership.userId, membership.eventPlayer.name, membership.eventPlayer.rating) : undefined })),
       ...externalEventCandidates,
     ],
     excludedUserIds: assignedMemberships.map((membership) => membership.userId),
