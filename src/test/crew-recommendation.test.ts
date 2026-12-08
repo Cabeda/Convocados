@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recommendCrews } from "~/lib/crewRecommendation";
+import { keptTogetherByCrew, recommendCrews } from "~/lib/crewRecommendation";
 
 describe("recommendCrews", () => {
   it("assigns every participant once into balanced crews of three to five", () => {
@@ -51,6 +51,18 @@ describe("recommendCrews", () => {
 
     expect(first).toEqual(second);
     expect(first.crews.flatMap((crew) => crew.membershipIds)).not.toContain(undefined);
+  });
+});
+
+describe("keptTogetherByCrew", () => {
+  it("returns the largest group that shared a previous Crew", () => {
+    const membershipToPlayer = new Map([["m1", "p1"], ["m2", "p2"], ["m3", "p3"], ["m4", "p4"]]);
+    const previous = new Map([["p1", "old-a"], ["p2", "old-a"], ["p3", "old-b"], ["p4", "old-a"]]);
+    // Three from old-a, one from old-b → 3.
+    expect(keptTogetherByCrew(["m1", "m2", "m3", "m4"], membershipToPlayer, previous)).toBe(3);
+    // Unknown members and players without a previous Crew do not count.
+    expect(keptTogetherByCrew(["missing", "m1"], membershipToPlayer, previous)).toBe(1);
+    expect(keptTogetherByCrew([], membershipToPlayer, previous)).toBe(0);
   });
 });
 

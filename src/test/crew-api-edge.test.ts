@@ -348,6 +348,7 @@ describe("Crew recommendations edge cases", () => {
 
     expect(response.status).toBe(200);
     expect(body.crews).toHaveLength(2);
+    expect(body.crews.every((crew: { keptFromPreviousSeason: number }) => typeof crew.keptFromPreviousSeason === "number")).toBe(true);
     const allMembers = body.crews.flatMap((crew: { members: Array<{ rating: number }> }) => crew.members);
     expect(allMembers).toHaveLength(memberships.length);
     expect(allMembers.map((entry: { rating: number }) => entry.rating)).toEqual(expect.arrayContaining([1400, 1300]));
@@ -422,6 +423,20 @@ describe("Crew proposal listing and creation edge cases", () => {
     expect(response.status).toBe(200);
     expect(names).toContain("Player 6");
     expect(names).toContain("Player 7");
+  });
+
+  it("sends candidate ratings only when the Event shows competitive data", async () => {
+    const event = await seedEvent();
+    const { season } = await seedSeason(event.id);
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Rated", userId: "crew-user-6", rating: 1234 } });
+    mockGetSession.mockResolvedValue({ user: { id: "crew-user-0" } });
+
+    const shown = await (await listProposals(context({ id: event.id, seasonId: season.id }, "GET"))).json();
+    expect(shown.candidates.find((candidate: { name: string }) => candidate.name === "Rated")?.rating).toBe(1234);
+
+    await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+    const hidden = await (await listProposals(context({ id: event.id, seasonId: season.id }, "GET"))).json();
+    expect(hidden.candidates.find((candidate: { name: string }) => candidate.name === "Rated")?.rating).toBeUndefined();
   });
 
   it("rejects malformed bodies when creating a proposal", async () => {

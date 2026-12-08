@@ -25,6 +25,8 @@ export interface LeaderboardPayload {
   players: ReturnType<typeof calculateLeaderboard>["players"];
   crews: ReturnType<typeof calculateLeaderboard>["crews"];
   gamesCount: number;
+  /** The Season's scoring rule, so the table can label full and half rounds. */
+  ruleVersion?: string;
   hidden?: boolean;
 }
 
@@ -179,7 +181,8 @@ export async function computeLeaderboardPayload(
   const endsAt = window?.endsAt ?? null;
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
   const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
-  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats });
+  const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
+  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
 
   return {
     scope: {
@@ -189,6 +192,7 @@ export async function computeLeaderboardPayload(
       startsAt: toIso(startsAt),
       endsAt: toIso(endsAt),
     },
+    ruleVersion,
     ...standings,
   };
 }

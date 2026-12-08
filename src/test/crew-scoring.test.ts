@@ -179,3 +179,49 @@ describe("crew scoring (season-v1 mean-of-members)", () => {
     expect(result.players.find((p) => p.name === "Bob")?.crewName).toBeNull();
   });
 });
+
+/**
+ * Spec: docs/friendly-competition-pilot.md
+ *
+ * Crew scoring (season-v2) keeps season-v1's mean-of-members round score and
+ * best-six protection, but the Games beyond the best six are no longer worth
+ * nothing: they count at half weight. Playing all eight Games can therefore
+ * always beat stopping at six, and missing a Game costs at most half a win.
+ */
+describe("crew scoring (season-v2 half credit)", () => {
+  it("counts the Games beyond the best six at half weight", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 8 }, (_, index) =>
+      game(`g${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice"], ["X"]));
+    const red = crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2" }), "Red");
+    // Six wins at full weight (18) + two at half (3) = 21.
+    expect(red.points).toBeCloseTo(21, 5);
+    expect(red.roundsCounted).toBe(6);
+    expect(red.tieBreakTotal).toBeCloseTo(24, 5);
+  });
+
+  it("keeps the season-v1 total when no rule version is given", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 8 }, (_, index) =>
+      game(`g${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice"], ["X"]));
+    expect(crewByName(calculateLeaderboard(games, members), "Red").points).toBeCloseTo(18, 5);
+  });
+
+  it("ranks a Crew that played all eight above one that stopped at six", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    // Six shared wins, then two more wins for Red only.
+    const games = [
+      ...Array.from({ length: 6 }, (_, index) =>
+        game(`shared${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice", "Bob"], ["X"])),
+      game("extra1", "2026-01-07", 1, 0, ["Alice"], ["X"]),
+      game("extra2", "2026-01-08", 1, 0, ["Alice"], ["X"]),
+    ];
+    const result = calculateLeaderboard(games, members, { ruleVersion: "season-v2" });
+    expect(result.crews.map((crew) => crew.name)).toEqual(["Red", "Blue"]);
+    expect(result.crews[0].points).toBeCloseTo(21, 5);
+    expect(result.crews[1].points).toBeCloseTo(18, 5);
+  });
+});

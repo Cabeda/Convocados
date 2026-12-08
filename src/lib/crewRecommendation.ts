@@ -204,3 +204,21 @@ export function recommendCrews(
     errors,
   };
 }
+
+/**
+ * The largest group of Crew members who shared one previous-season Crew
+ * (0 when none did). It is a display hint for "kept together", not a score.
+ */
+export function keptTogetherByCrew(
+  membershipIds: readonly string[],
+  eventPlayerIdByMembership: ReadonlyMap<string, string>,
+  previousCrewByEventPlayer: ReadonlyMap<string, string>,
+): number {
+  const groups = new Map<string, number>();
+  for (const membershipId of membershipIds) {
+    const eventPlayerId = eventPlayerIdByMembership.get(membershipId);
+    const previousCrewId = eventPlayerId ? previousCrewByEventPlayer.get(eventPlayerId) : undefined;
+    if (previousCrewId) groups.set(previousCrewId, (groups.get(previousCrewId) ?? 0) + 1);
+  }
+  return groups.size > 0 ? Math.max(...groups.values()) : 0;
+}

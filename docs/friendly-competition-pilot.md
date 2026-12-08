@@ -82,6 +82,10 @@ The Captain model described above is the one shipped in #1442 (the nomination, a
 replacement and proposal flow). Where this document and `GLOSSARY.md` disagree, the glossary and
 the Issue win.
 
+Scoring has since moved to `season-v2` (#2238): the Games beyond a Crew's best six count at half
+weight instead of nothing, so playing all eight always beats stopping at six. Seasons created
+before that change keep `season-v1` and their frozen standings.
+
 ## Current product constraints
 
 Convocados currently stores ELO across the lifetime of an Event. Generated teams are mutable assignments for the current Game and are replaced when teams change. It has no Season, persistent team identity, seasonal standings, or stable Crew membership.

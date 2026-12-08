@@ -9,7 +9,7 @@
  * pays exactly 3, 1 or 0 RP, so every scenario is exact.
  */
 
-import { rankPlayers } from "./leaderboard";
+import { crewPoints, rankPlayers } from "./leaderboard";
 import { tierOf } from "./seasonRank";
 
 export type MatchOutcome = "teamOne" | "draw" | "teamTwo";
@@ -51,6 +51,8 @@ export interface StakesInput {
   crews: StakesCrewInput[];
   /** The Season's Tier cut-offs (frozen with its expected games). */
   edges: number[];
+  /** Season rule version; decides how the Games beyond a Crew's best six count. */
+  ruleVersion?: string;
 }
 
 export interface PlayerProjection {
@@ -188,14 +190,6 @@ export function contributionFor(side: Side, outcome: MatchOutcome): number {
   return outcome === side ? 3 : 0;
 }
 
-/** Sum of a Crew's best six round scores (raw). */
-export function bestSix(scores: readonly number[]): number {
-  return [...scores]
-    .sort((a, b) => b - a)
-    .slice(0, 6)
-    .reduce((sum, value) => sum + value, 0);
-}
-
 function total(scores: readonly number[]): number {
   return scores.reduce((sum, value) => sum + value, 0);
 }
@@ -220,13 +214,14 @@ function playerPlaces(rows: StakesPlayerInput[]): Map<string, number> {
   return new Map(rankPlayers(rankable).map(({ row, place }) => [row.name, place]));
 }
 
-/** 1-based standings positions, best-six first, then all-games total, then name. */
+/** 1-based standings positions, Season total first, then all-games total, then name. */
 function crewPositions(
   rows: Array<{ crewId: string; name: string; scores: number[] }>,
+  ruleVersion?: string,
 ): Map<string, number> {
   const sorted = [...rows].sort(
     (a, b) =>
-      bestSix(b.scores) - bestSix(a.scores) ||
+      crewPoints(b.scores, ruleVersion) - crewPoints(a.scores, ruleVersion) ||
       total(b.scores) - total(a.scores) ||
       a.name.localeCompare(b.name),
   );
@@ -240,6 +235,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
   const placeBefore = playerPlaces(input.players);
   const crewPositionBefore = crewPositions(
     input.crews.map((c) => ({ crewId: c.crewId, name: c.name, scores: c.scores })),
+    input.ruleVersion,
   );
 
   const lineup: Array<[Side, string[]]> = [
@@ -302,6 +298,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
         name: c.name,
         scores: [...c.scores, roundScoreOf(c.crewId)],
       })),
+      input.ruleVersion,
     );
 
     const crews: CrewProjection[] = input.crews.map((c) => {

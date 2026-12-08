@@ -200,7 +200,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     return Response.json({ proposals: [], candidates: [], canPropose: false, canReview: false });
   }
 
-  const [proposals, candidates, assignedMemberships, seasonMemberships, eventPlayers, captainCrew] = await Promise.all([
+  const [proposals, candidates, assignedMemberships, seasonMemberships, eventPlayers, captainCrew, event] = await Promise.all([
     prisma.crewProposal.findMany({
       where: authz.isAdmin
         ? { seasonId: season.id }
@@ -218,7 +218,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     }),
     prisma.seasonMembership.findMany({
       where: { seasonId: season.id, status: "active", crewId: null, eventPlayer: { eventId: season.eventId } },
-      include: { eventPlayer: { select: { id: true, name: true, userId: true } } },
+      include: { eventPlayer: { select: { id: true, name: true, userId: true, rating: true } } },
       orderBy: { joinedAt: "asc" },
     }),
     prisma.seasonMembership.findMany({
@@ -231,7 +231,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     }),
     prisma.eventPlayer.findMany({
       where: { eventId: season.eventId, userId: { not: null } },
-      select: { userId: true, name: true, gamesPlayed: true },
+      select: { userId: true, name: true, gamesPlayed: true, rating: true },
       orderBy: { gamesPlayed: "desc" },
     }),
     // The caller's own crew, so a captain can propose roster changes to it (#1442).
@@ -249,18 +249,21 @@ export const GET: APIRoute = async ({ params, request }) => {
         },
       })
       : Promise.resolve(null),
+    // Individual ratings are competitive data: never send them when the Event hides them.
+    prisma.event.findUnique({ where: { id: season.eventId }, select: { showCompetitiveData: true } }),
   ]);
+  const showRating = event?.showCompetitiveData ?? false;
   const assignedUserIds = new Set(assignedMemberships.map((membership) => membership.userId));
   const withdrawnUserIds = new Set(seasonMemberships.filter((membership) => membership.status === "withdrawn").map((membership) => membership.userId));
   const candidateUserIds = new Set(candidates.map((membership) => membership.eventPlayer.userId));
   const externalEventCandidates = eventPlayers
     .filter((player): player is typeof player & { userId: string } => !!player.userId && !assignedUserIds.has(player.userId) && !withdrawnUserIds.has(player.userId) && !candidateUserIds.has(player.userId))
-    .map((player) => ({ userId: player.userId, name: player.name, gamesPlayed: player.gamesPlayed }));
+    .map((player) => ({ userId: player.userId, name: player.name, gamesPlayed: player.gamesPlayed, rating: showRating ? player.rating : undefined }));
 
   return Response.json({
     proposals: proposals.map((proposal) => serializeProposal(proposal, callerMembership?.id)),
     candidates: [
-      ...candidates.map((membership) => ({ membershipId: membership.id, eventPlayerId: membership.eventPlayer.id, userId: membership.eventPlayer.userId, name: membership.eventPlayer.name })),
+      ...candidates.map((membership) => ({ membershipId: membership.id, eventPlayerId: membership.eventPlayer.id, userId: membership.eventPlayer.userId, name: membership.eventPlayer.name, rating: showRating ? membership.eventPlayer.rating : undefined })),
       ...externalEventCandidates,
     ],
     excludedUserIds: assignedMemberships.map((membership) => membership.userId),

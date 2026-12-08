@@ -19,6 +19,7 @@ import HelpCenterOutlinedIcon from "@mui/icons-material/HelpCenterOutlined";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
+import { crewAverageRating, crewRatingSpread } from "~/lib/crewBalance";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 import CrewProposalPanel from "./CrewProposalPanel";
 import { LeaderboardTables, type LeaderboardPayload } from "./LeaderboardTables";
@@ -90,6 +91,8 @@ export default function SeasonPage({ eventId, seasonId, crewInviteToken }: { eve
   const [leaderboard, setLeaderboard] = useState<LeaderboardPayload | null>(null);
   const [crewCount, setCrewCount] = useState(2);
   const [crews, setCrews] = useState<CrewDraft[]>([]);
+  /** How many recommended players already played together last Season; null until a recommendation runs. */
+  const [recommendKept, setRecommendKept] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   // crewId -> membershipId of a nomination the owner just filed (#1442 UX): the
   // backend keeps it pending until the nominee accepts, so the roster has to
@@ -195,6 +198,12 @@ export default function SeasonPage({ eventId, seasonId, crewInviteToken }: { eve
   const savedCrews = season?.crews ?? [];
   const qualifyingCrewCount = savedCrews.filter((crew) => crew.members.length >= 3 && crew.members.length <= 5).length;
   const activationReady = qualifyingCrewCount >= 3 && members.length >= 9;
+  // One average per Crew and the spread between them: the whole balance readout.
+  const crewAverages = crews.map((crew) => crewAverageRating(crew.membershipIds.flatMap((membershipId) => {
+    const member = members.find((candidate) => candidate.membershipId === membershipId);
+    return member ? [member.rating] : [];
+  })));
+  const balanceSpread = crewRatingSpread(crewAverages);
 
   const recommend = async () => {
     setBusy("recommend");
@@ -203,12 +212,13 @@ export default function SeasonPage({ eventId, seasonId, crewInviteToken }: { eve
       const data = (await apiRequest("POST /api/events/{id}/seasons/{seasonId}/crews/recommend", {
         params: { id: eventId, seasonId },
         body: { crewCount },
-      })) as { crews: Array<{ name: string; membershipIds: string[] }> };
+      })) as { crews: Array<{ name: string; membershipIds: string[]; keptFromPreviousSeason?: number }> };
       setupDraftDirtyRef.current = true;
       setCrews(data.crews.map((crew) => ({
         name: crew.name,
         membershipIds: crew.membershipIds,
       })));
+      setRecommendKept(data.crews.reduce((sum, crew) => sum + (crew.keptFromPreviousSeason ?? 0), 0));
     } catch (requestError) {
       setError(apiErrorMessage(requestError, t("somethingWentWrong")));
     } finally {
@@ -733,6 +743,16 @@ export default function SeasonPage({ eventId, seasonId, crewInviteToken }: { eve
                       {busy === "recommend" ? t("recommendingCrews") : t("recommendCrews")}
                     </Button>
                   </Stack>
+                  {balanceSpread && (
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+                      {t("crewBalanceSummary", balanceSpread)}
+                    </Typography>
+                  )}
+                  {recommendKept !== null && (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                      {t("crewRecommendationKept", { kept: recommendKept })}
+                    </Typography>
+                  )}
                 </CardContent></Card>
 
                 <Box>

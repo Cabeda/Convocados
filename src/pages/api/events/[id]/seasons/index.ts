@@ -179,6 +179,9 @@ export const POST: APIRoute = async ({ params, request }) => {
         registrationOpensAt: opensAt,
         registrationClosesAt: closesAt,
         createdByUserId: session.user.id,
+        // New Seasons score with half credit beyond the best six (#2238).
+        // Existing Seasons keep their stored version and frozen standings.
+        ruleVersion: "season-v2",
       },
     });
     return Response.json({ season: seasonResponse(season, 0, null) }, { status: 201 });

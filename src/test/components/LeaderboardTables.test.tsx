@@ -60,6 +60,15 @@ describe("LeaderboardTables", () => {
     expect(chip).toHaveAttribute("href", "/events/evt-1/games/g1");
   });
 
+  it("labels rounds beyond the best six as half weight under season-v2", () => {
+    const gameScores = [
+      ...Array.from({ length: 6 }, (_, index) => ({ gameId: `g${index + 1}`, score: 3, counted: true })),
+      { gameId: "g7", score: 1, counted: false },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v2", crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
+  });
+
   it("explains when no Crew standings exist", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, crews: [] }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     expect(screen.getByText("No Crew standings are available for this scope.")).toBeInTheDocument();
