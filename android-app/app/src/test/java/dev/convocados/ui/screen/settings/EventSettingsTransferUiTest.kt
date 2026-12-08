@@ -26,80 +26,55 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h900dp")
 class EventSettingsTransferUiTest {
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     private val owner = Player("p1", "Sam", 0, userId = "owner-1")
     private val ana = Player("p2", "Ana", 1, userId = "ana-1")
     private val guest = Player("p3", "Guest", 2, userId = null)
 
-    private fun show(
-        viewerId: String?,
-        players: List<Player> = listOf(owner, ana, guest),
-        onTransfer: (String) -> Unit = {},
-    ) = composeRule.setContent {
-        ConvocadosTheme(themeMode = ThemeMode.Light) {
-            Surface {
-                Column {
-                    TransferOwnershipSection(
-                        ownerId = owner.userId, viewerId = viewerId, players = players, onTransfer = onTransfer,
-                    )
-                }
+    private fun show(viewerId: String?, players: List<Player> = listOf(owner, ana, guest), onTransfer: (String) -> Unit = {}) =
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                Surface { Column { TransferOwnershipSection(ownerId = owner.userId, viewerId = viewerId, players = players, onTransfer = onTransfer) } }
             }
         }
-    }
 
-    @Test
-    fun `the owner sees the hand-over row`() {
+    @Test fun `the owner sees the hand-over row`() {
         show("owner-1")
-
         composeRule.onNodeWithTag("transfer-open").assertIsDisplayed()
     }
 
-    @Test
-    fun `an admin never sees it`() {
+    @Test fun `an admin never sees it`() {
         show("admin-2")
-
         composeRule.onAllNodesWithTag("transfer-open").assertCountEquals(0)
     }
 
-    @Test
-    fun `a signed-out viewer never sees it`() {
+    @Test fun `a signed-out viewer never sees it`() {
         show(null)
-
         composeRule.onAllNodesWithTag("transfer-open").assertCountEquals(0)
     }
 
-    @Test
-    fun `only players with an account are listed, never the owner`() {
+    @Test fun `only players with an account are listed, never the owner`() {
         show("owner-1")
-
         composeRule.onNodeWithTag("transfer-open").performClick()
-
         composeRule.onNodeWithTag("transfer-candidate-p2").assertIsDisplayed()
         composeRule.onAllNodesWithTag("transfer-candidate-p1").assertCountEquals(0)
         composeRule.onAllNodesWithTag("transfer-candidate-p3").assertCountEquals(0)
     }
 
-    @Test
-    fun `choosing a person names them, and only the confirm sends`() {
+    @Test fun `choosing a person names them, and only the confirm sends`() {
         val sent = mutableListOf<String>()
         show("owner-1") { sent += it }
-
         composeRule.onNodeWithTag("transfer-open").performClick()
         composeRule.onNodeWithTag("transfer-candidate-p2").performClick()
-
         assertEquals(emptyList<String>(), sent)
         composeRule.onNodeWithText("Ana").assertIsDisplayed()
-
         composeRule.onNodeWithTag("transfer-confirm").performClick()
         assertEquals(listOf("ana-1"), sent)
     }
 
-    @Test
-    fun `no account-backed candidate leaves the row disabled`() {
+    @Test fun `no account-backed candidate leaves the row disabled`() {
         show("owner-1", players = listOf(owner))
-
         composeRule.onNodeWithTag("transfer-open").assertIsNotEnabled()
     }
 }
