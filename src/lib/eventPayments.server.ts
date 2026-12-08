@@ -15,7 +15,7 @@ import type { GamePayment } from "@prisma/client";
 import { prisma } from "./db.server";
 
 /** The Event's live Game id, or null for a pre-Game Event. */
-export async function currentGameIdForEvent(eventId: string): Promise<string | null> {
+async function currentGameIdForEvent(eventId: string): Promise<string | null> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { currentGameId: true },
@@ -37,30 +37,6 @@ export async function findCurrentGamePayment(eventId: string, playerName: string
   return gameId
     ? prisma.gamePayment.findFirst({ where: { gameId, playerName, archivedAt: null } })
     : null;
-}
-
-/**
- * Upsert a player's current-Game row. Null when the Event has no Game or the
- * name has no `EventPlayer`, so the caller can keep its legacy path.
- */
-export async function upsertCurrentGamePayment(
-  eventId: string,
-  playerName: string,
-  data: { amount: number; status: string; paidAt?: Date | null },
-): Promise<GamePayment | null> {
-  const gameId = await currentGameIdForEvent(eventId);
-  if (!gameId) return null;
-  const eventPlayer = await prisma.eventPlayer.findUnique({
-    where: { eventId_name: { eventId, name: playerName } },
-    select: { id: true },
-  });
-  if (!eventPlayer) return null;
-  const row = { playerName, amount: data.amount, status: data.status, paidAt: data.paidAt ?? null };
-  return prisma.gamePayment.upsert({
-    where: { gameId_eventPlayerId: { gameId, eventPlayerId: eventPlayer.id } },
-    create: { gameId, eventPlayerId: eventPlayer.id, ...row },
-    update: { ...row, archivedAt: null },
-  });
 }
 
 export interface BulkPaidResult {
