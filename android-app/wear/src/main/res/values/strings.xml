@@ -126,7 +126,6 @@
     <string name="stakes_pts">%1$d pts</string>
     <string name="stakes_crew_line">%1$s %2$d pts · #%3$d%4$s</string>
     <string name="stakes_you_rank">You %1$s RP · %2$d pts</string>
-    <string name="stakes_provisional">Provisional · %1$d pts</string>
     <string name="stakes_player_line">%1$s · %2$s</string>
     <string name="ongoing_channel_name">Ongoing game</string>
     <string name="ongoing_score_title">Live score</string>
