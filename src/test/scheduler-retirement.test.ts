@@ -30,7 +30,7 @@ describe("scheduler after court integration retirement", () => {
       expect(line).toBeDefined();
       expect(JSON.parse(line!.slice("REQUESTS:".length))).toEqual([
         "/api/cron/reminders", "/api/cron/db-maintenance", "/api/cron/advance-recurring",
-        "/api/cron/invite-expiry", "/api/internal/jobs/due",
+        "/api/cron/invite-expiry", "/api/cron/season-cadence", "/api/internal/jobs/due",
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -95,6 +95,7 @@ const CAPACITY_SUFFIX_POLICY: Record<NotificationJobType, CapacitySuffixPolicy> 
   player_invited: "none",
   crew_captain_nominated: "none",
   crew_captain_accepted: "none",
+  season_prep: "none",
 };
 
 function isCapacityJobType(type?: NotificationJobType): boolean {
