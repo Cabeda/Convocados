@@ -273,7 +273,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
                     <Typography variant="body2" color="text.secondary">{t("paymentsUntrackedNote")}</Typography>
                   )}
                 </Box>
-                {isManager && (
+                {(isManager || g.viewerIsPayer) && (
                   <List dense sx={{ ml: 2 }}>
                     {g.rows.filter((r) => r.status === "pending" || r.status === "sent").map((r) => (
                       <ListItem key={r.eventPlayerId} secondaryAction={

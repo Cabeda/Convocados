@@ -1257,6 +1257,11 @@ export async function getSettlementSummary(
     const payerIsPlayer = !!payerName && !!game.payerEventPlayer;
     const payerEventPlayerId = game.payerStoodDownAt ? null : (game.payerEventPlayer?.id ?? null);
 
+    // The payer holds the money, so they see who still owes and settle each
+    // share — the same view a manager has of this one game.
+    const viewerIsPayer = payerEventPlayerId !== null && payerEventPlayerId === viewerEventPlayerId;
+    const seesAllRows = isManager || viewerIsPayer;
+
     const debtors = activeRows.filter((r) => r.status === "pending" || r.status === "sent");
     const unsettled = debtors.length > 0;
     if (!unsettled) continue; // auto-settled — drops off the page
@@ -1270,15 +1275,16 @@ export async function getSettlementSummary(
       mode: (game.paymentMode as PaymentMode | null) ?? "tracked",
       payerName,
       payerIsPlayer,
-      viewerIsPayer: payerEventPlayerId !== null && payerEventPlayerId === viewerEventPlayerId,
+      viewerIsPayer,
       total: isManager || !isUnidentified ? totalDebt : 0,
       paidCount: summarizePayments(activeRows).paidCount,
       debtorCount: isManager || !isUnidentified ? debtors.length : 0,
-      debtorNames: isManager ? debtorNames : [],
-      // Privacy: a non-manager never sees other debtors' names/amounts — only
-      // their own row (receivers/payers stay public via `payerName`).
+      debtorNames: seesAllRows ? debtorNames : [],
+      // Privacy: a viewer who is neither a manager nor this game's payer never
+      // sees other debtors' names/amounts — only their own row (receivers/payers
+      // stay public via `payerName`).
       rows: activeRows
-        .filter((r) => isManager || r.eventPlayerId === viewerEventPlayerId)
+        .filter((r) => seesAllRows || r.eventPlayerId === viewerEventPlayerId)
         .map((r) => ({
           eventPlayerId: r.eventPlayerId,
           name: r.eventPlayer.name,

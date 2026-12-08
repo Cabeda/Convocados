@@ -632,6 +632,43 @@ describe("getSettlementSummary (privacy)", () => {
     const s = await getSettlementSummary(event.id, { role: "player", userId: "user-bruno" });
     expect(s.games[0].viewerIsPayer).toBe(false);
   });
+
+  it("the player-payer sees every unpaid row and debtor name, so they can settle each one", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Ana", "user-ana");
+
+    const s = await getSettlementSummary(event.id, { role: "player", userId: "user-ana" });
+    const pending = s.games[0].rows.filter((r) => r.status === "pending");
+    expect(pending.map((r) => r.name).sort()).toEqual(["Bruno", "Carla"]);
+    expect(s.games[0].debtorNames.sort()).toEqual(["Bruno", "Carla"]);
+  });
+
+  it("a non-payer player still sees only their own row", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Bruno", "user-bruno");
+
+    const s = await getSettlementSummary(event.id, { role: "player", userId: "user-bruno" });
+    expect(s.games[0].rows.map((r) => r.name)).toEqual(["Bruno"]);
+  });
+
+  it("a payer who stood down loses the debtor rows", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Ana", "user-ana");
+    await prisma.game.update({ where: { id: game.id }, data: { payerStoodDownAt: new Date() } });
+
+    const s = await getSettlementSummary(event.id, { role: "player", userId: "user-ana" });
+    expect(s.games[0].viewerIsPayer).toBe(false);
+    expect(s.games[0].rows.map((r) => r.name)).not.toContain("Bruno");
+  });
 });
 
 describe("getSettlementSummary excludes cancelled and future games", () => {
