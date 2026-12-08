@@ -170,6 +170,14 @@ export interface ApiOperations {
       registrationClosesAt: string;
     };
   };
+  "PUT /api/events/{id}/season-cadence": {
+    params: {
+      id: string;
+    };
+    body: {
+      cadence: "quarterly" | "yearly" | "portuguese-league" | null;
+    };
+  };
   "GET /api/events/{id}/seasons/{seasonId}/rank": {
     params: {
       id: string;

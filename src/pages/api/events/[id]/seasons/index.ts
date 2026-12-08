@@ -3,6 +3,7 @@ import { prisma, Prisma } from "~/lib/db.server";
 import { getSession, checkEventAdmin } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { checkAccess } from "~/lib/eventAccess";
+import { parseSeasonCadence } from "~/lib/seasonCadence";
 import { isSeasonCurrent, seasonWindowsOverlapByDay } from "~/lib/seasonSetup.server";
 
 const TERMINAL_STATUSES = ["completed", "cancelled"];
@@ -75,7 +76,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, ownerId: true, accessPassword: true },
+    select: { id: true, ownerId: true, accessPassword: true, seasonCadence: true },
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
@@ -105,7 +106,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     return seasonResponse(season, memberCount, currentMembership);
   }));
 
-  return Response.json({ seasons: result, canManage });
+  return Response.json({ seasons: result, canManage, seasonCadence: parseSeasonCadence(event.seasonCadence) });
 };
 
 export const POST: APIRoute = async ({ params, request }) => {
