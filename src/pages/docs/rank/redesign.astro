@@ -3,14 +3,13 @@ export const prerender = true;
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
-<DocsLayout title="The redesign" description="Choosing a Skill Rating engine and the Season Rank blueprint: a win is 3, a draw 1, a loss 0.">
-  <h1>The redesign: one product, two numbers, two jobs</h1>
+<DocsLayout title="Two numbers, two jobs" description="Choosing a Skill Rating engine and how Season Rank works: a win is 3, a draw 1, a loss 0.">
+  <h1>Two numbers, two jobs</h1>
   <p class="subtitle">Hidden Skill Rating for fairness. Visible Season Rank for motivation. Don't cross the wires.</p>
 
   <p>
-    Everything so far points at one conclusion, and Convocados' own ADR already states it:
-    the failure wasn't a bad formula, it was asking <em>one</em> number to do <em>two</em>
-    jobs. <a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0031-seasonal-rank-ladder.md">ADR 0031</a>
+    Convocados' own ADR states the principle: don't ask <em>one</em> number to do
+    <em>two</em> jobs. <a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0031-seasonal-rank-ladder.md">ADR 0031</a>
     separates them — <strong>Skill Rating is hidden</strong> and drives balancing;
     <strong>Season Rank is visible</strong> and drives motivation. This page makes both
     concrete.
@@ -53,11 +52,10 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     the migration behind a recompute so history stays consistent.
   </div>
 
-  <h2>2 · The Season Rank blueprint</h2>
+  <h2>2 · How Season Rank works</h2>
   <div class="callout callout-info">
-    <strong>Settled in <a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0058-season-rank-points-are-season-points.md">ADR 0058</a>.</strong>
-    The Elo-priced payout this page once sketched was replaced: players could not re-derive it
-    from the table.
+    <strong>Defined in <a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0058-season-rank-points-are-season-points.md">ADR 0058</a>.</strong>
+    Every number in the table can be re-derived from the games.
   </div>
   <ul>
     <li>
@@ -70,7 +68,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       for and wins. Rows level on all of them share one <strong>Place</strong>.
     </li>
     <li>
-      <strong>No provisional state:</strong> RP is exact from the first game, so every member has a
+      <strong>Exact from game one:</strong> RP is exact from the first game, so every member has a
       Place and a Tier from game one.
     </li>
     <li>
@@ -80,7 +78,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       cut-offs do not move mid-Season.
     </li>
     <li>
-      <strong>Feedback:</strong> a per-game reveal at score time (+3, +1 or +0 RP, the new Place,
+      <strong>Feedback:</strong> a reveal at score time for the game just played (+3, +1 or +0 RP, the new Place,
       progress to the next Tier), a live table that refreshes itself, and the tier-transition modal.
     </li>
   </ul>

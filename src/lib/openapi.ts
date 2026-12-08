@@ -282,8 +282,8 @@ export const openApiSpec = {
                 type: "object",
                 properties: {
                   enabled: { type: "boolean" },
-                  rankDecayEnabled: { type: "boolean" },
-                  inactiveRankBehavior: { type: "string", enum: ["freeze", "reset"] },
+                  rankDecayEnabled: { type: "boolean", deprecated: true, description: "Deprecated and ignored: Season Rank Points no longer decay. Accepted and stored for older clients." },
+                  inactiveRankBehavior: { type: "string", enum: ["freeze", "reset"], deprecated: true, description: "Deprecated and ignored: Season Rank Points are counted from the Season's games. Accepted and stored for older clients." },
                 },
               },
             },
