@@ -99,7 +99,7 @@ describe("ensureCadenceSeasons", () => {
     expect(names).not.toContain("2026 Q4");
   });
 
-  it("reuses a window freed by a cancelled season", async () => {
+  it("does not bring back a period the organizer cancelled", async () => {
     const event = await seedEvent("quarterly");
     await prisma.season.create({
       data: {
@@ -111,9 +111,11 @@ describe("ensureCadenceSeasons", () => {
       },
     });
 
-    await ensureCadenceSeasons(event.id, NOW);
+    expect(await ensureCadenceSeasons(event.id, NOW)).toBe(1);
+    expect(await ensureCadenceSeasons(event.id, NOW)).toBe(0);
+    await notifyUpcomingSeasons(event.id, new Date("2026-12-28T12:00:00Z"));
     const names = (await prisma.season.findMany({ where: { eventId: event.id } })).map((s) => s.name);
-    expect(names).toContain("2026 Q4");
+    expect(names.sort()).toEqual(["2027 Q1", "Abandoned"]);
   });
 });
 
@@ -146,7 +148,7 @@ describe("notifyUpcomingSeasons", () => {
     expect(jobs).toHaveLength(1);
     const payload = JSON.parse(jobs[0].payload);
     expect(payload.key).toBe("seasonPrepBody");
-    expect(payload.params).toEqual({ season: "Next", date: "2026-11-20" });
+    expect(payload.params).toEqual({ season: "Next" });
     expect(payload.url).toBe(`/events/${event.id}/seasons/${season.id}`);
     expect([...payload.recipientUserIds].sort()).toEqual(["admin-cadence", "owner-cadence"]);
     await prisma.user.delete({ where: { id: "admin-cadence" } });

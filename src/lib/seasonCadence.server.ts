@@ -29,15 +29,24 @@ export async function ensureCadenceSeasons(eventId: string, now = new Date()): P
   if (!cadence || !event?.eloEnabled || !event.balanced) return 0;
 
   const periods = cadencePeriodsFrom(cadence, now, HORIZON);
-  const existing = await prisma.season.findMany({
-    where: { eventId, status: { not: "cancelled" } },
-    select: { id: true, registrationOpensAt: true, registrationClosesAt: true },
+  const seasons = await prisma.season.findMany({
+    where: { eventId },
+    select: { id: true, status: true, registrationOpensAt: true, registrationClosesAt: true },
   });
+  // A Season the organizer cancelled is a skipped period: the calendar must not
+  // bring it back. (They can still create that window by hand.)
+  const skipped = new Set(
+    seasons
+      .filter((season) => season.status === "cancelled")
+      .map((season) => `${season.registrationOpensAt.toISOString()}|${season.registrationClosesAt.toISOString()}`),
+  );
+  const existing = seasons.filter((season) => season.status !== "cancelled");
 
   let created = 0;
   for (const period of periods) {
     // Respect any window already on the event (manual or from a previous
     // cadence): the cadence fills the gaps, it never rewrites history.
+    if (skipped.has(`${period.opensAt.toISOString()}|${period.closesAt.toISOString()}`)) continue;
     const window = { registrationOpensAt: period.opensAt, registrationClosesAt: period.closesAt };
     if (existing.some((season) => seasonWindowsOverlapByDay(window, season))) continue;
 
@@ -47,6 +56,7 @@ export async function ensureCadenceSeasons(eventId: string, now = new Date()): P
     created += 1;
     existing.push({
       id: season.id,
+      status: season.status,
       registrationOpensAt: season.registrationOpensAt,
       registrationClosesAt: season.registrationClosesAt,
     });
@@ -101,7 +111,7 @@ export async function notifyUpcomingSeasons(eventId: string, now = new Date()): 
     await enqueueNotification(eventId, "season_prep", {
       title: season.name,
       key: "seasonPrepBody",
-      params: { season: season.name, date: season.registrationOpensAt.toISOString().slice(0, 10) },
+      params: { season: season.name },
       url: `/events/${eventId}/seasons/${season.id}`,
       spotsLeft: 0,
       recipientUserIds: [...recipients],

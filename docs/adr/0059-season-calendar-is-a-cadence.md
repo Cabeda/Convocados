@@ -20,7 +20,8 @@ May). `null` keeps the manual form.
   (`PUT /api/events/{id}/season-cadence`). An hourly sweep (`/api/cron/season-cadence`)
   keeps the next one coming. A page read never creates anything.
 - The cadence fills gaps and never rewrites history: a window that overlaps a live Season
-  (manual or earlier) is skipped, and a cancelled Season frees its window.
+  (manual or earlier) is skipped, and a period whose Season was cancelled stays skipped (the
+  organizer's decision is not revisited; they can still create that window by hand).
 - A Season still starts by hand. Setting up its crews is a decision, so the owner and admins
   get one `season_prep` notification seven days before a Season opens, with a link to it.
   `Season.prepNotifiedAt` latches it to one per Season.
@@ -31,4 +32,4 @@ May). `null` keeps the manual form.
 
 - Turning the cadence off keeps every Season already made.
 - The notification reaches Android through the existing event-updates channel. The Android
-  Seasons screen does not yet show the calendar picker; it is tracked as a follow-up.
+  Seasons screen does not yet show the calendar picker; it is tracked in [#2249](https://github.com/Cabeda/Convocados/issues/2249).
