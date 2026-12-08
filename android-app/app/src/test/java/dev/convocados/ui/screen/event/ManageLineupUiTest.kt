@@ -2,6 +2,9 @@ package dev.convocados.ui.screen.event
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -100,6 +103,32 @@ class ManageLineupUiTest {
         show(onMoveTo = { p, index -> moved = p.id to index })
         composeRule.onNodeWithTag("drag-a", useUnmergedTree = true).performTouchInput { swipe(center, center + Offset(0f, 2.dp.toPx())) }
         assertEquals(null, moved)
+    }
+
+    @Test fun `a second drag lands where the finger lets go, after the first reordered the rows`() {
+        var roster by mutableStateOf(threePlayers)
+        val moves = mutableListOf<Pair<String, Int>>()
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                Surface { Column {
+                    ManageLineupSheet(
+                        players = roster, maxPlayers = 3, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
+                        onRemove = {}, onDismiss = {},
+                        onMoveTo = { p, index ->
+                            moves += p.id to index
+                            val ids = roster.map { it.id }.toMutableList()
+                            ids.add(index, ids.removeAt(ids.indexOf(p.id)))
+                            roster = ids.map { id -> roster.first { it.id == id } }
+                        },
+                    )
+                } }
+            }
+        }
+        // A onto B's row, leaving [B, A, C] — the case where a stale order would misplace the next drop.
+        composeRule.onNodeWithTag("drag-a", useUnmergedTree = true).performTouchInput { swipe(center, center + Offset(0f, 45.dp.toPx()), durationMillis = 200) }
+        // C up onto B's row, now the top one: the drop is row 0 of the current order.
+        composeRule.onNodeWithTag("drag-c", useUnmergedTree = true).performTouchInput { swipe(center, center + Offset(0f, -90.dp.toPx()), durationMillis = 200) }
+        assertEquals(listOf("a" to 1, "c" to 0), moves)
     }
 
     @Test fun `a removal made here offers Undo without closing the sheet`() {

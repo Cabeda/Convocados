@@ -813,8 +813,10 @@ class EventDetailViewModel @Inject constructor(
                     // so the follow toggle reappears without a manual refresh.
                     refreshFollowState(eventId)
                     refreshMyRsvp(eventId)
-                    delay(60_000)
-                    _state.value = _state.value.copy(undoData = null)
+                    delay(UNDO_WINDOW_MS)
+                    // Only the removal that owns the timer takes its own undo back: a second removal
+                    // inside the first's minute keeps the sheet's Undo for its own full window.
+                    if (_state.value.undoData === undo) _state.value = _state.value.copy(undoData = null)
                 }
                 .onFailure { _state.value = _state.value.copy(error = it.message) }
         }
