@@ -10,6 +10,7 @@ import { summarizePayments } from "../../../../lib/paymentSummary";
 import { setEventCost } from "../../../../lib/eventCost.server";
 import { effectivePaymentMethodsRaw } from "../../../../lib/paymentMethods";
 import { resolvePaymentDetails } from "../../../../lib/paymentDetailsResolve.server";
+import { listCurrentGamePayments } from "../../../../lib/eventPayments.server";
 
 /** PUT — set or update event cost. Creates/recalculates player payment records. */
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -60,12 +61,17 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   const eventCost = await prisma.eventCost.findUnique({
     where: { eventId },
-    include: { payments: { orderBy: { playerName: "asc" } } },
   });
 
   if (!eventCost) return Response.json(null);
 
-  const { paidCount, paidAmount } = summarizePayments(eventCost.payments);
+  // #2173: a current-Game Event serves that Game's roll; a pre-Game Event
+  // keeps the legacy rows until #1987.
+  const payments = (await listCurrentGamePayments(eventId)) ?? await prisma.playerPayment.findMany({
+    where: { eventCostId: eventCost.id },
+    orderBy: { playerName: "asc" },
+  });
+  const { paidCount, paidAmount } = summarizePayments(payments);
 
   const hasOverride = !!(eventCost.tempPaymentMethods || eventCost.tempPaymentDetails);
 
@@ -111,7 +117,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     effectivePaymentDetails: eventCost.tempPaymentDetails ?? eventCost.paymentDetails ?? null,
     createdAt: eventCost.createdAt.toISOString(),
     updatedAt: eventCost.updatedAt.toISOString(),
-    payments: eventCost.payments.map((p) => ({
+    payments: payments.map((p) => ({
       ...p,
       paidAt: p.paidAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
@@ -119,7 +125,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     })),
     summary: {
       paidCount,
-      totalCount: eventCost.payments.length,
+      totalCount: payments.length,
       paidAmount,
     },
   });
@@ -142,8 +148,12 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const existing = await prisma.eventCost.findUnique({ where: { eventId } });
   if (!existing) return Response.json({ error: "No cost set." }, { status: 404 });
 
-  await prisma.eventCost.delete({ where: { id: existing.id } });
-
+  await prisma.$transaction([
+    prisma.eventCost.delete({ where: { id: existing.id } }),
+    // #2173: the live rows live on the Event's Games; "remove cost and all
+    // payments" must clear them, not only the cascading legacy rows.
+    prisma.gamePayment.deleteMany({ where: { game: { eventId } } }),
+  ]);
 
   return Response.json({ ok: true });
 };

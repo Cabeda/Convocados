@@ -330,6 +330,15 @@ export async function syncPaymentsForEvent(eventId: string): Promise<void> {
   });
   if (!event) return;
 
+  // #2173: with a current Game the Game roll is the one live payment record.
+  // Reconcile it through the module that owns it instead of duplicating the
+  // roster into the legacy ledger. Lazy import: settlement imports this module.
+  if (event.currentGameId) {
+    const { syncGamePayments } = await import("./settlement.server");
+    await syncGamePayments(event.currentGameId, eventId);
+    return;
+  }
+
   // ADR 0016: the current Game's Roster, already filtered and split into active
   // spots and bench by the module that owns both — same source of truth as the
   // join/leave paths.

@@ -5,6 +5,7 @@ import { authorizeEventMutation } from "~/lib/eventAuthz.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { enqueueNotification, drainNotificationQueue } from "~/lib/notificationQueue.server";
 import { recordReceived } from "~/lib/payments.server";
+import { bulkMarkCurrentGamePaymentsPaid } from "~/lib/eventPayments.server";
 
 /** PUT — bulk mark all pending/sent payments as paid. Owner/Admin only. */
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -23,41 +24,35 @@ export const PUT: APIRoute = async ({ params, request }) => {
   const eventCost = await prisma.eventCost.findUnique({ where: { eventId } });
   if (!eventCost) return Response.json({ error: "No cost set for this event." }, { status: 404 });
 
-  // ADR 0017: Get players with pending payments before bulk update to notify them
-  const pendingPayments = await prisma.playerPayment.findMany({
+  // ADR 0017: Get players with pending payments before bulk update to notify them.
+  // #2173: with a current Game, settle that Game's roll; pre-Game Events keep
+  // the legacy rows until #1987.
+  const live = await bulkMarkCurrentGamePaymentsPaid(eventId);
+  const legacyPending = live ? [] : await prisma.playerPayment.findMany({
     where: { eventCostId: eventCost.id, status: { in: ["pending", "sent"] } },
     select: { playerName: true },
   });
-
-  const result = await prisma.playerPayment.updateMany({
-    where: {
-      eventCostId: eventCost.id,
-      status: { in: ["pending", "sent"] },
-    },
+  const result = live ? { count: live.updated } : await prisma.playerPayment.updateMany({
+    where: { eventCostId: eventCost.id, status: { in: ["pending", "sent"] } },
     data: { status: "paid", paidAt: new Date() },
   });
+  const pendingPlayerNames = live ? live.playerNames : legacyPending.map((p) => p.playerName);
+  const gameId = live ? live.gameId : event.currentGameId ?? undefined;
 
   // ADR 0019 §2: confirm each player through recordReceived — the single ledger
   // write for a received payment — rather than hand-rolling the credit.
-  if (pendingPayments.length > 0) {
+  if (pendingPlayerNames.length > 0) {
     const session = await getSession(request);
     const markedById = session?.user?.id ?? event.ownerId ?? "unknown";
-    const eventData = await prisma.event.findUnique({
-      where: { id: eventId },
-      select: { currentGameId: true },
-    });
-    const gameId = eventData?.currentGameId ?? undefined;
-
-    for (const p of pendingPayments) {
-      await recordReceived({ eventId, playerName: p.playerName, markedById, gameId });
+    for (const playerName of pendingPlayerNames) {
+      await recordReceived({ eventId, playerName, markedById, gameId });
     }
   }
 
   // ADR 0017: Notify each player whose payment was confirmed (via queue, addressed to the payer)
-  if (pendingPayments.length > 0) {
-    const playerNames = pendingPayments.map((p) => p.playerName);
+  if (pendingPlayerNames.length > 0) {
     const players = await prisma.player.findMany({
-      where: { eventId, name: { in: playerNames }, userId: { not: null } },
+      where: { eventId, name: { in: pendingPlayerNames }, userId: { not: null } },
       select: { userId: true },
     });
     for (const p of players) {

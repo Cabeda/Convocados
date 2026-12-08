@@ -1,0 +1,122 @@
+/**
+ * #2173 — an Event with a current Game keeps ONE live payment record, the
+ * `GamePayment` roll. The event-scoped payment surfaces (cost, the legacy
+ * `/payments` API and roster sync) read and write that roll, not the
+ * event-scoped `PlayerPayment` ledger that used to drift from it.
+ */
+import { it, expect, beforeEach } from "vitest";
+import { prisma } from "~/lib/db.server";
+import { GET as getPayments, PUT as updatePayment } from "~/pages/api/events/[id]/payments";
+import { PUT as bulkUpdatePayments } from "~/pages/api/events/[id]/payments/bulk";
+import { GET as getCost } from "~/pages/api/events/[id]/cost";
+import { setEventCost } from "~/lib/eventCost.server";
+import { syncPaymentsForEvent } from "~/lib/payments.server";
+import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+const DATE = new Date("2026-06-15T20:00:00Z");
+function ctx(eventId: string, method = "GET", body?: unknown) {
+  return {
+    request: new Request(`http://localhost/api/events/${eventId}/payments`, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    params: { id: eventId },
+    url: new URL(`http://localhost/api/events/${eventId}/payments`),
+  } as any;
+}
+/** An ownerless, unlisted Event with a current Game and an EventCost. */
+async function seed(cost = 50) {
+  const event = await prisma.event.create({
+    data: { title: "Game-backed payments", location: "Pitch", dateTime: DATE, maxPlayers: 10, isPublic: false },
+  });
+  const game = await prisma.game.create({ data: { eventId: event.id, dateTime: DATE, status: "upcoming" } });
+  await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+  const eventCost = await prisma.eventCost.create({
+    data: { eventId: event.id, totalAmount: cost, currency: "EUR" },
+  });
+  return { event, game, eventCost };
+}
+async function row(eventId: string, gameId: string, name: string, status = "pending", amount = 5) {
+  const eventPlayer = await prisma.eventPlayer.create({ data: { eventId, name } });
+  await prisma.gameParticipant.create({ data: { gameId, eventPlayerId: eventPlayer.id, order: 0 } });
+  return prisma.gamePayment.create({
+    data: { gameId, eventPlayerId: eventPlayer.id, playerName: name, amount, status, paidAt: status === "paid" ? DATE : null },
+  });
+}
+beforeEach(async () => {
+  resetApiRateLimitStore();
+  await prisma.walletTransaction.deleteMany();
+  await prisma.gamePayment.deleteMany();
+  await prisma.gameParticipant.deleteMany();
+  await prisma.eventPlayer.deleteMany();
+  await prisma.game.deleteMany();
+  await prisma.playerPayment.deleteMany();
+  await prisma.eventCost.deleteMany();
+  await prisma.player.deleteMany();
+  await prisma.event.deleteMany();
+  await prisma.user.deleteMany();
+});
+it("GET /payments returns GamePayment rows and ignores a stale PlayerPayment row", async () => {
+  const { event, game, eventCost } = await seed();
+  await row(event.id, game.id, "Alice", "paid", 8);
+  await row(event.id, game.id, "Bob", "pending", 8);
+  await prisma.playerPayment.create({ data: { eventCostId: eventCost.id, playerName: "Legacy", amount: 8, status: "paid" } });
+  const body = await (await getPayments(ctx(event.id))).json();
+  expect(body.payments.map((p: { playerName: string }) => p.playerName).sort()).toEqual(["Alice", "Bob"]);
+  expect(body.summary).toMatchObject({ paidCount: 1, pendingCount: 1, totalCount: 2, paidAmount: 8 });
+});
+it("PUT /payments updates the GamePayment row and leaves the legacy row untouched", async () => {
+  const { event, game, eventCost } = await seed();
+  const gamePayment = await row(event.id, game.id, "Alice");
+  const legacy = await prisma.playerPayment.create({
+    data: { eventCostId: eventCost.id, playerName: "Alice", amount: 5, status: "pending" },
+  });
+  expect((await updatePayment(ctx(event.id, "PUT", { playerName: "Alice", status: "paid", method: "cash" }))).status).toBe(200);
+  const updated = await prisma.gamePayment.findUniqueOrThrow({ where: { id: gamePayment.id } });
+  expect(updated).toMatchObject({ status: "paid", method: "cash" });
+  expect(updated.paidAt).not.toBeNull();
+  expect(await prisma.playerPayment.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({ status: "pending", method: null });
+  expect((await updatePayment(ctx(event.id, "PUT", { playerName: "Nobody", status: "paid" }))).status).toBe(404);
+});
+it("PUT /payments/bulk settles the current Game's roll only", async () => {
+  const { event, game, eventCost } = await seed();
+  await row(event.id, game.id, "A", "pending");
+  await row(event.id, game.id, "B", "sent");
+  await row(event.id, game.id, "C", "paid");
+  await prisma.playerPayment.create({ data: { eventCostId: eventCost.id, playerName: "Legacy", amount: 5 } });
+  const res = await bulkUpdatePayments(ctx(event.id, "PUT"));
+  expect((await res.json()).updated).toBe(2);
+  const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id } });
+  expect(rows.every((r) => r.status === "paid" && r.paidAt !== null)).toBe(true);
+  expect((await prisma.playerPayment.findFirstOrThrow({ where: { eventCostId: eventCost.id } })).status).toBe("pending");
+});
+it("setEventCost writes no PlayerPayment rows and returns the Game roll", async () => {
+  const { event, game } = await seed(1);
+  await row(event.id, game.id, "Alice", "pending", 0);
+  await row(event.id, game.id, "Bob", "pending", 0);
+  const result = await setEventCost(event.id, { totalAmount: 80 });
+  expect(result.payments.map((p) => p.playerName).sort()).toEqual(["Alice", "Bob"]);
+  expect(result.payments.map((p) => p.amount)).toEqual([8, 8]);
+  expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+  const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id, archivedAt: null } });
+  expect(rows.map((r) => r.amount)).toEqual([8, 8]);
+});
+it("GET /cost serves the current Game's roll", async () => {
+  const { event, game } = await seed();
+  await row(event.id, game.id, "Alice", "paid");
+  await row(event.id, game.id, "Bob");
+  const body = await (await getCost(ctx(event.id))).json();
+  expect(body.payments.map((p: { playerName: string }) => p.playerName).sort()).toEqual(["Alice", "Bob"]);
+  expect(body.summary).toMatchObject({ paidCount: 1, totalCount: 2, paidAmount: 5 });
+});
+it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment rows", async () => {
+  const { event, game } = await seed();
+  await row(event.id, game.id, "Alice");
+  await row(event.id, game.id, "Bob");
+  await prisma.gamePayment.deleteMany({ where: { gameId: game.id } });
+  await syncPaymentsForEvent(event.id);
+  const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id }, orderBy: { playerName: "asc" } });
+  expect(rows.map((r) => r.playerName)).toEqual(["Alice", "Bob"]);
+  expect(rows.every((r) => r.amount === 5)).toBe(true);
+  expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+});

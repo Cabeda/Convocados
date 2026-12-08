@@ -2,6 +2,7 @@ import { prisma } from "./db.server";
 import { validatePaymentMethods, normalizePaymentMethod } from "./paymentMethods";
 import type { PaymentMethod } from "./paymentMethods";
 import { syncGamePayments } from "./settlement.server";
+import { listCurrentGamePayments } from "./eventPayments.server";
 import { getRosterCapacity } from "./roster.server";
 import { perPlayerShare } from "./gameCost";
 
@@ -104,6 +105,9 @@ export async function setEventCost(
   // billed whoever had ever joined instead of who is playing this one.
   const { active: activePlayers } = await getRosterCapacity(eventId, event.maxPlayers, event.currentGameId);
   const share = perPlayerShare(totalAmount, event.maxPlayers);
+  // #2173: a current-Game Event bills the Game roll (syncGamePayments below).
+  // Only a pre-Game Event still writes the legacy event-scoped rows (#1987).
+  const legacyPlayers = event.currentGameId ? [] : activePlayers;
 
   const scope = input.scope ?? "all_future";
 
@@ -130,7 +134,7 @@ export async function setEventCost(
       });
     }
 
-    for (const player of activePlayers) {
+    for (const player of legacyPlayers) {
       await prisma.playerPayment.upsert({
         where: {
           eventCostId_playerName: { eventCostId: eventCost.id, playerName: player.name },
@@ -144,7 +148,7 @@ export async function setEventCost(
       });
     }
 
-    const activeNames = new Set(activePlayers.map((p) => p.name));
+    const activeNames = new Set(legacyPlayers.map((p) => p.name));
     await prisma.playerPayment.deleteMany({
       where: { eventCostId: eventCost.id, playerName: { notIn: [...activeNames] } },
     });
@@ -153,10 +157,9 @@ export async function setEventCost(
       await syncGamePayments(event.currentGameId, eventId);
     }
 
-    const payments = await prisma.playerPayment.findMany({
-      where: { eventCostId: eventCost.id },
-      orderBy: { playerName: "asc" },
-    });
+    const payments = event.currentGameId
+      ? (await listCurrentGamePayments(eventId)) ?? []
+      : await prisma.playerPayment.findMany({ where: { eventCostId: eventCost.id }, orderBy: { playerName: "asc" } });
 
     return {
       ok: true,
@@ -167,6 +170,7 @@ export async function setEventCost(
       updatedAt: eventCost.updatedAt.toISOString(),
       payments: payments.map((p) => ({
         ...p,
+        eventCostId: eventCost.id,
         paidAt: p.paidAt?.toISOString() ?? null,
         createdAt: p.createdAt.toISOString(),
         updatedAt: p.updatedAt.toISOString(),
@@ -207,7 +211,7 @@ export async function setEventCost(
     });
   }
 
-  for (const player of activePlayers) {
+  for (const player of legacyPlayers) {
     await prisma.playerPayment.upsert({
       where: {
         eventCostId_playerName: { eventCostId: eventCost.id, playerName: player.name },
@@ -223,7 +227,7 @@ export async function setEventCost(
     });
   }
 
-  const activeNames = new Set(activePlayers.map((p) => p.name));
+  const activeNames = new Set(legacyPlayers.map((p) => p.name));
   await prisma.playerPayment.deleteMany({
     where: {
       eventCostId: eventCost.id,
@@ -235,10 +239,9 @@ export async function setEventCost(
     await syncGamePayments(event.currentGameId, eventId);
   }
 
-  const payments = await prisma.playerPayment.findMany({
-    where: { eventCostId: eventCost.id },
-    orderBy: { playerName: "asc" },
-  });
+  const payments = event.currentGameId
+    ? (await listCurrentGamePayments(eventId)) ?? []
+    : await prisma.playerPayment.findMany({ where: { eventCostId: eventCost.id }, orderBy: { playerName: "asc" } });
 
   return {
     ok: true,
@@ -248,6 +251,7 @@ export async function setEventCost(
     updatedAt: eventCost.updatedAt.toISOString(),
     payments: payments.map((p) => ({
       ...p,
+      eventCostId: eventCost.id,
       paidAt: p.paidAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
