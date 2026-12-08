@@ -70,9 +70,9 @@ const HIDDEN_TEXT = {
   position: "absolute", width: "1px", height: "1px", margin: "-1px", padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0,
 } as const;
 
-/** Numbers sort high-to-low on a first click; names, Place, games played and losses (fewer is better) low-to-high. */
+/** Numbers sort high-to-low on a first click; names, Place, games played, losses and goals against (fewer is better) low-to-high. */
 const DEFAULT_DIR: Record<SortKey, "asc" | "desc"> = {
-  place: "asc", name: "asc", played: "asc", losses: "asc", rp: "desc", wins: "desc", draws: "desc", goalsFor: "desc", goalsAgainst: "desc",
+  place: "asc", name: "asc", played: "asc", losses: "asc", goalsAgainst: "asc", rp: "desc", wins: "desc", draws: "desc", goalsFor: "desc",
   goalDifference: "desc", goals: "desc", assists: "desc", mvp: "desc",
 };
 

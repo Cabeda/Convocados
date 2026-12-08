@@ -141,9 +141,9 @@ describe("SeasonRankTable — the one player table", () => {
   });
 
   it.each([
-    ["a desktop", false],
-    ["a 390px phone", true],
-  ])("shows every column on %s", async (_label, phone) => {
+    ["a desktop matchMedia", false],
+    ["a phone matchMedia", true],
+  ])("shows every column regardless of %s, so no stat hides by width", async (_label, phone) => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: phone, media: query, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
       addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
@@ -253,6 +253,20 @@ describe("SeasonRankTable — sorting", () => {
     expect(header(/Losses/)).toHaveAttribute("aria-sort", "descending");
     expect(nameOrder()[0]).toBe("Alice");
     expect(screen.getByText("Sorted by Losses (official order: RP)")).toBeInTheDocument();
+  });
+
+  it("starts Team goals against fewest-first, matching :app", async () => {
+    await renderTable();
+    const header = screen.getByRole("columnheader", { name: /Team goals against/ });
+
+    fireEvent.click(within(header).getByRole("button"));
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+    // Dan has conceded 0; everyone else 2, so fewest-first puts the empty row on top.
+    expect(nameOrder()[0]).toBe("Dan");
+
+    fireEvent.click(within(header).getByRole("button"));
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(nameOrder().at(-1)).toBe("Dan");
   });
 
   it("toggles direction on a second click", async () => {
