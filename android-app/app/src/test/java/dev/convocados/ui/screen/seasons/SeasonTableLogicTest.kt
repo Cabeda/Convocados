@@ -118,6 +118,43 @@ class SeasonTableLogicTest {
         assertEquals(SeasonSort(SeasonSortKey.Name, descending = false), toggleSort(first, SeasonSortKey.Name))
     }
 
+    @Test fun `every grid column has a sort key and a natural direction`() {
+        // Names A-Z, losses and goals against FEWEST first, every other number biggest first.
+        assertEquals(SeasonSort(SeasonSortKey.Draws, descending = true), defaultSort(SeasonSortKey.Draws))
+        assertEquals(SeasonSort(SeasonSortKey.Losses, descending = false), defaultSort(SeasonSortKey.Losses))
+        assertEquals(SeasonSort(SeasonSortKey.GoalsFor, descending = true), defaultSort(SeasonSortKey.GoalsFor))
+        assertEquals(SeasonSort(SeasonSortKey.GoalsAgainst, descending = false), defaultSort(SeasonSortKey.GoalsAgainst))
+        assertEquals(SeasonSort(SeasonSortKey.Name, descending = false), defaultSort(SeasonSortKey.Name))
+        assertEquals(SeasonSort(SeasonSortKey.Rp, descending = true), defaultSort(SeasonSortKey.Rp))
+    }
+
+    @Test fun `the new sort keys order draws, losses, goals for and goals against`() {
+        val official = listOf(
+            SeasonTableRow("Ana", place = 1, rp = 6, tier = 2, draws = 0, losses = 3, goalsFor = 4, goalsAgainst = 9),
+            SeasonTableRow("Bruno", place = 2, rp = 5, tier = 2, draws = 2, losses = 0, goalsFor = 9, goalsAgainst = 4),
+            SeasonTableRow("Carla", place = 3, rp = 4, tier = 1, draws = 1, losses = 1, goalsFor = 6, goalsAgainst = 6),
+        )
+        fun names(key: SeasonSortKey, descending: Boolean? = null) =
+            sortRows(official, defaultSort(key).let { if (descending == null) it else it.copy(descending = descending) }).map { it.name }
+        assertEquals(listOf("Bruno", "Carla", "Ana"), names(SeasonSortKey.Draws))
+        assertEquals(listOf("Bruno", "Carla", "Ana"), names(SeasonSortKey.Losses))
+        assertEquals(listOf("Ana", "Carla", "Bruno"), names(SeasonSortKey.Losses, descending = true))
+        assertEquals(listOf("Bruno", "Carla", "Ana"), names(SeasonSortKey.GoalsFor))
+        assertEquals(listOf("Bruno", "Carla", "Ana"), names(SeasonSortKey.GoalsAgainst))
+        // Tapping the active column reverses it; the Place stays the row's own.
+        val reversed = toggleSort(defaultSort(SeasonSortKey.Losses), SeasonSortKey.Losses)
+        assertEquals(SeasonSort(SeasonSortKey.Losses, descending = true), reversed)
+        assertEquals(listOf(1, 3, 2), sortRows(official, reversed).map { it.place })
+    }
+
+    @Test fun `the reading columns show only when somebody has a goal, an assist or an MVP`() {
+        val none = listOf(SeasonTableRow("Ana", place = 1, rp = 3, tier = 0), SeasonTableRow("Bruno", place = 2, rp = 1, tier = 0))
+        assertFalse(hasReadingStats(none))
+        assertTrue(hasReadingStats(none + SeasonTableRow("Carla", place = 3, rp = 0, tier = 0, goals = 1)))
+        assertTrue(hasReadingStats(none + SeasonTableRow("Dani", place = 3, rp = 0, tier = 0, assists = 2)))
+        assertTrue(hasReadingStats(none + SeasonTableRow("Eli", place = 3, rp = 0, tier = 0, mvp = 1)))
+    }
+
     @Test fun `tier progress is the share of the band and what is left to the next tier`() {
         val p = tierProgress(rp = 6, tier = 2, edges = edges)!!
         assertEquals(1f / 3f, p.fraction, 0.001f)

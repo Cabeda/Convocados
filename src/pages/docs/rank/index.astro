@@ -3,14 +3,14 @@ export const prerender = true;
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
-<DocsLayout title="Rank & Rating" description="How Convocados rates players and prices a win: Elo, Glicko, teams, and the Season Rank redesign.">
+<DocsLayout title="Rank & Rating" description="How Convocados rates players for balanced teams (Elo, Glicko, OpenSkill) and how Season Rank points work: win 3, draw 1, loss 0.">
   <h1>Rank &amp; Rating</h1>
-  <p class="subtitle">One equation, four lessons, and the reason a win can pay nothing.</p>
+  <p class="subtitle">Skill Rating balances teams. Season Rank counts points: win 3, draw 1, loss 0.</p>
 
   <p>
-    These pages explain the maths behind Convocados' rankings and the product redesign
-    built on it. The through-line: the failure was never a bad formula — it was asking
-    <em>one</em> number to do <em>two</em> jobs.
+    These pages explain the maths behind the hidden Skill Rating that balances teams, and
+    how it differs from the visible Season Rank, where Rank Points (RP) are simply the
+    Season's points. The through-line: one number should not do two jobs.
   </p>
 
   <h2>Two numbers, two jobs</h2>
@@ -24,9 +24,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td>Job</td><td>Predict performance; balance teams</td><td>Make progress felt; give a goal</td></tr>
       <tr><td>Audience</td><td>Organizer, matchmaking</td><td>Every player</td></tr>
       <tr><td>Visibility</td><td>Hidden (admin only)</td><td>Visible to members</td></tr>
-      <tr><td>Horizon</td><td>Lifetime; never resets</td><td>Per Season; soft-resets</td></tr>
+      <tr><td>Horizon</td><td>Lifetime; never resets</td><td>Per Season; starts at 0</td></tr>
       <tr><td>Engine</td><td>Glicko-2 / OpenSkill</td><td>Season points: win 3, draw 1, loss 0</td></tr>
-      <tr><td>Failure to avoid</td><td>Unfair teams</td><td>"+0 after a win"</td></tr>
+      <tr><td>Failure to avoid</td><td>Unfair teams</td><td>A table nobody can re-derive</td></tr>
     </tbody>
   </table>
 
@@ -34,15 +34,13 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <ol>
     <li><a href="/docs/rank/elo"><strong>Elo in one game</strong></a> — expected score, the update rule, and what K controls.</li>
     <li><a href="/docs/rank/uncertainty"><strong>The cost of certainty</strong></a> — Glicko's rating deviation, volatility, and rating teams.</li>
-    <li><a href="/docs/rank/payout"><strong>Pricing a win</strong></a> — floors, clamps, and the unit you count in.</li>
-    <li><a href="/docs/rank/redesign"><strong>The redesign</strong></a> — choosing an engine and the Season Rank blueprint: a win is 3, a draw 1, a loss 0.</li>
+    <li><a href="/docs/rank/redesign"><strong>Two numbers, two jobs</strong></a> — choosing the Skill Rating engine and how Season Rank works: a win is 3, a draw 1, a loss 0.</li>
   </ol>
 
   <p>See the <a href="/docs/rank/glossary">glossary</a> for the canonical terms used across these pages.</p>
 
   <div class="callout callout-info">
-    <strong>Reading order.</strong> Each page assumes the one before it. If you only read
-    one, read <a href="/docs/rank/redesign">The redesign</a> — it is the conclusion the
-    other three argue toward.
+    <strong>Reading order.</strong> Each page assumes the one before it. If you only want
+    to know how Season Rank works, read <a href="/docs/rank/redesign">Two numbers, two jobs</a>.
   </div>
 </DocsLayout>

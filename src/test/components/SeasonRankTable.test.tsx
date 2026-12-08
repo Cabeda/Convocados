@@ -101,18 +101,69 @@ describe("SeasonRankTable — the one player table", () => {
     expect(style.position).toBe("absolute");
   });
 
-  it("shows tier, bold RP, games, W-D-L, team goals, own goals/assists/MVP and the RP to the next tier", async () => {
+  it("shows every stat as its own cell, in grid order, with RP last", async () => {
     await renderTable();
     const alice = bodyRows().find((r) => within(r).queryByText("Alice"))!;
-    expect(within(alice).getByText("Sharks")).toBeInTheDocument(); // Crew chip
-    expect(within(alice).getByText("Gold")).toBeInTheDocument();
-    expect(within(alice).getByText("9")).toBeInTheDocument();
-    expect(within(alice).getByText("3-0-0")).toBeInTheDocument();
-    expect(within(alice).getByText("+6")).toBeInTheDocument();
-    expect(within(alice).getByText("1 RP to Platinum")).toBeInTheDocument();
-    // Goals / assists / MVP are optional columns; present because somebody has them.
-    expect(screen.getByRole("columnheader", { name: /Goals$/ })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /MVP awards/ })).toBeInTheDocument();
+    const cells = within(alice).getAllByRole("cell");
+    // chevron | # | Player | P | W | D | L | GF | GA | GD | G | A | MVP | RP
+    expect(cells).toHaveLength(14);
+    expect(cells.slice(3).map((c) => c.textContent)).toEqual(["3", "3", "0", "0", "8", "2", "+6", "4", "1", "2", "9"]);
+    expect(cells.at(-1)).toHaveTextContent("9");
+  });
+
+  it("puts the Tier chip and the Crew chip under the name, in the Player cell", async () => {
+    await renderTable();
+    const alice = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    const player = within(alice).getAllByRole("cell")[2];
+    expect(within(player).getByText("Alice")).toBeInTheDocument();
+    expect(within(player).getByText("Gold")).toBeInTheDocument();
+    expect(within(player).getByText("Sharks")).toBeInTheDocument();
+    // A row with no Crew still shows its Tier.
+    const bob = bodyRows().find((r) => within(r).queryByText("Bob"))!;
+    expect(within(within(bob).getAllByRole("cell")[2]).getByText("Silver")).toBeInTheDocument();
+  });
+
+  it("renders W, D and L as separate columns with their own names, and no Tier or Progress column", async () => {
+    await renderTable();
+    const headers = within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent ?? "");
+    expect(headers).toHaveLength(14);
+    for (const name of [/Wins/, /Draws/, /Losses/, /Games played/]) {
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("columnheader", { name: /Wins/ })).toHaveTextContent(/^W/);
+    expect(screen.getByRole("columnheader", { name: /Draws/ })).toHaveTextContent(/^D/);
+    expect(screen.getByRole("columnheader", { name: /Losses/ })).toHaveTextContent(/^L/);
+    expect(screen.queryByRole("columnheader", { name: /Progress/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /^Tier/ })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\d-\d-\d/);
+    // RP is the last header.
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader").at(-1)).toHaveTextContent(/RP/);
+  });
+
+  it.each([
+    ["a desktop", false],
+    ["a 390px phone", true],
+  ])("shows every column on %s", async (_label, phone) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: phone, media: query, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+    }));
+    await renderTable();
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader")).toHaveLength(14);
+    expect(within(bodyRows()[0]).getAllByRole("cell")).toHaveLength(14);
+  });
+
+  it("pins the chevron, Place and Player columns on the left and RP on the right", async () => {
+    await renderTable();
+    const alice = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    const cells = within(alice).getAllByRole("cell");
+    for (const i of [0, 1, 2, 13]) expect(getComputedStyle(cells[i]).position).toBe("sticky");
+    for (const i of [3, 4, 12]) expect(getComputedStyle(cells[i]).position).not.toBe("sticky");
+    expect(getComputedStyle(cells[1]).left).not.toBe("");
+    expect(getComputedStyle(cells[13]).right).toBe("0px");
+    const headers = within(screen.getByRole("table")).getAllByRole("columnheader");
+    expect(getComputedStyle(headers[0]).position).toBe("sticky");
+    expect(getComputedStyle(headers.at(-1)!).position).toBe("sticky");
   });
 
   it("labels the goal columns as TEAM goals while on the pitch", async () => {
@@ -128,13 +179,23 @@ describe("SeasonRankTable — the one player table", () => {
     expect(screen.queryByRole("columnheader", { name: /Assists/ })).not.toBeInTheDocument();
   });
 
-  it("shows only the ungated RP table, with no expander, when the detail is hidden", async () => {
+  it("shows only # | Player | P | RP, with no expander, when the detail is hidden", async () => {
     await renderTable({ standings: undefined });
     expect(bodyRows()).toHaveLength(5);
     expect(screen.queryByRole("button", { name: /Show details/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /Team goals/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /Place/ })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /RP/ })).toBeInTheDocument();
+    const headers = within(screen.getByRole("table")).getAllByRole("columnheader");
+    expect(headers).toHaveLength(4);
+    expect(headers[0]).toHaveTextContent(/Place/);
+    expect(headers[1]).toHaveTextContent(/Player/);
+    expect(headers[2]).toHaveTextContent(/Games played/);
+    expect(headers[3]).toHaveTextContent(/RP/);
+    const alice = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    const cells = within(alice).getAllByRole("cell");
+    expect(cells.map((c) => c.textContent)).toEqual(["1", "AliceGold", "3", "9"]);
+    expect(within(cells[1]).getByText("Gold")).toBeInTheDocument();
+    expect(getComputedStyle(cells[0]).position).toBe("sticky");
+    expect(getComputedStyle(cells[3]).position).toBe("sticky");
   });
 
   it("renders nothing when the Season rank is off", async () => {
@@ -175,6 +236,25 @@ describe("SeasonRankTable — sorting", () => {
     expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
   });
 
+  it("sorts by Draws (most first) and Losses (fewest first), marking aria-sort", async () => {
+    await renderTable({ standings: standings.map((x) => (x.name === "Alice" ? { ...x, losses: 1 } : x)) });
+    const header = (name: RegExp) => screen.getByRole("columnheader", { name });
+
+    fireEvent.click(within(header(/Draws/)).getByRole("button"));
+    expect(header(/Draws/)).toHaveAttribute("aria-sort", "descending");
+    expect(nameOrder()).toEqual(["Bob", "Cara", "Eve", "Alice", "Dan"]);
+
+    fireEvent.click(within(header(/Losses/)).getByRole("button"));
+    expect(header(/Losses/)).toHaveAttribute("aria-sort", "ascending");
+    expect(header(/Draws/)).not.toHaveAttribute("aria-sort", "descending");
+    expect(nameOrder()).toEqual(["Bob", "Cara", "Eve", "Dan", "Alice"]);
+
+    fireEvent.click(within(header(/Losses/)).getByRole("button"));
+    expect(header(/Losses/)).toHaveAttribute("aria-sort", "descending");
+    expect(nameOrder()[0]).toBe("Alice");
+    expect(screen.getByText("Sorted by Losses (official order: RP)")).toBeInTheDocument();
+  });
+
   it("toggles direction on a second click", async () => {
     await renderTable();
     const header = () => screen.getByRole("columnheader", { name: /Team goal difference/ });
@@ -200,11 +280,26 @@ describe("SeasonRankTable — expandable row", () => {
     expect(within(games[0]).getByRole("link")).toHaveAttribute("href", "/events/e1/games/g3");
     expect(within(games[1]).getByRole("link")).toHaveAttribute("href", "/events/e1/games/g2");
     expect(within(games[1]).getByText("3–1")).toBeInTheDocument();
-    expect(within(games[1]).getByText("+3 RP")).toBeInTheDocument();
+    // The grid already says what each game paid; the list carries no per-game RP.
+    expect(within(games[1]).queryByText(/RP/)).not.toBeInTheDocument();
     expect(within(games[1]).getByText("W")).toBeInTheDocument();
     expect(within(games[1]).getByText(/2 G/)).toBeInTheDocument();
     expect(within(games[1]).getByText("MVP")).toBeInTheDocument();
     expect(within(panel).getAllByText("Team 1")).toHaveLength(3);
+  });
+
+  it("does not repeat the stats in the panel, and shows the progress to the next Tier at every size", async () => {
+    await renderTable();
+    const alice = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    expect(within(alice).queryByText(/RP to Platinum/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Alice" }));
+    const panel = screen.getByRole("region", { name: /Alice/ });
+    expect(within(panel).getByText("1 RP to Platinum")).toBeInTheDocument();
+    expect(within(panel).getByText(/Why Place 1\?/)).toBeInTheDocument();
+    expect(panel.querySelector("dl")).toBeNull();
+    expect(within(panel).queryByText("Games played")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("Wins")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide details for Alice" })).toHaveAttribute("aria-controls", panel.id);
   });
 
   it("explains why a row is above the one below it, with both rows' numbers", async () => {

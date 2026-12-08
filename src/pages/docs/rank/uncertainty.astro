@@ -12,8 +12,8 @@ import UncertaintyDemo from '../../../components/rank/UncertaintyDemo.tsx';
     The <a href="/docs/rank/elo">previous page</a> treated every rating as an exact
     measurement. It isn't. A rating is an <em>estimate</em>, and an estimate should carry
     an error bar. Elo has none — so it moves a brand-new player and a ten-year veteran as
-    if both were equally known. That is the second structural flaw, and it hits Convocados
-    the moment a Season starts with fresh members.
+    if both were equally known. That is the second structural flaw, and it matters for
+    Convocados' Skill Rating whenever a new member joins a group.
   </p>
 
   <h2>1 · The missing error bar</h2>
@@ -28,8 +28,8 @@ import UncertaintyDemo from '../../../components/rank/UncertaintyDemo.tsx';
 
   <p>
     The update itself respects <code>RD</code>: the bigger your uncertainty, the further
-    one game can move you. This is why a provisional player belongs at the top of a ladder
-    by the end of a night — the system is learning fast because it knows little.
+    one game can move you. This is why a brand-new player's rating can climb quickly
+    over a few games — the system is learning fast because it knows little.
   </p>
 
   <h2>2 · Uncertainty that breathes</h2>
@@ -48,11 +48,9 @@ import UncertaintyDemo from '../../../components/rank/UncertaintyDemo.tsx';
   </ul>
 
   <div class="callout callout-info">
-    <strong>Where Convocados stands.</strong> Season Rank substitutes a crude uncertainty
-    rule — <code>K=64</code> for a player's first three counted games, <code>K=32</code>
-    after — and then freezes the payout forever. A real <code>RD</code> would make the
-    transition smooth, widen after a layoff, and let the provisional window be a function
-    of evidence rather than a hard-coded count.
+    <strong>Where Convocados stands.</strong> This uncertainty only matters for the hidden
+    Skill Rating, which balances teams. Season Rank carries none: Rank Points are the
+    Season's points (a win is 3, a draw 1, a loss 0), exact from the first game.
   </div>
 
   <h2>3 · Many people, one team</h2>
