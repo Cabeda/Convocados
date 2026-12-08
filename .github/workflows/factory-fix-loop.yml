@@ -2,7 +2,7 @@
 #
 # Two machines arguing forever is not convergence, so the loop is bounded: the
 # Reviewer states findings, the Fixer answers them on the same branch, and after
-# three rounds the disagreement is Cabeda's. The round count lives on GitHub
+# ten rounds the disagreement is Cabeda's. The round count lives on GitHub
 # (`scripts/factory/attempt.ts` reads it from the PR's own comments), so a run
 # that dies does not get a free round. That ledger also bounds a nastier loop: a
 # failing run of *this* workflow completes a check suite on the branch, which
@@ -370,7 +370,7 @@ jobs:
           REPAIR_PROMPT: |
             Repair pull request #${{ needs.ledger.outputs.pr }} as the Fixer, in repair mode.
 
-            Follow `.opencode/agents/fixer.md`. This is one of three rounds; the round is already
+            Follow `.opencode/agents/fixer.md`. This is one of ten rounds; the round is already
             recorded on the Change. The workspace is already checked out on the Change's branch,
             and your token is read-only: commit, do not push, and do not comment.
 

@@ -3,7 +3,7 @@
  * arguing forever: `scripts/factory/attempt.ts` writes one comment per round and
  * `next-fix.ts` counts them. A write that fails silently reports a round GitHub
  * never recorded, so the count stays at zero, the same Change is picked again,
- * and the three-round handoff to Cabeda can never fire.
+ * and the budget-exhausted handoff to Cabeda can never fire.
  *
  * Reproduced 2026-11-27 on PR #1873: the ledger logged "Attempt 1 recorded
  * (budget 3)" at 13:18 while the Change carried zero attempt comments. The write
@@ -15,8 +15,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadConfig } from "../../scripts/factory/config.mjs";
 
 const root = resolve(__dirname, "../..");
+const BUDGET = loadConfig().limits.attemptsPerTask;
 let dir: string;
 let binDir: string;
 
@@ -26,7 +28,7 @@ let binDir: string;
  */
 function stubGh({ attempts = 0, commentExit = 1 }: { attempts?: number; commentExit?: number } = {}) {
   const comments = Array.from({ length: attempts }, (_, i) => ({
-    body: `factory: attempt <review> (${i + 1}/3)`,
+    body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
   }));
   const path = join(binDir, "gh");
   writeFileSync(
@@ -81,7 +83,7 @@ describe("recording an Attempt", () => {
   it("exits 1, not 2, when the round spends the budget", () => {
     // Exit 1 is the signal the ledger tolerates and still runs the round on.
     // Collapsing it into the write failure is what let an unrecorded round run.
-    stubGh({ attempts: 3, commentExit: 0 });
+    stubGh({ attempts: BUDGET - 1, commentExit: 0 });
     const result = runAttempt("1873", "review", "--set");
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("recorded");

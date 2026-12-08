@@ -111,7 +111,7 @@ reason. Any feature that adds ceremony for the organizer is a defect, not a feat
 
 ## Budgets are hard stops
 
-3 Attempts per Gate, 6 per Issue, 500k tokens per Issue, 5M per day. Exceeding any of them ends
+10 Attempts per Gate, 6 per Issue, 500k tokens per Issue, 5M per day. Exceeding any of them ends
 the run as **Blocked** with the evidence attached — the failing command, its exit code, the log
 tail, and what you tried. A Budget is not a hint to wrap up.
 
