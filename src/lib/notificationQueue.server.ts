@@ -49,7 +49,8 @@ export type NotificationJobType =
   | "few_spots_left"
   | "player_invited"
   | "crew_captain_nominated"
-  | "crew_captain_accepted";
+  | "crew_captain_accepted"
+  | "season_prep";
 
 export interface NotificationJobPayload {
   title: string;
