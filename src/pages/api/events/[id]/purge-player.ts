@@ -44,7 +44,6 @@ export const DELETE: APIRoute = async ({ params, request }) => {
       },
     });
     await tx.teamMember.deleteMany({ where: { name, team: { eventId } } });
-    // Cascades the roster identity's GameParticipant/GamePayment/Rsvp/PlayerInvite rows.
     await tx.eventPlayer.deleteMany({ where: { eventId, name } });
   });
 

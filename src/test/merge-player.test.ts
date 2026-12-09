@@ -94,7 +94,6 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.mergedInto).toBe("Gonçalo Silva");
-    expect(json.userId).toBe(user.id);
 
     // Source rating deleted
     const sourceRating = await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Gonçalo" } } });

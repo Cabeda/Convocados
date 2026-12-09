@@ -215,9 +215,8 @@ export async function claimPlayer(
         data: { playerName: userName },
       });
 
-      // Adoption, not a snapshot rewrite: the stable EventPlayer id already
-      // owns the claimed identity's durable occurrence rows. An unlocked Event
-      // or a matching invite token inherits the row's own history (ADR 0026).
+      // Adoption, not a snapshot rewrite: the stable EventPlayer id already owns
+      // the claimed identity's durable rows (ADR 0026).
     });
   } catch (err: unknown) {
     if (err instanceof Error && err.message === "CLAIM_RACE") {
