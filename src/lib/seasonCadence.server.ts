@@ -9,6 +9,7 @@ import { createLogger } from "~/lib/logger.server";
 import { enqueueNotification } from "~/lib/notificationQueue.server";
 import { seasonWindowsOverlapByDay } from "~/lib/seasonSetup.server";
 import { cadencePeriodsFrom, parseSeasonCadence } from "~/lib/seasonCadence";
+import { CURRENT_RULE_VERSION } from "~/lib/leaderboard";
 
 const log = createLogger("season-cadence");
 
@@ -51,7 +52,7 @@ export async function ensureCadenceSeasons(eventId: string, now = new Date()): P
     if (existing.some((season) => seasonWindowsOverlapByDay(window, season))) continue;
 
     const season = await prisma.season.create({
-      data: { eventId, name: period.name, ...window },
+      data: { eventId, name: period.name, ...window, ruleVersion: CURRENT_RULE_VERSION },
     });
     created += 1;
     existing.push({
