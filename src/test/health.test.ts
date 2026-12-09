@@ -646,15 +646,10 @@ describe("GET /api/health", () => {
   });
 });
 
-/**
- * #1775 — a notification that exhausts its retries must leave a readout, and a
- * provider failure must not be reported as a delivery. The seam is the drain's
- * public result, GET /api/health, and the admin stats payload.
- */
+/** #1775 — an exhausted notification must leave a readout, not vanish. */
 describe("notification dead-letter visibility (#1775)", () => {
   const EVENT_ID = "evt-dead-letter-visibility";
   const USER_ID = "u-dead-letter";
-
   async function seedEvent(withDevice: boolean) {
     await prisma.event.create({
       data: { id: EVENT_ID, title: "Dead Letter", location: "Pitch", dateTime: new Date(Date.now() + 86_400_000), maxPlayers: 10 },
@@ -666,7 +661,6 @@ describe("notification dead-letter visibility (#1775)", () => {
       await prisma.appPushToken.create({ data: { userId: USER_ID, token: "device-token", platform: "android" } });
     }
   }
-
   function seedJob(retryCount = 0, failedAt?: Date) {
     return prisma.notificationJob.create({
       data: {
@@ -678,19 +672,15 @@ describe("notification dead-letter visibility (#1775)", () => {
       },
     });
   }
-
   beforeEach(() => {
     delete process.env.FCM_SERVICE_ACCOUNT_JSON;
     delete process.env.VAPID_PUBLIC_KEY;
     delete process.env.VAPID_PRIVATE_KEY;
   });
-
   it("does not count a provider failure as delivered, and dead-letters at the retry budget", async () => {
     await seedEvent(true);
     const job = await seedJob(2);
-
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
-
     const failed = await prisma.notificationJob.findUniqueOrThrow({ where: { id: job.id } });
     expect(failed.failedAt).not.toBeNull();
     expect(failed.processedAt).toBeNull();
@@ -700,7 +690,6 @@ describe("notification dead-letter visibility (#1775)", () => {
     await seedEvent(false);
     await seedJob();
     await seedJob();
-
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 2, deadLettered: 0 });
   });
 
@@ -708,7 +697,6 @@ describe("notification dead-letter visibility (#1775)", () => {
     await seedEvent(true);
     await seedJob(2);
     await seedJob(2);
-
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 2 });
   });
 
@@ -716,8 +704,20 @@ describe("notification dead-letter visibility (#1775)", () => {
     await seedEvent(true);
     await seedJob();
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
-    // Push cannot land, so the inbox is the only channel left: the failed send
-    // must not leave the recipient with nothing to read.
+    // Push cannot land, so the inbox is the only channel left.
+    const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
+    expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
+  });
+
+  it.each<[string, number[]]>([
+    ["a job already retrying, exactly once", [1]],
+    ["a fresh job grouped with a retrying one", [0, 1]],
+  ])("creates the inbox row for %s", async (_label, retries) => {
+    await seedEvent(true);
+    for (const retryCount of retries) await seedJob(retryCount);
+    // A retry must write a row it never wrote, and not duplicate one it did (#1775).
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
     const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
     expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
   });
@@ -733,7 +733,6 @@ describe("notification dead-letter visibility (#1775)", () => {
         create: { id: "scheduler", lastSeenAt: new Date() },
         update: { lastSeenAt: new Date() },
       });
-
       const res = await GET(ctx());
       expect(res.status).toBe(200);
       const body = await res.json();
@@ -748,9 +747,7 @@ describe("notification dead-letter visibility (#1775)", () => {
     await seedEvent(false);
     const failedAt = new Date();
     const job = await seedJob(2, failedAt);
-
     const stats = await getAdminStats();
-
     const row = stats.jobFailures.find((failure) => failure.id === job.id);
     expect(row).toBeDefined();
     expect(row?.type).toBe("player_joined");
@@ -772,7 +769,7 @@ describe("notification dead-letter visibility (#1775)", () => {
       await seedEvent(true);
       await seedJob();
       await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
-      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("fcm.googleapis.com"))).toBe(true);
+      expect(fetchMock.mock.calls.some(([url]) => new URL(String(url)).hostname === "fcm.googleapis.com")).toBe(true);
     } finally {
       vi.unstubAllGlobals();
       delete process.env.FCM_SERVICE_ACCOUNT_JSON;

@@ -162,19 +162,13 @@ export async function getRecentJobFailures(limit = 50) {
   return rows.map((r) => ({ ...r, deadLettered: r.failedAt !== null, source: "scheduled" as const }));
 }
 
-/**
- * NotificationJob dead-letters inside the same window — surfaced via
- * /api/health beside scheduler.failedJobs (#1775).
- */
+/** NotificationJob dead-letters inside the failed-job window (#1775). */
 export async function countNotificationDeadLetters(now: Date = new Date()): Promise<number> {
   const since = new Date(now.getTime() - FAILED_JOB_WINDOW_HOURS * 3_600_000);
   return prisma.notificationJob.count({ where: { failedAt: { gte: since } } });
 }
 
-/**
- * Notification dead-letters, newest first — the admin failure table's rows.
- * Only dead-letters are listed: a retrying NotificationJob carries no reason.
- */
+/** Notification dead-letters, newest first, for the admin failure table. */
 export async function getRecentNotificationDeadLetters(limit = 50) {
   const rows = await prisma.notificationJob.findMany({
     where: { failedAt: { not: null } }, orderBy: { failedAt: "desc" }, take: limit,

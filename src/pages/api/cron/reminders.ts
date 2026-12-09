@@ -358,8 +358,7 @@ export const POST: APIRoute = async ({ request }) => {
     log.error({ err }, "Failed to process T-24h recruitment pings");
   }
 
-  // Drain the notification job queue. Delivered and dead-lettered are reported
-  // separately so a fully failed batch cannot look like a clean one (#1775).
+  // Delivered and dead-lettered are reported separately so a failed batch cannot look clean (#1775).
   let notificationJobsDrained = 0;
   let notificationJobsDeadLettered = 0;
   try {

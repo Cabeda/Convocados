@@ -256,8 +256,7 @@ async function probeHealth(): Promise<Response> {
         !!heartbeat && Date.now() - heartbeat.lastSeenAt.getTime() < SCHEDULER_STALE_MS;
       // Dead-lettered jobs (retry exhausted) are reported for visibility but
       // don't degrade health: they need human attention, not an instance kill.
-      // NotificationJob has its own outbox and its own dead-letter counter, so
-      // a push that exhausted retries cannot hide behind failedJobs = 0.
+      // NotificationJob has its own dead-letter counter, so a push outage cannot hide.
       const [failedJobs, notificationDeadLetters] = await Promise.all([
         countFailedJobs(),
         countNotificationDeadLetters(),

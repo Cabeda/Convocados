@@ -499,8 +499,7 @@ export async function sendPushToEvent(
     attempted += app.attempted;
     accepted += app.accepted;
   } catch {
-    // The app fan-out threw before it could report a count; count it as one
-    // failed channel so a broken provider is never read as delivered.
+    // The app fan-out threw before reporting a count; treat it as a failed channel.
     attempted += 1;
   }
   for (const result of await webSettled) {

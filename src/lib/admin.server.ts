@@ -82,9 +82,8 @@ export async function getAdminStats() {
     sportDistribution[s.sport] = s._count.sport;
   }
 
-  // Scheduler jobs that have recorded a failure reason — retrying and
-  // dead-lettered — plus notification dead-letters, which carry no reason but
-  // mean the same thing: the app stopped telling people. Admin-only.
+  // Scheduler failures plus notification dead-letters — both mean the app
+  // stopped telling people. Admin-only.
   const [scheduledFailures, notificationDeadLetters] = await Promise.all([
     getRecentJobFailures(),
     getRecentNotificationDeadLetters(),

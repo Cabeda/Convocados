@@ -179,13 +179,7 @@ function groupPlayerActivityJobs(jobs: Array<{ id: string; eventId: string; type
 let _drainInFlight: Promise<DrainResult> | null = null;
 let _drainAgain = false;
 
-/**
- * What one drain actually did, split so a fully dead-lettered batch cannot
- * report the same "drained" number as a clean one (#1775). `delivered` means
- * the push layer accepted at least one send (or had no device to push to) and
- * the row was marked processed; a provider outage that rejects every attempted
- * send is not delivered, so it takes the retry path and can dead-letter.
- */
+/** What one drain did, split so a dead-lettered batch cannot read as clean (#1775). */
 export interface DrainResult {
   delivered: number;
   deadLettered: number;
@@ -380,8 +374,8 @@ async function _doDrain(): Promise<DrainResult> {
             const audience = await resolveJobAudience(group.eventId, group.type, {
               excludeUserIds: group.senderClientId ? [group.senderClientId] : [],
             });
-            // Write the inbox once before the sent verdict; retries would duplicate it (#1775).
-            if (group.jobs.every((job) => job.retryCount === 0)) await createInAppNotifications(audience, group.type, group.payload);
+            // Idempotent: write the inbox before the sent verdict (#1775).
+            await createInAppNotifications(audience, group.type, group.payload);
             const pushResult = await sendPushToEvent(
               group.eventId,
               group.payload.title,
@@ -394,8 +388,6 @@ async function _doDrain(): Promise<DrainResult> {
               undefined,
               audience,
             );
-            // A total provider failure is not a delivery: retry it so the
-            // dead-letter readout can see it (#1775).
             if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
             for (const job of group.jobs) {
               await markDelivered(job);
@@ -440,8 +432,8 @@ async function _doDrain(): Promise<DrainResult> {
               ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
-            // Write the inbox once before the sent verdict; retries would duplicate it (#1775).
-            if (job.retryCount === 0) await createInAppNotifications(audience, type, payload);
+            // Idempotent: write the inbox before the sent verdict (#1775).
+            await createInAppNotifications(audience, type, payload);
             const pushResult = await sendPushToEvent(
               job.eventId,
               payload.title,
@@ -454,8 +446,6 @@ async function _doDrain(): Promise<DrainResult> {
               payload.reminderType,
               audience,
             );
-            // A total provider failure is not a delivery: retry it so the
-            // dead-letter readout can see it (#1775).
             if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
             await markDelivered(job);
             delivered += 1;
@@ -512,16 +502,17 @@ async function createInAppNotifications(
     const recipients = audience.userIds.filter((userId) => audience.decisions.get(userId) !== "vetoed");
     if (recipients.length === 0) return;
 
-    await prisma.inAppNotification.createMany({
-      data: recipients.map((userId) => ({
-        userId,
-        eventId,
-        type,
-        title: payload.title,
-        body: `${payload.key}:${JSON.stringify(payload.params)}`,
-        url: payload.url,
-      })),
+    const body = `${payload.key}:${JSON.stringify(payload.params)}`;
+    // Idempotent on a retry: insert only rows a previous attempt did not write (#1775).
+    const existing = await prisma.inAppNotification.findMany({
+      where: { eventId, type, userId: { in: recipients } },
+      select: { userId: true, body: true },
     });
+    const written = new Set(existing.map((row) => `${row.userId}\u0000${row.body}`));
+    const data = recipients
+      .filter((userId) => !written.has(`${userId}\u0000${body}`))
+      .map((userId) => ({ userId, eventId, type, title: payload.title, body, url: payload.url }));
+    if (data.length > 0) await prisma.inAppNotification.createMany({ data });
   } catch (err) {
     log.error({ eventId, type, err }, "Failed to create in-app notifications");
   }
