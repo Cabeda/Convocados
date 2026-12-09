@@ -49,6 +49,7 @@ class PaymentsViewModel @Inject constructor(private val api: ConvocadosApi) : Vi
 
     fun clearError() { _error.value = null }
 
+    /** First load: the screen shows a spinner until this answers. */
     fun load(id: String) {
         viewModelScope.launch {
             _loading.value = true
@@ -59,11 +60,19 @@ class PaymentsViewModel @Inject constructor(private val api: ConvocadosApi) : Vi
         }
     }
 
-    fun settle(eventId: String, gameId: String, eventPlayerId: String) = action { api.settleShare(eventId, gameId, eventPlayerId); load(eventId) }
-    fun settleAll(eventId: String, gameId: String) = action { api.settleAll(eventId, gameId); load(eventId) }
+    /**
+     * Re-read after a change without touching [loading]: the list stays on screen, so settling one
+     * person never blanks the whole page. A failed read keeps the last good summary.
+     */
+    private suspend fun refresh(id: String) {
+        runCatching { api.fetchSettlement(id) }.onSuccess { _data.value = it }
+    }
+
+    fun settle(eventId: String, gameId: String, eventPlayerId: String) = action { api.settleShare(eventId, gameId, eventPlayerId); refresh(eventId) }
+    fun settleAll(eventId: String, gameId: String) = action { api.settleAll(eventId, gameId); refresh(eventId) }
     /** #1236: the payer answers the check-in with "everyone paid". */
-    fun payerSettleAll(eventId: String, gameId: String) = action { api.payerMarkAllPaid(eventId, gameId); load(eventId) }
-    fun reportSent(eventId: String, gameId: String, eventPlayerId: String) = action { api.selfReportSent(eventId, gameId, eventPlayerId); load(eventId) }
+    fun payerSettleAll(eventId: String, gameId: String) = action { api.payerMarkAllPaid(eventId, gameId); refresh(eventId) }
+    fun reportSent(eventId: String, gameId: String, eventPlayerId: String) = action { api.selfReportSent(eventId, gameId, eventPlayerId); refresh(eventId) }
 
     private fun action(block: suspend () -> Unit) {
         viewModelScope.launch {
@@ -130,12 +139,12 @@ fun PaymentsScreen(eventId: String, onBack: () -> Unit, viewModel: PaymentsViewM
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (payers.isNotEmpty()) {
                                     Text(stringResource(R.string.payments_to_receive), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    payers.forEach { p -> Text(stringResource(R.string.payments_is_owed, p.name, formatMoney(p.owedToAmount, "EUR")), style = MaterialTheme.typography.bodyMedium) }
+                                    payers.forEach { p -> Text(stringResource(R.string.payments_is_owed, p.name, formatMoney(p.owedToAmount, d.currency)), style = MaterialTheme.typography.bodyMedium) }
                                 }
                                 if (debtors.isNotEmpty()) {
                                     if (payers.isNotEmpty()) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     Text(stringResource(R.string.payments_to_pay), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    debtors.forEach { p -> Text(stringResource(R.string.payments_owes, p.name, formatMoney(p.owedAmount, "EUR")), style = MaterialTheme.typography.bodyMedium) }
+                                    debtors.forEach { p -> Text(stringResource(R.string.payments_owes, p.name, formatMoney(p.owedAmount, d.currency)), style = MaterialTheme.typography.bodyMedium) }
                                 }
                             }
                         }
@@ -147,7 +156,7 @@ fun PaymentsScreen(eventId: String, onBack: () -> Unit, viewModel: PaymentsViewM
             if (d.games.isNotEmpty()) {
                 item { Text(stringResource(R.string.payments_unsettled_games), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                 items(d.games, key = { it.gameId }) { g ->
-                    SettlementGameCard(g, isManager, busy, onMarkPaid = { ep -> viewModel.settle(eventId, g.gameId, ep) }, onSettleAll = { if (isManager) viewModel.settleAll(eventId, g.gameId) else viewModel.payerSettleAll(eventId, g.gameId) }, onReportSent = { ep -> viewModel.reportSent(eventId, g.gameId, ep) }, viewerEventPlayerId = d.viewerEventPlayerId)
+                    SettlementGameCard(g, isManager, busy, onMarkPaid = { ep -> viewModel.settle(eventId, g.gameId, ep) }, onSettleAll = { if (isManager) viewModel.settleAll(eventId, g.gameId) else viewModel.payerSettleAll(eventId, g.gameId) }, onReportSent = { ep -> viewModel.reportSent(eventId, g.gameId, ep) }, viewerEventPlayerId = d.viewerEventPlayerId, currency = d.currency)
                 }
             }
         }
@@ -155,13 +164,13 @@ fun PaymentsScreen(eventId: String, onBack: () -> Unit, viewModel: PaymentsViewM
 }
 
 @Composable
-internal fun SettlementGameCard(g: SettlementGame, isManager: Boolean, busy: Boolean, onMarkPaid: (String) -> Unit, onSettleAll: () -> Unit, onReportSent: (String) -> Unit, viewerEventPlayerId: String?) {
+internal fun SettlementGameCard(g: SettlementGame, isManager: Boolean, busy: Boolean, onMarkPaid: (String) -> Unit, onSettleAll: () -> Unit, onReportSent: (String) -> Unit, viewerEventPlayerId: String?, currency: String = "EUR") {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(shortDate(g.dateTime), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    g.payerName?.let { Text(stringResource(R.string.payments_is_owed, it, formatMoney(g.total, "EUR")), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                    g.payerName?.let { Text(stringResource(R.string.payments_is_owed, it, formatMoney(g.total, currency)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
                 }
                 // #1236: the payer settles their own game from here too — same
                 // condition as web (payer && debtorCount > 0).
@@ -172,6 +181,7 @@ internal fun SettlementGameCard(g: SettlementGame, isManager: Boolean, busy: Boo
             g.rows.filter { it.status == "pending" || it.status == "sent" }.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(r.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(formatMoney(r.amount, currency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
                     when (r.status) {
                         "sent" -> Text(stringResource(R.string.payments_status_sent), color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
                         else -> {
