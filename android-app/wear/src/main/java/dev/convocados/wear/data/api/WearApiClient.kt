@@ -1,5 +1,6 @@
 package dev.convocados.wear.data.api
 
+import android.util.Log
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.data.auth.OAuthTokens
 import dev.convocados.wear.data.auth.WearTokenStore
@@ -242,12 +243,13 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
 
     /**
      * Native auth exchange — returns OAuth tokens directly, no session cookie
-     * and no second round trip.
+     * and no second round trip. Every failure is logged here, because the UI
+     * only ever shows `Throwable.toSignInMessage()`.
      */
     private suspend fun postMobileNative(
         body: Map<String, String>,
         fallback: String,
-    ): OAuthTokenResponse {
+    ): OAuthTokenResponse = try {
         val response = client.post("$baseUrl/api/auth/mobile-native") {
             contentType(ContentType.Application.Json)
             setBody(body)
@@ -259,7 +261,14 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
                 error?.error ?: error?.message ?: "$fallback (${response.status.value})",
             )
         }
-        return response.body()
+        response.body()
+    } catch (e: Exception) {
+        Log.e(TAG, "Auth exchange failed: $fallback", e)
+        throw e
+    }
+
+    private companion object {
+        const val TAG = "WearApiClient"
     }
 }
 
