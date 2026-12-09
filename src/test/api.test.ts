@@ -1520,6 +1520,140 @@ describe("PUT /api/events/[id]/sport", () => {
     // The payer fronted the venue and their own share is covered: net zero.
     expect(payerDebit.amountCents - creditAfter.amountCents).toBe(0);
   });
+
+  it("freezes the roll of a game that ended by the clock while status lags (#1746)", async () => {
+    // An ended game stays frozen even while its stored status says upcoming.
+    const endedAt = new Date(Date.now() - 86400_000);
+    const event = await prisma.event.create({
+      data: {
+        title: "Ended sport change", location: "Court",
+        dateTime: endedAt, sport: "futsal", maxPlayers: 10,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: endedAt, status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.eventCost.create({ data: { eventId: event.id, totalAmount: 60, currency: "EUR" } });
+    const eventPlayers = [];
+    for (let i = 0; i < 10; i++) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: `Player ${i}` } });
+      eventPlayers.push(ep);
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep.id, order: i, status: "active" },
+      });
+    }
+    await prisma.game.update({ where: { id: game.id }, data: { payerEventPlayerId: eventPlayers[0].id } });
+    await syncGamePayments(game.id, event.id);
+
+    const creditBefore = await prisma.walletTransaction.findFirstOrThrow({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "payment_received", direction: "credit" },
+    });
+    expect(creditBefore.amountCents).toBe(600);
+
+    const res = await updateSport(putCtx({ id: event.id }, { sport: "padel" }));
+    expect(res.status).toBe(200);
+
+    const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id, archivedAt: null } });
+    expect(rows).toHaveLength(10);
+    expect(rows.every((r) => r.amount === 6)).toBe(true);
+    const debits = await prisma.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "per_game_share", direction: "debit" },
+    });
+    expect(debits).toHaveLength(10);
+    expect(debits.every((d) => d.amountCents === 600)).toBe(true);
+    const credits = await prisma.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "payment_received", direction: "credit" },
+    });
+    expect(credits).toHaveLength(1);
+    expect(credits[0].amountCents).toBe(600);
+  });
+
+  it("does not rewrite the payment roll of a cancelled current game (#1746)", async () => {
+    const event = await prisma.event.create({
+      data: {
+        title: "Cancelled sport change", location: "Court",
+        dateTime: new Date(Date.now() + 86400_000), sport: "futsal", maxPlayers: 10,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() + 86400_000), status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.eventCost.create({ data: { eventId: event.id, totalAmount: 60, currency: "EUR" } });
+    for (let i = 0; i < 10; i++) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: `Player ${i}` } });
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep.id, order: i, status: "active" },
+      });
+    }
+    await syncGamePayments(game.id, event.id);
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    const res = await updateSport(putCtx({ id: event.id }, { sport: "padel" }));
+    expect(res.status).toBe(200);
+
+    const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id, archivedAt: null } });
+    expect(rows).toHaveLength(10);
+    expect(rows.every((r) => r.amount === 6)).toBe(true);
+    const debits = await prisma.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "per_game_share", direction: "debit" },
+    });
+    expect(debits).toHaveLength(10);
+    expect(debits.every((d) => d.amountCents === 600)).toBe(true);
+  });
+
+  it("deletes the payer's auto credit when a reprice archives the payer (#1746)", async () => {
+    // The payer fell off the lineup; their debit is reversed, so the credit must go too.
+    const event = await prisma.event.create({
+      data: {
+        title: "Sport reprice archived payer", location: "Court",
+        dateTime: new Date(Date.now() + 86400_000), sport: "futsal", maxPlayers: 10,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() + 86400_000), status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.eventCost.create({ data: { eventId: event.id, totalAmount: 60, currency: "EUR" } });
+    const eventPlayers = [];
+    for (let i = 0; i < 10; i++) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: `Player ${i}` } });
+      eventPlayers.push(ep);
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep.id, order: i, status: "active" },
+      });
+    }
+    // Payer at order 4: inside the old 10, outside the new 4.
+    await prisma.game.update({ where: { id: game.id }, data: { payerEventPlayerId: eventPlayers[4].id } });
+    await syncGamePayments(game.id, event.id);
+
+    const creditBefore = await prisma.walletTransaction.findFirstOrThrow({
+      where: { eventId: event.id, eventInstanceId: game.id, reason: "payment_received", direction: "credit" },
+    });
+    expect(creditBefore.amountCents).toBe(600);
+
+    const res = await updateSport(putCtx({ id: event.id }, { sport: "padel" }));
+    expect(res.status).toBe(200);
+
+    const payerRow = await prisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: eventPlayers[4].id } },
+    });
+    expect(payerRow.archivedAt).not.toBeNull();
+    // Both legs of the payer's own share are gone: no debit, no auto credit.
+    const payerLedger = await prisma.walletTransaction.findMany({
+      where: {
+        userId: creditBefore.userId,
+        eventInstanceId: game.id,
+        reason: { in: ["per_game_share", "payment_received"] },
+      },
+    });
+    expect(payerLedger).toHaveLength(0);
+    // The four remaining players still carry the full new share.
+    const active = await prisma.gamePayment.findMany({ where: { gameId: game.id, archivedAt: null } });
+    expect(active).toHaveLength(4);
+    expect(active.every((r) => r.amount === 15)).toBe(true);
+  });
 });
 
 // ─── GET /api/events/public ─────────────────────────────────────────────────

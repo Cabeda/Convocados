@@ -377,7 +377,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
 
   // Revert rows auto-settled as payer that are no longer the payer, then settle
   // the current player-payer. Runs for played games too (payer changes post-game).
-  const applyPayer = async () => {
+  const applyPayer = async (chargedIds: Set<string>) => {
     // The payer fronts the whole cost, including their own share. The charge
     // debit exists for every lineup player (syncChargeDebits), so the payer's
     // share needs a matching credit; otherwise they carry their own money as
@@ -412,46 +412,62 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
       data: { status: "pending", paidAt: null, method: null },
     });
     if (game?.payerEventPlayerId) {
-      await db.gamePayment.updateMany({
-        where: { gameId, eventPlayerId: game.payerEventPlayerId },
-        data: { status: "paid", paidAt: new Date(), method: "payer" },
-      });
       const payerRow = await db.gamePayment.findUnique({
         where: { gameId_eventPlayerId: { gameId, eventPlayerId: game.payerEventPlayerId } },
         include: { eventPlayer: { select: { userId: true, name: true } } },
       });
-      if (payerRow && payerRow.amount > 0) {
-        const userId = payerRow.eventPlayer.userId ?? (await ensureSystemUserId(eventId, payerRow.eventPlayer.name, db));
-        const amountCents = Math.round(payerRow.amount * 100);
-        const receivedKey = ledgerKey("received", eventId, userId, gameId);
-        // A reprice moves the payer's share after the credit was first posted.
-        // postLedgerEntry dedupes on the stable key, so rewrite the existing
-        // credit instead of leaving the old amount; otherwise the payer carries
-        // the difference as debt and the join gate blocks them.
-        const existingCredit = await db.walletTransaction.findUnique({
-          where: { idempotencyKey: receivedKey },
-          select: { id: true, amountCents: true },
+      // An archived payer's share debit is reversed; delete the auto credit too.
+      if (payerRow?.archivedAt || (payerRow && !chargedIds.has(game.payerEventPlayerId))) {
+        const userId = payerRow.eventPlayer.userId ?? systemUserId(eventId, payerRow.eventPlayer.name);
+        await db.walletTransaction.deleteMany({
+          where: {
+            eventId,
+            eventInstanceId: gameId,
+            reason: "payment_received",
+            direction: "credit",
+            userId,
+            markedById: "payer-auto",
+            idempotencyKey: ledgerKey("received", eventId, userId, gameId),
+          },
         });
-        if (existingCredit) {
-          if (existingCredit.amountCents !== amountCents) {
-            await db.walletTransaction.update({ where: { id: existingCredit.id }, data: { amountCents } });
+      } else {
+        await db.gamePayment.updateMany({
+          where: { gameId, eventPlayerId: game.payerEventPlayerId },
+          data: { status: "paid", paidAt: new Date(), method: "payer" },
+        });
+        if (payerRow && payerRow.amount > 0) {
+          const userId = payerRow.eventPlayer.userId ?? (await ensureSystemUserId(eventId, payerRow.eventPlayer.name, db));
+          const amountCents = Math.round(payerRow.amount * 100);
+          const receivedKey = ledgerKey("received", eventId, userId, gameId);
+          // A reprice moves the payer's share after the credit was first posted.
+          // postLedgerEntry dedupes on the stable key, so rewrite the existing
+          // credit instead of leaving the old amount; otherwise the payer carries
+          // the difference as debt and the join gate blocks them.
+          const existingCredit = await db.walletTransaction.findUnique({
+            where: { idempotencyKey: receivedKey },
+            select: { id: true, amountCents: true },
+          });
+          if (existingCredit) {
+            if (existingCredit.amountCents !== amountCents) {
+              await db.walletTransaction.update({ where: { id: existingCredit.id }, data: { amountCents } });
+            }
+          } else {
+            await postLedgerEntry(
+              {
+                eventId,
+                userId,
+                amountCents,
+                currency: effective.currency,
+                direction: "credit",
+                reason: "payment_received",
+                statusAfter: "paid",
+                eventInstanceId: gameId,
+                markedById: "payer-auto",
+                idempotencyKey: receivedKey,
+              },
+              db,
+            );
           }
-        } else {
-          await postLedgerEntry(
-            {
-              eventId,
-              userId,
-              amountCents,
-              currency: effective.currency,
-              direction: "credit",
-              reason: "payment_received",
-              statusAfter: "paid",
-              eventInstanceId: gameId,
-              markedById: "payer-auto",
-              idempotencyKey: receivedKey,
-            },
-            db,
-          );
         }
       }
     }
@@ -526,7 +542,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   }));
   await syncChargeDebits(db, gameId, eventId, chargedWithAmount, effective.currency, frozen);
 
-  await applyPayer();
+  await applyPayer(new Set(activeIds));
 }
 
 /**

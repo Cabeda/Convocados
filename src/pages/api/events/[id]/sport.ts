@@ -5,6 +5,7 @@ import { getDefaultMaxPlayers } from "../../../../lib/sports";
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { syncGamePayments } from "../../../../lib/settlement.server";
+import { isGameEnded } from "../../../../lib/gameStatus";
 import { enqueueNotification, drainNotificationQueue } from "../../../../lib/notificationQueue.server";
 
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -34,13 +35,17 @@ export const PUT: APIRoute = async ({ params, request }) => {
   // maxPlayers is the denominator of the per-player share, so a sport change
   // re-prices the current game. Re-sync its payment roll and ledger debits; a
   // played or cancelled game's money is frozen and must not be rewritten
-  // (ADR 0009 / ADR 0019).
+  // (ADR 0009 / ADR 0019). The clock also ends a game whose status lags.
   if (event.currentGameId) {
     const currentGame = await prisma.game.findUnique({
       where: { id: event.currentGameId },
-      select: { status: true },
+      select: { status: true, dateTime: true },
     });
-    if (currentGame && currentGame.status !== "played" && currentGame.status !== "cancelled") {
+    const frozen = currentGame
+      && (currentGame.status === "played"
+        || currentGame.status === "cancelled"
+        || isGameEnded(currentGame.dateTime, event.durationMinutes));
+    if (currentGame && !frozen) {
       await syncGamePayments(event.currentGameId, event.id);
     }
   }
