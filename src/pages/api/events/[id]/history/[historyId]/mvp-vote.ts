@@ -139,8 +139,8 @@ export const POST: APIRoute = async ({ params, request }) => {
   // Upsert vote (swap if already voted)
   const vote = await prisma.mvpVote.upsert({
     where: { gameHistoryId_voterPlayerId: { gameHistoryId: history.id, voterPlayerId } },
-    create: { gameHistoryId: history.id, voterPlayerId, voterName: voterName as string, votedForPlayerId: targetPlayerId, votedForName: targetPlayerName },
-    update: { votedForPlayerId: targetPlayerId, votedForName: targetPlayerName },
+    create: { gameHistoryId: history.id, gameId: roster.gameId, voterPlayerId, voterName: voterName as string, votedForPlayerId: targetPlayerId, votedForName: targetPlayerName },
+    update: { votedForPlayerId: targetPlayerId, votedForName: targetPlayerName, gameId: roster.gameId },
   });
   return Response.json({ ok: true, vote: { id: vote.id, votedForName: vote.votedForName } });
 };

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import type * as AuthHelpersServer from "~/lib/auth.helpers.server";
 import { prisma } from "~/lib/db.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { occurrenceRoster } from "~/lib/gameRoster.server";
 import { DELETE } from "~/pages/api/events/[id]/purge-player";
 
 vi.mock("~/lib/auth.helpers.server", async () => {
@@ -97,65 +98,57 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     expect(rating).toBeNull();
   });
 
-  it("scrubs player name from teamsSnapshot JSON", async () => {
+  it("removes the purged player's durable occurrence row and the roster read", async () => {
     await seedOwnerAndEvent();
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime: new Date(), status: "played", scoreOne: 1, scoreTwo: 0 },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    const bob = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Bob" } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: alice.id, order: 0 },
+        { gameId: game.id, eventPlayerId: bob.id, order: 1 },
+      ],
+    });
     const snapshot = JSON.stringify([
       { team: "A", players: [{ name: "Alice", order: 0 }, { name: "Charlie", order: 1 }] },
       { team: "B", players: [{ name: "Bob", order: 0 }] },
     ]);
-    await prisma.gameHistory.create({
+    const history = await prisma.gameHistory.create({
       data: {
-        eventId: "e-purge", dateTime: new Date(), status: "played",
+        eventId: "e-purge", dateTime: game.dateTime, status: "played",
         teamOneName: "A", teamTwoName: "B",
         teamsSnapshot: snapshot,
       },
     });
-    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
 
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
     const res = await DELETE(deleteCtx("e-purge", { name: "Alice" }));
     expect(res.status).toBe(200);
 
-    const history = await prisma.gameHistory.findFirst({ where: { eventId: "e-purge" } });
-    const parsed = JSON.parse(history!.teamsSnapshot!);
-    const teamA = parsed.find((t: { team: string }) => t.team === "A");
-    expect(teamA.players.map((p: { name: string }) => p.name)).not.toContain("Alice");
-    expect(teamA.players.map((p: { name: string }) => p.name)).toContain("Charlie");
-    // Orders are re-indexed
-    expect(teamA.players[0].order).toBe(0);
-  });
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Bob" } } })).toBe(1);
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: "e-purge", name: "Alice" } })).toBeNull();
+    const after = await occurrenceRoster("e-purge", { gameId: game.id, teamsSnapshot: snapshot });
+    expect(after.names).not.toContain("Alice");
+    expect(after.names).toContain("Bob");
 
-  it("keeps other players in the snapshot intact", async () => {
-    await seedOwnerAndEvent();
-    const snapshot = JSON.stringify([
-      { team: "A", players: [{ name: "Alice", order: 0 }] },
-      { team: "B", players: [{ name: "Bob", order: 0 }, { name: "Charlie", order: 1 }] },
-    ]);
-    await prisma.gameHistory.create({
-      data: {
-        eventId: "e-purge", dateTime: new Date(), status: "played",
-        teamOneName: "A", teamTwoName: "B",
-        teamsSnapshot: snapshot,
-      },
-    });
-    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
-
-    await DELETE(deleteCtx("e-purge", { name: "Alice" }));
-
-    const history = await prisma.gameHistory.findFirst({ where: { eventId: "e-purge" } });
-    const parsed = JSON.parse(history!.teamsSnapshot!);
-    const teamB = parsed.find((t: { team: string }) => t.team === "B");
-    expect(teamB.players.map((p: { name: string }) => p.name)).toEqual(["Bob", "Charlie"]);
-  });
-
-  it("scrubs player from paymentsSnapshot JSON", async () => {
+    const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(frozen!.teamsSnapshot).toBe(snapshot);
+  });  it("deletes the purged player's durable GamePayment and leaves the frozen payments snapshot alone", async () => {
     await seedOwnerAndEvent();
     const payments = JSON.stringify([
       { playerName: "Alice", amount: 5, status: "pending", method: null },
       { playerName: "Bob", amount: 5, status: "paid", method: "revolut" },
     ]);
-    await prisma.gameHistory.create({
+    const game = await prisma.game.create({ data: { eventId: "e-purge", dateTime: new Date() } });
+    const ep = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: ep.id, playerName: "Alice", amount: 5, status: "pending" },
+    });
+    const history = await prisma.gameHistory.create({
       data: {
-        eventId: "e-purge", dateTime: new Date(), status: "played",
+        eventId: "e-purge", dateTime: game.dateTime, status: "played",
         teamOneName: "A", teamTwoName: "B",
         paymentsSnapshot: payments,
       },
@@ -164,10 +157,9 @@ describe("DELETE /api/events/[id]/purge-player", () => {
 
     await DELETE(deleteCtx("e-purge", { name: "Alice" }));
 
-    const history = await prisma.gameHistory.findFirst({ where: { eventId: "e-purge" } });
-    const parsed = JSON.parse(history!.paymentsSnapshot!);
-    expect(parsed.map((p: { playerName: string }) => p.playerName)).not.toContain("Alice");
-    expect(parsed.map((p: { playerName: string }) => p.playerName)).toContain("Bob");
+    expect(await prisma.gamePayment.findFirst({ where: { gameId: game.id, playerName: "Alice" } })).toBeNull();
+    const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(frozen!.paymentsSnapshot).toBe(payments);
   });
 
   it("deletes PlayerPayment records for the player", async () => {

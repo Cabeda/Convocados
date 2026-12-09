@@ -79,9 +79,8 @@ async function authorizeClaim(
 }
 
 /**
- * Whether this anonymous identity already owns settled results. A snapshot with
- * no result is an unplayed occurrence or a lineup draw, not history: only a
- * score or a processed ELO row counts.
+ * Whether this anonymous identity already owns settled results. A scoreless
+ * occurrence is not history; reads the durable roll, not snapshots.
  */
 async function hasSettledGames(eventId: string, name: string): Promise<boolean> {
   const rating = await prisma.playerRating.findUnique({
@@ -90,28 +89,17 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
   });
   if (rating && rating.gamesPlayed > 0) return true;
 
-  const histories = await prisma.gameHistory.findMany({
-    where: { eventId, teamsSnapshot: { contains: name } },
-    select: {
-      teamsSnapshot: true,
-      scoreOne: true,
-      scoreTwo: true,
-      eloProcessed: true,
+  const settled = await prisma.gameParticipant.findFirst({
+    where: {
+      eventPlayer: { eventId, name },
+      game: {
+        eventId,
+        OR: [{ scoreOne: { not: null } }, { scoreTwo: { not: null } }, { eloProcessed: true }],
+      },
     },
+    select: { id: true },
   });
-  for (const history of histories) {
-    if (!history.teamsSnapshot) continue;
-    if (history.scoreOne === null && history.scoreTwo === null && !history.eloProcessed) continue;
-    try {
-      const teams = JSON.parse(history.teamsSnapshot) as {
-        players?: { name?: string }[];
-      }[];
-      if (teams.some((team) => team.players?.some((p) => p.name === name))) return true;
-    } catch {
-      // malformed JSON — not a match
-    }
-  }
-  return false;
+  return settled !== null;
 }
 
 export async function claimPlayer(
@@ -221,35 +209,15 @@ export async function claimPlayer(
         });
       }
 
-      // Carry the snapshot forward under the claimed name. Event-level access on
-      // a locked Event never reaches this loop with a settled row (the guard
-      // above refuses it); an unlocked Event or a matching invite token inherits
-      // the row's own history, as ADR 0026 promises.
-      const histories = await tx.gameHistory.findMany({
-        where: { eventId },
-        select: { id: true, teamsSnapshot: true },
+      // Keep the denormalized payment name on the roster identity (ADR 0016).
+      await tx.gamePayment.updateMany({
+        where: { playerName: oldName, game: { eventId } },
+        data: { playerName: userName },
       });
-      for (const h of histories) {
-        if (!h.teamsSnapshot || !h.teamsSnapshot.includes(oldName)) continue;
-        try {
-          const teams: { team: string; players: { name: string; order: number }[] }[] = JSON.parse(h.teamsSnapshot);
-          let changed = false;
-          for (const team of teams) {
-            for (const p of team.players) {
-              if (p.name === oldName) {
-                p.name = userName;
-                changed = true;
-              }
-            }
-          }
-          if (changed) {
-            await tx.gameHistory.update({
-              where: { id: h.id },
-              data: { teamsSnapshot: JSON.stringify(teams) },
-            });
-          }
-        } catch { /* malformed JSON — skip */ }
-      }
+
+      // Adoption, not a snapshot rewrite: the stable EventPlayer id already
+      // owns the claimed identity's durable occurrence rows. An unlocked Event
+      // or a matching invite token inherits the row's own history (ADR 0026).
     });
   } catch (err: unknown) {
     if (err instanceof Error && err.message === "CLAIM_RACE") {

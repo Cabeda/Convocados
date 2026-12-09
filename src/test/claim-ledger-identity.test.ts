@@ -70,6 +70,7 @@ describe("claiming an anonymous player inherits their ledger", () => {
     await claimPlayer(eventId, { playerId: guestEpId, userId: user.id, userName: user.name });
 
     expect(await prisma.walletTransaction.count({ where: { eventId, userId: systemId } })).toBe(0);
+    expect((await prisma.gamePayment.findMany({ where: { gameId } })).map((p) => p.playerName)).toEqual(["New Name"]);
 
     const outstanding = await getOutstandingBalance(eventId, "New Name");
     expect(outstanding.amount).toBe(10);

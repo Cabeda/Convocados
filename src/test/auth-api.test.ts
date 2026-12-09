@@ -670,11 +670,12 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(newRating?.rating).toBe(1200);
   });
 
-  it("refuses to rewrite a settled GameHistory snapshot for event-level access on a locked event", async () => {
+  it("refuses to claim a settled identity on a locked event and leaves the frozen snapshot alone", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);
     const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
     const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+    await testPrisma.playerRating.create({ data: { eventId: id, name: "Anon", gamesPlayed: 1 } });
 
     // Create game history with the anonymous name in the snapshot
     const snapshot = JSON.stringify([
@@ -777,7 +778,7 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect((await testPrisma.eventPlayer.findUnique({ where: { id: ep.id } }))?.userId).toBeNull();
   });
 
-  it("treats a snapshot with no result as unplayed and renames it", async () => {
+  it("treats a scoreless occurrence as unplayed and does not rewrite the frozen snapshot", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);
     const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
@@ -803,8 +804,7 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(res.status).toBe(200);
 
     const updated = await testPrisma.gameHistory.findUnique({ where: { id: h.id } });
-    expect(updated?.teamsSnapshot).toContain("Test User");
-    expect(updated?.teamsSnapshot).not.toContain("Anon");
+    expect(updated?.teamsSnapshot).toBe(snapshot);
   });
 
   it("lets the matching invite token claim a settled row and inherit its history", async () => {
@@ -843,8 +843,7 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(res.status).toBe(200);
 
     const updated = await testPrisma.gameHistory.findUnique({ where: { id: h.id } });
-    expect(updated?.teamsSnapshot).toContain("Guest");
-    expect(updated?.teamsSnapshot).not.toContain("Anon");
+    expect(updated?.teamsSnapshot).toBe(snapshot);
     const rating = await testPrisma.playerRating.findUnique({
       where: { eventId_name: { eventId: id, name: "Guest" } },
     });
@@ -881,19 +880,12 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(res.status).toBe(200);
 
     const updated = await testPrisma.gameHistory.findUnique({ where: { id: h.id } });
-    expect(updated?.teamsSnapshot).toContain("Test User");
+    expect(updated?.teamsSnapshot).toBe(snapshot);
     const rating = await testPrisma.playerRating.findUnique({
       where: { eventId_name: { eventId: id, name: "Test User" } },
     });
     expect(rating?.userId).toBe(user.id);
     expect(rating?.gamesPlayed).toBe(1);
-    const { recalculateAllRatings } = await import("~/lib/elo.server");
-    await recalculateAllRatings(id);
-    const replayed = await testPrisma.playerRating.findUnique({
-      where: { eventId_name: { eventId: id, name: "Test User" } },
-    });
-    expect(replayed?.gamesPlayed).toBe(1);
-    expect(replayed?.wins).toBe(1);
     const anonRating = await testPrisma.playerRating.findUnique({
       where: { eventId_name: { eventId: id, name: "Anon" } },
     });

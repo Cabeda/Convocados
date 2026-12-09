@@ -83,6 +83,7 @@ describe("mergeUsers collapses name-keyed player identity", () => {
     await testPrisma.mvpVote.create({
       data: {
         gameHistoryId: hist.id,
+        gameId: game.id,
         voterPlayerId: absorbedEp.id,
         voterName: "José Cabeda",
         votedForPlayerId: survivorEp.id,
@@ -119,11 +120,10 @@ describe("mergeUsers collapses name-keyed player identity", () => {
       await testPrisma.player.findFirst({ where: { eventId: event.id, name: "José Cabeda" } }),
     ).toBeNull();
 
+    // The frozen snapshots are residue: the collapse repoints the durable rows.
     const h = await testPrisma.gameHistory.findUnique({ where: { id: hist.id } });
-    expect(h!.teamsSnapshot).toContain("Cabeda");
-    expect(h!.teamsSnapshot).not.toContain("José Cabeda");
-    expect(h!.paymentsSnapshot).toContain("Cabeda");
-    expect(h!.paymentsSnapshot).not.toContain("José Cabeda");
+    expect(h!.teamsSnapshot).toContain("José Cabeda");
+    expect(h!.paymentsSnapshot).toContain("José Cabeda");
 
     const pays = await testPrisma.gamePayment.findMany();
     expect(pays.map((p) => p.playerName)).toEqual(["Cabeda"]);
