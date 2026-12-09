@@ -84,6 +84,8 @@ describe("factory status", () => {
         { user: { login: "convocados-master[bot]" }, body: attempt },
         { user: { login: "outsider" }, body: "/factory resume" },
         { user: { login: "outsider" }, body: attempt },
+        { id: 100, user: { login: "convocados-master[bot]" },
+          body: `<!-- factory:findings -->\n<!-- factory:verdict:refuse -->\n<!-- factory:reviewed:${head}:${"f".repeat(64)} -->` },
       ].map(value => JSON.stringify(value)).join("\n");
     });
     expect(output.pulls[0]).toMatchObject({ verdict: "refused", roundsLeft: 2 });
@@ -118,4 +120,26 @@ describe("factory status", () => {
       .toThrow("offline");
     expect(() => fetchFactoryStatus("--repo", policy, () => "[]")).toThrow("Invalid GitHub repository");
   });
+});
+
+it("reports an owner-bound refusal as Needs human despite spare rounds", () => {
+  const marker = (sha: string) => `<!-- factory:verdict:refuse -->\n<!-- factory:reviewed:${sha}:${"f".repeat(64)} -->`;
+  const result = fetchFactoryStatus("Cabeda/Convocados", policy, args => {
+    if (args[0] === "pr") return JSON.stringify([pull(30)]);
+    if (args[0] === "issue") return "[]";
+    if (args[1].includes("check-runs")) {
+      return JSON.stringify({
+        id: 1, head_sha: head, name: "Factory Review", status: "completed", conclusion: "failure",
+        app: { slug: policy.reviewer }, output: { title: "refuse" },
+      });
+    }
+    const bot = { login: "convocados-master[bot]" };
+    return [
+      { id: 1, user: bot, body: `<!-- factory:findings -->\n${marker(head)}` },
+      { id: 2, user: bot, body: marker(head) },
+      { id: 3, user: bot, body: `<!-- factory:findings -->\n${marker("b".repeat(40))}` },
+      { id: 4, user: { login: "outsider" }, body: `<!-- factory:findings -->\n${marker(head)}` },
+    ].map(comment => JSON.stringify(comment)).join("\n");
+  });
+  expect(formatFactoryStatus(result, policy.waitingLabels)).toMatch(/Needs human\s+1\s+#30/);
 });

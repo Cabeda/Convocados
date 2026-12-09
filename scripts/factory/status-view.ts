@@ -6,7 +6,7 @@ export interface StatusPull extends OpenChange {
   isCrossRepository: boolean;
   mergeable: string;
   reviewDecision: string | null;
-  verdict?: "approved" | "refused" | "pending";
+  verdict?: "approved" | "refused" | "pending" | "needs-human";
   roundsLeft?: number;
 }
 
@@ -19,7 +19,7 @@ const states = ["Awaiting review", "Refused (rounds left)", "Approved / unmerged
 type PullState = typeof states[number];
 
 function pullState(pull: StatusPull, held: boolean): PullState {
-  if (held) return "Needs human";
+  if (held || pull.verdict === "needs-human") return "Needs human";
   if (pull.isDraft) return "Draft";
   if (pull.mergeable === "CONFLICTING") return "Conflicting";
   if (pull.verdict === "refused") return pull.roundsLeft ? "Refused (rounds left)" : "Needs human";
