@@ -1,10 +1,12 @@
 package dev.convocados.wear.data.api
 
+import android.util.Log
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.data.auth.OAuthTokens
 import dev.convocados.wear.data.auth.WearTokenStore
 import io.ktor.client.*
 import io.ktor.client.call.*
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
@@ -12,10 +14,8 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import javax.inject.Inject
@@ -27,6 +27,10 @@ import javax.net.ssl.X509TrustManager
 @Singleton
 class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) {
 
+    internal constructor(tokenStore: WearTokenStore, engine: HttpClientEngine) : this(tokenStore) {
+        client = buildClient(engine)
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -34,7 +38,20 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
         explicitNulls = false
     }
 
-    private val client = HttpClient(OkHttp) {
+    private var client: HttpClient = buildClient(defaultEngine())
+
+    /** Debug builds talk to a local dev server with a self-signed certificate. */
+    private fun defaultEngine(): HttpClientEngine = OkHttp.create {
+        if (BuildConfig.DEBUG) config {
+            sslSocketFactory(
+                trustAllSslContext.socketFactory,
+                trustAllCerts[0] as X509TrustManager,
+            )
+            hostnameVerifier { _, _ -> true }
+        }
+    }
+
+    private fun buildClient(engine: HttpClientEngine): HttpClient = HttpClient(engine) {
         install(ContentNegotiation) { json(this@WearApiClient.json) }
         install(HttpTimeout) {
             requestTimeoutMillis = 10_000
@@ -44,17 +61,6 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
             contentType(ContentType.Application.Json)
         }
         followRedirects = false
-        if (dev.convocados.wear.BuildConfig.DEBUG) {
-            engine {
-                config {
-                    sslSocketFactory(
-                        trustAllSslContext.socketFactory,
-                        trustAllCerts[0] as X509TrustManager,
-                    )
-                    hostnameVerifier { _, _ -> true }
-                }
-            }
-        }
     }
 
     private val baseUrl: String get() = tokenStore.getServerUrl()
@@ -215,107 +221,60 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
     }
 
     /**
-     * Exchange email/password for Convocados OAuth tokens.
+     * Sign in with Google on the watch: hand the Credential Manager ID token to
+     * /api/auth/mobile-native, the same exchange the phone performs (#2270).
      */
-    suspend fun loginWithEmail(email: String, password: String): OAuthTokenResponse {
-        val response = client.post("$baseUrl/api/auth/sign-in/email") {
+    suspend fun exchangeGoogleToken(idToken: String): OAuthTokenResponse =
+        postMobileNative(
+            mapOf("action" to "google-id-token", "idToken" to idToken),
+            "Google sign-in failed",
+        )
+
+    /**
+     * Sign in with email/password. This is the wearer's second sign-in path, not
+     * a dev shortcut: only the prefilled "Dev Login" button is gated on build
+     * credentials, the form itself ships.
+     */
+    suspend fun signInWithEmail(email: String, password: String): OAuthTokenResponse =
+        postMobileNative(
+            mapOf("action" to "email-signin", "email" to email, "password" to password),
+            "Sign-in failed",
+        )
+
+    /**
+     * Native auth exchange — returns OAuth tokens directly, no session cookie
+     * and no second round trip. Every failure is logged here, because the UI
+     * only ever shows `Throwable.toSignInMessage()`.
+     */
+    private suspend fun postMobileNative(
+        body: Map<String, String>,
+        fallback: String,
+    ): OAuthTokenResponse = try {
+        val response = client.post("$baseUrl/api/auth/mobile-native") {
             contentType(ContentType.Application.Json)
-            setBody(mapOf("email" to email, "password" to password))
+            setBody(body)
         }
         if (!response.status.isSuccess()) {
-            val errorBody = runCatching { response.bodyAsText() }.getOrDefault("")
-            throw ApiException(response.status.value, "Email login failed: $errorBody")
+            val error = runCatching { response.body<MobileAuthError>() }.getOrNull()
+            throw ApiException(
+                response.status.value,
+                error?.error ?: error?.message ?: "$fallback (${response.status.value})",
+            )
         }
-        return response.body()
+        response.body()
+    } catch (e: Exception) {
+        Log.e(TAG, "Auth exchange failed: $fallback", e)
+        throw e
     }
 
-    /**
-     * Exchange a Google ID token for Convocados OAuth tokens (standalone, no phone).
-     *
-     * 1. Signs in to better-auth using the Google ID token (built-in social
-     *    sign-in with ID token) to obtain a session cookie.
-     * 2. Exchanges that session for OAuth access/refresh tokens via the
-     *    mobile-callback flow (same as the email path).
-     */
-    suspend fun exchangeGoogleToken(idToken: String): OAuthTokenResponse {
-        val signInResponse = client.post("$baseUrl/api/auth/sign-in/social") {
-            contentType(ContentType.Application.Json)
-            setBody(buildJsonObject {
-                put("provider", "google")
-                putJsonObject("idToken") { put("token", idToken) }
-            })
-        }
-        if (!signInResponse.status.isSuccess()) {
-            val errorBody = runCatching { signInResponse.bodyAsText() }.getOrDefault("")
-            throw ApiException(signInResponse.status.value, "Google sign-in failed: $errorBody")
-        }
-
-        val cookies = signInResponse.headers.getAll("Set-Cookie")
-            ?.joinToString("; ") { it.substringBefore(";") }
-            ?: throw ApiException(401, "No session cookie returned")
-
-        return exchangeSessionForTokens(cookies)
-    }
-
-    /**
-     * Given a better-auth session cookie, run the mobile-callback flow to get
-     * OAuth access/refresh tokens for the mobile-app client.
-     */
-    private suspend fun exchangeSessionForTokens(cookies: String): OAuthTokenResponse {
-        // RFC 8252: mint the PKCE verifier on the watch; only the S256
-        // challenge is sent when requesting the code.
-        val verifier = dev.convocados.wear.data.auth.Pkce.generateVerifier()
-        val challenge = dev.convocados.wear.data.auth.Pkce.challenge(verifier)
-
-        // GET mobile-callback to get a one-time code (redirect carries it)
-        val callbackResponse = client.get("$baseUrl/api/auth/mobile-callback") {
-            header("Cookie", cookies)
-            parameter("redirect_uri", "convocados://auth")
-            parameter("code_challenge", challenge)
-            parameter("code_challenge_method", "S256")
-        }
-
-        val redirectLocation = callbackResponse.headers["Location"]
-            ?: throw ApiException(400, "No redirect from mobile-callback")
-
-        val code = redirectLocation.substringAfter("code=").substringBefore("&")
-        if (code.isBlank()) throw ApiException(400, "No code in redirect: $redirectLocation")
-
-        // Exchange the one-time code for OAuth tokens
-        val tokenResponse = client.post("$baseUrl/api/auth/mobile-callback") {
-            contentType(ContentType.Application.Json)
-            setBody(mapOf("code" to code, "code_verifier" to verifier))
-        }
-        if (!tokenResponse.status.isSuccess()) {
-            val errorBody = runCatching { tokenResponse.bodyAsText() }.getOrDefault("")
-            throw ApiException(tokenResponse.status.value, "Token exchange failed: $errorBody")
-        }
-        return tokenResponse.body()
-    }
-
-    /**
-     * Sign in with email/password, then exchange the session for OAuth tokens
-     * via the mobile-callback flow. Used for local dev bypass on the watch.
-     */
-    suspend fun signInWithEmail(email: String, password: String): OAuthTokenResponse {
-        // Step 1: Sign in to get a session cookie
-        val signInResponse = client.post("$baseUrl/api/auth/sign-in/email") {
-            contentType(ContentType.Application.Json)
-            setBody(mapOf("email" to email, "password" to password))
-        }
-        if (!signInResponse.status.isSuccess()) {
-            val errorBody = runCatching { signInResponse.bodyAsText() }.getOrDefault("")
-            throw ApiException(signInResponse.status.value, "Sign-in failed: $errorBody")
-        }
-
-        // Extract session cookie
-        val cookies = signInResponse.headers.getAll("Set-Cookie")
-            ?.joinToString("; ") { it.substringBefore(";") }
-            ?: throw ApiException(401, "No session cookie returned")
-
-        return exchangeSessionForTokens(cookies)
+    private companion object {
+        const val TAG = "WearApiClient"
     }
 }
+
+/** Error body from /api/auth/mobile-native; either field may carry the reason. */
+@Serializable
+private data class MobileAuthError(val error: String? = null, val message: String? = null)
 
 class ApiException(val code: Int, message: String) : Exception(message)
 
