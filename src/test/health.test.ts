@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET, resetHealthCache, resetHealthProvenanceLog } from "~/pages/api/health";
+import { drainNotificationQueue } from "~/lib/notificationQueue.server";
+import { getAdminStats } from "~/lib/admin.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
@@ -27,6 +29,10 @@ beforeEach(async () => {
   );
   await prisma.schedulerHeartbeat.deleteMany();
   await prisma.scheduledJob.deleteMany();
+  await prisma.notificationJob.deleteMany();
+  await prisma.inAppNotification.deleteMany();
+  await prisma.appPushToken.deleteMany();
+  await prisma.eventFollow.deleteMany();
   await prisma.player.deleteMany();
   await prisma.event.deleteMany();
   await prisma.session.deleteMany();
@@ -475,7 +481,7 @@ describe("GET /api/health", () => {
       const res = await GET(ctx());
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(body.scheduler).toEqual({ running: true, failedJobs: 0 });
+      expect(body.scheduler).toEqual({ running: true, failedJobs: 0, notificationDeadLetters: 0 });
     } finally {
       process.env.NODE_ENV = oldNodeEnv;
     }
@@ -502,7 +508,7 @@ describe("GET /api/health", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       // Dead letters don't fail the health check, but they must be visible.
-      expect(body.scheduler).toEqual({ running: true, failedJobs: 1 });
+      expect(body.scheduler).toEqual({ running: true, failedJobs: 1, notificationDeadLetters: 0 });
       expect(body.status).toBe("ok");
       // This test runs without a Litestream daemon, so `degraded` is set for
       // that separate reason; dead letters themselves never degrade health.
@@ -527,7 +533,7 @@ describe("GET /api/health", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.status).toBe("ok");
-      expect(body.scheduler).toEqual({ running: false, failedJobs: 0 });
+      expect(body.scheduler).toEqual({ running: false, failedJobs: 0, notificationDeadLetters: 0 });
       expect(body.degraded).toBe(true);
     } finally {
       process.env.NODE_ENV = oldNodeEnv;
@@ -542,7 +548,7 @@ describe("GET /api/health", () => {
       const res = await GET(ctx());
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(body.scheduler).toEqual({ running: false, failedJobs: 0 });
+      expect(body.scheduler).toEqual({ running: false, failedJobs: 0, notificationDeadLetters: 0 });
       expect(body.degraded).toBe(true);
     } finally {
       process.env.NODE_ENV = oldNodeEnv;
@@ -602,7 +608,7 @@ describe("GET /api/health", () => {
       expect(res.status).toBe(503);
       const body = await res.json();
       expect(body.degraded).toBe(true);
-      expect(body.scheduler).toEqual({ running: false, failedJobs: 0 });
+      expect(body.scheduler).toEqual({ running: false, failedJobs: 0, notificationDeadLetters: 0 });
     } finally {
       process.env.NODE_ENV = oldNodeEnv;
       vi.doUnmock("node:child_process");
@@ -632,10 +638,138 @@ describe("GET /api/health", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.degraded).toBeUndefined();
-      expect(body.scheduler).toEqual({ running: true, failedJobs: 0 });
+      expect(body.scheduler).toEqual({ running: true, failedJobs: 0, notificationDeadLetters: 0 });
     } finally {
       process.env.NODE_ENV = oldNodeEnv;
       vi.doUnmock("node:child_process");
+    }
+  });
+});
+
+/** #1775 — an exhausted notification must leave a readout, not vanish. */
+describe("notification dead-letter visibility (#1775)", () => {
+  const EVENT_ID = "evt-dead-letter-visibility";
+  const USER_ID = "u-dead-letter";
+  async function seedEvent(withDevice: boolean) {
+    await prisma.event.create({
+      data: { id: EVENT_ID, title: "Dead Letter", location: "Pitch", dateTime: new Date(Date.now() + 86_400_000), maxPlayers: 10 },
+    });
+    await prisma.user.create({ data: { id: USER_ID, name: "Ana", email: "ana@test.com", emailVerified: true } });
+    await prisma.player.create({ data: { eventId: EVENT_ID, name: "Ana", userId: USER_ID, order: 0 } });
+    await prisma.eventFollow.create({ data: { eventId: EVENT_ID, userId: USER_ID } });
+    if (withDevice) await prisma.appPushToken.create({ data: { userId: USER_ID, token: "device-token", platform: "android" } });
+  }
+  function seedJob(retryCount = 0, failedAt?: Date) {
+    const payload = JSON.stringify({ title: "Dead Letter", key: "notifyPlayerJoined", params: { name: "Ana" }, url: `/events/${EVENT_ID}`, spotsLeft: 3 });
+    return prisma.notificationJob.create({ data: { eventId: EVENT_ID, type: "player_joined", payload, retryCount, ...(failedAt ? { failedAt } : {}) } });
+  }
+  function seedFewSpotsJob(createdAt?: Date) {
+    const payload = { title: "Dead Letter", key: "notifyFewSpotsLeft", params: { title: "Dead Letter", n: "3" }, url: `/events/${EVENT_ID}?action=join`, spotsLeft: 3 };
+    return prisma.notificationJob.create({ data: { eventId: EVENT_ID, type: "few_spots_left", payload: JSON.stringify(payload), ...(createdAt ? { createdAt } : {}) } });
+  }
+  beforeEach(() => {
+    delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+    delete process.env.VAPID_PUBLIC_KEY;
+    delete process.env.VAPID_PRIVATE_KEY;
+  });
+  it("does not count a provider failure as delivered, and dead-letters at the retry budget", async () => {
+    await seedEvent(true);
+    const job = await seedJob(2);
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
+    const failed = await prisma.notificationJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(failed.failedAt).not.toBeNull();
+    expect(failed.processedAt).toBeNull();
+  });
+
+  it("counts every job in a collapsed player-activity batch", async () => {
+    await seedEvent(false);
+    await seedJob();
+    await seedJob();
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 2, deadLettered: 0 });
+  });
+
+  it("dead-letters every job in a collapsed batch when the provider fails", async () => {
+    await seedEvent(true);
+    await seedJob(2);
+    await seedJob(2);
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 2 });
+  });
+
+  it("keeps the in-app notification when the provider cannot send the push", async () => {
+    await seedEvent(true);
+    await seedJob();
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+    // Push cannot land, so the inbox is the only channel left.
+    const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
+    expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
+  });
+  it.each<[string, number[]]>([["a job already retrying, exactly once", [1]], ["a fresh job grouped with a retrying one", [0, 1]]])("creates the inbox row for %s", async (_label, retries) => {
+    await seedEvent(true);
+    for (const retryCount of retries) await seedJob(retryCount);
+    // A retry must write a row it never wrote, and not duplicate one it did (#1775).
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
+    const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
+    expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
+  });
+
+  it("writes a second inbox row for a later notification with the same content", async () => {
+    await seedEvent(false);
+    await seedFewSpotsJob();
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
+    const first = await prisma.inAppNotification.findFirstOrThrow({ where: { userId: USER_ID, eventId: EVENT_ID } });
+    // ADR 0017 refires few_spots_left with the same title and count: a new notification, not a retry (#1775).
+    await seedFewSpotsJob(new Date(first.createdAt.getTime() + 1000));
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
+    const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID }, orderBy: { createdAt: "asc" } });
+    expect(inbox.map((n) => n.type)).toEqual(["few_spots_left", "few_spots_left"]);
+  });
+
+  it("reports 24h NotificationJob dead-letters beside scheduler.failedJobs", async () => {
+    const oldNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await seedEvent(false);
+      await seedJob(2, new Date());
+      await prisma.schedulerHeartbeat.upsert({ where: { id: "scheduler" }, create: { id: "scheduler", lastSeenAt: new Date() }, update: { lastSeenAt: new Date() } });
+      const res = await GET(ctx());
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.scheduler.failedJobs).toBe(0);
+      expect(body.scheduler.notificationDeadLetters).toBe(1);
+    } finally {
+      process.env.NODE_ENV = oldNodeEnv;
+    }
+  });
+
+  it("lists notification dead-letters with type, event and failedAt in admin", async () => {
+    await seedEvent(false);
+    const failedAt = new Date();
+    const job = await seedJob(2, failedAt);
+    const stats = await getAdminStats();
+    const row = stats.jobFailures.find((failure) => failure.id === job.id);
+    expect(row).toBeDefined();
+    expect(row?.type).toBe("player_joined");
+    expect(row?.eventId).toBe(EVENT_ID);
+    expect(row?.failedAt?.getTime()).toBe(failedAt.getTime());
+    expect(row?.deadLettered).toBe(true);
+    expect(row?.source).toBe("notification");
+  });
+
+  it("counts a provider-accepted device send as delivered, not dead-lettered", async () => {
+    const { generateKeyPairSync } = await import("crypto");
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({ project_id: "test-project", client_email: "sa@test.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "tok", expires_in: 3600 }) }).mockResolvedValueOnce({ ok: true, json: async () => ({ name: "projects/test/messages/1" }) });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await seedEvent(true);
+      await seedJob();
+      await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
+      expect(fetchMock.mock.calls.some(([url]) => new URL(String(url)).hostname === "fcm.googleapis.com")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      delete process.env.FCM_SERVICE_ACCOUNT_JSON;
     }
   });
 });

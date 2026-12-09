@@ -159,7 +159,22 @@ export async function getRecentJobFailures(limit = 50) {
       lastError: true,
     },
   });
-  return rows.map((r) => ({ ...r, deadLettered: r.failedAt !== null }));
+  return rows.map((r) => ({ ...r, deadLettered: r.failedAt !== null, source: "scheduled" as const }));
+}
+
+/** NotificationJob dead-letters inside the failed-job window (#1775). */
+export async function countNotificationDeadLetters(now: Date = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - FAILED_JOB_WINDOW_HOURS * 3_600_000);
+  return prisma.notificationJob.count({ where: { failedAt: { gte: since } } });
+}
+
+/** Notification dead-letters, newest first, for the admin failure table. */
+export async function getRecentNotificationDeadLetters(limit = 50) {
+  const rows = await prisma.notificationJob.findMany({
+    where: { failedAt: { not: null } }, orderBy: { failedAt: "desc" }, take: limit,
+    select: { id: true, type: true, eventId: true, retryCount: true, failedAt: true },
+  });
+  return rows.map((r) => ({ ...r, runAt: r.failedAt as Date, lastError: null, deadLettered: true, source: "notification" as const }));
 }
 
 /**
