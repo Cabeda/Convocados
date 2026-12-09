@@ -371,7 +371,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
 
   // Revert rows auto-settled as payer that are no longer the payer, then settle
   // the current player-payer. Runs for played games too (payer changes post-game).
-  const applyPayer = async () => {
+  const applyPayer = async (chargedIds: Set<string>) => {
     // The payer fronts the whole cost, including their own share. The charge
     // debit exists for every lineup player (syncChargeDebits), so the payer's
     // share needs a matching credit; otherwise they carry their own money as
@@ -406,31 +406,63 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
       data: { status: "pending", paidAt: null, method: null },
     });
     if (game?.payerEventPlayerId) {
-      await db.gamePayment.updateMany({
-        where: { gameId, eventPlayerId: game.payerEventPlayerId },
-        data: { status: "paid", paidAt: new Date(), method: "payer" },
-      });
       const payerRow = await db.gamePayment.findUnique({
         where: { gameId_eventPlayerId: { gameId, eventPlayerId: game.payerEventPlayerId } },
         include: { eventPlayer: { select: { userId: true, name: true } } },
       });
-      if (payerRow && payerRow.amount > 0) {
-        const userId = payerRow.eventPlayer.userId ?? (await ensureSystemUserId(eventId, payerRow.eventPlayer.name, db));
-        await postLedgerEntry(
-          {
+      // An archived payer's share debit is reversed; delete the auto credit too.
+      if (payerRow?.archivedAt || (payerRow && !chargedIds.has(game.payerEventPlayerId))) {
+        const userId = payerRow.eventPlayer.userId ?? systemUserId(eventId, payerRow.eventPlayer.name);
+        await db.walletTransaction.deleteMany({
+          where: {
             eventId,
-            userId,
-            amountCents: Math.round(payerRow.amount * 100),
-            currency: effective.currency,
-            direction: "credit",
-            reason: "payment_received",
-            statusAfter: "paid",
             eventInstanceId: gameId,
+            reason: "payment_received",
+            direction: "credit",
+            userId,
             markedById: "payer-auto",
             idempotencyKey: ledgerKey("received", eventId, userId, gameId),
           },
-          db,
-        );
+        });
+      } else {
+        await db.gamePayment.updateMany({
+          where: { gameId, eventPlayerId: game.payerEventPlayerId },
+          data: { status: "paid", paidAt: new Date(), method: "payer" },
+        });
+        if (payerRow && payerRow.amount > 0) {
+          const userId = payerRow.eventPlayer.userId ?? (await ensureSystemUserId(eventId, payerRow.eventPlayer.name, db));
+          const amountCents = Math.round(payerRow.amount * 100);
+          const receivedKey = ledgerKey("received", eventId, userId, gameId);
+          // A reprice moves the payer's share after the credit was first posted.
+          // postLedgerEntry dedupes on the stable key, so rewrite the existing
+          // credit instead of leaving the old amount; otherwise the payer carries
+          // the difference as debt and the join gate blocks them.
+          const existingCredit = await db.walletTransaction.findUnique({
+            where: { idempotencyKey: receivedKey },
+            select: { id: true, amountCents: true },
+          });
+          if (existingCredit) {
+            if (existingCredit.amountCents !== amountCents) {
+              await db.walletTransaction.update({ where: { id: existingCredit.id }, data: { amountCents } });
+            }
+          } else {
+            await postLedgerEntry(
+              {
+                eventId,
+                userId,
+                amountCents,
+                currency: effective.currency,
+                direction: "credit",
+                reason: "payment_received",
+                statusAfter: "paid",
+                eventInstanceId: gameId,
+                markedById: "payer-auto",
+                idempotencyKey: receivedKey,
+              },
+              db,
+            );
+          }
+        }
       }
     }
   };
@@ -504,7 +536,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   }));
   await syncChargeDebits(db, gameId, eventId, chargedWithAmount, effective.currency, frozen);
 
-  await applyPayer();
+  await applyPayer(new Set(activeIds));
 }
 
 /**
@@ -528,18 +560,42 @@ async function syncChargeDebits(
     return;
   }
 
+  // Pre-game the roll is live: a maxPlayers or cost change moves the share, so
+  // an existing debit must follow it. Rewriting in place keeps the stable key
+  // (postLedgerEntry alone would dedupe and leave the old amount).
+  const existingDebits = await db.walletTransaction.findMany({
+    where: {
+      eventId,
+      eventInstanceId: gameId,
+      reason: "per_game_share",
+      direction: "debit",
+      idempotencyKey: { not: null },
+    },
+    select: { id: true, idempotencyKey: true, amountCents: true },
+  });
+  const debitByKey = new Map(existingDebits.map((row) => [row.idempotencyKey as string, row]));
+
   for (const p of charged) {
     const userId = p.eventPlayer.userId ?? (await ensureSystemUserId(eventId, p.eventPlayer.name, db));
+    const amountCents = Math.round(p.amount * 100);
+    const key = ledgerKey("share", eventId, userId, gameId);
+    const existing = debitByKey.get(key);
+    if (existing) {
+      if (existing.amountCents !== amountCents) {
+        await db.walletTransaction.update({ where: { id: existing.id }, data: { amountCents } });
+      }
+      continue;
+    }
     await postLedgerEntry(
       {
         eventId,
         userId,
-        amountCents: Math.round(p.amount * 100),
+        amountCents,
         currency,
         direction: "debit",
         reason: "per_game_share",
         eventInstanceId: gameId,
-        idempotencyKey: ledgerKey("share", eventId, userId, gameId),
+        idempotencyKey: key,
       },
       db,
     );
@@ -1251,6 +1307,11 @@ export async function getSettlementSummary(
     const payerIsPlayer = !!payerName && !!game.payerEventPlayer;
     const payerEventPlayerId = game.payerStoodDownAt ? null : (game.payerEventPlayer?.id ?? null);
 
+    // The payer holds the money, so they see who still owes and settle each
+    // share — the same view a manager has of this one game.
+    const viewerIsPayer = payerEventPlayerId !== null && payerEventPlayerId === viewerEventPlayerId;
+    const seesAllRows = isManager || viewerIsPayer;
+
     const debtors = activeRows.filter((r) => r.status === "pending" || r.status === "sent");
     const unsettled = debtors.length > 0;
     if (!unsettled) continue; // auto-settled — drops off the page
@@ -1264,15 +1325,16 @@ export async function getSettlementSummary(
       mode: (game.paymentMode as PaymentMode | null) ?? "tracked",
       payerName,
       payerIsPlayer,
-      viewerIsPayer: payerEventPlayerId !== null && payerEventPlayerId === viewerEventPlayerId,
+      viewerIsPayer,
       total: isManager || !isUnidentified ? totalDebt : 0,
       paidCount: summarizePayments(activeRows).paidCount,
       debtorCount: isManager || !isUnidentified ? debtors.length : 0,
-      debtorNames: isManager ? debtorNames : [],
-      // Privacy: a non-manager never sees other debtors' names/amounts — only
-      // their own row (receivers/payers stay public via `payerName`).
+      debtorNames: seesAllRows ? debtorNames : [],
+      // Privacy: a viewer who is neither a manager nor this game's payer never
+      // sees other debtors' names/amounts — only their own row (receivers/payers
+      // stay public via `payerName`).
       rows: activeRows
-        .filter((r) => isManager || r.eventPlayerId === viewerEventPlayerId)
+        .filter((r) => seesAllRows || r.eventPlayerId === viewerEventPlayerId)
         .map((r) => ({
           eventPlayerId: r.eventPlayerId,
           name: r.eventPlayer.name,

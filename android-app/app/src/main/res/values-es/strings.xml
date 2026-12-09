@@ -175,7 +175,9 @@
     <string name="error_offline_message">Lo sentimos — no pudimos cargar este partido. Comprueba tu conexión a internet e inténtalo de nuevo.</string>
     <string name="retry">Reintentar</string>
     <string name="back_to_games">Volver a mis partidos</string>
-    <string name="offline_stale_banner">Estás sin conexión — mostrando los últimos datos guardados de este partido.</string>
+    <string name="offline_showing">Sin conexión — mostrando lo que teníamos a las %1$s</string>
+    <string name="event_push_row">Activa las notificaciones para recibir recordatorios de partidos y novedades de jugadores en este dispositivo.</string>
+    <string name="event_push_blocked">Las notificaciones están bloqueadas en este dispositivo. Actívalas en los ajustes del sistema para recibir recordatorios de partidos.</string>
     <string name="share">Compartir</string>
     <string name="randomize">Sortear</string>
     <string name="settings">Ajustes</string>

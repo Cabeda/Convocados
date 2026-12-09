@@ -314,6 +314,33 @@ export const openApiSpec = {
         responses: { "201": { description: "Season created" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/season-cadence": {
+      put: {
+        summary: "Pick how Seasons are created: quarterly, yearly, portuguese-league, or null for manual dates",
+        description:
+          "Picking a cadence creates the current and next Season at once; a sweep keeps them coming and warns " +
+          "the owner and admins before one opens so the crews can be set up. Turning it off keeps existing Seasons.",
+        tags: ["Seasons"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { cadence: { type: ["string", "null"], enum: ["quarterly", "yearly", "portuguese-league", null] } },
+                required: ["cadence"],
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Cadence saved; `created` counts the Seasons it made" },
+          "409": { description: "Seasons need ELO and balanced teams" },
+          ...errorResponses,
+        },
+      },
+    },
     "/api/events/{id}/seasons/{seasonId}/rank": {
       get: {
         summary: "Get the Season Rank table for an event Season (RP, Place and Tier per player)",

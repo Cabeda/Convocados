@@ -175,7 +175,9 @@
     <string name="error_offline_message">Siamo spiacenti — non è stato possibile caricare questa partita. Controlla la connessione internet e riprova.</string>
     <string name="retry">Riprova</string>
     <string name="back_to_games">Torna alle mie partite</string>
-    <string name="offline_stale_banner">Sei offline — vengono mostrati gli ultimi dati salvati di questa partita.</string>
+    <string name="offline_showing">Offline — mostra quello che avevamo alle %1$s</string>
+    <string name="event_push_row">Attiva le notifiche per ricevere promemoria delle partite e aggiornamenti sui giocatori su questo dispositivo.</string>
+    <string name="event_push_blocked">Le notifiche sono bloccate su questo dispositivo. Attivale nelle impostazioni di sistema per ricevere i promemoria delle partite.</string>
     <string name="share">Condividi</string>
     <string name="randomize">Sorteggia</string>
     <string name="settings">Impostazioni</string>

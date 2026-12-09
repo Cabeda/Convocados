@@ -9,7 +9,8 @@ import { getSettlementSummary, settleShare, unsettleShare, isEventParticipant, i
 /**
  * GET  /api/events/[id]/payments/settlement — people-first settlement summary.
  *      Receivers (payers) public to event players; debtor names owner/admin-only;
- *      a player sees only their own debt. Owner/admin, event player, or the holder
+ *      a player sees only their own debt, except on a game they are the payer of —
+ *      there they see every row, so they can settle each share. Owner/admin, event player, or the holder
  *      of an ownerless unlisted Event's link required — the link holder reads the
  *      payers-only view, never the manager view.
  * PUT  /api/events/[id]/payments/settlement — settle one share (owner/admin).

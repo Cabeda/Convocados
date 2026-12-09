@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { crewPoints } from "~/lib/leaderboard";
 import {
   OUTCOMES,
-  bestSix,
   contributionFor,
   crewMapFromLineup,
   liveContribution,
@@ -53,10 +53,11 @@ describe("stakesPreview — scoring helpers", () => {
     expect(roundPoints(0)).toBe(0);
   });
 
-  it("sums the best six scores", () => {
-    expect(bestSix([3, 3, 3, 3, 3, 3, 0, 0])).toBe(18);
-    expect(bestSix([1, 2, 3])).toBe(6);
-    expect(bestSix([])).toBe(0);
+  it("sums the best six at full weight and the rest at half under season-v2", () => {
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 0, 0])).toBe(18);
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 1, 1], "season-v2")).toBe(19);
+    expect(crewPoints([1, 2, 3])).toBe(6);
+    expect(crewPoints([], "season-v2")).toBe(0);
   });
 
   it("maps Crews per participant and omits non-participants and free agents", () => {
@@ -250,6 +251,30 @@ describe("stakesPreview — Rank movement", () => {
 });
 
 describe("stakesPreview — Crew standings movement", () => {
+  it("ranks by the half-credit total under season-v2", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 3] }, // 18
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19
+    ];
+    const position = (ruleVersion: string, crewId: string) =>
+      projectStakes(input({ crews, ruleVersion }))[0].crews.find((crew) => crew.crewId === crewId)!.positionBefore;
+
+    expect(position("season-v1", "a")).toBe(1);
+    expect(position("season-v1", "b")).toBe(2);
+    expect(position("season-v2", "a")).toBe(2);
+    expect(position("season-v2", "b")).toBe(1);
+  });
+
+  it("breaks an equal Season total on the all-games total", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19, total 21
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 3, 2] }, // 18 + 1 = 19, total 20
+    ];
+    const [scenario] = projectStakes(input({ crews, ruleVersion: "season-v2" }));
+    expect(scenario.crews.find((crew) => crew.crewId === "a")!.positionBefore).toBe(1);
+    expect(scenario.crews.find((crew) => crew.crewId === "b")!.positionBefore).toBe(2);
+  });
+
   it("shows a Crew passing another when the projected round score lifts its best six", () => {
     const scenarios = projectStakes(
       input({
