@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { crewPoints } from "~/lib/leaderboard";
 import {
   OUTCOMES,
-  bestSix,
   contributionFor,
   crewMapFromLineup,
   liveContribution,
@@ -14,12 +14,11 @@ import {
 
 function player(overrides: Partial<StakesPlayerInput> & { name: string }): StakesPlayerInput {
   return {
-    skill: 1000,
-    hidden: 0,
-    display: 0,
-    gamesThisSeason: 5,
-    seeded: true,
-    provisional: false,
+    rp: 0,
+    played: 0,
+    wins: 0,
+    goalsFor: 0,
+    goalsAgainst: 0,
     crewId: null,
     crewName: null,
     ...overrides,
@@ -32,8 +31,7 @@ function input(overrides: Partial<StakesInput> = {}): StakesInput {
     teamTwo: { players: [] },
     players: [],
     crews: [],
-    edges: [0, 75, 102, 107, 118, 213],
-    provisionalWindow: 3,
+    edges: [0, 2, 5, 8, 11, 14],
     ...overrides,
   };
 }
@@ -55,10 +53,11 @@ describe("stakesPreview — scoring helpers", () => {
     expect(roundPoints(0)).toBe(0);
   });
 
-  it("sums the best six scores", () => {
-    expect(bestSix([3, 3, 3, 3, 3, 3, 0, 0])).toBe(18);
-    expect(bestSix([1, 2, 3])).toBe(6);
-    expect(bestSix([])).toBe(0);
+  it("sums the best six at full weight and the rest at half under season-v2", () => {
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 0, 0])).toBe(18);
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 1, 1], "season-v2")).toBe(19);
+    expect(crewPoints([1, 2, 3])).toBe(6);
+    expect(crewPoints([], "season-v2")).toBe(0);
   });
 
   it("maps Crews per participant and omits non-participants and free agents", () => {
@@ -137,41 +136,46 @@ describe("stakesPreview — scenarios", () => {
 });
 
 describe("stakesPreview — Rank movement", () => {
-  it("pays a win more Rank Points than a draw, and a draw more than a loss", () => {
+  it("pays exactly 3 RP for a win, 1 for a draw and 0 for a loss", () => {
     const scenarios = projectStakes(
       input({
         teamOne: { players: ["A"] },
         teamTwo: { players: ["B"] },
-        players: [player({ name: "A", hidden: 500, display: 500 }), player({ name: "B" })],
+        players: [player({ name: "A", rp: 5, played: 2 }), player({ name: "B", rp: 5, played: 2 })],
       }),
     );
-    const a = (o: string) =>
-      scenarios.find((s) => s.outcome === o)!.players.find((p) => p.name === "A")!.rpDelta;
-    expect(a("teamOne")).toBeGreaterThan(a("draw"));
-    expect(a("draw")).toBeGreaterThan(a("teamTwo"));
+    const delta = (o: string, n: string) =>
+      scenarios.find((s) => s.outcome === o)!.players.find((p) => p.name === n)!.rpDelta;
+    expect([delta("teamOne", "A"), delta("draw", "A"), delta("teamTwo", "A")]).toEqual([3, 1, 0]);
+    expect([delta("teamOne", "B"), delta("draw", "B"), delta("teamTwo", "B")]).toEqual([0, 1, 3]);
   });
 
-  it("prices a player at 0 by what the ladder would show: a loss costs nothing", () => {
+  it("sets rankAfter to RP plus the delta, never provisional", () => {
     const scenarios = projectStakes(
       input({
         teamOne: { players: ["A"] },
         teamTwo: { players: ["B"] },
-        players: [player({ name: "A" }), player({ name: "B" })],
+        players: [player({ name: "A", rp: 5, played: 2 }), player({ name: "B" })],
       }),
     );
+    for (const s of scenarios) {
+      for (const p of s.players) {
+        expect(p.rankAfter).toBe(p.rankBefore + p.rpDelta);
+        expect(p.provisional).toBe(false);
+      }
+    }
     const lost = scenarios.find((s) => s.outcome === "teamTwo")!.players.find((p) => p.name === "A")!;
-    expect(lost.rpDelta).toBe(0);
-    expect(lost.rankAfter).toBe(0);
+    expect(lost.rankAfter).toBe(5);
   });
 
-  it("prices a lineup by team average, so teammates move together", () => {
+  it("pays every member of a side the same, whatever their own history", () => {
     const scenarios = projectStakes(
       input({
         teamOne: { players: ["Pro", "Rookie"] },
         teamTwo: { players: ["C", "D"] },
         players: [
-          player({ name: "Pro", skill: 1200 }),
-          player({ name: "Rookie", skill: 800 }),
+          player({ name: "Pro", rp: 12, played: 6, wins: 4 }),
+          player({ name: "Rookie" }),
           player({ name: "C" }),
           player({ name: "D" }),
         ],
@@ -179,46 +183,98 @@ describe("stakesPreview — Rank movement", () => {
     );
     const won = scenarios.find((s) => s.outcome === "teamOne")!;
     const delta = (n: string) => won.players.find((p) => p.name === n)!.rpDelta;
-    expect(delta("Pro")).toBe(160);
-    expect(delta("Rookie")).toBe(160);
+    expect(delta("Pro")).toBe(3);
+    expect(delta("Rookie")).toBe(3);
+    expect(delta("C")).toBe(0);
   });
 
-  it("moves a winning underdog up the ladder and reports how many places were passed", () => {
+  it("derives Tiers from the Season's own cut-offs", () => {
+    const scenarios = projectStakes(
+      input({
+        teamOne: { players: ["A"] },
+        teamTwo: { players: ["B"] },
+        players: [player({ name: "A", rp: 3, played: 1, wins: 1 }), player({ name: "B" })],
+      }),
+    );
+    const a = scenarios.find((s) => s.outcome === "teamOne")!.players.find((p) => p.name === "A")!;
+    // edges [0, 2, 5, 8, 11, 14]: 3 RP is Silver, 6 RP is Gold.
+    expect([a.tierBefore, a.tierAfter]).toEqual([1, 2]);
+  });
+
+  it("moves a winning underdog up the table and reports how many Places it passed", () => {
     const scenarios = projectStakes(
       input({
         teamOne: { players: ["under"] },
         teamTwo: { players: ["lead"] },
         players: [
-          player({ name: "lead", skill: 1200, hidden: 20, display: 20 }),
-          player({ name: "mid", skill: 1000, hidden: 10, display: 10 }),
-          player({ name: "under", skill: 800, hidden: 0, display: 0 }),
+          player({ name: "lead", rp: 6, played: 2, wins: 2, goalsFor: 2 }),
+          player({ name: "mid", rp: 3, played: 1, wins: 1, goalsFor: 1 }),
+          player({ name: "under", rp: 1, played: 1, goalsFor: 0 }),
         ],
       }),
     );
-    const p = scenarios
-      .find((s) => s.outcome === "teamOne")!
-      .players.find((x) => x.name === "under")!;
-    expect(p.positionBefore).toBe(3);
-    expect(p.positionAfter).toBe(1);
-    expect(p.passed).toBe(2);
-    expect(p.rankAfter).toBeGreaterThan(p.rankBefore);
+    const p = scenarios.find((s) => s.outcome === "teamOne")!.players.find((x) => x.name === "under")!;
+    expect(p.placeBefore).toBe(3);
+    // 4 RP in 2 games overtakes mid's 3, not lead's 6 (which falls to 6 RP in 3 games).
+    expect(p.placeAfter).toBe(2);
+    expect(p.passed).toBe(1);
+    expect(p.positionBefore).toBe(p.placeBefore);
+    expect(p.positionAfter).toBe(p.placeAfter);
+  });
+
+  it("projects a shared Place with the narrowest scoreline as the assumed margin", () => {
+    // Two players level on everything share Place 1; a 1-0 win gives the winner the lead alone.
+    const scenarios = projectStakes(
+      input({
+        teamOne: { players: ["A"] },
+        teamTwo: { players: ["B"] },
+        players: [player({ name: "A" }), player({ name: "B" })],
+      }),
+    );
+    const win = scenarios.find((s) => s.outcome === "teamOne")!;
+    expect(win.players.map((p) => [p.name, p.placeBefore, p.placeAfter])).toEqual([["A", 1, 1], ["B", 1, 2]]);
+    const draw = scenarios.find((s) => s.outcome === "draw")!;
+    expect(draw.players.map((p) => p.placeAfter)).toEqual([1, 1]);
   });
 
   it("does not move a player who is not on either lineup", () => {
     const scenarios = projectStakes(
       input({
         teamOne: { players: ["A"] },
-        players: [player({ name: "A", hidden: 30, display: 30 }), player({ name: "benched", hidden: 10, display: 10 })],
+        players: [player({ name: "A", rp: 3, played: 1 }), player({ name: "benched", rp: 1, played: 1 })],
       }),
     );
     const b = scenarios[0];
     expect(b.players.some((p) => p.name === "benched")).toBe(false);
-    // The benched player keeps their place in the ladder.
     expect(b.crews.length).toBe(0);
   });
 });
 
 describe("stakesPreview — Crew standings movement", () => {
+  it("ranks by the half-credit total under season-v2", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 3] }, // 18
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19
+    ];
+    const position = (ruleVersion: string, crewId: string) =>
+      projectStakes(input({ crews, ruleVersion }))[0].crews.find((crew) => crew.crewId === crewId)!.positionBefore;
+
+    expect(position("season-v1", "a")).toBe(1);
+    expect(position("season-v1", "b")).toBe(2);
+    expect(position("season-v2", "a")).toBe(2);
+    expect(position("season-v2", "b")).toBe(1);
+  });
+
+  it("breaks an equal Season total on the all-games total", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19, total 21
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 3, 2] }, // 18 + 1 = 19, total 20
+    ];
+    const [scenario] = projectStakes(input({ crews, ruleVersion: "season-v2" }));
+    expect(scenario.crews.find((crew) => crew.crewId === "a")!.positionBefore).toBe(1);
+    expect(scenario.crews.find((crew) => crew.crewId === "b")!.positionBefore).toBe(2);
+  });
+
   it("shows a Crew passing another when the projected round score lifts its best six", () => {
     const scenarios = projectStakes(
       input({

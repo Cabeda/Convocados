@@ -5,6 +5,7 @@ import {
 } from "@mui/material";
 import { useT } from "~/lib/useT";
 import { apiRequest, ApiError } from "~/lib/api/client";
+import { crewAverageRating } from "~/lib/crewBalance";
 
 interface Candidate {
   membershipId?: string;
@@ -12,6 +13,10 @@ interface Candidate {
   userId?: string | null;
   name: string;
   gamesPlayed?: number;
+  /** Skill Rating of the candidate; omitted when the Event hides competitive data. */
+  rating?: number;
+  /** Games the viewer already played with this person (co-player suggestions only). */
+  coPlayCount?: number;
 }
 
 interface Proposal {
@@ -96,7 +101,7 @@ export default function CrewProposalPanel({
         const coPlayersData = (await apiRequest("GET /api/me/co-players").catch(() => ({}))) as { players?: Array<{ name: string; userId?: string | null; coPlayCount?: number }> };
         const coPlayerCandidates = (coPlayersData.players ?? [])
           .filter((candidate) => candidate.userId)
-          .map((candidate) => ({ name: candidate.name, userId: candidate.userId, gamesPlayed: candidate.coPlayCount }));
+          .map((candidate) => ({ name: candidate.name, userId: candidate.userId, coPlayCount: candidate.coPlayCount }));
         setExternalCandidates(coPlayerCandidates);
       }
     } catch (loadError: unknown) {
@@ -255,6 +260,10 @@ export default function CrewProposalPanel({
   const selectedWithProposer = proposer && !selectedCandidates.some((candidate) => candidateKey(candidate) === candidateKey(proposer))
     ? [proposer, ...selectedCandidates]
     : selectedCandidates;
+  // One number for the Crew being proposed: the rounded average of what we know.
+  const selectedAverageRating = crewAverageRating(
+    selectedWithProposer.flatMap((candidate) => candidate.rating !== undefined ? [candidate.rating] : []),
+  );
   const reviewProposals = data.proposals;
   const captainOffers = data.proposals.filter((proposal) => proposal.awaitingMyAcceptance);
   const captainCrew = data.captainOf ?? null;
@@ -337,9 +346,12 @@ export default function CrewProposalPanel({
                 renderInput={(params) => <TextField {...params} label={t("selectCrewMembers")} helperText={t("proposeCrewDescription")} />}
                 renderOption={(props, candidate) => {
                   const { key, ...optionProps } = props as typeof props & { key?: string };
-                  return <li key={key} {...optionProps}>{candidate.name}</li>;
+                  return <li key={key} {...optionProps}>{candidate.name}{candidate.coPlayCount ? ` · ${t("gamesTogether", { n: candidate.coPlayCount })}` : ""}</li>;
                 }}
               />
+              {selectedAverageRating !== null && (
+                <Chip size="small" color="secondary" variant="outlined" sx={{ alignSelf: "flex-start" }} label={`${t("crewElo")} ${selectedAverageRating}`} />
+              )}
               <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
                 <TextField
                   fullWidth

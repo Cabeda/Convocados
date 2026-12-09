@@ -32,6 +32,18 @@ _Avoid_: Team, squad, group, roster (the roster is the Event's)
 The one person responsible for a Crew: they propose its player changes and run its operations — and only their own.
 _Avoid_: Role, admin, president, coach, organizer (the organizer is the Event's owner)
 
+**Place**:
+A row's numbered spot in a Season table. Rows level on every ranking criterion share one Place.
+_Avoid_: Position (a pitch role — see Roster), rank (that is Season Rank)
+
+**Rank Points (RP)**:
+A player's score in one Season: 3 for each win, 1 for each draw, 0 for each loss, counted from zero at the start of every Season.
+_Avoid_: Points (that is the Crew league's score), Elo, rating (that is Skill Rating, which never feeds RP)
+
+**Tier**:
+A named band of RP (Bronze to Master). Its cut-offs are fixed shares of the most RP a Season can award, so the Season's length and the Event's recurrence set them.
+_Avoid_: Division, league, level
+
 ### Notifications
 
 **Reminder Timings**:

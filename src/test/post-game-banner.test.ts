@@ -1506,18 +1506,18 @@ describe("buildRankExplainerHref", () => {
     expect(outcomeFromScore(2, null)).toBe(0.5);
   });
 
-  it("pre-fills season, rank, delta and outcome", () => {
-    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 1720, delta: 32, outcome: 1 });
-    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=1720&delta=32&outcome=1");
+  it("pre-fills season, rank, delta, outcome and place", () => {
+    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 17, delta: 3, outcome: 1, place: 2 });
+    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=17&delta=3&outcome=1&place=2");
   });
 
-  it("omits absent params and keeps negative deltas", () => {
-    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 1500, delta: -12, outcome: 0 });
-    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=1500&delta=-12&outcome=0");
-    expect(href).not.toContain("opponentAvg");
+  it("omits absent params and keeps a 0 RP loss", () => {
+    const href = buildRankExplainerHref("evt1", { seasonId: "s1", rank: 15, delta: 0, outcome: 0 });
+    expect(href).toBe("/events/evt1/rank-explainer?seasonId=s1&rank=15&delta=0&outcome=0");
+    expect(href).not.toContain("place");
   });
 
   it("rounds a fractional rank", () => {
-    expect(buildRankExplainerHref("evt1", { rank: 1720.6 })).toBe("/events/evt1/rank-explainer?rank=1721");
+    expect(buildRankExplainerHref("evt1", { rank: 17.6 })).toBe("/events/evt1/rank-explainer?rank=18");
   });
 });

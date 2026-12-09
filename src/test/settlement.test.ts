@@ -632,6 +632,43 @@ describe("getSettlementSummary (privacy)", () => {
     const s = await getSettlementSummary(event.id, { role: "player", userId: "user-bruno" });
     expect(s.games[0].viewerIsPayer).toBe(false);
   });
+
+  it("the player-payer sees every unpaid row and debtor name, so they can settle each one", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Ana", "user-ana");
+
+    const s = await getSettlementSummary(event.id, { role: "player", userId: "user-ana" });
+    const pending = s.games[0].rows.filter((r) => r.status === "pending");
+    expect(pending.map((r) => r.name).sort()).toEqual(["Bruno", "Carla"]);
+    expect(s.games[0].debtorNames.sort()).toEqual(["Bruno", "Carla"]);
+  });
+
+  it("a non-payer player still sees only their own row", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Bruno", "user-bruno");
+
+    const s = await getSettlementSummary(event.id, { role: "player", userId: "user-bruno" });
+    expect(s.games[0].rows.map((r) => r.name)).toEqual(["Bruno"]);
+  });
+
+  it("a payer who stood down loses the debtor rows", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Ana", "user-ana");
+    await prisma.game.update({ where: { id: game.id }, data: { payerStoodDownAt: new Date() } });
+
+    const s = await getSettlementSummary(event.id, { role: "player", userId: "user-ana" });
+    expect(s.games[0].viewerIsPayer).toBe(false);
+    expect(s.games[0].rows.map((r) => r.name)).not.toContain("Bruno");
+  });
 });
 
 describe("getSettlementSummary excludes cancelled and future games", () => {
@@ -1373,7 +1410,7 @@ describe("game_payer_set webhook (#1359)", () => {
     expect(fireWebhooks).not.toHaveBeenCalledWith(event.id, "game_payer_set", expect.anything());
   });
 
-  it("does not fire before the game has ended", async () => {
+  it("fires before the game too, saying it has not ended, so the group hears who is collecting as it happens", async () => {
     const { event, game } = await seedEvent({ cost: 60 });
     await prisma.game.update({
       where: { id: game.id },
@@ -1387,7 +1424,26 @@ describe("game_payer_set webhook (#1359)", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(fireWebhooks).not.toHaveBeenCalledWith(event.id, "game_payer_set", expect.anything());
+    expect(fireWebhooks).toHaveBeenCalledWith(
+      event.id,
+      "game_payer_set",
+      expect.objectContaining({ gameId: game.id, payerName: "Ana", gameEnded: false }),
+    );
+  });
+
+  it("says the game has ended once it has", async () => {
+    const { event, game } = await seedEndedGameWithMethods();
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+
+    await setConfig(
+      ctx({ id: event.id }, { gameId: game.id, mode: "tracked", payerEventPlayerId: ana.id }, "PATCH"),
+    );
+
+    expect(fireWebhooks).toHaveBeenCalledWith(
+      event.id,
+      "game_payer_set",
+      expect.objectContaining({ gameEnded: true }),
+    );
   });
 
   it("does not fire when the game has no payer (untracked)", async () => {
@@ -1665,5 +1721,107 @@ describe("isGameParticipant + participant settlement authorization", () => {
 
     const res = await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: ana.id }, "PUT"));
     expect(res.status).toBe(403);
+  });
+});
+
+describe("everyone on the roster hears who is collecting", () => {
+  async function seedUpcoming() {
+    const { event, game } = await seedEvent({ cost: 60, players: ["Ana", "Bruno", "Carla", "Dinis"] });
+    await prisma.game.update({ where: { id: game.id }, data: { dateTime: new Date(Date.now() + 86400_000) } });
+    for (const [name, id] of [["Ana", "u-ana"], ["Bruno", "u-bruno"], ["Carla", "u-carla"]] as const) {
+      await linkUser(name, id);
+    }
+    // Dinis is on the roster under a name only: no account to notify.
+    const player = (name: string) => prisma.eventPlayer.findFirstOrThrow({ where: { name } });
+    return { event, game, player };
+  }
+
+  const collecting = async (eventId: string) => {
+    const jobs = await prisma.notificationJob.findMany({
+      where: { eventId, type: "payer_collecting" },
+      orderBy: { createdAt: "asc" },
+    });
+    return jobs.map((j) => JSON.parse(j.payload) as { recipientUserIds: string[]; key: string; params: Record<string, string>; url: string });
+  };
+
+  it("tells every other player with an account when a player says they are collecting", async () => {
+    const { event, game, player } = await seedUpcoming();
+    const ana = await player("Ana");
+
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id }, { actorUserId: "u-ana" });
+
+    const [job] = await collecting(event.id);
+    expect(job.recipientUserIds.sort()).toEqual(["u-bruno", "u-carla"]);
+    expect(job.key).toBe("payerCollectingBody");
+    expect(job.params).toEqual({ name: "Ana", title: "Settlement Event" });
+    expect(job.url).toBe(`/events/${event.id}`);
+  });
+
+  it("tells everyone but the pick when an organizer names the collector", async () => {
+    const { event, game, player } = await seedUpcoming();
+    const bruno = await player("Bruno");
+
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: bruno.id }, { actorUserId: "owner-settlement" });
+
+    const [job] = await collecting(event.id);
+    // Bruno gets "you are collecting"; the rest get "Bruno is collecting". The organizer is not on the roster.
+    expect(job.recipientUserIds.sort()).toEqual(["u-ana", "u-carla"]);
+  });
+
+  it("leaves the displaced and the incoming payer to their own messages", async () => {
+    const { event, game, player } = await seedUpcoming();
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: (await player("Ana")).id }, { actorUserId: "u-ana" });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: (await player("Bruno")).id }, { actorUserId: "u-bruno" });
+
+    const jobs = await collecting(event.id);
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1].recipientUserIds).toEqual(["u-carla"]);
+    expect(jobs[1].params.name).toBe("Bruno");
+  });
+
+  it("names an external collector too", async () => {
+    const { event, game } = await seedUpcoming();
+
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerExternalName: "Club bar" }, { actorUserId: "owner-settlement" });
+
+    const [job] = await collecting(event.id);
+    expect(job.params.name).toBe("Club bar");
+    expect(job.recipientUserIds.sort()).toEqual(["u-ana", "u-bruno", "u-carla"]);
+  });
+
+  it("skips someone who left the roster, and leaves mutes to the drain", async () => {
+    const { event, game, player } = await seedUpcoming();
+    await prisma.gameParticipant.updateMany({
+      where: { gameId: game.id, eventPlayerId: (await player("Bruno")).id },
+      data: { archivedAt: new Date() },
+    });
+
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: (await player("Ana")).id }, { actorUserId: "u-ana" });
+
+    const [job] = await collecting(event.id);
+    expect(job.recipientUserIds).toEqual(["u-carla"]);
+    // Mutes (a person's own, the Event default, a forced un-mute) are the audience seam's call, not ours.
+    expect((job as { applyMutes?: boolean }).applyMutes).toBe(true);
+  });
+
+  it("tells nobody about a payer set on a cancelled game", async () => {
+    const { event, game, player } = await seedUpcoming();
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: (await player("Ana")).id }, { actorUserId: "owner-settlement" });
+
+    const jobs = await prisma.notificationJob.findMany({
+      where: { eventId: event.id, type: { in: ["payer_collecting", "payer_assigned", "payer_changed"] } },
+    });
+    expect(jobs).toEqual([]);
+  });
+
+  it("says nothing about a save that changes nothing", async () => {
+    const { event, game, player } = await seedUpcoming();
+    const ana = await player("Ana");
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id }, { actorUserId: "u-ana" });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id }, { actorUserId: "u-ana" });
+
+    expect(await collecting(event.id)).toHaveLength(1);
   });
 });

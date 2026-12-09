@@ -9,6 +9,8 @@ import dev.convocados.data.api.CrewProposalResponse
 import dev.convocados.data.api.CrewProposalsResponse
 import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.SeasonDetailResponse
+import dev.convocados.data.api.SeasonRankPayload
+import dev.convocados.data.api.SeasonRankPlayer
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -188,5 +190,50 @@ class SeasonDetailViewModelTest {
         advanceUntilIdle()
 
         coVerify { api.decideCrewProposal("e1", "s1", "p1", "reject", "Too strong") }
+    }
+
+    @Test
+    fun `load also fetches the season rank for the player table`() = runTest {
+        stubLoad()
+        val rank = SeasonRankPayload(seasonId = "s1", players = listOf(SeasonRankPlayer(name = "Ana", display = 3.0, place = 1)), edges = listOf(0.0, 2.0))
+        coEvery { api.fetchSeasonRank("e1", "s1") } returns rank
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(rank, vm.rank.value)
+    }
+
+    @Test
+    fun `the refresh tick refetches the season and its ranks without a spinner or reloading proposals`() = runTest {
+        stubLoad()
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        val next = SeasonRankPayload(seasonId = "s1", players = listOf(SeasonRankPlayer(name = "Ana", display = 4.0, place = 1)))
+        coEvery { api.fetchSeasonRank("e1", "s1") } returns next
+        vm.refreshTable("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(next, vm.rank.value)
+        assertFalse(vm.loading.value)
+        coVerify(exactly = 2) { api.fetchSeasonDetail("e1", "s1") }
+        coVerify(exactly = 1) { api.fetchCrewProposals("e1", "s1") }
+    }
+
+    @Test
+    fun `a failed refresh tick keeps the table and raises no message`() = runTest {
+        stubLoad()
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        coEvery { api.fetchSeasonDetail("e1", "s1") } throws RuntimeException("offline")
+        vm.refreshTable("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(null, vm.message.value)
     }
 }

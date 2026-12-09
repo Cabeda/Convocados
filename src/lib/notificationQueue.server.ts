@@ -43,12 +43,14 @@ export type NotificationJobType =
   | "payment_payer_check_in"
   | "payer_assigned"
   | "payer_changed"
+  | "payer_collecting"
   | "payer_vacant"
   | "recruitment"
   | "few_spots_left"
   | "player_invited"
   | "crew_captain_nominated"
-  | "crew_captain_accepted";
+  | "crew_captain_accepted"
+  | "season_prep";
 
 export interface NotificationJobPayload {
   title: string;
@@ -63,6 +65,8 @@ export interface NotificationJobPayload {
    * "who follows the event", so the drain must not re-derive its audience.
    */
   recipientUserIds?: string[];
+  /** With `recipientUserIds`: apply each person's mutes and the Event's defaults instead of delivering to all of them. */
+  applyMutes?: boolean;
   /** Recruitment pings: deliver only to users off the current Game's Roster (#1750). */
   nonPlayingOnly?: boolean;
   /** Remove the owner even when they follow; a companion push covers them (#1750). */
@@ -432,6 +436,7 @@ async function _doDrain(): Promise<DrainResult> {
             const audience = await resolveJobAudience(job.eventId, type, {
               excludeUserIds: job.senderClientId ? [job.senderClientId] : [],
               ...(payload.recipientUserIds ? { onlyUserIds: payload.recipientUserIds } : {}),
+              ...(payload.applyMutes ? { applyMutes: true } : {}),
               ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });

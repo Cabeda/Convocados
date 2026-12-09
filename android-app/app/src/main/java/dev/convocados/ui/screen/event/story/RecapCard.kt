@@ -223,6 +223,9 @@ data class LastGameRecapState(
 
 private enum class Panel { Score, Mvp }
 
+/** One text link under the recap tasks: what it says, and where it goes. */
+data class RecapLink(val label: String, val onClick: () -> Unit)
+
 /**
  * The last game as the ONE card on the event page. Expanded: the scoreboard, one sentence, and only what is left
  * for the viewer (add the score, vote, "I've paid"). Collapsed: one symmetric line. Never both a card and a strip.
@@ -237,7 +240,8 @@ fun LastGameRecap(
     onVote: (MvpCandidateUi) -> Unit,
     onPaid: (RecapTask.Pay) -> Unit,
     onOpenPayments: () -> Unit,
-    onOpenRanking: () -> Unit,
+    /** The Ranking row, already resolved: the active Season, the Skill Rating page, or null to hide it. */
+    rankingLink: RecapLink?,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
     rankContent: @Composable () -> Unit = {},
@@ -356,12 +360,16 @@ fun LastGameRecap(
                         RecapTaskRow(stringResource(R.string.story_all_done), done = true)
                     }
                     if (state.role == RecapRole.SignedOut) RecapTaskRow(stringResource(R.string.story_sign_in_row))
-                    Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (state.hasCost && state.role != RecapRole.SignedOut) TextButton(onClick = onOpenPayments, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(stringResource(R.string.story_link_payments), style = StoryTextRole.Label.style())
-                        }
-                        TextButton(onClick = onOpenRanking, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(stringResource(R.string.story_link_ranking), style = StoryTextRole.Label.style())
+                    if ((state.hasCost && state.role != RecapRole.SignedOut) || rankingLink != null) {
+                        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (state.hasCost && state.role != RecapRole.SignedOut) TextButton(onClick = onOpenPayments, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.story_link_payments), style = StoryTextRole.Label.style())
+                            }
+                            rankingLink?.let { link ->
+                                TextButton(onClick = link.onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text(link.label, style = StoryTextRole.Label.style())
+                                }
+                            }
                         }
                     }
                 }

@@ -16,7 +16,7 @@ import { POST as undoRemove } from "~/pages/api/events/[id]/undo-remove";
 import { POST as testWebhook } from "~/pages/api/events/[id]/webhooks/[webhookId]/test";
 import { GET as webhookDeliveries } from "~/pages/api/events/[id]/webhooks/[webhookId]/deliveries";
 import { POST as calendarToken } from "~/pages/api/me/calendar-token";
-import { GET as settlementSummary, PUT as settleShare } from "~/pages/api/events/[id]/payments/settlement";
+import { GET as settlementSummary, PUT as settleShare, DELETE as unsettleShareRoute } from "~/pages/api/events/[id]/payments/settlement";
 import { PUT as updateTitle } from "~/pages/api/events/[id]/title";
 import { PUT as archivePlayer } from "~/pages/api/events/[id]/archive-player";
 import { POST as mergePlayer } from "~/pages/api/events/[id]/merge-player";
@@ -438,6 +438,30 @@ describe("settlement entry points", () => {
       where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: brunoId } },
     });
     expect(row.status).toBe("paid");
+  });
+
+  it("lets the payer of an owned Event see who owes and settle then revert one share (real authz, no owner role)", async () => {
+    const { event, game, anaId, brunoId } = await seedSettableEvent({ ownerId });
+    // Ana paid `game`; give her an account that is neither owner nor admin.
+    const { userId: anaUserId, token: anaToken } = await seedUserWithToken("ana-payer");
+    await prisma.eventPlayer.update({ where: { id: anaId }, data: { userId: anaUserId } });
+
+    const summary = await (await settlementSummary(ctx({ id: event.id }, undefined, anaToken, "GET"))).json();
+    expect(summary.viewerRole).toBe("player");
+    const view = summary.games.find((g: { gameId: string }) => g.gameId === game.id);
+    expect(view.viewerIsPayer).toBe(true);
+    expect(view.rows.map((r: { name: string }) => r.name)).toContain("Bruno");
+
+    const put = await settleShare(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: brunoId }, anaToken, "PUT"));
+    expect(put.status).toBe(200);
+    const paid = await prisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: brunoId } },
+    });
+    expect(paid.status).toBe("paid");
+    expect(paid.markedBy).toBe(anaUserId);
+
+    const del = await unsettleShareRoute(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: brunoId }, anaToken, "DELETE"));
+    expect(del.status).toBe(200);
   });
 
   it("still rejects a stranger on an owned Event", async () => {
