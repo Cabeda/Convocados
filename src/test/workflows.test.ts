@@ -677,7 +677,20 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("Start from `gh pr diff <number>`");
+    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+  });
+
+  it("re-reviews the delta, not a head it already read", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    // A later head pays for the whole Change again unless the prompt starts
+    // from the last signed review. The marker is the receipt the picker uses.
+    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
+    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
+    expect(raw).toContain("that head was already read and signed");
+    // A description-only re-review runs on the same head: the delta is empty,
+    // so the body must be judged against the full diff.
+    expect(raw).toContain("only the description changed since it was read");
+    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
   });
 });
 

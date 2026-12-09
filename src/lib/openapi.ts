@@ -291,8 +291,8 @@ export const openApiSpec = {
                 type: "object",
                 properties: {
                   enabled: { type: "boolean" },
-                  rankDecayEnabled: { type: "boolean" },
-                  inactiveRankBehavior: { type: "string", enum: ["freeze", "reset"] },
+                  rankDecayEnabled: { type: "boolean", deprecated: true, description: "Deprecated and ignored: Season Rank Points no longer decay. Accepted and stored for older clients." },
+                  inactiveRankBehavior: { type: "string", enum: ["freeze", "reset"], deprecated: true, description: "Deprecated and ignored: Season Rank Points are counted from the Season's games. Accepted and stored for older clients." },
                 },
               },
             },
@@ -323,43 +323,176 @@ export const openApiSpec = {
         responses: { "201": { description: "Season created" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/season-cadence": {
+      put: {
+        summary: "Pick how Seasons are created: quarterly, yearly, portuguese-league, or null for manual dates",
+        description:
+          "Picking a cadence creates the current and next Season at once; a sweep keeps them coming and warns " +
+          "the owner and admins before one opens so the crews can be set up. Turning it off keeps existing Seasons.",
+        tags: ["Seasons"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { cadence: { type: ["string", "null"], enum: ["quarterly", "yearly", "portuguese-league", null] } },
+                required: ["cadence"],
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Cadence saved; `created` counts the Seasons it made" },
+          "409": { description: "Seasons need ELO and balanced teams" },
+          ...errorResponses,
+        },
+      },
+    },
     "/api/events/{id}/seasons/{seasonId}/rank": {
       get: {
-        summary: "Get the Season Rank ladder for an event Season",
+        summary: "Get the Season Rank table for an event Season (RP, Place and Tier per player)",
+        description:
+          "Rank Points (RP) are the Season's points: 3 per win, 1 per draw, 0 per loss, from 0 every Season. " +
+          "Players come in official order (Place ascending, then name); rows level on every ranking criterion " +
+          "share one Place. Tier cut-offs (`edges`) are fixed shares of `maxPoints` = 3 x `expectedGames`. " +
+          "`hidden`, `provisional`, `seeded` and `anchor` are kept for old clients: `hidden` equals `display`, " +
+          "`provisional` is always false, `seeded` always true, `anchor` always 0.",
         tags: ["Seasons"],
         parameters: [eventIdParam, seasonIdParam],
         responses: {
           "200": {
-            description: "Season Rank ladder",
+            description: "Season Rank table",
             content: {
               "application/json": {
                 schema: {
                   type: "object",
-                  required: ["seasonId", "players", "edges", "anchor", "gamesCount", "enabled"],
+                  required: ["seasonId", "players", "edges", "expectedGames", "maxPoints", "anchor", "gamesCount", "enabled"],
                   properties: {
                     seasonId: { type: "string" },
                     players: {
                       type: "array",
                       items: {
                         type: "object",
-                        required: ["name", "hidden", "display", "tier", "games", "provisional"],
+                        required: ["name", "hidden", "display", "tier", "tierName", "games", "provisional", "place", "decidedBy"],
                         properties: {
                           name: { type: "string" },
-                          hidden: { type: "number" },
-                          display: { type: "number" },
-                          tier: { type: "number" },
-                          tierName: { type: ["string", "null"] },
+                          hidden: { type: "number", description: "Equal to display (RP). Kept for old clients." },
+                          display: { type: "number", description: "Rank Points: the player's Season points." },
+                          tier: { type: "integer", description: "Index into Bronze, Silver, Gold, Platinum, Diamond, Master." },
+                          tierName: { type: "string" },
                           games: { type: "integer" },
-                          provisional: { type: "boolean" },
-                          seeded: { type: "boolean" },
+                          provisional: { type: "boolean", enum: [false], description: "Always false. Kept for old clients." },
+                          seeded: { type: "boolean", enum: [true], description: "Always true. Kept for old clients." },
+                          place: { type: "integer", description: "Shared Place (1, 2, 2, 4)." },
+                          decidedBy: {
+                            type: ["string", "null"],
+                            enum: ["rp", "games", "goalDifference", "goalsFor", "wins", null],
+                            description: "First criterion separating this row from the row below; null for the last row or a row level with it.",
+                          },
                         },
                       },
                     },
-                    edges: { type: "array", items: { type: "number" } },
-                    anchor: { type: "number" },
+                    edges: { type: "array", items: { type: "number" }, description: "Six Tier cut-offs scaled to the Season; the first is 0." },
+                    expectedGames: { type: "integer", description: "Games the Season is expected to hold (floor 4, 8 without a recurrence rule)." },
+                    maxPoints: { type: "integer", description: "3 x expectedGames." },
+                    anchor: { type: "number", enum: [0], description: "Retired; always 0." },
                     gamesCount: { type: "integer" },
                     enabled: { type: "boolean" },
                     youName: { type: ["string", "null"] },
+                  },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
+      },
+    },
+    "/api/events/{id}/history/leaderboard": {
+      get: {
+        summary: "Get the player and Crew standings for an event or one of its Seasons",
+        description:
+          "Players are ordered by RP, then fewer games played, goal difference, goals for and wins; `rank` is the " +
+          "shared Place. `goalsFor`, `goalsAgainst` and `goalDifference` are TEAM goals while the player was on the " +
+          "pitch. `goals`, `assists` and `mvp` are the player's own season-scoped numbers (0 when none are recorded) " +
+          "and never affect the order. `games` lists every counted game with the RP it paid. Hidden (`hidden: true`, " +
+          "empty lists) from non-admins when the event hides competitive data.",
+        tags: ["Seasons"],
+        parameters: [
+          eventIdParam,
+          { name: "seasonId", in: "query", schema: { type: "string" }, description: "A Season id, or `all` for event-wide standings" },
+        ],
+        responses: {
+          "200": {
+            description: "Standings",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["scope", "players", "crews", "gamesCount"],
+                  properties: {
+                    scope: {
+                      type: "object",
+                      properties: {
+                        type: { type: "string", enum: ["event", "season"] },
+                        seasonId: { type: ["string", "null"] },
+                        name: { type: ["string", "null"] },
+                        startsAt: { type: ["string", "null"] },
+                        endsAt: { type: ["string", "null"] },
+                      },
+                    },
+                    players: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["rank", "name", "points", "played", "wins", "draws", "losses", "goalsFor", "goalsAgainst", "goalDifference", "decidedBy", "goals", "assists", "mvp", "games"],
+                        properties: {
+                          rank: { type: "integer", description: "Shared Place (1, 2, 2, 4)." },
+                          name: { type: "string" },
+                          crewName: { type: ["string", "null"] },
+                          points: { type: "integer", description: "Rank Points: 3 per win, 1 per draw." },
+                          played: { type: "integer" },
+                          wins: { type: "integer" },
+                          draws: { type: "integer" },
+                          losses: { type: "integer" },
+                          goalsFor: { type: "integer", description: "TEAM goals while the player was on the pitch." },
+                          goalsAgainst: { type: "integer" },
+                          goalDifference: { type: "integer" },
+                          decidedBy: {
+                            type: ["string", "null"],
+                            enum: ["rp", "games", "goalDifference", "goalsFor", "wins", null],
+                          },
+                          goals: { type: "integer", description: "The player's own goals this Season." },
+                          assists: { type: "integer" },
+                          mvp: { type: "integer", description: "MVP awards this Season." },
+                          games: {
+                            type: "array",
+                            description: "Per-game results, oldest first.",
+                            items: {
+                              type: "object",
+                              required: ["gameId", "dateTime", "side", "ownScore", "opponentScore", "result", "rp", "goals", "assists", "mvp"],
+                              properties: {
+                                gameId: { type: "string" },
+                                dateTime: { type: "string" },
+                                side: { type: "integer", enum: [1, 2] },
+                                ownScore: { type: "integer" },
+                                opponentScore: { type: "integer" },
+                                result: { type: "string", enum: ["W", "D", "L"] },
+                                rp: { type: "integer", enum: [3, 1, 0] },
+                                goals: { type: "integer" },
+                                assists: { type: "integer" },
+                                mvp: { type: "boolean" },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    crews: { type: "array", items: { type: "object" } },
+                    gamesCount: { type: "integer" },
+                    hidden: { type: "boolean" },
                   },
                 },
               },
@@ -977,7 +1110,7 @@ export const openApiSpec = {
     },
     "/api/events/{id}/payments/payer": {
       get: {
-        summary: "Who is collecting for the current game, and what the viewer may do",
+        summary: "Who is collecting for the current game, and what the viewer may do (owner/admin also get canManage + the roster candidates)",
         tags: ["Payments"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Payer state" }, ...errorResponses },
@@ -2292,6 +2425,11 @@ export const openApiSpec = {
     "/api/events/{id}/stakes-preview": {
       post: {
         summary: "Project the season stakes for the drawn lineups",
+        description:
+          "Exact scenarios for the three results: each lineup player's RP moves by exactly +3 (win), +1 (draw) " +
+          "or +0 (loss) (`rpDelta`, `rankAfter` = RP + delta), with the Tier (from the Season's own cut-offs) and " +
+          "shared Place (`placeAfter`, assuming the narrowest scoreline) each would give. Only the viewer's own " +
+          "movement is returned; other players' rows keep their current Place and Tier.",
         tags: ["Events"],
         parameters: [eventIdParam],
         requestBody: {

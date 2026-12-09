@@ -7,7 +7,6 @@ import {
   FormControl, Select, MenuItem, Card, CardContent, CardHeader,
   TextField, List, ListItem, ListItemText, ListItemSecondaryAction,
   Autocomplete, Accordion, AccordionSummary, AccordionDetails,
-  ToggleButton, ToggleButtonGroup,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import PublicIcon from "@mui/icons-material/Public";
@@ -89,8 +88,6 @@ interface EventSettings {
   showCompetitiveData: boolean;
   allowManualRating: boolean;
   rankEnabled: boolean;
-  rankDecayEnabled: boolean;
-  inactiveRankBehavior: string;
   splitCostsEnabled: boolean;
   positionsEnabled: boolean;
   mvpEnabled: boolean;
@@ -303,16 +300,6 @@ export default function EventSettingsPage({ eventId }: Props) {
   const handleToggleCompetition = (v: boolean) => {
     setEvent((e) => e ? { ...e, eloEnabled: v, rankEnabled: v, balanced: v, ...(v ? {} : { hideEloInTeams: true, mvpEloEnabled: false }) } : e);
     updateSetting("PUT /api/events/{id}/competition", { enabled: v });
-  };
-
-  const handleToggleRankDecay = (v: boolean) => {
-    setEvent((e) => e ? { ...e, rankDecayEnabled: v } : e);
-    updateSetting("PUT /api/events/{id}/competition", { rankDecayEnabled: v });
-  };
-
-  const handleSetInactiveBehavior = (v: string) => {
-    setEvent((e) => e ? { ...e, inactiveRankBehavior: v } : e);
-    updateSetting("PUT /api/events/{id}/competition", { inactiveRankBehavior: v as "freeze" | "reset" });
   };
 
   const handleToggleSplitCosts = (v: boolean) => {
@@ -698,19 +685,6 @@ export default function EventSettingsPage({ eventId }: Props) {
                     label={<Typography variant="body2" color={!(event.eloEnabled ?? true) ? "text.disabled" : undefined}>{t("allowManualRating")}</Typography>}
                   />
                 </Tooltip>
-                <Tooltip describeChild title={t("rankDecayTooltip")}>
-                  <FormControlLabel
-                    control={<Switch size="small" checked={event.rankDecayEnabled ?? false} onChange={(e) => handleToggleRankDecay(e.target.checked)} disabled={!canEdit || !(event.rankEnabled ?? true)} />}
-                    label={<Typography variant="body2" color={!(event.rankEnabled ?? true) ? "text.disabled" : undefined}>{t("rankDecay")}</Typography>}
-                  />
-                </Tooltip>
-                <Box>
-                  <Typography variant="body2" sx={{ mb: 0.5 }} color={!(event.rankEnabled ?? true) ? "text.disabled" : undefined}>{t("inactiveRankBehavior")}</Typography>
-                  <ToggleButtonGroup exclusive size="small" value={event.inactiveRankBehavior ?? "freeze"} onChange={(_, v) => v && handleSetInactiveBehavior(v)} disabled={!canEdit || !(event.rankEnabled ?? true)}>
-                    <ToggleButton value="freeze">{t("inactiveRankFreeze")}</ToggleButton>
-                    <ToggleButton value="reset">{t("inactiveRankReset")}</ToggleButton>
-                  </ToggleButtonGroup>
-                </Box>
               </Stack>
             </AccordionDetails>
           </Accordion>

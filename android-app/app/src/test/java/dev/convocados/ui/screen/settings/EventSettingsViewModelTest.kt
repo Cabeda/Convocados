@@ -41,8 +41,6 @@ class EventSettingsViewModelTest {
     private fun event(
         eloEnabled: Boolean = true,
         rankEnabled: Boolean = true,
-        rankDecayEnabled: Boolean = false,
-        inactiveRankBehavior: String = "freeze",
     ) = EventDetail(
         id = "e1",
         title = "Match",
@@ -50,18 +48,13 @@ class EventSettingsViewModelTest {
         maxPlayers = 10,
         eloEnabled = eloEnabled,
         rankEnabled = rankEnabled,
-        rankDecayEnabled = rankDecayEnabled,
-        inactiveRankBehavior = inactiveRankBehavior,
     )
 
     private fun viewModel() = EventSettingsViewModel(api, repository)
 
     @Test
     fun `load populates event including competition settings`() = runTest {
-        coEvery { api.fetchEvent("e1") } returns event(
-            rankDecayEnabled = true,
-            inactiveRankBehavior = "reset",
-        )
+        coEvery { api.fetchEvent("e1") } returns event()
 
         val viewModel = viewModel()
         viewModel.load("e1")
@@ -70,8 +63,6 @@ class EventSettingsViewModelTest {
         val loaded = viewModel.event.value
         assertEquals("Match", loaded?.title)
         assertEquals(true, loaded?.rankEnabled)
-        assertEquals(true, loaded?.rankDecayEnabled)
-        assertEquals("reset", loaded?.inactiveRankBehavior)
         assertNull(viewModel.message.value)
     }
 
@@ -90,36 +81,6 @@ class EventSettingsViewModelTest {
         coVerify { api.updateCompetition("e1", CompetitionRequest(enabled = false)) }
         coVerify(atLeast = 2) { api.fetchEvent("e1") }
         assertNull(viewModel.message.value)
-    }
-
-    @Test
-    fun `toggleRankDecay posts rankDecayEnabled payload`() = runTest {
-        coEvery { api.fetchEvent("e1") } returns event()
-        coEvery { api.updateCompetition("e1", any()) } returns CompetitionResponse()
-
-        val viewModel = viewModel()
-        viewModel.load("e1")
-        advanceUntilIdle()
-
-        viewModel.toggleRankDecay("e1", true)
-        advanceUntilIdle()
-
-        coVerify { api.updateCompetition("e1", CompetitionRequest(rankDecayEnabled = true)) }
-    }
-
-    @Test
-    fun `setInactiveRankBehavior posts behavior payload`() = runTest {
-        coEvery { api.fetchEvent("e1") } returns event()
-        coEvery { api.updateCompetition("e1", any()) } returns CompetitionResponse()
-
-        val viewModel = viewModel()
-        viewModel.load("e1")
-        advanceUntilIdle()
-
-        viewModel.setInactiveRankBehavior("e1", "reset")
-        advanceUntilIdle()
-
-        coVerify { api.updateCompetition("e1", CompetitionRequest(inactiveRankBehavior = "reset")) }
     }
 
     @Test

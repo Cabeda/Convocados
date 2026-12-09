@@ -78,7 +78,7 @@
   },
   "limits": {
     "concurrentChanges": 1,
-    "attemptsPerTask": 3,
+    "attemptsPerTask": 10,
     "issuesPerDay": 6
   },
   "experts": {
@@ -99,13 +99,5 @@
     ],
     "recovery": "restart-once"
   },
-  "owner": "Cabeda",
-  "runtime": {
-    "opencode": "2.4.5",
-    "browser": "0.45.0",
-    "compaction": {
-      "keepTokens": 16000,
-      "buffer": "15%"
-    }
-  }
+  "owner": "Cabeda"
 }

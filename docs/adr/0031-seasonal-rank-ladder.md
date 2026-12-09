@@ -2,6 +2,8 @@
 
 Status: accepted (2026-09-10)
 
+Superseded in part by [ADR 0058](./0058-season-rank-points-are-season-points.md): Rank Points are the Season's points (3/1/0), and the Elo pricing, K factor, provisional state and equal-count Tier edges below no longer apply.
+
 ## Context
 
 Convocados tracks a lifetime Elo per Event (`EventPlayer.rating`, today backed by the legacy `PlayerRating` store) used for team balancing. The friendly-competition pilot added optional Seasons — a Crew best-six points competition — but no individual ladder. Players want a CS:GO / League-style visible, tiered, seasonal rank that rewards climbing and gives every game a stake, **without** turning the weekly casual game serious, resetting the balancing Elo, or pressuring attendance.

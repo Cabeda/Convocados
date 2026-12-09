@@ -18,7 +18,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h3 id="skill-rating">Skill Rating</h3>
   <p>
-    Convocados' lifetime, hidden Elo value used to balance teams. Never resets.
+    Convocados' lifetime, hidden Elo value used to balance teams. Never resets and does not
+    feed Season Rank.
     <small>Avoid: rank, level, MMR.</small>
   </p>
 
@@ -73,7 +74,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h3 id="glicko-2">Glicko-2</h3>
   <p>
     Elo extended with a rating deviation and volatility per player, updated over rating
-    periods. Handles provisional players and skill change without a manual provisional
+    periods. Handles new players and skill change without a manual calibration
     window. <small>Avoid: Elo2, improved Elo.</small>
   </p>
 
@@ -95,34 +96,17 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h3 id="season-rank">Season Rank</h3>
   <p>
-    Convocados' visible, 0-based per-Season ladder. Derived on read, moves only in counted
-    Season games, and soft-resets between Seasons.
-    <small>Avoid: MMR, skill rating, points.</small>
-  </p>
-
-  <h3 id="soft-reset">Soft reset</h3>
-  <p>
-    Moving a player part-way back toward a seed value between Seasons, so rank is not
-    inherited fully but skill is not discarded.
-    <small>Avoid: wipe, decay, restart.</small>
-  </p>
-
-  <h3 id="provisional">Provisional</h3>
-  <p>
-    A player's first few counted games, during which the ladder shows an unlock counter
-    instead of a Rank because the estimate is not yet stable.
-    <small>Avoid: placement, calibration, unranked.</small>
+    Convocados' visible, per-Season ladder. Every member starts each Season at 0 Rank Points
+    (RP): a win is 3, a draw 1, a loss 0, counted over the Season's qualifying games. Derived
+    on read; Skill Rating plays no part.
+    <small>Avoid: MMR, skill rating.</small>
   </p>
 
   <h3 id="tier">Tier</h3>
   <p>
-    A named band of Rank (e.g. Bronze…Master) whose edges are fixed at launch. Gives a ladder
-    its sense of place and progression. <small>Avoid: division, league, medal.</small>
+    A named band of Season Rank. Tier cut-offs are fixed shares (0, 10, 20, 32, 45 and 60 %)
+    of the most RP the Season can award (3 × its expected games). Gives a ladder its sense of
+    place and progression. <small>Avoid: division, league, medal.</small>
   </p>
 
-  <h3 id="placement">Placement</h3>
-  <p>
-    A deliberate, high-K set of games that establishes a starting Rank. Distinct from
-    Provisional, which is passive. <small>Avoid: qualifiers, seeding games.</small>
-  </p>
 </DocsLayout>

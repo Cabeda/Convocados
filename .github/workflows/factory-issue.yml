@@ -154,6 +154,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+          # A retry continues the Issue's own retained branch and merges
+          # origin/main into it. Two depth-1 roots share no ancestor, so the
+          # merge needs real history; the agent then pays for one run instead of
+          # re-deriving work that is already committed.
+          fetch-depth: 0
 
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
@@ -193,8 +198,11 @@ jobs:
 
             Issue: ${{ github.event.issue.number || inputs.issue }}
 
-            Follow `.opencode/agents/factory.md`. Branch `factory/<issue-number>-<slug>` from
-            origin/main, TDD the change, run `bash scripts/factory/gate.sh` (add
+            Follow `.opencode/agents/factory.md`. If a `factory/<issue-number>-*` branch
+            already exists, continue it and merge `origin/main`; otherwise branch
+            `factory/<issue-number>-<slug>` from origin/main. Read the Issue's comments first:
+            a previous attempt's handoff is the map, and re-deriving it is what this run
+            exists to avoid. TDD the change, run `bash scripts/factory/gate.sh` (add
             `--skip-android` only if the diff cannot touch Kotlin), commit, then write the
             handoff to `.factory-handoff/`: `status` (`review` or `blocked`), `branch`, `title`,
             `pr-body.md`, and `comment.md`.

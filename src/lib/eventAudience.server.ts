@@ -71,6 +71,12 @@ export interface ResolveEventAudienceOptions {
    */
   onlyUserIds?: Iterable<string>;
   /**
+   * With `onlyUserIds`: still run the mute layers (a person's own override, then the Event's default) over the named
+   * people, so a roster-wide announcement respects the same mutes a follower-audience job does. A named job that
+   * leaves this off is for a fact the person must hear regardless (a crew captain nomination).
+   */
+  applyMutes?: boolean;
+  /**
    * Drop everyone on the current Game's Roster, active or bench (#1750).
    *
    * A recruitment ping asks people to join; a player already in the game cannot
@@ -163,6 +169,18 @@ export async function resolveJobAudience(
   opts: ResolveEventAudienceOptions = {},
 ): Promise<JobAudience> {
   const named = opts.onlyUserIds ? [...opts.onlyUserIds] : null;
+  if (named && opts.applyMutes && type) {
+    // Named people are all on the roster this job is about, so they are Players for the role tier.
+    const { follows, notificationDefaults } = await resolveEventAudience(eventId, { includeOwner: false });
+    const overridesByUser = new Map(follows.map((f) => [f.userId, f]));
+    return {
+      eventId,
+      userIds: named,
+      decisions: new Map(
+        named.map((userId) => [userId, resolveMuteTier(type, overridesByUser.get(userId) ?? null, notificationDefaults, true)]),
+      ),
+    };
+  }
   if (named) {
     return { eventId, userIds: named, decisions: new Map(named.map((userId) => [userId, "open" as MuteTierDecision])) };
   }

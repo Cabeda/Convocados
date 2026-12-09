@@ -26,11 +26,11 @@ function checkout() {
   git("update-ref", "refs/remotes/origin/factory/7-fix", "HEAD");
   mkdirSync(path.join(dir, ".factory-handoff")); writeFileSync(path.join(dir, ".factory-handoff/pr-body.md"), body());
 }
-function packageRound(outcome = "success") {
+function packageRound(outcome = "success", validation = "success") {
   const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
   const script = workflow.jobs.round.steps.find((step: { name?: string }) => step.name === "Package the round").run
     .replaceAll("${{ needs.ledger.outputs.branch }}", "factory/7-fix").replaceAll("${{ needs.ledger.outputs.pr }}", "11")
-    .replaceAll("${{ steps.validation.outcome }}", "success");
+    .replaceAll("${{ steps.validation.outcome }}", validation);
   execFileSync("bash", ["-euc", script], { cwd: dir, env: { ...env(), AGENT_OUTCOME: outcome, FACTORY_GENERATED_PATHS: '["cache/types.d.ts"]' }, stdio: "pipe" });
 }
 
@@ -56,10 +56,18 @@ describe("repair publication follows validated work", () => {
     expect(git("diff", "origin/main", "--name-only")).toBe("app.ts");
     expect(git("bundle", "list-heads", ".factory-handoff/round.bundle")).toContain("refs/heads/factory/7-fix");
   });
-  it("creates a reviewable head for a description-only repair", () => {
+  it("moves nothing for a description-only repair", () => {
     checkout(); const previous = git("rev-parse", "HEAD"); packageRound();
-    expect(git("rev-parse", "factory/7-fix")).not.toBe(previous);
+    expect(git("rev-parse", "factory/7-fix")).toBe(previous);
     expect(git("diff", "origin/main", "--name-only")).toBe("");
+    // The marker is what lets the writer publish the body against the captured
+    // head and start the review the missing push event would have started.
+    expect(readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toBe("validated\n");
+    expect(() => git("bundle", "list-heads", ".factory-handoff/round.bundle")).toThrow();
+  });
+  it("marks only a validated round for publication", () => {
+    checkout(); packageRound("success", "failure");
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toThrow();
   });
   it.each(["success", "failure", "cancelled", "skipped"])("retains the actual agent outcome %s for trusted block reporting", outcome => {
     checkout(); packageRound(outcome);
@@ -85,6 +93,20 @@ describe("repair publication follows validated work", () => {
       writeFileSync(path.join(dir, "pr-body.md"), invalid); run.mockClear();
       expect(() => repairBody(dir, target, run, true)).toThrow(); expect(run).toHaveBeenCalledTimes(1);
     }
+  });
+  it("accepts the section headings in the casing the Change already uses", () => {
+    writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
+    const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
+    repairBody(dir, target, run, true);
+    expect(run.mock.calls[1][1]).toContain("--body-file");
+  });
+  it("retries a mechanical round on its remaining budget instead of holding it for the owner", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
+    const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("if [ ! -f \"$HANDOFF_DIR/reply.md\" ]"));
+    expect(failure).toContain("attempt.ts \"$PR\" review");
+    expect(failure).toContain("factory:retry");
+    expect(failure.indexOf("attempt.ts \"$PR\" review")).toBeLessThan(failure.indexOf("--add-label needs-human"));
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

@@ -295,9 +295,10 @@ obeys without reaching for anything:
   predicate rather than a sentence someone remembers.
 - **Only the validated ready queue is automatically implemented.** Discovery files evidence
   first. The dispatcher admits `ready-for-agent` Issues within the configured concurrency cap.
-- **The Fixer answers the Reviewer, and stops after three rounds.** A review that carries
-  findings restarts the Fixer on the same branch; past the third round it hands the remaining
-  disagreement to Cabeda. Two machines arguing is not convergence.
+- **The Fixer answers the Reviewer, and stops after ten rounds.** A review that carries
+  findings restarts the Fixer on the same branch; past the tenth round it hands the remaining
+  disagreement to Cabeda. Two machines arguing is not convergence. The number is
+  `limits.attemptsPerTask` in `factory.json`.
 - **`wayfinder:grilling` marks an Issue whose spec is not yet implementable** — it needs a
   grilling session first. Both the Fixer and the Factory ignore it; promotion to
   `ready-for-agent` is Cabeda's call.
@@ -399,7 +400,7 @@ is idempotent. Reach for it on two triggers: a worktree that has just been creat
 compile or typecheck error naming a symbol the schema or a generated client should already
 have (a stale Prisma client is the usual cause, and regenerating by hand is the slow path). Worked detail that only some tasks need lives in
 [`docs/development-guide.md`](docs/development-guide.md): dev-server/worktree management,
-Bruno API flows, event lifecycle & game phases, and the **shared seams** — the one module that
+event lifecycle & game phases, and the **shared seams** — the one module that
 answers each recurring question (authorization, money, roster capacity, notification audience,
 locale dates), and the traps that come with them. To inspect
 production — read-only DB queries, the job queue, the scheduler — see

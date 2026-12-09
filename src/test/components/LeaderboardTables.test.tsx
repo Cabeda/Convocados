@@ -11,7 +11,7 @@ afterEach(() => {
 const data: LeaderboardPayload = {
   scope: { type: "season", seasonId: "season-1", name: "Spring League", startsAt: null, endsAt: null },
   gamesCount: 4,
-  players: [{ rank: 1, name: "Alice", crewName: "Red", points: 10, played: 4, wins: 3, draws: 1, losses: 0, goalsFor: 12, goalsAgainst: 4, goalDifference: 8 }],
+  players: [{ rank: 1, name: "Alice", crewName: "Red", points: 10, played: 4, wins: 3, draws: 1, losses: 0, goalsFor: 12, goalsAgainst: 4, goalDifference: 8, decidedBy: null, goals: 0, assists: 0, mvp: 0, games: [] }],
   crews: [{
     rank: 1,
     name: "Red",
@@ -21,10 +21,10 @@ const data: LeaderboardPayload = {
     roundsRepresented: 4,
     roundsCounted: 4,
     gameScores: [
-      { gameId: "g1", score: 3, counted: true },
-      { gameId: "g2", score: 3, counted: true },
-      { gameId: "g3", score: 3, counted: true },
-      { gameId: "g4", score: 1, counted: true },
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 3, counted: true, credit: 1 },
+      { gameId: "g3", score: 3, counted: true, credit: 1 },
+      { gameId: "g4", score: 1, counted: true, credit: 1 },
     ],
   }],
 };
@@ -47,10 +47,26 @@ describe("LeaderboardTables", () => {
     expect(screen.getAllByText("Red").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("labels the goal columns as TEAM goals while the player was on the pitch", () => {
+    renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByTitle("Team goals for (while on the pitch)")).toBeInTheDocument();
+    expect(screen.getByTitle("Team goals against (while on the pitch)")).toBeInTheDocument();
+    expect(screen.getByTitle("Team goal difference (while on the pitch)")).toBeInTheDocument();
+  });
+
   it("links crew game-score chips to the single game page when eventId is provided", () => {
     renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} eventId="evt-1" />);
     const chip = screen.getByLabelText(/Game scores 1: 3/);
     expect(chip).toHaveAttribute("href", "/events/evt-1/games/g1");
+  });
+
+  it("labels rounds beyond the best six as half weight under season-v2", () => {
+    const gameScores = [
+      ...Array.from({ length: 6 }, (_, index) => ({ gameId: `g${index + 1}`, score: 3, counted: true, credit: 1 })),
+      { gameId: "g7", score: 1, counted: false, credit: 0.5 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v2", crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
   });
 
   it("explains when no Crew standings exist", () => {

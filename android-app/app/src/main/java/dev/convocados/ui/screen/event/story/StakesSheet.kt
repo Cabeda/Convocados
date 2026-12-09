@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import dev.convocados.R
 import dev.convocados.data.api.StakesPreview
 import dev.convocados.designsystem.StoryTextRole
+import dev.convocados.ui.screen.rankings.RankTierNames
+import dev.convocados.ui.screen.seasons.formatRpDelta
 import dev.convocados.ui.theme.style
 
 /**
@@ -111,11 +113,8 @@ fun StakesSheet(
                     )
                 }
                 if (mine != null && data.rankEnabled) {
-                    val pts = stringResource(R.string.story_stakes_pts, mine.contribution)
-                    val first = if (mine.provisional) stringResource(R.string.story_stakes_provisional)
-                    else stringResource(R.string.story_stakes_rank_delta, (if (mine.rpDelta > 0) "+" else "") + mine.rpDelta)
                     Text(
-                        "$first · $pts",
+                        yourResultLine(mine),
                         style = StoryTextRole.Caption.style(),
                         modifier = Modifier.padding(top = 12.dp).testTag("stakes-you"),
                     )
@@ -139,6 +138,22 @@ fun StakesSheet(
             }
         }
     }
+}
+
+/** "+3 RP → 12 RP · Silver · Place 2": the viewer's exact RP, Tier and Place under the chosen result. */
+@Composable
+private fun yourResultLine(mine: PlayerStakeView): String {
+    val parts = mutableListOf<String>()
+    val delta = formatRpDelta(mine.rpDelta)
+    val rankAfter = mine.rankAfter
+    parts += if (rankAfter != null) {
+        stringResource(R.string.story_stakes_you_rp, delta, rankAfter.toString())
+    } else {
+        stringResource(R.string.post_game_rank_delta, delta)
+    }
+    mine.tierAfter?.let { RankTierNames.getOrNull(it) }?.let { parts += it }
+    mine.placeAfter?.let { parts += stringResource(R.string.post_game_rank_place, it) }
+    return parts.joinToString(" · ")
 }
 
 /** Where each Crew would sit in the table under the selected result: one line each, best place first. */

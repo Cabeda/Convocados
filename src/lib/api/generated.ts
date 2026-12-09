@@ -179,6 +179,14 @@ export interface ApiOperations {
       registrationClosesAt: string;
     };
   };
+  "PUT /api/events/{id}/season-cadence": {
+    params: {
+      id: string;
+    };
+    body: {
+      cadence: "quarterly" | "yearly" | "portuguese-league" | null;
+    };
+  };
   "GET /api/events/{id}/seasons/{seasonId}/rank": {
     params: {
       id: string;
@@ -186,12 +194,29 @@ export interface ApiOperations {
     };
     response: {
       seasonId: string;
-      players: { name: string; hidden: number; display: number; tier: number; tierName?: string | null; games: number; provisional: boolean; seeded?: boolean }[];
+      players: { name: string; hidden: number; display: number; tier: number; tierName: string; games: number; provisional: false; seeded?: true; place: number; decidedBy: "rp" | "games" | "goalDifference" | "goalsFor" | "wins" | null }[];
       edges: number[];
-      anchor: number;
+      expectedGames: number;
+      maxPoints: number;
+      anchor: 0;
       gamesCount: number;
       enabled: boolean;
       youName?: string | null;
+    };
+  };
+  "GET /api/events/{id}/history/leaderboard": {
+    params: {
+      id: string;
+    };
+    query: {
+      seasonId?: string;
+    };
+    response: {
+      scope: { type?: "event" | "season"; seasonId?: string | null; name?: string | null; startsAt?: string | null; endsAt?: string | null };
+      players: { rank: number; name: string; crewName?: string | null; points: number; played: number; wins: number; draws: number; losses: number; goalsFor: number; goalsAgainst: number; goalDifference: number; decidedBy: "rp" | "games" | "goalDifference" | "goalsFor" | "wins" | null; goals: number; assists: number; mvp: number; games: { gameId: string; dateTime: string; side: 1 | 2; ownScore: number; opponentScore: number; result: "W" | "D" | "L"; rp: 3 | 1 | 0; goals: number; assists: number; mvp: boolean }[] }[];
+      crews: Record<string, unknown>[];
+      gamesCount: number;
+      hidden?: boolean;
     };
   };
   "GET /api/events/{id}/seasons/{seasonId}": {

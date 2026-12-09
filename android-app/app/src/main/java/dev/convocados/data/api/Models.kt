@@ -120,7 +120,12 @@ data class EventDetail(
     val gameStatus: String? = null,
     /** A played (not cancelled) game exists to recap: the page holds the recap's place. */
     val hasLastGame: Boolean = false,
+    /** The Season whose period contains today; the recap's Ranking row opens it. */
+    val activeSeason: ActiveSeason? = null,
 )
+
+@Serializable
+data class ActiveSeason(val id: String, val name: String)
 
 @Serializable
 data class LiveScore(val scoreOne: Int? = null, val scoreTwo: Int? = null)
@@ -474,7 +479,10 @@ data class SeasonRankMovement(
     val after: Double = 0.0,
     val tierBefore: Int = 0,
     val tierAfter: Int = 0,
-    val provisional: Boolean = false,
+    /** The viewer's shared Place after this Game (1, 2, 2, 4); 0 from a server that predates Places. */
+    val place: Int = 0,
+    /** The Place before this Game; null when they were not yet ranked or the server predates Places. */
+    val placeBefore: Int? = null,
     val gamesThisSeason: Int = 0,
     val edges: List<Double> = emptyList(),
 )
@@ -489,9 +497,11 @@ data class SeasonRankMovement(
 data class SeasonRankStanding(
     val seasonId: String = "",
     val seasonName: String = "",
+    /** Rank Points (RP): 3 per win, 1 per draw, 0 per loss, counted from zero each Season. */
     val rank: Double = 0.0,
     val tier: Int = 0,
-    val provisional: Boolean = false,
+    /** The viewer's shared Place; 0 from a server that predates Places. */
+    val place: Int = 0,
     val gamesThisSeason: Int = 0,
     val edges: List<Double> = emptyList(),
     val crew: ViewerCrewStanding? = null,
@@ -660,6 +670,8 @@ data class SettlementSummary(
     val viewerEventPlayerId: String? = null,
     val activePlayerCount: Int = 0,
     val maxPlayers: Int = 0,
+    /** The Event's currency; the amounts carry no symbol of their own. */
+    val currency: String = "EUR",
 )
 
 @Serializable
@@ -1054,15 +1066,23 @@ data class SeasonRankPlayer(
     val tier: Int = 0,
     val tierName: String? = null,
     val games: Int = 0,
-    val provisional: Boolean = false,
+    /** The shared Place (1, 2, 2, 4); 0 from a server that predates Places. */
+    val place: Int = 0,
+    /** First criterion separating this row from the row below (`rp`, `games`, `goalDifference`, `goalsFor`, `wins`); null when level with it or last. */
+    val decidedBy: String? = null,
 )
 
 @Serializable
 data class SeasonRankPayload(
     val seasonId: String = "",
+    /** Already in official order: Place, then name. */
     val players: List<SeasonRankPlayer> = emptyList(),
+    /** Tier cut-offs in RP, scaled to the Season (index = Tier). */
     val edges: List<Double> = emptyList(),
-    val anchor: Double = 0.0,
+    /** The games the Season is expected to have; the cut-offs are shares of 3 x this. */
+    val expectedGames: Int = 0,
+    /** The most RP a Season can award: 3 x [expectedGames]. */
+    val maxPoints: Int = 0,
     val gamesCount: Int = 0,
     val enabled: Boolean = true,
     val youName: String? = null,
@@ -1110,19 +1130,47 @@ data class LeaderboardScope(
     val endsAt: String? = null,
 )
 
+/** One game of one player's Season, with the RP it paid (+3, +1 or +0). */
+@Serializable
+data class PlayerGameResult(
+    val gameId: String = "",
+    val dateTime: String = "",
+    /** 1 or 2: the side the player was on. */
+    val side: Int = 0,
+    val ownScore: Int = 0,
+    val opponentScore: Int = 0,
+    /** `W`, `D` or `L`. */
+    val result: String = "",
+    val rp: Int = 0,
+    val goals: Int = 0,
+    val assists: Int = 0,
+    val mvp: Boolean = false,
+)
+
 @Serializable
 data class LeaderboardPlayer(
+    /** The shared Place (1, 2, 2, 4), not a row index. */
     val rank: Int = 0,
     val name: String = "",
     val crewName: String? = null,
+    /** Rank Points (RP). */
     val points: Double = 0.0,
     val played: Int = 0,
     val wins: Int = 0,
     val draws: Int = 0,
     val losses: Int = 0,
+    /** TEAM goals while the player was on the pitch, not the player's own. */
     val goalsFor: Int = 0,
     val goalsAgainst: Int = 0,
     val goalDifference: Int = 0,
+    /** First criterion separating this row from the row below; null when level with it or last. */
+    val decidedBy: String? = null,
+    /** The player's own Season goals, assists and MVP awards. Optional, never part of the order. */
+    val goals: Int = 0,
+    val assists: Int = 0,
+    val mvp: Int = 0,
+    /** Oldest first. */
+    val games: List<PlayerGameResult> = emptyList(),
 )
 
 @Serializable

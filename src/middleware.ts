@@ -13,7 +13,6 @@ import { logger } from "~/lib/logger.server";
  * Bypasses:
  * - GET/HEAD/OPTIONS requests (safe methods)
  * - /api/auth/* routes (handled by better-auth's trustedOrigins)
- * - /api/oauth-callback (testing utility)
  * - Requests with Bearer tokens (API keys / OAuth — not session-based)
  * - Requests without cookies (no session to exploit)
  *
@@ -24,7 +23,6 @@ import { logger } from "~/lib/logger.server";
 
 const BYPASS_PREFIXES = [
   "/api/auth/",       // better-auth handles its own CSRF
-  "/api/oauth-callback", // testing utility
 ];
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);

@@ -86,16 +86,6 @@ class EventSettingsViewModel @Inject constructor(
         load(id)
     }
 
-    fun toggleRankDecay(id: String, enabled: Boolean) = execEmit {
-        api.updateCompetition(id, CompetitionRequest(rankDecayEnabled = enabled))
-        load(id)
-    }
-
-    fun setInactiveRankBehavior(id: String, behavior: String) = execEmit {
-        api.updateCompetition(id, CompetitionRequest(inactiveRankBehavior = behavior))
-        load(id)
-    }
-
     private fun exec(block: suspend () -> Unit) { viewModelScope.launch { runCatching { block() } } }
 
     /** Like [exec], but surfaces the failure (e.g. the Season-lock 409) as a message. */
@@ -135,8 +125,6 @@ fun EventSettingsScreen(
     var isPublic by remember(event) { mutableStateOf(event?.isPublic ?: false) }
     var eloEnabled by remember(event) { mutableStateOf(event?.eloEnabled ?: false) }
     var rankEnabled by remember(event) { mutableStateOf(event?.rankEnabled ?: true) }
-    var rankDecayEnabled by remember(event) { mutableStateOf(event?.rankDecayEnabled ?: false) }
-    var inactiveRankBehavior by remember(event) { mutableStateOf(event?.inactiveRankBehavior ?: "freeze") }
     var hideEloInTeams by remember(event) { mutableStateOf(event?.hideEloInTeams ?: false) }
     var splitCosts by remember(event) { mutableStateOf(event?.splitCostsEnabled ?: false) }
     var showCompetitiveData by remember(event) { mutableStateOf(event?.showCompetitiveData ?: true) }
@@ -232,32 +220,6 @@ fun EventSettingsScreen(
             ToggleRow(stringResource(R.string.hide_elo_teams), hideEloInTeams, enabled = eloEnabled) { hideEloInTeams = it; viewModel.toggleHideEloInTeams(eventId, it) }
             ToggleRow(stringResource(R.string.allow_manual_rating), allowManualRating, enabled = eloEnabled) { allowManualRating = it; viewModel.toggleManualRating(eventId, it) }
             ToggleRow(stringResource(R.string.show_competitive_data), showCompetitiveData) { showCompetitiveData = it; viewModel.toggleShowCompetitiveData(eventId, it) }
-            ToggleRow(stringResource(R.string.rank_decay), rankDecayEnabled, enabled = rankEnabled) { rankDecayEnabled = it; viewModel.toggleRankDecay(eventId, it) }
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        stringResource(R.string.inactive_rank_behavior),
-                        color = if (rankEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = inactiveRankBehavior == "freeze",
-                            enabled = rankEnabled,
-                            onClick = { inactiveRankBehavior = "freeze"; viewModel.setInactiveRankBehavior(eventId, "freeze") },
-                            label = { Text(stringResource(R.string.inactive_rank_freeze)) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer),
-                        )
-                        FilterChip(
-                            selected = inactiveRankBehavior == "reset",
-                            enabled = rankEnabled,
-                            onClick = { inactiveRankBehavior = "reset"; viewModel.setInactiveRankBehavior(eventId, "reset") },
-                            label = { Text(stringResource(R.string.inactive_rank_reset)) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer),
-                        )
-                    }
-                }
-            }
 
             // Features
             SectionTitle(stringResource(R.string.features))

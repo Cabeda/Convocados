@@ -256,10 +256,20 @@ jobs:
 
             Read candidate files with `git show ${{ steps.current.outputs.expected }}:<path>`.
             This checkout holds trusted main instructions. The fetched commit is the review target.
-            Start from `gh pr diff <number>` and inspect only the files the diff names, one read
-            each. At most six reads in total, and every read must answer a question the diff
-            raised. Do not survey the repository: the Change is the subject, and exploring past it
-            spends the review's minutes without changing the verdict.
+
+            Find the last signed review marker in the Change's comments:
+            `gh pr view ${{ needs.pick.outputs.pr }} --json comments --jq '.comments[].body' | grep -o 'factory:reviewed:[0-9a-f]*' | tail -1`.
+            - Earlier head: start from the delta since it —
+              `gh api -H "Accept: application/vnd.github.v3.diff" repos/${{ github.repository }}/compare/<sha>...${{ steps.current.outputs.expected }}`
+              — because that head was already read and signed; judge what changed since.
+            - This exact head: only the description changed since it was read; judge the new body
+              against the full diff (`gh pr diff ${{ needs.pick.outputs.pr }}`).
+            - No marker: start from `gh pr diff ${{ needs.pick.outputs.pr }}`.
+
+            Inspect only the files the diff names, one read each. At most six reads in total, and
+            every read must answer a question the diff raised. Do not survey the repository: the
+            Change is the subject, and exploring past it spends the review's minutes without
+            changing the verdict.
 
             Do not install, build, or run anything: no `pnpm install`, `pnpm test`, `pnpm typecheck`,
             Gradle, Playwright or Lighthouse. Those results already exist as checks on the Change and

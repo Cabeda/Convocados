@@ -33,6 +33,12 @@ export interface LastGameRecapProps {
   viewerName: string | null;
   viewerNames?: readonly string[];
   tasks: RecapTask[];
+  /** The Season whose period contains today; the Ranking tile opens it. */
+  activeSeason: { id: string; name: string } | null;
+  /** Skill ratings are on for this event: the Ranking fallback. */
+  rankingOn: boolean;
+  /** The viewer is an owner or event admin, the only people the Skill Rating page answers. */
+  canViewRanking: boolean;
   /** The plain sentence from `scoreSummary`. */
   summary: string;
   /** The same sentence without the season points: all the one-line strip has room for. */
@@ -326,7 +332,10 @@ export function LastGameRecap(p: LastGameRecapProps) {
               </Box>
             </RecapTaskRow>
           )}
-          <RecapLinks eventId={eventId} status={status} showPayments={showPayments} />
+          <RecapLinks
+            eventId={eventId} status={status} showPayments={showPayments}
+            activeSeason={p.activeSeason} rankingOn={p.rankingOn} canViewRanking={p.canViewRanking}
+          />
         </Box>
       </Box>
     </Box>

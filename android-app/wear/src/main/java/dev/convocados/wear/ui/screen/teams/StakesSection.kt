@@ -53,8 +53,7 @@ fun StakesSection(
         if (mine != null && data.rankEnabled) {
             val delta = (if (mine.rpDelta > 0) "+" else "") + mine.rpDelta
             Text(
-                if (mine.provisional) stringResource(R.string.stakes_provisional, mine.contribution)
-                else stringResource(R.string.stakes_you_rank, delta, mine.contribution),
+                stringResource(R.string.stakes_you_rank, delta, mine.contribution),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.fillMaxWidth().roundListInset().padding(top = 4.dp).testTag("stakes-you"),
             )
