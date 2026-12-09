@@ -15,7 +15,9 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.convocados.wear.BuildConfig
+import dev.convocados.wear.data.api.ApiException
 import dev.convocados.wear.data.api.WearApiClient
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,6 +34,24 @@ sealed interface WearGoogleSignInResult {
 
     data class Error(val message: String?) : WearGoogleSignInResult
 }
+
+/**
+ * Wearer-facing copy for a failed sign-in. The raw exception stays in logcat: an
+ * `UnknownHostException` or a JSON error body is unreadable on a watch screen,
+ * and "try again" on a dead connection is not something the wearer can act on
+ * (#2270).
+ */
+internal fun Throwable.toSignInMessage(rejected: String): String = when {
+    this is ApiException && code >= 500 -> "Convocados is having trouble. Try again."
+    this is ApiException && code == 429 -> "Too many attempts. Try again later."
+    this is ApiException && code != 0 -> rejected
+    this is ApiException -> NO_CONNECTION
+    this is IOException -> NO_CONNECTION
+    else -> rejected
+}
+
+private const val NO_CONNECTION = "No network. Check the watch's connection."
+private const val GOOGLE_REJECTED = "Google rejected the sign-in. Try again."
 
 /**
  * Sign in with Google on Wear OS via Credential Manager.
@@ -99,10 +119,10 @@ class WearGoogleSignIn @Inject constructor(
             WearGoogleSignInResult.NoCredential
         } catch (e: GetCredentialException) {
             Log.e(TAG, "Credential Manager failed", e)
-            WearGoogleSignInResult.Error(e.message)
+            WearGoogleSignInResult.Error(e.toSignInMessage(GOOGLE_REJECTED))
         } catch (e: Exception) {
             Log.e(TAG, "Unexpected sign-in failure", e)
-            WearGoogleSignInResult.Error(e.message)
+            WearGoogleSignInResult.Error(e.toSignInMessage(GOOGLE_REJECTED))
         }
     }
 
@@ -137,7 +157,7 @@ class WearGoogleSignIn @Inject constructor(
             exchange(idToken)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read the Google ID token", e)
-            WearGoogleSignInResult.Error(e.message)
+            WearGoogleSignInResult.Error(e.toSignInMessage(GOOGLE_REJECTED))
         }
     }
 
@@ -171,7 +191,7 @@ class WearGoogleSignIn @Inject constructor(
             WearGoogleSignInResult.Success
         } catch (e: Exception) {
             Log.e(TAG, "Token exchange failed", e)
-            WearGoogleSignInResult.Error(e.message)
+            WearGoogleSignInResult.Error(e.toSignInMessage(GOOGLE_REJECTED))
         }
     }
 

@@ -10,6 +10,7 @@ import dev.convocados.wear.data.auth.WearGoogleSignIn
 import dev.convocados.wear.data.auth.WearGoogleSignInResult
 import dev.convocados.wear.data.auth.WearRestoreCredentialCoordinator
 import dev.convocados.wear.data.auth.WearTokenStore
+import dev.convocados.wear.data.auth.toSignInMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,7 +72,9 @@ class AuthViewModel @Inject constructor(
                 )
                 restoreCredentialCoordinator.ensureCreated()
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Login failed: ${e.message}") }
+                // The raw exception is in logcat via WearApiClient; the wearer
+                // gets copy they can act on (#2270).
+                _uiState.update { it.copy(error = e.toSignInMessage("Wrong email or password.")) }
             } finally {
                 _uiState.update { it.copy(isSigningIn = false) }
             }

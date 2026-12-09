@@ -230,7 +230,9 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
         )
 
     /**
-     * Sign in with email/password on the watch. Used for the local dev bypass.
+     * Sign in with email/password. This is the wearer's second sign-in path, not
+     * a dev shortcut: only the prefilled "Dev Login" button is gated on build
+     * credentials, the form itself ships.
      */
     suspend fun signInWithEmail(email: String, password: String): OAuthTokenResponse =
         postMobileNative(
