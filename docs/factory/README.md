@@ -94,7 +94,7 @@ Each role is a **primary agent** in `.opencode/agents/` — primary, because the
 | `operator` | Five-minute operations schedule, completed Release or manual dispatch | verify health, defer during deployment, execute one preflighted restart batch, report redacted failures and ask Cabeda when blocked (ADR 0057) | repeat a reserved attempt without owner resume, remediate while paused, roll back, scale, migrate |
 
 There is no Repairer. A red Gate on a factory Change is answered by a round of the Fixer in repair
-mode (`factory-fix-loop.yml`, three rounds per Change): `next-fix.ts` counts a failing required
+mode (`factory-fix-loop.yml`, ten rounds per Change): `next-fix.ts` counts a failing required
 check as a reason for a round, and a failed `check_suite` on a `factory/*` branch kicks one. The
 separate `factory-repairer.yml` never ran — its filter compared the PR number with the Issue
 number in `factory/<issue>-work`, so it was false for every suite — and it was removed rather than fixed, because two workflows for one job is how the first went unnoticed.
@@ -203,7 +203,7 @@ Issues are legacy and ignored. A Claim is a comment
 on the Issue; the next run reads claims before selecting, and a stale claim is reclaimed
 after its run's own timeout.
 
-Budgets: 3 Attempts per Gate, 6 per Issue, 500k tokens per Issue, 5M per day. `steps` in
+Budgets: 10 Attempts per Gate, 6 per Issue, 500k tokens per Issue, 5M per day. `steps` in
 the agent frontmatter caps in-run iteration; `scripts/factory/attempt.ts` caps it across
 runs. Spending a Budget ends the run as **Blocked** with evidence, never as a shrug.
 
@@ -253,7 +253,7 @@ Steps 2 and 3 are where the risk is, and they are deliberately cheap.
 
 | Role | Trigger | Does | Never |
 |---|---|---|---|
-| **Fixer** | Review findings or a red required check | Repairs the existing `factory/*` Change, three rounds at most | Merge, label, promote an Issue, implement unpromoted findings |
+| **Fixer** | Review findings or a red required check | Repairs the existing `factory/*` Change, ten rounds at most | Merge, label, promote an Issue, implement unpromoted findings |
 | **Factory** | Issue labelled `ready-for-agent` | Implements, gates, opens the Change, iterates on red | Merge, release, self-label |
 | **Reviewer** | Any non-draft PR whose run can mint its App token (not Dependabot, not a fork) | Independent review; pushes fixes to `factory/*` | Approve, touch a human branch |
 | **Sweeper** | Schedule (30 min) | Files one evidenced Issue per stuck open Change; comments once | Edit code, push, adopt work, queue anything |
@@ -351,7 +351,7 @@ reports why a ready Issue waits. Unpromoted findings never enter this queue.
 but left no handoff"), read from the step's own `outcome` because `continue-on-error` rewrites its
 conclusion. It points at the run log; the action's error text is not available to a later job.
 
-**Budgets.** 3 Attempts per gate, 6 per Issue, 500k tokens per Issue, 5M per day. Exceeding
+**Budgets.** 10 Attempts per gate, 6 per Issue, 500k tokens per Issue, 5M per day. Exceeding
 any budget ends the run as **Blocked**, with the evidence attached.
 
 A check buys a repair Attempt only when it is a current finished failure. The picker reads

@@ -164,7 +164,7 @@ class ConvocadosFcmService : FirebaseMessagingService() {
             "post_game" -> CHANNEL_POST_GAME
             "payment_confirmed", "payment_self_reported",
             "payment_payer_check_in",
-            "payer_assigned", "payer_changed" -> CHANNEL_PAYMENT_REMINDERS
+            "payer_assigned", "payer_changed", "payer_collecting" -> CHANNEL_PAYMENT_REMINDERS
             // Tier 1 — Event-level
             "game_cancelled" -> CHANNEL_EVENT_UPDATES
             "game_invite" -> CHANNEL_EVENT_UPDATES
@@ -172,7 +172,7 @@ class ConvocadosFcmService : FirebaseMessagingService() {
             "event_details" -> CHANNEL_EVENT_UPDATES
             "recruitment", "few_spots_left" -> CHANNEL_EVENT_UPDATES
             "payer_vacant", "crew_captain_nominated",
-            "crew_captain_accepted" -> CHANNEL_EVENT_UPDATES
+            "crew_captain_accepted", "season_prep" -> CHANNEL_EVENT_UPDATES
             // Legacy / fallback
             "game_reminder" -> CHANNEL_GAME_REMINDERS
             "player_activity" -> CHANNEL_PLAYER_ACTIVITY

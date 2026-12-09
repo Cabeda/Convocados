@@ -1,0 +1,69 @@
+package dev.convocados.ui.screen.event
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import dev.convocados.ui.screen.event.story.LastGameRecap
+import dev.convocados.ui.screen.event.story.LastGameRecapState
+import dev.convocados.ui.screen.event.story.RecapLink
+import dev.convocados.ui.screen.event.story.RecapRole
+import dev.convocados.ui.theme.ConvocadosTheme
+import dev.convocados.ui.theme.ThemeMode
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The Ranking row under the recap renders whatever target [EventRecap] resolved, and nothing when it resolved none. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w360dp-h900dp")
+class RecapRankingLinkUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val state = LastGameRecapState(
+        teamOneName = "Team 1", teamTwoName = "Team 2", scoreOne = 5, scoreTwo = 3, dateLabel = "Tue 10 Mar",
+        summary = "You won", stripOutcome = "You won", role = RecapRole.Played, tasks = emptyList(),
+        canCollapse = false, hasCost = false, mvpWinners = emptyList(), mvpCandidates = emptyList(),
+    )
+
+    private fun show(link: RecapLink?) = composeRule.setContent {
+        ConvocadosTheme(themeMode = ThemeMode.Light) {
+            Surface {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LastGameRecap(
+                        state = state, expanded = true, onToggle = {}, formatMoney = { "€%.2f".format(it) },
+                        onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {},
+                        rankingLink = link, onOpenHistory = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test fun `the resolved Season target is the row that renders`() {
+        var opened = false
+        show(RecapLink("Season") { opened = true })
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season").assertIsDisplayed().performClick()
+        assertTrue(opened)
+    }
+
+    @Test fun `no target means no Ranking row`() {
+        show(null)
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ranking").assertDoesNotExist()
+    }
+}

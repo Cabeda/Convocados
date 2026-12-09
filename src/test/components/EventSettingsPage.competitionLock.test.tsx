@@ -32,8 +32,6 @@ const event = {
   hideEloInTeams: false,
   showCompetitiveData: true,
   allowManualRating: true,
-  rankDecayEnabled: false,
-  inactiveRankBehavior: "freeze",
   splitCostsEnabled: true,
   mvpEnabled: true,
   mvpEloEnabled: false,
@@ -76,14 +74,26 @@ describe("EventSettingsPage — the Season lock on competition settings", () => 
     renderWithTheme(<EventSettingsPage eventId="evt-1" />);
 
     await screen.findByText(event.title);
-    await user.click(screen.getByText("Advanced"));
-    const decay = screen.getByRole("switch", { name: /Decay Rank for inactive players/i });
-    expect(decay).not.toBeChecked();
+    const competitive = screen.getByRole("switch", { name: /Competitive rankings/i });
+    expect(competitive).toBeChecked();
 
-    await user.click(decay);
+    await user.click(competitive);
 
     await waitFor(() => expect(screen.getByText(LOCK_MESSAGE)).toBeInTheDocument());
     expect(screen.queryByText("Could not save priority settings.")).not.toBeInTheDocument();
-    expect(decay).not.toBeChecked();
+    expect(competitive).toBeChecked();
+  });
+
+  it("offers no rank decay or inactive-player rank behaviour (old Season rank system)", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", routeFetch());
+    renderWithTheme(<EventSettingsPage eventId="evt-1" />);
+
+    await screen.findByText(event.title);
+    await user.click(screen.getByText("Advanced"));
+
+    expect(screen.queryByRole("switch", { name: /Decay Rank/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/inactive or withdrawn/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Freeze|Reset)$/ })).not.toBeInTheDocument();
   });
 });

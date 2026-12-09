@@ -34,15 +34,15 @@ cp "$SOURCE_DIR/$UNIT_NAME.timer" "$UNIT_DIR/$UNIT_NAME.timer"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   cat >"$ENV_FILE" <<'EOF'
-# Daily senior review (systemd user timer).
-# Higher depth costs more per run: e.g. opencode-go/gpt-5.6-luna.
+# Daily senior review dispatcher (systemd user timer).
+# Model and caps are repository configuration; the local values below are not read.
 DAILY_REVIEW_MODEL=opencode-go/deepseek-v4.1-flash
 DAILY_REVIEW_MAX_ISSUES=6
 DAILY_REVIEW_MAX_PER_ROLE=2
 DAILY_REVIEW_DIGEST=discussion
 DAILY_REVIEW_DISCUSSION_CATEGORY=General
 EOF
-  echo "Wrote $ENV_FILE (change the model there to trade cost for depth)."
+  echo "Wrote $ENV_FILE (model and caps live in repository configuration)."
 fi
 
 chmod +x "$REPO_ROOT/scripts/daily-review/run.sh" "$REPO_ROOT/scripts/daily-review/install.sh"

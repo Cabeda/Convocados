@@ -72,6 +72,9 @@ const RECURRING_ADVANCE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
  */
 const INVITE_EXPIRY_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
+/** Season calendar rollover + pre-season warnings (ADR 0059): dates move by days, so hourly is plenty. */
+const SEASON_CADENCE_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+
 async function triggerMaintenance(): Promise<void> {
   const res = await fetch(`${APP_URL}/api/cron/reminders`, {
     method: "POST",
@@ -137,6 +140,9 @@ const triggerRecurringAdvance = (): Promise<void> =>
 const triggerInviteExpiry = (): Promise<void> =>
   triggerCron("/api/cron/invite-expiry", "Invite expiry", ["expired"]);
 
+const triggerSeasonCadence = (): Promise<void> =>
+  triggerCron("/api/cron/season-cadence", "Season cadence", ["created", "notified", "failed"]);
+
 /**
  * Run one periodic trigger at most once per `intervalMs`, with failures
  * isolated from the rest of the loop. Errors are
@@ -170,6 +176,7 @@ async function runLoop() {
   let lastDbMaintenance = 0;
   let lastRecurringAdvance = 0;
   let lastInviteExpiry = 0;
+  let lastSeasonCadence = 0;
 
   while (true) {
     const start = Date.now();
@@ -206,6 +213,12 @@ async function runLoop() {
     // living on past occurrences, which no read path can reach.
     lastInviteExpiry = await runTick(
       triggerInviteExpiry, "Invite expiry", INVITE_EXPIRY_INTERVAL_MS, lastInviteExpiry, start,
+    );
+
+    // Season calendar (ADR 0059) — creates the next Season and warns admins to
+    // set up the crews, without anyone having to open the Seasons page.
+    lastSeasonCadence = await runTick(
+      triggerSeasonCadence, "Season cadence", SEASON_CADENCE_INTERVAL_MS, lastSeasonCadence, start,
     );
 
     try {

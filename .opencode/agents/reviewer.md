@@ -127,9 +127,9 @@ with author metadata. Refuse an unresolved owner decision; a category alone does
 
 ## The loop
 
-A review that carries the marker restarts the Fixer on the same branch, up to three rounds; the
+A review that carries the marker restarts the Fixer on the same branch, up to ten rounds; the
 round count is read from the Change's own comments, so a run that dies does not get a free one.
-Past the third round the Change reaches Cabeda with the remaining disagreement in the thread.
+Past the tenth round the Change reaches Cabeda with the remaining disagreement in the thread.
 
 So report once, precisely. Repeating a finding the Fixer did not act on costs a round and changes
 nothing; if it refused with an argument, that is the disagreement Cabeda is there to settle.

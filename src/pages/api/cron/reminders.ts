@@ -358,10 +358,13 @@ export const POST: APIRoute = async ({ request }) => {
     log.error({ err }, "Failed to process T-24h recruitment pings");
   }
 
-  // Drain the notification job queue.
+  // Delivered and dead-lettered are reported separately so a failed batch cannot look clean (#1775).
   let notificationJobsDrained = 0;
+  let notificationJobsDeadLettered = 0;
   try {
-    notificationJobsDrained = await drainNotificationQueue();
+    const drained = await drainNotificationQueue();
+    notificationJobsDrained = drained?.delivered ?? 0;
+    notificationJobsDeadLettered = drained?.deadLettered ?? 0;
   } catch (err) {
     log.error({ err }, "Failed to drain notification queue");
   }
@@ -385,7 +388,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   return new Response(
-    JSON.stringify({ ok: true, sent, emailFailures, paymentRemindersSent, paymentEscalation, payerCheckIns, postGameRemindersSent, rateLimitsCleaned, priorityExpired, walletCreditsExpired, notificationJobsDrained, stalePushTokensCleaned, rsvpPingsSent, rsvpSummariesSent, recruitmentPingsSent, digestsSent }),
+    JSON.stringify({ ok: true, sent, emailFailures, paymentRemindersSent, paymentEscalation, payerCheckIns, postGameRemindersSent, rateLimitsCleaned, priorityExpired, walletCreditsExpired, notificationJobsDrained, notificationJobsDeadLettered, stalePushTokensCleaned, rsvpPingsSent, rsvpSummariesSent, recruitmentPingsSent, digestsSent }),
     { headers: { "Content-Type": "application/json" } },
   );
 };

@@ -158,7 +158,6 @@ import dev.convocados.ui.theme.expressiveTokens
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.findSelfRosterRow
 import dev.convocados.util.openInCustomTab
-import dev.convocados.util.outcomeFromScore
 import dev.convocados.designsystem.ExpressiveMotion
 import dev.convocados.designsystem.ExpressiveSemanticRole
 import java.time.Duration

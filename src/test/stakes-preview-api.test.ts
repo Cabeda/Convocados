@@ -195,11 +195,47 @@ describe("getStakesPreview (server assembly)", () => {
     const oneWins = preview!.scenarios.find((s) => s.outcome === "teamOne")!;
     const ana = oneWins.players.find((p) => p.name === "Ana")!;
     const bia = oneWins.players.find((p) => p.name === "Bia")!;
-    expect(ana.rpDelta).not.toBe(0);
+    expect(ana.rpDelta).toBe(3);
     // Everyone else's movement is stripped server-side.
     expect(bia.rpDelta).toBe(0);
     expect(bia.passed).toBe(0);
     expect(bia.positionAfter).toBe(bia.positionBefore);
+    expect(bia.placeAfter).toBe(bia.placeBefore);
+    expect(bia.tierAfter).toBe(bia.tierBefore);
+  });
+
+  it("projects exact +3 / +1 / +0 RP from the Season table, with the Place and Tier each would give", async () => {
+    const { event, season } = await seedSeason();
+    await seedMembers(event.id, season.id, [
+      { name: "Ana", crew: "Sharks" },
+      { name: "Bia", crew: "Sharks" },
+      { name: "Caio", crew: "Wolves" },
+    ]);
+    // Caio leads on 3 RP after one win; Ana and Bia have not played.
+    await seedPlayedGame(event.id, "2026-01-05T18:00:00Z", ["Caio"], ["Rival"]);
+
+    const preview = await getStakesPreview(
+      event.id,
+      GAME_DATE,
+      { teamOne: ["Ana"], teamTwo: ["Bia"] },
+      "Ana",
+    );
+    const ana = (outcome: string) =>
+      preview!.scenarios.find((s) => s.outcome === outcome)!.players.find((p) => p.name === "Ana")!;
+
+    expect([ana("teamOne").rpDelta, ana("draw").rpDelta, ana("teamTwo").rpDelta]).toEqual([3, 1, 0]);
+    expect([ana("teamOne").rankAfter, ana("draw").rankAfter, ana("teamTwo").rankAfter]).toEqual([3, 1, 0]);
+    expect(ana("teamOne")).toMatchObject({ rankBefore: 0, provisional: false });
+    // Caio: 3 RP in 1 game, +2 goal difference. Before the game Ana (0 games) shares Place 2 with Bia.
+    expect(ana("teamOne").placeBefore).toBe(2);
+    // A narrow win ties Caio on RP and games but not on goal difference: Ana is second, Bia third.
+    expect(ana("teamOne").placeAfter).toBe(2);
+    expect(ana("teamOne").passed).toBe(0);
+    expect(ana("draw").placeAfter).toBe(2);
+    expect(ana("teamTwo").placeAfter).toBe(3);
+    // The Season's frozen Tier cut-offs (8 expected games: 0, 2, 5, 8, 11, 14).
+    expect(ana("teamOne").tierAfter).toBe(1);
+    expect(ana("teamTwo").tierAfter).toBe(0);
   });
 
   it("excludes withdrawn members from projected Crew round scores", async () => {

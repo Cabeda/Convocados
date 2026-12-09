@@ -1,6 +1,14 @@
 import { prisma } from "./db.server";
 import { checkOwnership } from "./auth.helpers.server";
-import { calculateLeaderboard, filterLeaderboardGames, type LeaderboardGame, type SeasonMember } from "./leaderboard";
+import {
+  calculateLeaderboard,
+  filterLeaderboardGames,
+  normalizeName,
+  type GameStatsByGame,
+  type LeaderboardGame,
+  type PlayerGameStats,
+  type SeasonMember,
+} from "./leaderboard";
 import { seasonCompetitiveWindow } from "./seasonSetup.server";
 import { toLeaderboardGame } from "./gameSnapshot";
 
@@ -17,11 +25,94 @@ export interface LeaderboardPayload {
   players: ReturnType<typeof calculateLeaderboard>["players"];
   crews: ReturnType<typeof calculateLeaderboard>["crews"];
   gamesCount: number;
+  /** The Season's scoring rule, so the table can label full and half rounds. */
+  ruleVersion?: string;
   hidden?: boolean;
 }
 
 function toIso(value: Date | string | null): string | null {
   return value ? new Date(value).toISOString() : null;
+}
+
+/**
+ * Goals, assists and MVP awards per player per game, for the given qualifying
+ * games of one Event. Two queries however many games there are.
+ *
+ * - goals: a goal Match Event that is not an own goal credits its scorer `count ?? 1`.
+ * - assists: a goal Match Event with an assist name credits the assister one.
+ * - MVP: per game, the player(s) with the most votes each get one award.
+ */
+export async function loadGameStats(
+  eventId: string,
+  gameIds: ReadonlySet<string>,
+  window: { startsAt: Date | null; endsAt: Date | null },
+): Promise<GameStatsByGame> {
+  const stats = new Map<string, Map<string, PlayerGameStats>>();
+  if (gameIds.size === 0) return stats;
+
+  const dateTime = {
+    ...(window.startsAt ? { gte: window.startsAt } : {}),
+    ...(window.endsAt ? { lte: window.endsAt } : {}),
+  };
+  const gameHistory = { eventId, ...(Object.keys(dateTime).length ? { dateTime } : {}) };
+  const [events, votes] = await Promise.all([
+    prisma.matchEvent.findMany({
+      where: { gameHistory },
+      select: { gameHistoryId: true, type: true, ownGoal: true, count: true, scorerName: true, assistName: true },
+    }),
+    prisma.mvpVote.findMany({
+      where: { gameHistory },
+      select: { gameHistoryId: true, votedForName: true },
+    }),
+  ]);
+
+  const entry = (gameId: string, name: string): PlayerGameStats | null => {
+    const key = normalizeName(name);
+    if (!key) return null;
+    let byPlayer = stats.get(gameId);
+    if (!byPlayer) {
+      byPlayer = new Map();
+      stats.set(gameId, byPlayer);
+    }
+    let current = byPlayer.get(key);
+    if (!current) {
+      current = { goals: 0, assists: 0, mvp: false };
+      byPlayer.set(key, current);
+    }
+    return current;
+  };
+
+  for (const e of events) {
+    if (!gameIds.has(e.gameHistoryId) || e.type !== "goal") continue;
+    if (!e.ownGoal) {
+      const scorer = entry(e.gameHistoryId, e.scorerName);
+      if (scorer) scorer.goals += e.count ?? 1;
+    }
+    if (e.assistName) {
+      const assister = entry(e.gameHistoryId, e.assistName);
+      if (assister) assister.assists += 1;
+    }
+  }
+
+  const tallies = new Map<string, Map<string, number>>();
+  for (const v of votes) {
+    if (!gameIds.has(v.gameHistoryId)) continue;
+    const key = normalizeName(v.votedForName);
+    if (!key) continue;
+    const tally = tallies.get(v.gameHistoryId) ?? new Map<string, number>();
+    tally.set(key, (tally.get(key) ?? 0) + 1);
+    tallies.set(v.gameHistoryId, tally);
+  }
+  for (const [gameId, tally] of tallies) {
+    const max = Math.max(...tally.values());
+    for (const [key, count] of tally) {
+      if (count === max) {
+        const row = entry(gameId, key);
+        if (row) row.mvp = true;
+      }
+    }
+  }
+  return stats;
 }
 
 const EMPTY_SCOPE: LeaderboardScope = { type: "event", seasonId: null, name: null, startsAt: null, endsAt: null };
@@ -88,7 +179,10 @@ export async function computeLeaderboardPayload(
   const window = selectedSeason ? seasonCompetitiveWindow(selectedSeason) : null;
   const startsAt = window?.startsAt ?? null;
   const endsAt = window?.endsAt ?? null;
-  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt });
+  const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
+  const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
+  const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
+  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
 
   return {
     scope: {
@@ -98,6 +192,7 @@ export async function computeLeaderboardPayload(
       startsAt: toIso(startsAt),
       endsAt: toIso(endsAt),
     },
+    ruleVersion,
     ...standings,
   };
 }

@@ -6,6 +6,8 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Assert.*
@@ -56,6 +58,52 @@ class PaymentsViewModelTest {
 
         coVerify { api.settleShare("e1", "g1", "ep1") }
         coVerify(atLeast = 2) { api.fetchSettlement("e1") }
+    }
+
+    @Test
+    fun `settling one share keeps the list on screen instead of showing the spinner again`() = runTest {
+        val before = SettlementSummary(
+            viewerRole = "player",
+            games = listOf(SettlementGame("g1", viewerIsPayer = true, rows = listOf(SettlementRow("ep1", "Bob", 6.0, "pending"), SettlementRow("ep2", "Cara", 6.0, "pending")))),
+        )
+        val after = SettlementSummary(
+            viewerRole = "player",
+            games = listOf(SettlementGame("g1", viewerIsPayer = true, rows = listOf(SettlementRow("ep1", "Bob", 6.0, "paid"), SettlementRow("ep2", "Cara", 6.0, "pending")))),
+        )
+        coEvery { api.fetchSettlement("e1") } returnsMany listOf(before, after)
+        coEvery { api.settleShare("e1", "g1", "ep1") } returns OkResponse()
+
+        val vm = PaymentsViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        val loadingAfterFirstLoad = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.loading.toList(loadingAfterFirstLoad) }
+        val dataSeen = mutableListOf<SettlementSummary?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.data.toList(dataSeen) }
+
+        vm.settle("e1", "g1", "ep1")
+        advanceUntilIdle()
+
+        assertFalse("the page went back to the spinner", loadingAfterFirstLoad.drop(1).any { it })
+        assertTrue("the list was blanked while refreshing", dataSeen.none { it == null })
+        assertEquals("paid", vm.data.value!!.games.single().rows.first { it.eventPlayerId == "ep1" }.status)
+    }
+
+    @Test
+    fun `a refresh that fails after settling keeps the last summary`() = runTest {
+        val before = SettlementSummary(viewerRole = "owner", games = listOf(SettlementGame("g1", rows = listOf(SettlementRow("ep1", "Bob", 6.0, "pending")))))
+        coEvery { api.fetchSettlement("e1") } returns before andThenThrows ApiException(500, "boom")
+        coEvery { api.settleShare("e1", "g1", "ep1") } returns OkResponse()
+
+        val vm = PaymentsViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+        vm.settle("e1", "g1", "ep1")
+        advanceUntilIdle()
+
+        assertNotNull(vm.data.value)
+        assertEquals(1, vm.data.value!!.games.single().rows.size)
     }
 
     @Test
