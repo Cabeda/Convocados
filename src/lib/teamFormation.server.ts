@@ -178,15 +178,16 @@ async function rebalanceTeams(eventId: string, teams: { id: string; name: string
  * last week's teams are the starting point, not a blank sheet.
  */
 async function lastLineupSides(eventId: string, teamNames: [string, string]): Promise<Map<string, 0 | 1>> {
-  const last = await prisma.gameHistory.findFirst({
+  // Walk back to the latest played occurrence that resolves a lineup.
+  const played = await prisma.gameHistory.findMany({
     where: { eventId, status: "played" },
     orderBy: { dateTime: "desc" },
     select: { id: true, dateTime: true },
   });
-  if (!last) return new Map();
-  const [game] = await loadReplayGames(eventId, [
-    { ...last, status: "played", isFriendly: false, scoreOne: null, scoreTwo: null },
-  ]);
+  const [game] = await loadReplayGames(
+    eventId,
+    played.map((row) => ({ ...row, status: "played", isFriendly: false, scoreOne: null, scoreTwo: null })),
+  );
   const teams = game?.teams;
   return teams ? sidesOf(teams.map((t) => ({ name: t.name, members: t.players.map((name) => ({ name })) })), teamNames) : new Map();
 }

@@ -14,39 +14,20 @@ beforeEach(async () => {
 
 async function seed(teamsAssigned = true) {
   const dateTime = new Date("2026-01-05T00:00:00Z");
-  const event = await prisma.event.create({
-    data: { title: "Replay", location: "Pitch", dateTime, maxPlayers: 10, eloEnabled: true, rankEnabled: true },
-  });
-  await prisma.gameHistory.create({
-    data: {
-      eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0,
-      teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: SNAPSHOT,
-    },
-  });
-  const game = await prisma.game.create({
-    data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2" },
-  });
+  const event = await prisma.event.create({ data: { title: "Replay", location: "Pitch", dateTime, maxPlayers: 10, eloEnabled: true, rankEnabled: true } });
+  await prisma.gameHistory.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: SNAPSHOT } });
+  const game = await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2" } });
   const eventPlayer = new Map<string, string>();
   for (const name of ["LiveOne", "LiveTwo", "SnapOne", "SnapTwo"]) {
     eventPlayer.set(name, (await prisma.eventPlayer.create({ data: { eventId: event.id, name } })).id);
   }
   await prisma.gameParticipant.createMany({
-    data: ["LiveOne", "LiveTwo"].map((name, index) => ({
-      gameId: game.id, eventPlayerId: eventPlayer.get(name)!, order: index, slot: 0,
-      team: teamsAssigned ? (index === 0 ? "T1" : "T2") : null,
-    })),
+    data: ["LiveOne", "LiveTwo"].map((name, index) => ({ gameId: game.id, eventPlayerId: eventPlayer.get(name)!, order: index, slot: 0, team: teamsAssigned ? (index === 0 ? "T1" : "T2") : null })),
   });
-  const season = await prisma.season.create({
-    data: {
-      eventId: event.id, name: "S1", status: "active",
-      registrationOpensAt: new Date("2026-01-01T00:00:00Z"), registrationClosesAt: new Date("2026-02-01T00:00:00Z"),
-    },
-  });
+  const season = await prisma.season.create({ data: { eventId: event.id, name: "S1", status: "active", registrationOpensAt: new Date("2026-01-01T00:00:00Z"), registrationClosesAt: new Date("2026-02-01T00:00:00Z") } });
   for (const name of ["LiveOne", "LiveTwo"]) {
     const user = await prisma.user.create({ data: { id: `u-${name}`, name, email: `${name}@test` } });
-    await prisma.seasonMembership.create({
-      data: { seasonId: season.id, eventPlayerId: eventPlayer.get(name)!, userId: user.id },
-    });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: eventPlayer.get(name)!, userId: user.id } });
   }
   return { event, game, season };
 }
@@ -69,6 +50,14 @@ describe("replay reads the durable Game lineup, not the frozen snapshot", () => 
     expect(rated).toEqual(["LiveOne", "LiveTwo"]);
     const lineups = await resolveGameLineups(prisma, { id: event.id, currentGameId: null }, [{ id: game.id, dateTime: game.dateTime }]);
     expect([...(lineups.get(game.id) ?? [])].sort()).toEqual(["LiveOne", "LiveTwo"]);
+  });
+
+  it("counts one Game once when two histories share its dateTime", async () => {
+    const { event, game } = await seed();
+    await prisma.gameHistory.create({ data: { eventId: event.id, dateTime: game.dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2" } });
+    expect((await computeLeaderboardPayload(event.id, null, new Request("http://localhost")))?.gamesCount).toBe(1);
+    expect(await recalculateAllRatings(event.id)).toBe(1);
+    expect((await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => r.gamesPlayed)).toEqual([1, 1]);
   });
 
   it("filters out a Game with no team assignment instead of resurrecting the snapshot", async () => {

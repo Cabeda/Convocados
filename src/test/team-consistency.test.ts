@@ -781,4 +781,19 @@ describe("Balanced draw keeps the teams the same where it can", () => {
 
     expect(await lineup(event.id)).toEqual({ ninjas: ["P0", "P3"], gunas: ["P1", "P2"] });
   });
+
+  it("skips a later played occurrence with no lineup when seeding the first draw", async () => {
+    const event = await seedEvent({ balanced: true, maxPlayers: 4 });
+    await seedRoster(event.id, [1000, 1000, 1000, 1000]);
+    const snapshot = [{ team: "Ninjas", players: [{ name: "P0", order: 0 }, { name: "P3", order: 1 }] }, { team: "Gunas", players: [{ name: "P1", order: 0 }, { name: "P2", order: 1 }] }];
+    await prisma.gameHistory.create({ data: { eventId: event.id, dateTime: new Date(Date.now() - 7 * 86400_000), status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "Ninjas", teamTwoName: "Gunas", teamsSnapshot: JSON.stringify(snapshot) } });
+    // Backfilled played occurrence whose Game has no team assignment.
+    const dateTime = new Date(Date.now() - 2 * 86400_000);
+    await prisma.gameHistory.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "Ninjas", teamTwoName: "Gunas" } });
+    await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0 } });
+
+    await autoRandomizeIfFull(event.id, 4);
+
+    expect(await lineup(event.id)).toEqual({ ninjas: ["P0", "P3"], gunas: ["P1", "P2"] });
+  });
 });

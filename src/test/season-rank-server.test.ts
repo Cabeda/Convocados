@@ -45,11 +45,9 @@ function history(day: number, one: string[], two: string[], s1: number, s2: numb
 
 async function mirrorGame(eventId: string, row: ReturnType<typeof history>) {
   const teams = JSON.parse(row.teamsSnapshot) as Array<{ team: string; players: { name: string }[] }>;
-  const game = await prisma.game.create({
-    data: { eventId, dateTime: row.dateTime, status: row.status, isFriendly: row.isFriendly, scoreOne: row.scoreOne, scoreTwo: row.scoreTwo, teamOneName: row.teamOneName, teamTwoName: row.teamTwoName },
-  });
-  for (const team of teams) for (const [slot, player] of team.players.entries()) {
-    const ep = await prisma.eventPlayer.upsert({ where: { eventId_name: { eventId, name: player.name } }, create: { eventId, name: player.name }, update: {} });
+  const game = await prisma.game.create({ data: { eventId, dateTime: row.dateTime, status: row.status, isFriendly: row.isFriendly, scoreOne: row.scoreOne, scoreTwo: row.scoreTwo, teamOneName: row.teamOneName, teamTwoName: row.teamTwoName } });
+  for (const team of teams) for (const [slot, p] of team.players.entries()) {
+    const ep = await prisma.eventPlayer.upsert({ where: { eventId_name: { eventId, name: p.name } }, create: { eventId, name: p.name }, update: {} });
     await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: slot, slot, team: team.team } });
   }
   return game;
@@ -308,6 +306,14 @@ describe("getViewerGameRank", () => {
     expect(await getViewerGameRank(event.id, { ...finalGame, isFriendly: true }, "A")).toBeNull();
     expect(await getViewerGameRank(event.id, { ...finalGame, status: "scheduled" }, "A")).toBeNull();
     expect(await getViewerGameRank(event.id, { ...finalGame, scoreOne: null }, "A")).toBeNull();
+  });
+
+  it("returns null when the occurrence has no resolvable lineup", async () => {
+    const { event } = await seed();
+    const dateTime = new Date("2026-01-05T00:00:00Z");
+    await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played" } });
+    expect(await getViewerGameRank(event.id, { ...finalGame, dateTime }, "A")).toBeNull();
+    expect(await getViewerRankStanding(event.id, { dateTime, isFriendly: false }, "A")).toBeNull();
   });
 
   it("returns null when no Season covers the game or the game is not in the Season's table", async () => {

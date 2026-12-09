@@ -139,9 +139,8 @@ export async function computeLeaderboardPayload(
     prisma.season.findMany({ where: { eventId, status: { not: "cancelled" } }, include: { memberships: { include: { eventPlayer: true, crew: true } } }, orderBy: { registrationOpensAt: "desc" } }),
   ]);
 
-  // Game is the one occurrence record. Its durable participants carry the
-  // lineups; a Game whose teams were never drawn is filtered out exactly as a
-  // null frozen snapshot was (see `loadReplayGames`).
+  // Game is the one occurrence record: its participants carry the lineups, and
+  // a Game whose teams were never drawn is filtered out (see `loadReplayGames`).
   const allGames = await loadReplayGames(eventId, history);
   const eligibleGames = filterLeaderboardGames(allGames);
   const latestGameTime = eligibleGames.length ? new Date(eligibleGames[eligibleGames.length - 1].dateTime).getTime() : null;

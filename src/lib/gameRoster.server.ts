@@ -103,36 +103,22 @@ function lineupFromGame(row: {
   const keys = [...groups.keys()];
   if (keys.length !== 2) return null;
   const oneKey =
-    row.teamOneName && groups.has(row.teamOneName)
-      ? row.teamOneName
-      : row.teamTwoName && groups.has(row.teamTwoName)
-        ? keys.find((key) => key !== row.teamTwoName)!
-        : keys[0];
+    (row.teamOneName && groups.has(row.teamOneName) ? row.teamOneName : undefined) ??
+    (row.teamTwoName && groups.has(row.teamTwoName) ? keys.find((key) => key !== row.teamTwoName) : undefined) ??
+    keys[0];
   const twoKey = keys.find((key) => key !== oneKey)!;
-  return [
-    { name: oneKey, players: groups.get(oneKey)! },
-    { name: twoKey, players: groups.get(twoKey)! },
-  ];
+  return [{ name: oneKey, players: groups.get(oneKey)! }, { name: twoKey, players: groups.get(twoKey)! }];
 }
 
 const LINEUP_SELECT = {
-  id: true,
-  dateTime: true,
-  createdAt: true,
-  teamOneName: true,
-  teamTwoName: true,
-  participants: {
-    where: { archivedAt: null, status: { not: "pending" } },
-    orderBy: [{ slot: "asc" as const }, { order: "asc" as const }],
-    select: { team: true, eventPlayer: { select: { name: true } } },
-  },
+  id: true, dateTime: true, createdAt: true, teamOneName: true, teamTwoName: true,
+  participants: { where: { archivedAt: null, status: { not: "pending" } }, orderBy: [{ slot: "asc" as const }, { order: "asc" as const }], select: { team: true, eventPlayer: { select: { name: true } } } },
 };
 
 /**
- * Replay games, reading lineups from the Game. A Game whose teams were never
- * drawn is omitted, like a null snapshot. Only an occurrence with no Game row
- * falls back to the frozen snapshot. `id` stays the GameHistory id: Match
- * Events, MVP votes and ELO flags are keyed by it.
+ * Replay games from the Game lineup; a Game whose teams were never drawn is
+ * omitted. Only an occurrence with no Game falls back to the frozen snapshot.
+ * `id` stays the GameHistory id: Match Events, MVP votes and ELO key off it.
  */
 export async function loadReplayGames(
   eventId: string,
@@ -161,12 +147,22 @@ export async function loadReplayGames(
   const snapshotByTime = new Map<number, string | null>();
   for (const h of histories) if (!snapshotByTime.has(h.dateTime.getTime())) snapshotByTime.set(h.dateTime.getTime(), h.teamsSnapshot);
 
-  return occurrences.flatMap((o) => {
+  // Collapse duplicate histories onto their one Game: the reset/PATCH siblings
+  // that share a dateTime are one occurrence, not two replays. Prefer the
+  // sibling carrying the frozen snapshot, since ELO flags and MVP votes are
+  // keyed by that history id.
+  const replay = new Map<string, LeaderboardGame>();
+  for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
     const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
     const teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
-    return teams ? [{ ...o, teams }] : [];
-  });
+    if (!teams) continue;
+    const key = game?.id ?? o.id;
+    const kept = replay.get(key);
+    if (kept && (snapshotById.get(kept.id) !== null || snapshotById.get(o.id) === null)) continue;
+    replay.set(key, { ...o, teams });
+  }
+  return [...replay.values()];
 }
 
 /** The durable lineup for one occurrence, with the same no-Game fallback. */
@@ -184,9 +180,8 @@ export async function loadReplayLineup(
 }
 
 /**
- * Who played per Game, for settlement: durable teams first, a frozen snapshot
- * of the same occurrence only when the Game has none. Unlike a replay lineup
- * this tolerates a partially filled snapshot (one side still empty).
+ * Who played per Game, for settlement: durable teams first, the frozen snapshot
+ * only when the Game has none. Tolerates a partially filled snapshot.
  */
 export async function loadGameLineupNames(
   db: LineupDb,

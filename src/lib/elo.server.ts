@@ -217,8 +217,8 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     });
   }
 
-  // Replay the durable Game lineups. The history row still keys Match Events,
-  // MVP votes and the processed flags, but who played comes from the Game.
+  // Replay the Game lineups; the history row still keys Match Events, MVP votes
+  // and the processed flags, but who played comes from the Game.
   const games = await prisma.gameHistory.findMany({
     where: {
       eventId,
@@ -229,19 +229,14 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     },
     orderBy: { dateTime: "asc" },
   });
-  const replay = new Map(
-    (await loadReplayGames(eventId, games)).map((game) => [game.id, game]),
-  );
+  const replay = new Map((await loadReplayGames(eventId, games)).map((game) => [game.id, game]));
 
   let processed = 0;
   for (const game of games) {
     if (game.scoreOne === null || game.scoreTwo === null) continue;
     const occurrence = replay.get(game.id);
     if (!occurrence) continue;
-    const lineups: TeamSnapshot[] = occurrence.teams.map((team) => ({
-      team: team.name,
-      players: team.players.map((name, order) => ({ name, order })),
-    }));
+    const lineups: TeamSnapshot[] = occurrence.teams.map(({ name, players }) => ({ team: name, players: players.map((player, order) => ({ name: player, order })) }));
     await processGame(eventId, game.id, lineups, game.scoreOne, game.scoreTwo);
     processed++;
   }
