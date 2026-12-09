@@ -94,6 +94,20 @@ describe("repair publication follows validated work", () => {
       expect(() => repairBody(dir, target, run, true)).toThrow(); expect(run).toHaveBeenCalledTimes(1);
     }
   });
+  it("accepts the section headings in the casing the Change already uses", () => {
+    writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
+    const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
+    repairBody(dir, target, run, true);
+    expect(run.mock.calls[1][1]).toContain("--body-file");
+  });
+  it("retries a mechanical round on its remaining budget instead of holding it for the owner", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
+    const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("if [ ! -f \"$HANDOFF_DIR/reply.md\" ]"));
+    expect(failure).toContain("attempt.ts \"$PR\" review");
+    expect(failure).toContain("factory:retry");
+    expect(failure.indexOf("attempt.ts \"$PR\" review")).toBeLessThan(failure.indexOf("--add-label needs-human"));
+  });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());
     const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: "b".repeat(40) }));
