@@ -29,12 +29,7 @@ const TIER_2_TYPES = new Set<NotificationJobType>([
 ]);
 
 /** ADR 0018: these still fire in real time while the organizer digest is on. */
-const DIGEST_BREAKTHROUGH_TYPES = new Set<NotificationJobType>([
-  "game_full",
-  "spot_available",
-  "payment_self_reported",
-  "game_cancelled",
-]);
+const DIGEST_BREAKTHROUGH_TYPES = new Set<NotificationJobType>(["game_full", "spot_available", "payment_self_reported", "game_cancelled"]);
 
 /** Returns true if this notification type is game-level (Tier 2) */
 export function isGameLevelNotification(type: NotificationJobType): boolean {
@@ -70,11 +65,12 @@ export async function getNotificationPrefs(userId: string): Promise<Notification
   return merged;
 }
 
-/** Check if a user wants push for a given job type */
-export function wantsPushForJobType(prefs: NotificationPrefs, type: NotificationJobType): boolean {
+/** Check if a user wants push for a given job type.
+ *  `digestApplies` is true only for an Event the user organizes; a player keeps every live push. */
+export function wantsPushForJobType(prefs: NotificationPrefs, type: NotificationJobType, digestApplies = false): boolean {
   if (!prefs.pushEnabled) return false;
   // ADR 0018: digest mode replaces Tier 2 pushes, except the critical four.
-  if (prefs.digestMode && isGameLevelNotification(type) && !DIGEST_BREAKTHROUGH_TYPES.has(type)) return false;
+  if (digestApplies && prefs.digestMode && isGameLevelNotification(type) && !DIGEST_BREAKTHROUGH_TYPES.has(type)) return false;
   switch (type) {
     case "player_joined":
     case "player_left":
@@ -209,12 +205,14 @@ export function wantsPushWithDecision(
   prefs: NotificationPrefs,
   type: NotificationJobType,
   decision: MuteTierDecision,
+  /** See {@link wantsPushForJobType}: only an Event's organizer loses Tier 2 to the digest. */
+  digestApplies = false,
 ): boolean {
   if (!prefs.pushEnabled) return false;
   if (decision !== "open") return decision === "forced";
 
   // Fall back to global preference
-  return wantsPushForJobType(prefs, type);
+  return wantsPushForJobType(prefs, type, digestApplies);
 }
 
 /**
@@ -261,7 +259,9 @@ export function wantsWeeklySummary(prefs: NotificationPrefs): boolean {
 }
 
 /** Check if a user wants payment reminder emails */
-export function wantsPaymentReminderEmail(prefs: NotificationPrefs): boolean {
+export function wantsPaymentReminderEmail(
+  prefs: Pick<NotificationPrefs, "emailEnabled" | "paymentReminderEmail">,
+): boolean {
   return prefs.emailEnabled && prefs.paymentReminderEmail;
 }
 

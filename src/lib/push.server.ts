@@ -369,6 +369,7 @@ async function sendAppPushToEventUsers(
   spotsLeft: number,
   jobType?: NotificationJobType,
   reminderType?: "24h" | "2h" | "1h",
+  digestOrganizers: Set<string> = new Set(),
 ): Promise<void> {
   if (userIds.length === 0) return;
 
@@ -382,7 +383,7 @@ async function sendAppPushToEventUsers(
   for (const token of tokens) {
     if (jobType) {
       const prefs = prefsMap.get(token.userId) ?? DEFAULTS;
-      if (!wantsPushWithDecision(prefs, jobType, decisions.get(token.userId) ?? "open")) continue;
+      if (!wantsPushWithDecision(prefs, jobType, decisions.get(token.userId) ?? "open", digestOrganizers.has(token.userId))) continue;
       if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) continue;
     }
     const t = createT((token.locale as Locale) ?? "en");
@@ -429,11 +430,22 @@ export async function sendPushToEvent(
   });
   const prefsMap = new Map(prefsRows.map((p) => [p.userId, { ...DEFAULTS, ...p }]));
 
+  // ADR 0018: the digest only summarizes Events the user organizes, so digest
+  // mode may replace live Tier 2 pushes only for this Event's organizers.
+  const digestOrganizers = new Set<string>();
+  if ([...prefsMap.values()].some((p) => p.digestMode)) {
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { ownerId: true, admins: { select: { userId: true } } },
+    });
+    if (event?.ownerId) digestOrganizers.add(event.ownerId);
+    for (const admin of event?.admins ?? []) digestOrganizers.add(admin.userId);
+  }
   const promises: Promise<unknown>[] = [];
 
   // App push (FCM)
   promises.push(
-    sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType),
+    sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType, digestOrganizers),
   );
 
   // Web push
@@ -456,7 +468,7 @@ export async function sendPushToEvent(
             if (!sub.userId) return;
             if (jobType) {
               const prefs = prefsMap.get(sub.userId) ?? DEFAULTS;
-              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) return;
+              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open", digestOrganizers.has(sub.userId))) return;
               if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) return;
             }
 

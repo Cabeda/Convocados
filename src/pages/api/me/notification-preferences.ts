@@ -10,7 +10,6 @@ const log = createLogger("notification-prefs");
 const BOOLEAN_FIELDS = Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[];
 
 /** ADR 0018: the organizer digest fires at a wall-clock time, not a boolean. */
-const TIME_FIELDS = ["digestTime"] as const;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** GET /api/me/notification-preferences — get current user's notification preferences */
@@ -51,18 +50,11 @@ export const PUT: APIRoute = async ({ request }) => {
     }
   }
 
-  let digestTime: string | undefined;
-  for (const field of TIME_FIELDS) {
-    if (field in body) {
-      const value = body[field];
-      if (typeof value !== "string" || !TIME_PATTERN.test(value)) {
-        return Response.json({ error: `Field "${field}" must be HH:MM` }, { status: 400 });
-      }
-      digestTime = value;
-    }
+  const digestTime = body.digestTime;
+  if (digestTime !== undefined && (typeof digestTime !== "string" || !TIME_PATTERN.test(digestTime))) {
+    return Response.json({ error: `Field "digestTime" must be HH:MM` }, { status: 400 });
   }
-
-  const timeData = digestTime ? { digestTime } : {};
+  const timeData = typeof digestTime === "string" ? { digestTime } : {};
   if (Object.keys(data).length === 0 && !digestTime) {
     return Response.json({ error: "No valid fields provided" }, { status: 400 });
   }
@@ -73,10 +65,6 @@ export const PUT: APIRoute = async ({ request }) => {
     update: { ...data, ...timeData },
   });
 
-  log.info(
-    { userId: session.user.id, fields: [...Object.keys(data), ...(digestTime ? ["digestTime"] : [])] },
-    "Notification preferences updated",
-  );
-
+  log.info({ userId: session.user.id, fields: [...Object.keys(data), ...(digestTime ? ["digestTime"] : [])] }, "Notification preferences updated");
   return Response.json(prefs);
 };

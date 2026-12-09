@@ -11,10 +11,8 @@ const MAX_THRESHOLD = 5;
 export const PUT: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
-
   const event = await prisma.event.findUnique({ where: { id: params.id }, select: { id: true, ownerId: true, isPublic: true, accessPassword: true } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
-
   const authz = await authorizeEventMutation(request, event);
   if (!authz.allowed) return eventMutationDenied(authz, "Only the event owner can do this.");
 
@@ -24,14 +22,11 @@ export const PUT: APIRoute = async ({ params, request }) => {
   } catch {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
-
   const data: { autoConfirmEnabled?: boolean; autoConfirmThreshold?: number } = {};
-
   if ("autoConfirmEnabled" in body) {
     if (typeof body.autoConfirmEnabled !== "boolean") return Response.json({ error: `"autoConfirmEnabled" must be boolean` }, { status: 400 });
     data.autoConfirmEnabled = body.autoConfirmEnabled;
   }
-
   if ("autoConfirmThreshold" in body) {
     const threshold = body.autoConfirmThreshold;
     if (typeof threshold !== "number" || !Number.isInteger(threshold) || threshold < MIN_THRESHOLD || threshold > MAX_THRESHOLD) {
@@ -39,9 +34,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
     }
     data.autoConfirmThreshold = threshold;
   }
-
   if (Object.keys(data).length === 0) return Response.json({ error: "Nothing to update." }, { status: 400 });
-
   const updated = await prisma.event.update({ where: { id: event.id }, data, select: { autoConfirmEnabled: true, autoConfirmThreshold: true } });
   return Response.json(updated);
 };
