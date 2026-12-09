@@ -98,7 +98,7 @@ class AuthViewModel @Inject constructor(
                         is WearGoogleSignInResult.Cancelled -> null
                         is WearGoogleSignInResult.NoCredential ->
                             "No Google account on this watch. Use email sign-in."
-                        is WearGoogleSignInResult.Error -> "Sign-in failed. Try again."
+                        is WearGoogleSignInResult.Error -> result.message ?: "Sign-in failed. Try again."
                     },
                 )
             }

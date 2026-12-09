@@ -90,9 +90,7 @@ class WearGoogleSignIn @Inject constructor(
      */
     suspend fun signIn(activity: Activity): WearGoogleSignInResult {
         return try {
-            val response = credentialManager.getCredential(activity, buildRequest(false))
-            if (exchangeFrom(response)) WearGoogleSignInResult.Success
-            else WearGoogleSignInResult.Error("Could not exchange the Google token")
+            exchangeFrom(credentialManager.getCredential(activity, buildRequest(false)))
         } catch (e: GetCredentialCancellationException) {
             Log.d(TAG, "Sign-in cancelled: ${e.message}")
             WearGoogleSignInResult.Cancelled
@@ -116,7 +114,7 @@ class WearGoogleSignIn @Inject constructor(
     suspend fun trySilentSignIn(activity: Activity): Boolean {
         return try {
             val response = credentialManager.getCredential(activity, buildRequest(true))
-            exchangeFrom(response)
+            exchangeFrom(response) is WearGoogleSignInResult.Success
         } catch (e: Exception) {
             Log.d(TAG, "Silent sign-in unavailable: ${e.message}")
             false
@@ -124,22 +122,22 @@ class WearGoogleSignIn @Inject constructor(
     }
 
     /** Pull the ID token out of the Credential Manager response and exchange it. */
-    private suspend fun exchangeFrom(response: GetCredentialResponse): Boolean {
+    private suspend fun exchangeFrom(response: GetCredentialResponse): WearGoogleSignInResult {
         val credential = response.credential
         if (credential !is CustomCredential) {
             Log.e(TAG, "Unexpected credential type: ${credential.type}")
-            return false
+            return WearGoogleSignInResult.Error(null)
         }
         if (credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
             Log.e(TAG, "Unexpected custom credential type: ${credential.type}")
-            return false
+            return WearGoogleSignInResult.Error(null)
         }
         return try {
             val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
             exchange(idToken)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read the Google ID token", e)
-            false
+            WearGoogleSignInResult.Error(e.message)
         }
     }
 
@@ -155,10 +153,10 @@ class WearGoogleSignIn @Inject constructor(
         }
     }
 
-    private suspend fun exchange(idToken: String?): Boolean {
+    private suspend fun exchange(idToken: String?): WearGoogleSignInResult {
         if (idToken.isNullOrBlank()) {
             Log.e(TAG, "No ID token returned from Google")
-            return false
+            return WearGoogleSignInResult.Error(null)
         }
         return try {
             val tokenResponse = apiClient.exchangeGoogleToken(idToken)
@@ -170,15 +168,11 @@ class WearGoogleSignIn @Inject constructor(
                 )
             )
             Log.d(TAG, "Google Sign-In successful")
-            true
+            WearGoogleSignInResult.Success
         } catch (e: Exception) {
             Log.e(TAG, "Token exchange failed", e)
-            false
+            WearGoogleSignInResult.Error(e.message)
         }
-    }
-
-    suspend fun loginWithEmail(email: String, password: String): dev.convocados.wear.data.api.OAuthTokenResponse {
-        return apiClient.loginWithEmail(email, password)
     }
 
     private companion object {

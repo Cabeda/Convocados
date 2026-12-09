@@ -194,13 +194,30 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun `signInWithGoogle failure surfaces an error`() = runTest {
-        coEvery { googleSignIn.signIn(activity) } returns WearGoogleSignInResult.Error("boom")
+    fun `signInWithGoogle failure without a reason stays generic`() = runTest {
+        coEvery { googleSignIn.signIn(activity) } returns WearGoogleSignInResult.Error(null)
 
         viewModel.signInWithGoogle(activity)
         advanceUntilIdle()
 
         assertEquals("Sign-in failed. Try again.", viewModel.uiState.value.error)
+    }
+
+    // #2270: the server's reason (e.g. an expired Google token) beats a generic
+    // "try again" the wearer cannot act on.
+    @Test
+    fun `signInWithGoogle surfaces the server's reason`() = runTest {
+        coEvery { googleSignIn.signIn(activity) } returns
+            WearGoogleSignInResult.Error("Invalid or expired Google ID token")
+
+        viewModel.signInWithGoogle(activity)
+        advanceUntilIdle()
+
+        assertEquals(
+            "Invalid or expired Google ID token",
+            viewModel.uiState.value.error,
+        )
+        assertFalse(viewModel.uiState.value.isSigningIn)
     }
 
     @Test
