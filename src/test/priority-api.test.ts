@@ -92,20 +92,17 @@ async function seedEvent(ownerId: string, overrides: Record<string, unknown> = {
 }
 
 async function seedGameHistory(eventId: string, playerNames: string[], dateTime: Date) {
-  const teams = [
-    { team: "A", players: playerNames.slice(0, Math.ceil(playerNames.length / 2)).map((n, i) => ({ name: n, order: i })) },
-    { team: "B", players: playerNames.slice(Math.ceil(playerNames.length / 2)).map((n, i) => ({ name: n, order: i })) },
-  ];
-  return testPrisma.gameHistory.create({
-    data: {
-      eventId,
-      dateTime,
-      teamOneName: "A",
-      teamTwoName: "B",
-      teamsSnapshot: JSON.stringify(teams),
-      status: "played",
-    },
-  });
+  const game = await testPrisma.game.create({ data: { eventId, dateTime, status: "played" } });
+  let order = 0;
+  for (const name of playerNames) {
+    const ep = await testPrisma.eventPlayer.upsert({
+      where: { eventId_name: { eventId, name } },
+      create: { eventId, name },
+      update: {},
+    });
+    await testPrisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: order++ } });
+  }
+  return game;
 }
 
 function mockAuth(userId: string) {

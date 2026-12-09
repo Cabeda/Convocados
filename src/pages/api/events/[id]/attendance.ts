@@ -3,7 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { calculateAttendance } from "../../../../lib/attendance";
 import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
-import { occurrenceRosterNamesMap } from "../../../../lib/gameRoster.server";
+import { playedGameOccurrences } from "../../../../lib/gameOccurrences.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -25,18 +25,9 @@ export const GET: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Access denied.", locked: true, reason: access.reason }, { status: 403 });
   }
 
-  const history = await prisma.gameHistory.findMany({
-    where: { eventId },
-    select: { id: true, status: true, dateTime: true, teamsSnapshot: true },
-    orderBy: { dateTime: "asc" },
-  });
-
-  // Who-played from the durable Game roster, snapshot residue as fallback (mrcokrf9)
-  const namesById = await occurrenceRosterNamesMap(
-    eventId,
-    history.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-  );
-  const result = calculateAttendance(history.map((h) => ({ ...h, playerNames: namesById.get(h.id) ?? [] })));
+  // Who played is the durable Game roster (ADR 0016 / mrcokrf9), not a snapshot.
+  const occurrences = await playedGameOccurrences([eventId]);
+  const result = calculateAttendance(occurrences);
 
   return Response.json(result);
 };

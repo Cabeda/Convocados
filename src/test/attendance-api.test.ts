@@ -19,13 +19,6 @@ function getCtx(eventId: string) {
   return { request, params: { id: eventId } } as any;
 }
 
-function makeSnapshot(teamOne: string[], teamTwo: string[]): string {
-  return JSON.stringify([
-    { team: "Team A", players: teamOne.map((name, i) => ({ name, order: i })) },
-    { team: "Team B", players: teamTwo.map((name, i) => ({ name, order: i })) },
-  ]);
-}
-
 async function seedEvent(overrides: Record<string, unknown> = {}) {
   return testPrisma.event.create({
     data: {
@@ -38,20 +31,26 @@ async function seedEvent(overrides: Record<string, unknown> = {}) {
 }
 
 async function seedHistory(eventId: string, dateTime: string, teamOne: string[], teamTwo: string[], status = "played") {
-  return testPrisma.gameHistory.create({
-    data: {
-      eventId,
-      dateTime: new Date(dateTime),
-      status,
-      teamOneName: "Team A",
-      teamTwoName: "Team B",
-      teamsSnapshot: makeSnapshot(teamOne, teamTwo),
-    },
+  const game = await testPrisma.game.create({
+    data: { eventId, dateTime: new Date(dateTime), status },
   });
+  let order = 0;
+  for (const name of [...teamOne, ...teamTwo]) {
+    const ep = await testPrisma.eventPlayer.upsert({
+      where: { eventId_name: { eventId, name } },
+      create: { eventId, name },
+      update: {},
+    });
+    await testPrisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: order++ } });
+  }
+  return game;
 }
 
 beforeEach(async () => {
+  await testPrisma.gameParticipant.deleteMany();
+  await testPrisma.game.deleteMany();
   await testPrisma.gameHistory.deleteMany();
+  await testPrisma.eventPlayer.deleteMany();
   await testPrisma.event.deleteMany();
 });
 

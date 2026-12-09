@@ -1,7 +1,6 @@
 /** Priority enrollment eligibility — pure functions, no DB dependency */
 
 import { calculateAttendance, type AttendanceRecord } from "./attendance";
-import { namesFromTeamsSnapshot } from "./snapshotParticipants";
 
 export interface PrioritySettings {
   threshold: number;   // min games attended in window
@@ -28,15 +27,8 @@ export interface EligibilityResult {
 interface HistoryEntry {
   status: string;
   dateTime: Date | string;
-  teamsSnapshot: string | null;
-  /** Who-played names from the durable Game roster (mrcokrf9). */
-  playerNames?: string[];
-}
-
-/** Who played this occurrence: durable Game names first, snapshot residue otherwise. */
-function playedNames(entry: HistoryEntry): string[] {
-  if (entry.playerNames) return entry.playerNames;
-  return namesFromTeamsSnapshot(entry.teamsSnapshot);
+  /** Who-played names from the durable Game roster (ADR 0016). */
+  playerNames: string[];
 }
 
 interface PlayerWithAccount {
@@ -64,13 +56,13 @@ export function gamesInWindow(
 
   // We need to re-parse to check per-game participation in the window
   const playedGames = history
-    .filter((h) => h.status === "played" && (h.playerNames?.length || h.teamsSnapshot))
+    .filter((h) => h.status === "played" && h.playerNames.length > 0)
     .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
 
   const windowGames = playedGames.slice(-windowSize);
   let count = 0;
   for (const game of windowGames) {
-    if (playedNames(game).some((n) => n === playerName)) {
+    if (game.playerNames.some((n) => n === playerName)) {
       count++;
     }
   }

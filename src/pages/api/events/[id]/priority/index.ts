@@ -7,9 +7,8 @@ import {
   getEnrollments,
   updatePrioritySettings,
 } from "../../../../../lib/priority.server";
-import {} from "../../../../../lib/attendance";
 import { calculateEligibility, rankAndCap } from "../../../../../lib/priority";
-import { withRosterNames } from "../../../../../lib/gameRoster.server";
+import { playedGameOccurrences } from "../../../../../lib/gameOccurrences.server";
 
 /** GET — list priority settings, enrollments, and eligibility preview */
 export const GET: APIRoute = async ({ params }) => {
@@ -25,11 +24,8 @@ export const GET: APIRoute = async ({ params }) => {
 
   const enrollments = await getEnrollments(event.id);
 
-  // Calculate eligibility preview
-  const history = await prisma.gameHistory.findMany({
-    where: { eventId: event.id },
-    orderBy: { dateTime: "asc" },
-  });
+  // Calculate eligibility preview from the durable Game roster (ADR 0016).
+  const history = await playedGameOccurrences([event.id]);
 
   const players = enrollments.map((e) => ({
     userId: e.userId,
@@ -47,11 +43,7 @@ export const GET: APIRoute = async ({ params }) => {
     maxPercent: event.priorityMaxPercent,
   };
 
-  const eligibility = calculateEligibility(
-    await withRosterNames(event.id, history),
-    players,
-    settings,
-  );
+  const eligibility = calculateEligibility(history, players, settings);
   const ranked = rankAndCap(eligibility.eligible, event.maxPlayers, event.priorityMaxPercent);
 
   return Response.json({

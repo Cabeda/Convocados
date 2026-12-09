@@ -1,18 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { calculateAttendance } from "~/lib/attendance";
 
-function makeSnapshot(teamOnePlayers: string[], teamTwoPlayers: string[]): string {
-  return JSON.stringify([
-    { team: "Team A", players: teamOnePlayers.map((name, i) => ({ name, order: i })) },
-    { team: "Team B", players: teamTwoPlayers.map((name, i) => ({ name, order: i })) },
-  ]);
-}
-
 function makeEntry(dateTime: string, teamOne: string[], teamTwo: string[], status = "played") {
   return {
     status,
     dateTime: new Date(dateTime),
-    teamsSnapshot: makeSnapshot(teamOne, teamTwo),
+    playerNames: [...teamOne, ...teamTwo],
   };
 }
 
@@ -25,7 +18,7 @@ describe("calculateAttendance", () => {
 
   it("returns empty result when all games are cancelled", () => {
     const result = calculateAttendance([
-      { status: "cancelled", dateTime: new Date("2026-01-01"), teamsSnapshot: makeSnapshot(["A"], ["B"]) },
+      { status: "cancelled", dateTime: new Date("2026-01-01"), playerNames: ["A", "B"] },
     ]);
     expect(result.totalGames).toBe(0);
     expect(result.players).toHaveLength(0);
@@ -95,20 +88,19 @@ describe("calculateAttendance", () => {
     expect(alice.lastPlayed).toBe(new Date("2026-01-08").toISOString());
   });
 
-  it("skips entries with null teamsSnapshot", () => {
+  it("skips entries with an empty roster", () => {
     const result = calculateAttendance([
       makeEntry("2026-01-01", ["Alice"], ["Bob"]),
-      { status: "played", dateTime: new Date("2026-01-08"), teamsSnapshot: null },
+      { status: "played", dateTime: new Date("2026-01-08"), playerNames: [] },
     ]);
     expect(result.totalGames).toBe(1);
   });
 
-  it("skips entries with malformed JSON in teamsSnapshot", () => {
-    const result = calculateAttendance([
-      makeEntry("2026-01-01", ["Alice"], ["Bob"]),
-      { status: "played", dateTime: new Date("2026-01-08"), teamsSnapshot: "not json" },
-    ]);
+  it("deduplicates a name repeated in the roster", () => {
+    const result = calculateAttendance([makeEntry("2026-01-01", ["Alice", "Alice"], ["Bob"])]);
     expect(result.totalGames).toBe(1);
+    expect(result.players).toHaveLength(2);
+    expect(result.players.find((p) => p.name === "Alice")!.gamesPlayed).toBe(1);
   });
 
   it("sorts players by attendance rate descending", () => {

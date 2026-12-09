@@ -10,11 +10,7 @@ import {
 
 // Helper: create a game history entry with specific players
 function makeGame(dateTime: string, playerNames: string[], status = "played") {
-  const teams = [
-    { team: "A", players: playerNames.slice(0, Math.ceil(playerNames.length / 2)).map((n, i) => ({ name: n, order: i })) },
-    { team: "B", players: playerNames.slice(Math.ceil(playerNames.length / 2)).map((n, i) => ({ name: n, order: i })) },
-  ];
-  return { status, dateTime: new Date(dateTime), teamsSnapshot: JSON.stringify(teams) };
+  return { status, dateTime: new Date(dateTime), playerNames };
 }
 
 function makePlayer(overrides: Partial<{

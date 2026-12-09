@@ -112,29 +112,21 @@ describe("occurrenceRoster", () => {
 });
 
 describe("calculateAttendance with injected roster names", () => {
-  it("uses playerNames over a poisoned snapshot", async () => {
+  it("uses the durable roster names it is given", async () => {
     const history = [
-      {
-        status: "played",
-        dateTime: new Date("2026-01-01"),
-        teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Ghost Gary", order: 0 }] }]),
-        playerNames: ["Real Rita"],
-      },
+      { status: "played", dateTime: new Date("2026-01-01"), playerNames: ["Real Rita"] },
     ];
     const result = calculateAttendance(history);
     expect(result.players.map((p) => p.name)).toEqual(["Real Rita"]);
   });
 
-  it("still reads the snapshot when playerNames is absent", async () => {
+  it("does not count a played entry with no durable roster", async () => {
     const history = [
-      {
-        status: "played",
-        dateTime: new Date("2026-01-01"),
-        teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Snap Sam", order: 0 }] }]),
-      },
+      { status: "played", dateTime: new Date("2026-01-01"), playerNames: [] },
     ];
     const result = calculateAttendance(history);
-    expect(result.players.map((p) => p.name)).toEqual(["Snap Sam"]);
+    expect(result.players).toEqual([]);
+    expect(result.totalGames).toBe(0);
   });
 
   it("withRosterNames enriches rows with durable names", async () => {

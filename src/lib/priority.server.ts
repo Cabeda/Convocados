@@ -2,7 +2,7 @@
 
 import { prisma } from "./db.server";
 import { createLogger } from "./logger.server";
-import { withRosterNames } from "./gameRoster.server";
+import { playedGameOccurrences } from "./gameOccurrences.server";
 
 const log = createLogger("priority");
 
@@ -272,10 +272,7 @@ export async function autoPriorityEnroll(eventId: string) {
   // Lazy import to avoid circular deps
   const { calculateEligibility, rankAndCap, confirmationDeadline } = await import("./priority");
 
-  const history = await prisma.gameHistory.findMany({
-    where: { eventId },
-    orderBy: { dateTime: "asc" },
-  });
+  const history = await playedGameOccurrences([eventId]);
 
   const enrollments = await prisma.priorityEnrollment.findMany({
     where: { eventId },
@@ -300,11 +297,7 @@ export async function autoPriorityEnroll(eventId: string) {
     maxPercent: event.priorityMaxPercent,
   };
 
-  const eligibility = calculateEligibility(
-    await withRosterNames(eventId, history),
-    players,
-    settings,
-  );
+  const eligibility = calculateEligibility(history, players, settings);
   const ranked = rankAndCap(eligibility.eligible, event.maxPlayers, event.priorityMaxPercent);
 
   if (ranked.length === 0) return;
