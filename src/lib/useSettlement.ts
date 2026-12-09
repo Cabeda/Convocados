@@ -88,6 +88,8 @@ export function useSettlement(eventId: string) {
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
   const latest = useRef<SettlementSummary | null>(null);
   const inFlight = useRef(0);
+  /** What the screen showed before the first change of the batch now in flight, and whether any of them failed. */
+  const batch = useRef<{ before: SettlementSummary | null; failed: boolean }>({ before: null, failed: false });
 
   /** The summary on screen, and the copy `act` edits before React has rendered it. */
   const commit = useCallback((next: SettlementSummary | null) => {
@@ -120,11 +122,13 @@ export function useSettlement(eventId: string) {
   }, [load]);
 
   /** Re-read the summary without touching what is on screen; a failed read keeps the last good one. */
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     try {
       commit(await fetchSummary());
+      return true;
     } catch {
       /* the screen already shows the last good summary */
+      return false;
     }
   }, [fetchSummary, commit]);
 
@@ -146,6 +150,8 @@ export function useSettlement(eventId: string) {
    * screen shows; `run` is the request. When the last change in flight settles the
    * screen re-reads the server, which also undoes an optimistic edit the server
    * refused. Reading earlier would let a stale answer undo a click made since.
+   * If that re-read fails too, a batch with a refused change falls back to what was
+   * on screen before it.
    */
   const act = useCallback(async <T,>(
     key: string,
@@ -153,6 +159,7 @@ export function useSettlement(eventId: string) {
     optimistic?: (current: SettlementSummary) => SettlementSummary,
   ): Promise<{ ok: true; result: T } | { ok: false }> => {
     setActionFailed(false);
+    if (inFlight.current === 0) batch.current = { before: latest.current, failed: false };
     if (latest.current && optimistic) {
       const next = optimistic(latest.current);
       commit(next);
@@ -162,11 +169,17 @@ export function useSettlement(eventId: string) {
       const result = await track(key, run);
       return { ok: true, result };
     } catch {
+      batch.current.failed = true;
       setActionFailed(true);
       return { ok: false };
     } finally {
       inFlight.current -= 1;
-      if (inFlight.current === 0) await refresh();
+      if (inFlight.current === 0) {
+        const read = await refresh();
+        // The server refused a change and cannot be asked what it holds: show what was true
+        // before the batch rather than a debt marked settled that never was.
+        if (!read && batch.current.failed && batch.current.before) commit(batch.current.before);
+      }
     }
   }, [track, refresh, commit]);
 

@@ -182,11 +182,12 @@ describe("PaymentsPage settling one share", () => {
   const owed = (id: string, name: string, status = "pending") => ({ eventPlayerId: id, name, amount: 6, status, isPayer: false });
 
   /** A server that remembers settlements, with the PUT held open until the test lets it answer. */
-  function serverWithHeldPut(opts: { putStatus?: number } = {}) {
+  function serverWithHeldPut(opts: { putStatus?: number; getFailsAfterPut?: boolean } = {}) {
     const paid = new Set<string>();
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
     const calls: Array<{ method: string; url: string; body?: string }> = [];
+    let putSeen = false;
     const view = () => {
       const rows = [owed("ep-b", "Bob"), owed("ep-c", "Cara"), owed("ep-d", "Dani", "sent")]
         .map((r) => (paid.has(r.eventPlayerId) ? { ...r, status: "paid" } : r));
@@ -202,12 +203,16 @@ describe("PaymentsPage settling one share", () => {
       const method = init?.method ?? "GET";
       calls.push({ method, url: u, body: init?.body as string | undefined });
       const headers = new Headers({ "Content-Type": "application/json" });
+      if (u === SETTLEMENT_URL && method === "GET" && opts.getFailsAfterPut && putSeen) {
+        return { ok: false, status: 500, headers, json: async () => ({ error: "down" }) };
+      }
       if (u === SETTLEMENT_URL && method === "GET") {
         // A real network answer takes a moment; an instant one would hide a spinner React never gets to paint.
         await new Promise((resolve) => setTimeout(resolve, 10));
         return { ok: true, status: 200, headers, json: async () => view() };
       }
       if (u === SETTLEMENT_URL && method === "PUT") {
+        putSeen = true;
         await held;
         if (opts.putStatus && opts.putStatus >= 400) return { ok: false, status: opts.putStatus, headers, json: async () => ({ error: "nope" }) };
         paid.add(JSON.parse(String(init?.body)).eventPlayerId);
@@ -270,6 +275,20 @@ describe("PaymentsPage settling one share", () => {
     expect(screen.getByRole("heading", { name: /unsettled games/i })).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByText("Bob marked as paid.")).not.toBeInTheDocument();
+  });
+
+  it("never leaves a refused share looking paid when the re-read fails too", async () => {
+    const server = serverWithHeldPut({ putStatus: 403, getFailsAfterPut: true });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Bob");
+
+    fireEvent.click(within(rowOf("Bob")).getByRole("button", { name: /mark paid/i }));
+    await waitFor(() => expect(screen.queryByText("Bob")).not.toBeInTheDocument());
+    server.release();
+
+    // The write failed and the server cannot be asked: the screen goes back to what it knew.
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
   it("reverts just that share from the Undo on the snackbar", async () => {
