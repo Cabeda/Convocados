@@ -16,7 +16,7 @@ import {
   type TieBreakKey,
 } from "./leaderboard";
 import { seasonCompetitiveWindow, seasonWindowByDay } from "./seasonSetup.server";
-import { parseTeamsSnapshot, toLeaderboardGame } from "./gameSnapshot";
+import { loadReplayGames, loadReplayLineup } from "./gameRoster.server";
 import { parseRecurrenceRule } from "./recurrence";
 import {
   expectedSeasonGames,
@@ -168,7 +168,7 @@ export async function computeSeasonTable(eventId: string, seasonId: string): Pro
   ]);
 
   const window = seasonCompetitiveWindow(season);
-  const allGames = history.map(toLeaderboardGame).filter((g): g is LeaderboardGame => g !== null);
+  const allGames = await loadReplayGames(eventId, history);
   const members = toSeasonMembers(season);
   return {
     season,
@@ -345,12 +345,12 @@ export interface ViewerRankStanding {
 
 export async function getViewerRankStanding(
   eventId: string,
-  game: { dateTime: Date; isFriendly: boolean; teamsSnapshot: string | null },
+  game: { id?: string | null; dateTime: Date; isFriendly: boolean },
   playerName: string,
 ): Promise<ViewerRankStanding | null> {
   if (game.isFriendly) return null;
 
-  const teams = parseTeamsSnapshot(game.teamsSnapshot);
+  const teams = await loadReplayLineup(eventId, { id: game.id ?? null, dateTime: game.dateTime });
   if (!teams || !teams.some((team) => team.players.includes(playerName))) return null;
 
   const found = await prisma.season.findFirst({
@@ -470,13 +470,13 @@ export interface ViewerGameRank {
 
 export async function getViewerGameRank(
   eventId: string,
-  game: { dateTime: Date; status: string; isFriendly: boolean; scoreOne: number | null; scoreTwo: number | null; teamsSnapshot: string | null },
+  game: { id?: string | null; dateTime: Date; status: string; isFriendly: boolean; scoreOne: number | null; scoreTwo: number | null },
   playerName: string,
 ): Promise<ViewerGameRank | null> {
   if (game.status !== "played" || game.isFriendly) return null;
   if (game.scoreOne === null || game.scoreTwo === null) return null;
 
-  const teams = parseTeamsSnapshot(game.teamsSnapshot);
+  const teams = await loadReplayLineup(eventId, { id: game.id ?? null, dateTime: game.dateTime });
   if (!teams) return null;
   const played = teams.some((team) => team.players.includes(playerName));
   if (!played) return null;

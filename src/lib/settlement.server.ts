@@ -27,6 +27,7 @@ import { payerPaymentDetailsPath } from "./paymentDetailsLink";
 import { enqueueNotification } from "./notificationQueue.server";
 import { isGameEnded } from "./gameStatus";
 import { fireWebhooks } from "./webhook.server";
+import { loadGameLineupNames } from "./gameRoster.server";
 
 export { shareFor } from "./gameCost";
 
@@ -165,7 +166,7 @@ export async function activeParticipants(gameId: string) {
 /** Minimal client shape the sync routine needs — a `prisma` instance or a tx client. */
 type DbClient = Prisma.TransactionClient | typeof prisma;
 
-/** Player names embedded in a `GameHistory.teamsSnapshot` JSON blob. */
+/** Player names embedded in a frozen lineup JSON blob. */
 export function lineupNamesFromSnapshot(snapshot: string | null): Set<string> {
   const names = new Set<string>();
   if (!snapshot) return names;
@@ -188,7 +189,8 @@ export function lineupNamesFromSnapshot(snapshot: string | null): Set<string> {
  *
  * - The event's current game reads its live `teamResults` (its lineup has not
  *   been snapshotted yet).
- * - Past games read the frozen `GameHistory.teamsSnapshot` for their dateTime.
+ * - Past games read the durable `GameParticipant` team assignment, with a
+ *   frozen-snapshot fallback only for a Game that has no durable lineup yet.
  *
  * A game with no resolvable lineup is simply absent from the map; callers fall
  * back to the ordered starters (order < maxPlayers), matching team generation.
@@ -210,16 +212,8 @@ export async function resolveGameLineups(
 
   const remaining = games.filter((g) => !lineups.has(g.id));
   if (remaining.length) {
-    const histories = await db.gameHistory.findMany({
-      where: { eventId: event.id, teamsSnapshot: { not: null } },
-      select: { dateTime: true, teamsSnapshot: true },
-    });
-    const byTime = new Map<number, string | null>();
-    for (const h of histories) byTime.set(h.dateTime.getTime(), h.teamsSnapshot);
-    for (const g of remaining) {
-      const names = lineupNamesFromSnapshot(byTime.get(g.dateTime.getTime()) ?? null);
-      if (names.size) lineups.set(g.id, names);
-    }
+    const durable = await loadGameLineupNames(db, event.id, remaining);
+    for (const [gameId, names] of durable) lineups.set(gameId, names);
   }
 
   return lineups;
@@ -230,7 +224,7 @@ export async function resolveGameLineups(
  * durable roll and every money surface (banner, history config).
  *
  * Precedence, strongest first:
- *   1. a resolved lineup (live teamResults / frozen teamsSnapshot) is authoritative;
+ *   1. a resolved lineup (live teamResults / durable GameParticipant) is authoritative;
  *   2. team membership, when any participant has a team — a bench player moved
  *      onto a team keeps their join order, so an order-only slice drops them;
  *   3. queue order (order < maxPlayers) — the pre-draw fallback team generation uses.

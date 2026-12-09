@@ -413,12 +413,12 @@ export async function computePostGameStatus(
     seasonRank = await getViewerGameRank(
       event.id,
       {
+        id: latestHistory.id,
         dateTime: latestHistory.dateTime,
         status: latestHistory.status,
         isFriendly: latestHistory.isFriendly,
         scoreOne: latestHistory.scoreOne,
         scoreTwo: latestHistory.scoreTwo,
-        teamsSnapshot: latestHistory.teamsSnapshot,
       },
       playedAs ?? session.user.name,
     );
@@ -432,9 +432,9 @@ export async function computePostGameStatus(
     rankStanding = await getViewerRankStanding(
       event.id,
       {
+        id: latestHistory.id,
         dateTime: latestHistory.dateTime,
         isFriendly: latestHistory.isFriendly,
-        teamsSnapshot: latestHistory.teamsSnapshot,
       },
       playedAs ?? session.user.name,
     );
