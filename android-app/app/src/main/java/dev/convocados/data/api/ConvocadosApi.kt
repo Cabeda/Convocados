@@ -30,21 +30,21 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun createEvent(data: CreateEventRequest): CreateEventResponse =
         client.post("/api/events", data)
 
-    suspend fun fetchEvent(id: String): EventDetail = client.get("/api/events/$id")
+    suspend fun fetchEvent(id: String): EventDetail = client.getAllowGuest("/api/events/$id")
 
     suspend fun fetchHistory(id: String, cursor: String? = null): PaginatedHistory {
         val qs = if (cursor != null) "?cursor=$cursor" else ""
-        return client.get("/api/events/$id/history$qs")
+        return client.getAllowGuest("/api/events/$id/history$qs")
     }
 
     suspend fun fetchHistoryDetail(eventId: String, historyId: String): GameHistory =
         client.get("/api/events/$eventId/history/$historyId")
 
     suspend fun fetchKnownPlayers(id: String): KnownPlayersResponse =
-        client.get("/api/events/$id/known-players")
+        client.getAllowGuest("/api/events/$id/known-players")
 
     suspend fun fetchPostGameStatus(id: String): PostGameStatus =
-        client.get("/api/events/$id/post-game-status")
+        client.getAllowGuest("/api/events/$id/post-game-status")
 
     // ── Seasons / Season Rank (ADR 0031) ─────────────────────────────────
     suspend fun fetchSeasons(id: String): SeasonsResponse =
@@ -138,11 +138,8 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
         idempotencyKey: String? = null,
     ): AddPlayerResponse {
         val body = AddPlayerRequest(name, linkToAccount, email, position)
-        return if (idempotencyKey != null) {
-            client.postWithHeader("/api/events/$eventId/players", "Idempotency-Key", idempotencyKey, body)
-        } else {
-            client.post("/api/events/$eventId/players", body)
-        }
+        val headers = idempotencyKey?.let { mapOf("Idempotency-Key" to it) } ?: emptyMap()
+        return client.postAllowGuest("/api/events/$eventId/players", body, headers)
     }
 
     /** Set or clear one roster row's position (#1448). Owner/admin only on the server. */
@@ -226,9 +223,9 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
         client.put("/api/events/$eventId/archive", ArchiveRequest(archive = false))
 
     suspend fun verifyEventPassword(eventId: String, password: String): OkResponse =
-        client.post("/api/events/$eventId/access/verify", PasswordVerifyRequest(password))
+        client.postAllowGuest("/api/events/$eventId/access/verify", PasswordVerifyRequest(password))
 
-    suspend fun fetchLiveScore(eventId: String): LiveScore = client.get("/api/events/$eventId/live-score")
+    suspend fun fetchLiveScore(eventId: String): LiveScore = client.getAllowGuest("/api/events/$eventId/live-score")
     suspend fun incrementLiveScore(eventId: String, side: String): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(side = side, delta = 1))
     suspend fun correctLiveScore(eventId: String, side: String, score: Int): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(side = side, score = score))
 
@@ -337,7 +334,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     // ── Balance / Payment Nudge ───────────────────────────────────────────
     suspend fun fetchBalance(eventId: String): BalanceResponse =
-        client.get("/api/events/$eventId/balance")
+        client.getAllowGuest("/api/events/$eventId/balance")
 
     // ── Attendance ────────────────────────────────────────────────────────
     suspend fun fetchAttendance(eventId: String): AttendanceResult =
@@ -353,7 +350,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     /** The signed-in viewer's own answer for this game (`yes`, `no`, `maybe`), or null when they have not answered. */
     suspend fun fetchMyRsvp(eventId: String): RsvpStatusResponse =
-        client.get("/api/events/$eventId/rsvp")
+        client.getAllowGuest("/api/events/$eventId/rsvp")
 
     /** Leave the event: archives the Player row, sets RSVP "no" and unfollows */
     suspend fun leaveEvent(eventId: String): OkResponse =
@@ -420,7 +417,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     // ── Cost ──────────────────────────────────────────────────────────────
     suspend fun fetchEventCost(eventId: String): EventCost? = try {
-        client.get("/api/events/$eventId/cost")
+        client.getAllowGuest("/api/events/$eventId/cost")
     } catch (e: Exception) {
         null
     }
@@ -477,7 +474,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     // ── Follow ────────────────────────────────────────────────────────────
     suspend fun getFollowState(eventId: String): FollowStateResponse =
-        client.get("/api/events/$eventId/follow")
+        client.getAllowGuest("/api/events/$eventId/follow")
 
     suspend fun followEvent(eventId: String): FollowStateResponse =
         client.post("/api/events/$eventId/follow")

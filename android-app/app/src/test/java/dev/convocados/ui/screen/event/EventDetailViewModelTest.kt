@@ -289,6 +289,20 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `a signed-out guest adds a name without linking an account`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers { Result.success("Ana") }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.addPlayer(eventId, "Ana", link = false)
+        advanceUntilIdle()
+
+        coVerify { repository.addPlayer(eventId, "Ana", false, null, any()) }
+    }
+
+    @Test
     fun `addPlayer generates a fresh Idempotency-Key per call`() = runTest {
         coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
         coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())

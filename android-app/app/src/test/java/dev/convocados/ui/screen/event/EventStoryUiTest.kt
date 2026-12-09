@@ -11,12 +11,14 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.Player
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
+import dev.convocados.ui.screen.event.story.GuestEntry
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
 import dev.convocados.ui.screen.event.story.LiveScore
@@ -170,6 +172,25 @@ class EventStoryUiTest {
         themed { RsvpRow(RsvpView.Choose(full = true), join, busy = false, onJoin = {}, onLeave = {}) }
         composeRule.onNode(hasText("Join the bench")).assertIsDisplayed()
         composeRule.onNodeWithTag("full-helper").assertIsDisplayed()
+    }
+
+    @Test fun `a signed-out viewer can add just their name from the event page`() {
+        var added: String? = null
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            GuestEntry(busy = false, onSubmit = { added = it })
+        }
+        // The quiet entry exists, the panel does not open until it is asked for.
+        composeRule.onNodeWithTag("guest-add-just-name").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-name-field").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("guest-add-just-name").performClick()
+        composeRule.onNodeWithTag("guest-name-field").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-name-field").performTextInput("Ana Lopes")
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/story_guest_entry_after.png")
+        composeRule.onNodeWithTag("guest-add-me").performClick()
+
+        assertEquals("Ana Lopes", added)
     }
 
     // ── roster ─────────────────────────────────────────────────────────

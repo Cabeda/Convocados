@@ -151,13 +151,48 @@ class ApiClient @Inject constructor(
     suspend inline fun <reified T> delete(path: String, body: Any? = null): T =
         authenticatedRequest(HttpMethod.Delete, path, body).body()
 
-    suspend inline fun <reified T> postWithHeader(
+    /** True when a session exists; guest-capable calls take the unauthenticated path without one. */
+    fun hasSession(): Boolean = tokenStore.getTokens() != null
+
+    /**
+     * The signed-out half of a guest-capable call: no Authorization header, no
+     * token refresh, but the same error body handling. The server's own guest and
+     * password rules decide what the request may do (#2182).
+     */
+    @PublishedApi
+    internal suspend fun unauthenticatedRequest(
+        method: HttpMethod,
         path: String,
-        headerName: String,
-        headerValue: String,
         body: Any? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): HttpResponse {
+        val response = client.request("$baseUrl$path") {
+            this.method = method
+            extraHeaders.forEach { (k, v) -> header(k, v) }
+            if (body != null) setBody(body)
+        }
+        if (!response.status.isSuccess()) {
+            val raw = runCatching { response.bodyAsText() }.getOrDefault("")
+            throw ApiException(response.status.value, describeError(response.status.value, raw))
+        }
+        return response
+    }
+
+    /** GET that works for a signed-out guest as well as a signed-in viewer. */
+    suspend inline fun <reified T> getAllowGuest(path: String): T =
+        (if (hasSession()) authenticatedRequest(HttpMethod.Get, path) else unauthenticatedRequest(HttpMethod.Get, path)).body()
+
+    /** POST that works for a signed-out guest as well as a signed-in viewer. */
+    suspend inline fun <reified T> postAllowGuest(
+        path: String,
+        body: Any? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): T =
-        authenticatedRequest(HttpMethod.Post, path, body, extraHeaders = mapOf(headerName to headerValue)).body()
+        (if (hasSession()) {
+            authenticatedRequest(HttpMethod.Post, path, body, extraHeaders = extraHeaders)
+        } else {
+            unauthenticatedRequest(HttpMethod.Post, path, body, extraHeaders = extraHeaders)
+        }).body()
 
     /** Unauthenticated POST for token exchange. PKCE verifier binds the code to this device. */
     suspend fun exchangeCode(code: String, codeVerifier: String): OAuthTokenResponse {

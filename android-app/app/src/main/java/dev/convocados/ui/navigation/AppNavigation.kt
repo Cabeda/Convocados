@@ -76,11 +76,7 @@ fun AppNavigation(
     // opened while signed out died here after sign-in. Post-auth navigation is
     // owned by the effects below, not by replumbing the graph (ADR-0012).
     val startDestination = remember {
-        when {
-            processingAuth -> Route.Login.route // stay on login but don't re-navigate
-            isAuthenticated -> Route.Games.route
-            else -> Route.Login.route
-        }
+        DeepLink.startRoute(isAuthenticated, processingAuth, deepLink)
     }
 
     val initialOpenPayment = DeepLink.shouldAutoOpenPayment(deepLink ?: "")
@@ -91,7 +87,16 @@ fun AppNavigation(
     // Handle deep link navigation
     LaunchedEffect(deepLink, isAuthenticated) {
         if (deepLink == null) return@LaunchedEffect
-        if (!isAuthenticated && !(dev.convocados.BuildConfig.DEBUG && deepLink.contains("/demo"))) return@LaunchedEffect
+        if (!isAuthenticated) {
+            // A signed-out event link is the guest entry itself, not a login wall (#2182).
+            val guestRoute = DeepLink.guestEventRoute(deepLink)
+            if (guestRoute != null) {
+                navController.navigate(guestRoute) { launchSingleTop = true }
+                return@LaunchedEffect
+            }
+            // Keep the debug demo entry that existed before the guest path.
+            if (!(dev.convocados.BuildConfig.DEBUG && deepLink.contains("/demo"))) return@LaunchedEffect
+        }
         // Arriving from sign-in: replace the Login wall with Games first, so
         // Back from the deep-linked screen returns to the app, not sign-in.
         // This runs before the payment branch, which leaves the nav graph —

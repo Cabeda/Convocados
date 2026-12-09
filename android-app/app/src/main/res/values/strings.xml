@@ -720,6 +720,10 @@
     <string name="story_ng_spot_left_one">1 spot left</string>
     <string name="story_ng_spots_full_bench">Full, goes on the bench</string>
     <string name="story_ng_add_friend">Add a friend</string>
+    <string name="story_ng_add_just_name">Or add just your name</string>
+    <string name="story_ng_add_your_name">Add your name</string>
+    <string name="story_ng_your_name_field">Your name</string>
+    <string name="story_ng_add_me">Add me</string>
     <string name="story_ng_waiting_invited">%1$s invited</string>
     <string name="story_ng_waiting_declined">%1$s can\'t make it</string>
     <string name="story_ng_invited_heading">Invited</string>

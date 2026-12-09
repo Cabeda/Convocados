@@ -88,6 +88,7 @@ import dev.convocados.ui.screen.event.story.EventMenuSheet
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.BenchList
 import dev.convocados.ui.screen.event.story.EventRecap
+import dev.convocados.ui.screen.event.story.GuestEntry
 import dev.convocados.ui.screen.event.story.LineupHeader
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
@@ -1771,6 +1772,14 @@ fun EventDetailScreen(
                                     },
                                 )
                             }
+                            // Signed out, the page is still a real invitation: the guest adds just their name, and
+                            // the server's name/capacity/password rules decide the rest (#2182).
+                            if (effectiveUser == null && rosterOpen && !playAgain) {
+                                GuestEntry(
+                                    busy = state.loading,
+                                    onSubmit = { name -> viewModel.addPlayer(eventId, name, link = false) },
+                                )
+                            }
                             val renameFailedText = stringResource(R.string.story_tb_rename_failed)
                             val claimFailed = claimable?.let { stringResource(R.string.story_ng_claim_error, it.name) }
                             val onClaim: () -> Unit = {
@@ -1882,7 +1891,8 @@ fun EventDetailScreen(
                                 )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
-                            if (rosterOpen && ev.maxPlayers > 0) {
+                            // A signed-out viewer gets the quiet "add just your name" entry above instead.
+                            if (rosterOpen && ev.maxPlayers > 0 && effectiveUser != null) {
                                 if (adding) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })

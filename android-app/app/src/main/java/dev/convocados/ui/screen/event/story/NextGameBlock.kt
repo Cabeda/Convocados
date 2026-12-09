@@ -242,7 +242,7 @@ data class JoinUi(val label: String, val note: String?, val enabled: Boolean, va
 
 /**
  * The RSVP row: one question ("I'm in"), or one answer ("You're in · Team 2") with a way to change it. A signed-out
- * viewer sees nothing here: the app is signed in before this page opens.
+ * viewer gets [GuestEntry] instead: they have no answer to record, but may still add just their name.
  */
 @Composable
 fun RsvpRow(
@@ -330,6 +330,55 @@ fun RsvpRow(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The signed-out way onto the list: the quiet "Or add just your name" line, opening a one-field panel. It posts the
+ * same guest add the web page does (`linkToAccount = false`), so the server's name, capacity, duplicate, validation
+ * and rate-limit rules still apply. Wear has no event page, so this entry point exists only on `:app`.
+ */
+@Composable
+fun GuestEntry(
+    busy: Boolean,
+    onSubmit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    if (!open) {
+        TextButton(
+            onClick = { open = true },
+            modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("guest-add-just-name"),
+        ) {
+            Text(
+                stringResource(R.string.story_ng_add_just_name),
+                style = StoryTextRole.Label.style(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+    Column(modifier.fillMaxWidth().testTag("guest-add-panel")) {
+        Text(stringResource(R.string.story_ng_add_your_name), style = StoryTextRole.Section.style())
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            singleLine = true,
+            label = { Text(stringResource(R.string.story_ng_your_name_field)) },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("guest-name-field"),
+        )
+        Button(
+            onClick = { name.trim().takeIf { it.isNotEmpty() }?.let(onSubmit) },
+            enabled = name.isNotBlank() && !busy,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp).testTag("guest-add-me"),
+        ) {
+            Text(stringResource(R.string.story_ng_add_me), style = StoryTextRole.Lead.style())
+        }
+        TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+            Text(stringResource(R.string.cancel))
         }
     }
 }

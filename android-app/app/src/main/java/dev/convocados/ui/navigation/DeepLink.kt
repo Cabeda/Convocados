@@ -255,4 +255,27 @@ object DeepLink {
             else -> null
         }
     }
+
+    /**
+     * The event route a signed-out link may open directly, or null when the link
+     * is not an event page. A guest link is the event itself — not Games, which
+     * needs a session — so the page can offer "add just your name" (#2182).
+     */
+    fun guestEventRoute(deepLink: String?): String? {
+        if (deepLink == null) return null
+        val id = eventId(deepLink) ?: return null
+        val route = deepLinkToRoute(deepLink) ?: return null
+        return route.takeIf { it.substringBefore('?') == Route.EventDetail.create(id) }
+    }
+
+    /**
+     * Where the nav graph starts. Signed-in starts are unchanged (Games, which
+     * selects a deep-linked event); a signed-out event link starts on the event
+     * page for guest entry, and every other signed-out start is Login.
+     */
+    fun startRoute(isAuthenticated: Boolean, processingAuth: Boolean, deepLink: String?): String {
+        if (processingAuth) return Route.Login.route
+        if (isAuthenticated) return Route.Games.route
+        return guestEventRoute(deepLink) ?: Route.Login.route
+    }
 }

@@ -701,6 +701,10 @@
     <string name="story_ng_spot_left_one">noch 1 Platz frei</string>
     <string name="story_ng_spots_full_bench">Voll, kommt auf die Bank</string>
     <string name="story_ng_add_friend">Freund hinzufügen</string>
+    <string name="story_ng_add_just_name">Oder füge nur deinen Namen hinzu</string>
+    <string name="story_ng_add_your_name">Füge deinen Namen hinzu</string>
+    <string name="story_ng_your_name_field">Dein Name</string>
+    <string name="story_ng_add_me">Mich hinzufügen</string>
     <string name="story_ng_waiting_invited">%1$s eingeladen</string>
     <string name="story_ng_waiting_declined">%1$s können nicht</string>
     <string name="story_ng_invited_heading">Eingeladen</string>
