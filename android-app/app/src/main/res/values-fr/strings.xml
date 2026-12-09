@@ -175,7 +175,9 @@
     <string name="error_offline_message">Nous sommes désolés — nous n\'avons pas pu charger ce match. Vérifiez votre connexion internet et réessayez.</string>
     <string name="retry">Réessayer</string>
     <string name="back_to_games">Retour à mes matchs</string>
-    <string name="offline_stale_banner">Vous êtes hors ligne — affichage des dernières données enregistrées pour ce match.</string>
+    <string name="offline_showing">Hors ligne — voici ce que nous avions à %1$s</string>
+    <string name="event_push_row">Activez les notifications pour recevoir des rappels de match et des nouvelles des joueurs sur cet appareil.</string>
+    <string name="event_push_blocked">Les notifications sont bloquées sur cet appareil. Activez-les dans les paramètres système pour recevoir les rappels de match.</string>
     <string name="share">Partager</string>
     <string name="randomize">Tirer au sort</string>
     <string name="settings">Paramètres</string>

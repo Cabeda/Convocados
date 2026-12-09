@@ -175,7 +175,9 @@
     <string name="error_offline_message">Es tut uns leid — wir konnten dieses Spiel nicht laden. Bitte prüfe deine Internetverbindung und versuche es erneut.</string>
     <string name="retry">Erneut versuchen</string>
     <string name="back_to_games">Zurück zu meinen Spielen</string>
-    <string name="offline_stale_banner">Du bist offline — die zuletzt gespeicherten Daten dieses Spiels werden angezeigt.</string>
+    <string name="offline_showing">Offline — zeigt den Stand von %1$s</string>
+    <string name="event_push_row">Aktiviere Benachrichtigungen für Spielerinnerungen und Spieler-Updates auf diesem Gerät.</string>
+    <string name="event_push_blocked">Benachrichtigungen sind auf diesem Gerät blockiert. Aktiviere sie in den Systemeinstellungen, um Spielerinnerungen zu erhalten.</string>
     <string name="share">Teilen</string>
     <string name="randomize">Auslosen</string>
     <string name="settings">Einstellungen</string>
