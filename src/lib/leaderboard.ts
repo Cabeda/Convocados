@@ -93,7 +93,10 @@ export interface PlayerStanding {
 export interface CrewGameScore {
   gameId: string;
   score: number;
+  /** Whether this Game is among the best six and counts at full weight. */
   counted: boolean;
+  /** Share of the score that reaches the Season total: 1, 0.5 (season-v2, 7th-8th) or 0. */
+  credit: number;
 }
 
 /**
@@ -350,6 +353,7 @@ function finalizeCrew(standing: MutableCrewStanding, rank: number, ruleVersion: 
   // Rank on the Season total; break ties on all represented games.
   const sorted = [...standing.gameScores].sort((a, b) => b.score - a.score);
   const counted = new Set(sorted.slice(0, CREW_BEST_OF).map((entry) => entry.gameId));
+  const scored = new Set(sorted.slice(0, CREW_BEST_OF + CREW_HALF_ROUNDS).map((entry) => entry.gameId));
   const points = crewPoints(standing.gameScores.map((entry) => entry.score), ruleVersion);
   const tieBreakTotal = standing.gameScores.reduce((sum, entry) => sum + entry.score, 0);
   return {
@@ -360,7 +364,11 @@ function finalizeCrew(standing: MutableCrewStanding, rank: number, ruleVersion: 
     tieBreakTotal,
     roundsRepresented: standing.gameScores.length,
     roundsCounted: Math.min(CREW_BEST_OF, standing.gameScores.length),
-    gameScores: standing.gameScores.map((entry) => ({ ...entry, counted: counted.has(entry.gameId) })),
+    gameScores: standing.gameScores.map((entry) => ({
+      ...entry,
+      counted: counted.has(entry.gameId),
+      credit: counted.has(entry.gameId) ? 1 : ruleVersion === "season-v2" && scored.has(entry.gameId) ? CREW_HALF_WEIGHT : 0,
+    })),
   };
 }
 
@@ -468,7 +476,7 @@ export function calculateLeaderboard(
     for (const [crewId, memberPoints] of crewMemberPoints) {
       if (memberPoints.length === 0) continue;
       const mean = memberPoints.reduce((sum, value) => sum + value, 0) / memberPoints.length;
-      crewStandings.get(crewId)?.gameScores.push({ gameId: game.id, score: mean, counted: false });
+      crewStandings.get(crewId)?.gameScores.push({ gameId: game.id, score: mean, counted: false, credit: 0 });
     }
   }
 

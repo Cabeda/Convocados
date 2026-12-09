@@ -262,7 +262,7 @@ const en = {
   continueAction: "Continue",
   crewBestSixTitle: "Best six of eight game scores",
   crewRoundsTitle: "Games counted / games represented",
-  crewRoundsTitleV2: "All rounds count; the best six count fully",
+  crewRoundsTitleV2: "The best six count fully, the next two count half",
   crewGameScores: "Game scores",
   crewTieBreakTotal: "All-games total: {total}",
   crewScoreCounted: "Counts toward the best six",

@@ -249,7 +249,7 @@ const de: TranslationKeys = {
   continueAction: "Weiter",
   crewBestSixTitle: "Beste sechs von acht Spielwertungen",
   crewRoundsTitle: "Gezählte Spiele / vertretene Spiele",
-  crewRoundsTitleV2: "Alle Runden zählen; die besten sechs zählen voll",
+  crewRoundsTitleV2: "Die besten sechs zählen voll, die nächsten zwei halb",
   crewGameScores: "Spielwertungen",
   crewTieBreakTotal: "Gesamt aller Spiele: {total}",
   crewScoreCounted: "Zählt zu den besten sechs",

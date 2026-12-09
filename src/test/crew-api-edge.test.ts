@@ -451,11 +451,15 @@ describe("Crew proposal listing and creation edge cases", () => {
     const event = await seedEvent();
     const { season } = await seedSeason(event.id);
     await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Rated", userId: "crew-user-6", rating: 1234 } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Cached", userId: "crew-user-7", rating: 900 } });
+    // The canonical PlayerRating wins over the EventPlayer cache.
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Rated", userId: "crew-user-6", rating: 1500 } });
 
     // The owner is an admin and sees the Skill Rating.
     mockGetSession.mockResolvedValue({ user: { id: "crew-user-0" } });
     const asAdmin = await (await listProposals(context({ id: event.id, seasonId: season.id }, "GET"))).json();
-    expect(asAdmin.candidates.find((candidate: { name: string }) => candidate.name === "Rated")?.rating).toBe(1234);
+    expect(asAdmin.candidates.find((candidate: { name: string }) => candidate.name === "Rated")?.rating).toBe(1500);
+    expect(asAdmin.candidates.find((candidate: { name: string }) => candidate.name === "Cached")?.rating).toBe(900);
 
     // Another Season participant does not: raw Skill Rating is admin-only.
     mockGetSession.mockResolvedValue({ user: { id: "crew-user-1" } });

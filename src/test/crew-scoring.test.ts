@@ -199,6 +199,7 @@ describe("crew scoring (season-v2 half credit)", () => {
     expect(red.points).toBeCloseTo(21, 5);
     expect(red.roundsCounted).toBe(6);
     expect(red.tieBreakTotal).toBeCloseTo(24, 5);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(2);
   });
 
   it("keeps the season-v1 total when no rule version is given", () => {
@@ -231,7 +232,10 @@ describe("crew scoring (season-v2 half credit)", () => {
     const games = Array.from({ length: 10 }, (_, index) =>
       game(`g${index + 1}`, `2026-01-${String(index + 1).padStart(2, "0")}`, 1, 0, ["Alice"], ["X"]));
     // Top eight: six at 3 plus two at 1.5 = 21. The ninth and tenth add nothing.
-    expect(crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2" }), "Red").points).toBeCloseTo(21, 5);
+    const red = crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2" }), "Red");
+    expect(red.points).toBeCloseTo(21, 5);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(2);
+    expect(red.gameScores.filter((entry) => entry.credit === 0)).toHaveLength(2);
   });
 
   it("ranks the Stakes Preview the same way as the standings", () => {

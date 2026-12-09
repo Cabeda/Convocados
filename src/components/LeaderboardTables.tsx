@@ -99,9 +99,8 @@ function PlayerStandingsTable({ rows, label }: { rows: PlayerStanding[]; label: 
   );
 }
 
-function CrewScoreChips({ row, eventId, ruleVersion }: { row: CrewStanding; eventId?: string; ruleVersion?: string }) {
+function CrewScoreChips({ row, eventId }: { row: CrewStanding; eventId?: string }) {
   const t = useT();
-  const halfCredit = ruleVersion === "season-v2";
   return (
     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
       {row.gameScores.map((entry, index) => {
@@ -110,7 +109,7 @@ function CrewScoreChips({ row, eventId, ruleVersion }: { row: CrewStanding; even
           <Box
             key={entry.gameId}
             {...(href ? { component: "a" as const, href } : {})}
-            title={entry.counted ? t("crewScoreCounted") : halfCredit ? t("crewScoreHalf") : t("crewScoreDropped")}
+            title={entry.credit === 1 ? t("crewScoreCounted") : entry.credit > 0 ? t("crewScoreHalf") : t("crewScoreDropped")}
             aria-label={`${t("crewGameScores")} ${index + 1}: ${Math.round(entry.score)}`}
             sx={{
               width: 44,
@@ -133,6 +132,12 @@ function CrewScoreChips({ row, eventId, ruleVersion }: { row: CrewStanding; even
       })}
     </Box>
   );
+}
+
+/** Rounds that reached the Season total: a fraction for v1, one number for v2. */
+function roundsLabel(row: CrewStanding, ruleVersion?: string): string {
+  if (ruleVersion !== "season-v2") return `${row.roundsCounted}/${row.roundsRepresented}`;
+  return String(row.gameScores.filter((entry) => entry.credit > 0).length);
 }
 
 function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string }) {
@@ -167,10 +172,10 @@ function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewSt
             </Typography>
           </Stack>
           <Typography variant="caption" color="text.secondary" title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")}>
-            {ruleVersion === "season-v2" ? row.roundsRepresented : `${row.roundsCounted}/${row.roundsRepresented}`} {t("leaderboardRounds")}
+            {roundsLabel(row, ruleVersion)} {t("leaderboardRounds")}
           </Typography>
           <Box sx={{ mt: 1 }}>
-            <CrewScoreChips row={row} eventId={eventId} ruleVersion={ruleVersion} />
+            <CrewScoreChips row={row} eventId={eventId} />
           </Box>
         </Box>
       ))}
@@ -203,10 +208,10 @@ function CrewStandingsTable({ rows, label, eventId, ruleVersion }: { rows: CrewS
               <TableCell align="right" sx={{ fontWeight: 700 }} title={t("crewTieBreakTotal", { total: Math.round(row.tieBreakTotal) })}>
                 {Math.round(row.points)}
               </TableCell>
-              <TableCell align="right">{ruleVersion === "season-v2" ? row.roundsRepresented : `${row.roundsCounted}/${row.roundsRepresented}`}</TableCell>
+              <TableCell align="right">{roundsLabel(row, ruleVersion)}</TableCell>
               <TableCell sx={{ minWidth: 160 }}>
                 <Box sx={{ maxWidth: 220 }}>
-                  <CrewScoreChips row={row} eventId={eventId} ruleVersion={ruleVersion} />
+                  <CrewScoreChips row={row} eventId={eventId} />
                 </Box>
               </TableCell>
             </TableRow>
