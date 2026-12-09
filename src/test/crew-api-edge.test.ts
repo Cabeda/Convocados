@@ -373,7 +373,7 @@ describe("Crew recommendations edge cases", () => {
 
     const body = await (await recommend(context({ id: event.id, seasonId: season.id }, "POST", { crewCount: 2 }))).json();
 
-    expect(body.crews.some((crew: { keptFromPreviousSeason: number }) => crew.keptFromPreviousSeason === 3)).toBe(true);
+    expect(body.crews.map((crew: { keptFromPreviousSeason: number }) => crew.keptFromPreviousSeason).sort()).toEqual([0, 3]);
   });
 
   it("returns 422 when the roster cannot fill the requested Crews", async () => {

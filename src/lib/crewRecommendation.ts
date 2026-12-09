@@ -220,5 +220,7 @@ export function keptTogetherByCrew(
     const previousCrewId = eventPlayerId ? previousCrewByEventPlayer.get(eventPlayerId) : undefined;
     if (previousCrewId) groups.set(previousCrewId, (groups.get(previousCrewId) ?? 0) + 1);
   }
-  return groups.size > 0 ? Math.max(...groups.values()) : 0;
+  // A lone returning member did not keep a pairing together.
+  const largest = groups.size > 0 ? Math.max(...groups.values()) : 0;
+  return largest > 1 ? largest : 0;
 }

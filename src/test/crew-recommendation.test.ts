@@ -60,9 +60,11 @@ describe("keptTogetherByCrew", () => {
     const previous = new Map([["p1", "old-a"], ["p2", "old-a"], ["p3", "old-b"], ["p4", "old-a"]]);
     // Three from old-a, one from old-b → 3.
     expect(keptTogetherByCrew(["m1", "m2", "m3", "m4"], membershipToPlayer, previous)).toBe(3);
-    // Unknown members and players without a previous Crew do not count.
-    expect(keptTogetherByCrew(["missing", "m1"], membershipToPlayer, previous)).toBe(1);
+    // Unknown members and lone returning players do not count as kept together.
+    expect(keptTogetherByCrew(["missing", "m1"], membershipToPlayer, previous)).toBe(0);
     expect(keptTogetherByCrew([], membershipToPlayer, previous)).toBe(0);
+    const singles = new Map([["p1", "old-a"], ["p2", "old-b"], ["p3", "old-c"]]);
+    expect(keptTogetherByCrew(["m1", "m2", "m3"], membershipToPlayer, singles)).toBe(0);
   });
 });
 
