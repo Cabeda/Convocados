@@ -8,7 +8,7 @@ import { it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET as getPayments, PUT as updatePayment } from "~/pages/api/events/[id]/payments";
 import { PUT as bulkUpdatePayments } from "~/pages/api/events/[id]/payments/bulk";
-import { GET as getCost } from "~/pages/api/events/[id]/cost";
+import { GET as getCost, DELETE as deleteCost } from "~/pages/api/events/[id]/cost";
 import { setEventCost } from "~/lib/eventCost.server";
 import { syncPaymentsForEvent } from "~/lib/payments.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
@@ -108,6 +108,14 @@ it("GET /cost serves the current Game's roll", async () => {
   const body = await (await getCost(ctx(event.id))).json();
   expect(body.payments.map((p: { playerName: string }) => p.playerName).sort()).toEqual(["Alice", "Bob"]);
   expect(body.summary).toMatchObject({ paidCount: 1, totalCount: 2, paidAmount: 5 });
+});
+it("DELETE /cost removes the cost and clears the Game roll it stood for", async () => {
+  const { event, game } = await seed();
+  await row(event.id, game.id, "Alice", "paid");
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+  expect(await prisma.gamePayment.count({ where: { game: { eventId: event.id } } })).toBe(0);
 });
 it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment rows", async () => {
   const { event, game } = await seed();
