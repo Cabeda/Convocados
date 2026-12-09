@@ -40,7 +40,7 @@ export interface LeaderboardOptions {
   gameStats?: GameStatsByGame;
   /**
    * Season rule version. "season-v1" (default) counts only a Crew's best six
-   * Games; "season-v2" credits the Games beyond them at half weight.
+   * Games; "season-v2" credits the next two Games at half weight.
    */
   ruleVersion?: string;
 }
@@ -114,7 +114,7 @@ export interface CrewStanding {
   points: number;
   tieBreakTotal: number;
   roundsRepresented: number;
-  /** Rounds counted at full weight: the best six. Under season-v2 the rest still count at half. */
+  /** Rounds counted at full weight: the best six. Under season-v2 the next two count at half. */
   roundsCounted: number;
   gameScores: CrewGameScore[];
 }
