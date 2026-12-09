@@ -366,13 +366,13 @@ class ScoreViewModel @Inject constructor(
     /**
      * ADR 0031 pilot: after a successful online submit, fetch the post-game
      * Season Rank movement and fire a one-shot haptic if the tier went UP —
-     * once per history record. Silent on same-tier, tier-down, provisional,
-     * or offline-queued submits (result is not success there).
+     * once per history record. Silent on same-tier, tier-down (RP only grow within
+     * a Season, ADR 0058), or offline-queued submits (result is not success there).
      */
     private suspend fun maybeEmitTierUp(historyId: String) {
         val movement = runCatching { client.getPostGameStatus(eventId) }
             .getOrNull()?.seasonRank ?: return
-        if (!movement.counted || movement.provisional || movement.tierAfter <= movement.tierBefore) return
+        if (!movement.counted || movement.tierAfter <= movement.tierBefore) return
         if (historyId in settingsStore.current(eventId).celebratedTierUp) return
         settingsStore.update(eventId) { it.copy(celebratedTierUp = it.celebratedTierUp + historyId) }
         _tierUp.tryEmit(Unit)

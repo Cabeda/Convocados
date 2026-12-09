@@ -42,7 +42,7 @@ function mount(status: PostGameStatus, over: Partial<EventRecapProps> = {}) {
   live = status;
   return renderWithTheme(
     <EventRecap eventId="e1" initialStatus={status} viewerName="Ana" isAuthenticated canManage={false} isRecurring
-      nextKickoff={hours(72)} timezone="UTC" deepLinkAction={null} {...over} />,
+      activeSeason={null} rankingOn nextKickoff={hours(72)} timezone="UTC" deepLinkAction={null} {...over} />,
   );
 }
 

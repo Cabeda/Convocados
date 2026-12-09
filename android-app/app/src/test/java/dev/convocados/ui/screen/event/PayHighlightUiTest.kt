@@ -62,7 +62,7 @@ class PayHighlightUiTest {
 
     @Test fun `a pay row far down the page stays where it is until a link asks for it`() {
         page({ false }) { h ->
-            LastGameRecap(state.copy(highlightPay = h), expanded = true, onToggle = {}, formatMoney = money, onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {}, onOpenRanking = {}, onOpenHistory = {})
+            LastGameRecap(state.copy(highlightPay = h), expanded = true, onToggle = {}, formatMoney = money, onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {}, rankingLink = null, onOpenHistory = {})
         }
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.onNode(payRow).assertIsNotDisplayed()
@@ -71,7 +71,7 @@ class PayHighlightUiTest {
     @Test fun `the recap's pay row is scrolled into view when the link asks for it`() {
         var asked by mutableStateOf(false)
         page({ asked }) { h ->
-            LastGameRecap(state.copy(highlightPay = h), expanded = true, onToggle = {}, formatMoney = money, onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {}, onOpenRanking = {}, onOpenHistory = {})
+            LastGameRecap(state.copy(highlightPay = h), expanded = true, onToggle = {}, formatMoney = money, onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {}, rankingLink = null, onOpenHistory = {})
         }
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.onNode(payRow).assertIsNotDisplayed()

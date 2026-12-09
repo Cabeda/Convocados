@@ -270,6 +270,8 @@ describe("payment_nudge webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith(event.id, "payment_nudge", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       stage: 1,
       amountCents: 500,
       currency: "EUR",
@@ -280,7 +282,7 @@ describe("payment_nudge webhook", () => {
   it("omits debtor name when showDebtorNames is off", async () => {
     const owner = await seedUser("u-dr-12", "Owner");
     const debtor = await seedUser("u-dr-13", "Debtor");
-    await seedOwedGame("evt-dr-6", owner.id, 1, {
+    const event = await seedOwedGame("evt-dr-6", owner.id, 1, {
       showDebtorNames: false,
       debtorUserId: debtor.id,
     });
@@ -289,6 +291,8 @@ describe("payment_nudge webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith("evt-dr-6", "payment_nudge", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       stage: 1,
       amountCents: 500,
       currency: "EUR",
@@ -312,6 +316,8 @@ describe("payment_organizer_alert webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith(event.id, "payment_organizer_alert", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       unpaidCount: 1,
       unpaidNames: ["Debtor"],
     });
@@ -332,6 +338,8 @@ describe("payment_organizer_alert webhook", () => {
     await processPaymentEscalation();
 
     expect(fireWebhooks).toHaveBeenCalledWith(event.id, "payment_organizer_alert", {
+      gameId: event.currentGameId,
+      dateTime: event.dateTime.toISOString(),
       unpaidCount: 1,
     });
   });

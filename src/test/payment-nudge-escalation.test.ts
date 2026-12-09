@@ -367,6 +367,7 @@ async function advanceRecurringEvent(eventId: string) {
   const next = new Date(Date.now() + 7 * 24 * 60 * 60_000);
   const game = await prisma.game.create({ data: { eventId, dateTime: next, status: "upcoming" } });
   await prisma.event.update({ where: { id: eventId }, data: { dateTime: next, currentGameId: game.id } });
+  return game;
 }
 
 async function seedOccurrenceDebt(eventId: string, hoursAgo: number, name: string, amount: number, status: string, userId: string | null) {
@@ -389,6 +390,45 @@ describe("payment chase after a recurring reset (#1767)", () => {
     await seedOccurrenceDebt(event.id, 1, "Debtor", 5, "pending", debtor.id);
     await advanceRecurringEvent(event.id);
     expect((await processPaymentEscalation()).stage1Sent).toEqual([`${debtor.id}:${event.id}`]);
+  });
+
+  it("names the ended occurrence on the nudge after the Event rolls forward (#1771)", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const debtor = await seedUser({ name: "Debtor" });
+    const event = await seedPastEvent(owner.id, 1);
+    const ended = await seedOccurrenceDebt(event.id, 1, "Debtor", 5, "pending", debtor.id);
+    const next = await advanceRecurringEvent(event.id);
+
+    await processPaymentEscalation();
+
+    const nudge = mockFireWebhooks.mock.calls.find((call) => call[1] === "payment_nudge");
+    expect(nudge).toBeDefined();
+    expect(nudge![2]).toMatchObject({
+      gameId: ended.id,
+      dateTime: ended.dateTime.toISOString(),
+    });
+    expect(nudge![2].gameId).not.toBe(next.id);
+  });
+
+  it("names the ended occurrence on the organizer alert after the Event rolls forward (#1771)", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const debtor = await seedUser({ name: "Debtor" });
+    const event = await seedPastEvent(owner.id, 170);
+    const ended = await seedOccurrenceDebt(event.id, 170, "Debtor", 5, "pending", debtor.id);
+    const next = await advanceRecurringEvent(event.id);
+    await prisma.paymentNudgeStage.create({
+      data: { eventId: event.id, userId: debtor.id, stage: 3 },
+    });
+
+    await processPaymentEscalation();
+
+    const alert = mockFireWebhooks.mock.calls.find((call) => call[1] === "payment_organizer_alert");
+    expect(alert).toBeDefined();
+    expect(alert![2]).toMatchObject({
+      gameId: ended.id,
+      dateTime: ended.dateTime.toISOString(),
+    });
+    expect(alert![2].gameId).not.toBe(next.id);
   });
 
   it("does not fast-forward a fresh debt on the old occurrence's clock", async () => {

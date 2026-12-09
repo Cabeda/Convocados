@@ -130,42 +130,7 @@ kill $(cat /tmp/convocados-dev.pid) 2>/dev/null
 
 To run two previews side by side, run the above in two different worktrees — each
 writes its own `.dev-port` and `dev.db`. Pass an explicit `PORT` when you want a
-stable URL (e.g. for screenshots or Bruno).
-
-## Bruno API Testing
-
-The `bruno/` folder contains API test collections runnable via Bruno CLI.
-The OAuth flow uses a **trusted client** (configured via env vars) that skips
-the consent screen, allowing the full flow to run without a browser.
-
-```bash
-# Run from the bruno/ directory
-cd bruno
-
-# Run the full OAuth flow
-bru run auth/2-sign-in.bru \
-  oauth2/1-oidc-discovery.bru \
-  oauth2/3-generate-pkce.bru \
-  oauth2/4-authorize.bru \
-  oauth2/5-token-exchange.bru \
-  oauth2/6-userinfo.bru \
-  oauth2/7-introspect-token.bru \
-  oauth2/8-use-token-my-games.bru \
-  oauth2/9-use-token-my-stats.bru \
-  oauth2/10-refresh-token.bru \
-  oauth2/11-revoke-token.bru \
-  oauth2/12-verify-revoked.bru \
-  --env local
-
-# Run a single folder
-bru run oauth2 --env local
-
-# Run with verbose output
-bru run oauth2 --env local --verbose
-```
-
-The local callback endpoint (`/api/oauth-callback`) returns the auth code as
-JSON so Bruno CLI can capture it without needing a browser redirect.
+stable URL (e.g. for screenshots).
 
 ## Event Lifecycle & Game Phases
 

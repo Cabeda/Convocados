@@ -75,7 +75,7 @@ export function pickFix(candidates: FixCandidate[]): FixCandidate | null {
  * The picker, asked about one Change. An event relay (`factory-fix-loop.yml`,
  * job `kick`) names the Change an event was about; the round it starts must
  * still run the same predicate, or a comment and a red suite arriving together
- * would spend two of the three rounds on one set of findings.
+ * would spend two of its rounds on one set of findings.
  *
  * `undefined`/`NaN` means "no restriction": the ordinary pick.
  */

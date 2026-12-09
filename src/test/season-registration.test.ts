@@ -515,6 +515,24 @@ describe("Season activation gate", () => {
     const updated = await prisma.season.findUnique({ where: { id: season.id } });
     expect(updated?.status).toBe("active");
     expect(updated?.activatedAt).not.toBeNull();
+    // The Event does not recur: the Tier cut-offs are scaled to 8 expected games.
+    expect(updated?.expectedGames).toBe(8);
+  });
+
+  it("stores the expected games from a recurring Event's rule over the Season window on activation", async () => {
+    const { event, season } = await seedQualifyingSeason(3, 3);
+    await prisma.event.update({ where: { id: event.id }, data: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "TU" }) } });
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { registrationOpensAt: new Date("2026-01-01T00:00:00.000Z"), registrationClosesAt: new Date("2026-03-31T00:00:00.000Z") },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
+
+    const response = await patchSeason(context({ id: event.id, seasonId: season.id }, "PATCH", { action: "activate" }));
+
+    expect(response.status).toBe(200);
+    // 1 Jan - 31 Mar inclusive = 90 days of weekly games.
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))?.expectedGames).toBe(13);
   });
 
   it("dissolves non-qualifying Crews and expires free agents on activation", async () => {

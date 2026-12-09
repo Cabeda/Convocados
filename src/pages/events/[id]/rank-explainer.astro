@@ -3,9 +3,9 @@ import BaseLayout from "../../../layouts/BaseLayout.astro";
 import RankExplainerPage from "../../../components/RankExplainerPage";
 
 const { id } = Astro.params;
-const title = "How Rank works — Convocados";
+const title = "How Season Rank works — Convocados";
 ---
 
-<BaseLayout title={title} description="See exactly how this game moved your Season Rank — the inputs, the maths, and a payout you can toy with." mergePrompt>
+<BaseLayout title={title} description="See exactly how Season Rank works: a win is 3 RP, a draw 1, a loss 0, how Places are decided and where your Season's Tier cut-offs sit." mergePrompt>
   <RankExplainerPage client:only="react" eventId={id!} />
 </BaseLayout>

@@ -80,7 +80,7 @@ class PayRowUiTest {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                         LastGameRecap(
                             state = recapState(methods, hasDetails), expanded = true, onToggle = {}, formatMoney = money, onSaveScore = { _, _ -> },
-                            onVote = {}, onPaid = {}, onOpenPayments = onOpenPayments, onOpenRanking = {}, onOpenHistory = {},
+                            onVote = {}, onPaid = {}, onOpenPayments = onOpenPayments, rankingLink = null, onOpenHistory = {},
                         )
                     }
                 }

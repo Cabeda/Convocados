@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import SeasonListPage from "~/components/SeasonListPage";
@@ -88,5 +88,41 @@ describe("SeasonListPage", () => {
     expect(await screen.findByLabelText("Season name")).toBeInTheDocument();
     expect(screen.getByLabelText("Registration opens")).toBeInTheDocument();
     expect(screen.getByLabelText("Registration closes")).toBeInTheDocument();
+  });
+
+  it("lets a manager pick a calendar, then hides the manual create button", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [], canManage: true, seasonCadence: null }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasonCadence: "quarterly", created: 2 }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [], canManage: true, seasonCadence: "quarterly" }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+    expect(await screen.findByRole("heading", { name: "Season calendar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start a new season" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Every quarter" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/events/event-1/season-cadence",
+        expect.objectContaining({ method: "PUT", body: JSON.stringify({ cadence: "quarterly" }) }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Start a new season" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Every quarter" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not offer the calendar picker to non-managers", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [], canManage: false, seasonCadence: "yearly" }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+    expect(await screen.findByText("No Seasons yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Season calendar" })).not.toBeInTheDocument();
   });
 });
