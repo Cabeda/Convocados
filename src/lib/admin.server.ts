@@ -82,8 +82,7 @@ export async function getAdminStats() {
     sportDistribution[s.sport] = s._count.sport;
   }
 
-  // Scheduler failures plus notification dead-letters — both mean the app
-  // stopped telling people. Admin-only.
+  // Scheduler failures plus notification dead-letters — both mean the app stopped telling people.
   const [scheduledFailures, notificationDeadLetters] = await Promise.all([
     getRecentJobFailures(),
     getRecentNotificationDeadLetters(),

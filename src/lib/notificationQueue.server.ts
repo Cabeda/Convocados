@@ -374,8 +374,10 @@ async function _doDrain(): Promise<DrainResult> {
             const audience = await resolveJobAudience(group.eventId, group.type, {
               excludeUserIds: group.senderClientId ? [group.senderClientId] : [],
             });
-            // Idempotent: write the inbox before the sent verdict (#1775).
-            await createInAppNotifications(audience, group.type, group.payload);
+            // Idempotent: write the inbox before the sent verdict (#1775); the
+            // group's own enqueue time bounds dedupe so later identical content still writes.
+            const enqueuedAt = new Date(Math.min(...group.jobs.map((job) => job.createdAt.getTime())));
+            await createInAppNotifications(audience, group.type, group.payload, enqueuedAt);
             const pushResult = await sendPushToEvent(
               group.eventId,
               group.payload.title,
@@ -433,7 +435,7 @@ async function _doDrain(): Promise<DrainResult> {
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
             // Idempotent: write the inbox before the sent verdict (#1775).
-            await createInAppNotifications(audience, type, payload);
+            await createInAppNotifications(audience, type, payload, job.createdAt);
             const pushResult = await sendPushToEvent(
               job.eventId,
               payload.title,
@@ -496,6 +498,7 @@ async function createInAppNotifications(
   audience: JobAudience,
   type: NotificationJobType,
   payload: NotificationJobPayload,
+  enqueuedAt: Date,
 ) {
   const { eventId } = audience;
   try {
@@ -503,9 +506,9 @@ async function createInAppNotifications(
     if (recipients.length === 0) return;
 
     const body = `${payload.key}:${JSON.stringify(payload.params)}`;
-    // Idempotent on a retry: insert only rows a previous attempt did not write (#1775).
+    // Idempotent on a retry: only rows this job's own attempts could have written count (#1775).
     const existing = await prisma.inAppNotification.findMany({
-      where: { eventId, type, userId: { in: recipients } },
+      where: { eventId, type, userId: { in: recipients }, createdAt: { gte: enqueuedAt } },
       select: { userId: true, body: true },
     });
     const written = new Set(existing.map((row) => `${row.userId}\u0000${row.body}`));

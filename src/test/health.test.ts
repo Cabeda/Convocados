@@ -657,20 +657,15 @@ describe("notification dead-letter visibility (#1775)", () => {
     await prisma.user.create({ data: { id: USER_ID, name: "Ana", email: "ana@test.com", emailVerified: true } });
     await prisma.player.create({ data: { eventId: EVENT_ID, name: "Ana", userId: USER_ID, order: 0 } });
     await prisma.eventFollow.create({ data: { eventId: EVENT_ID, userId: USER_ID } });
-    if (withDevice) {
-      await prisma.appPushToken.create({ data: { userId: USER_ID, token: "device-token", platform: "android" } });
-    }
+    if (withDevice) await prisma.appPushToken.create({ data: { userId: USER_ID, token: "device-token", platform: "android" } });
   }
   function seedJob(retryCount = 0, failedAt?: Date) {
-    return prisma.notificationJob.create({
-      data: {
-        eventId: EVENT_ID,
-        type: "player_joined",
-        payload: JSON.stringify({ title: "Dead Letter", key: "notifyPlayerJoined", params: { name: "Ana" }, url: `/events/${EVENT_ID}`, spotsLeft: 3 }),
-        retryCount,
-        ...(failedAt ? { failedAt } : {}),
-      },
-    });
+    const payload = JSON.stringify({ title: "Dead Letter", key: "notifyPlayerJoined", params: { name: "Ana" }, url: `/events/${EVENT_ID}`, spotsLeft: 3 });
+    return prisma.notificationJob.create({ data: { eventId: EVENT_ID, type: "player_joined", payload, retryCount, ...(failedAt ? { failedAt } : {}) } });
+  }
+  function seedFewSpotsJob(createdAt?: Date) {
+    const payload = { title: "Dead Letter", key: "notifyFewSpotsLeft", params: { title: "Dead Letter", n: "3" }, url: `/events/${EVENT_ID}?action=join`, spotsLeft: 3 };
+    return prisma.notificationJob.create({ data: { eventId: EVENT_ID, type: "few_spots_left", payload: JSON.stringify(payload), ...(createdAt ? { createdAt } : {}) } });
   }
   beforeEach(() => {
     delete process.env.FCM_SERVICE_ACCOUNT_JSON;
@@ -708,11 +703,7 @@ describe("notification dead-letter visibility (#1775)", () => {
     const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
     expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
   });
-
-  it.each<[string, number[]]>([
-    ["a job already retrying, exactly once", [1]],
-    ["a fresh job grouped with a retrying one", [0, 1]],
-  ])("creates the inbox row for %s", async (_label, retries) => {
+  it.each<[string, number[]]>([["a job already retrying, exactly once", [1]], ["a fresh job grouped with a retrying one", [0, 1]]])("creates the inbox row for %s", async (_label, retries) => {
     await seedEvent(true);
     for (const retryCount of retries) await seedJob(retryCount);
     // A retry must write a row it never wrote, and not duplicate one it did (#1775).
@@ -722,17 +713,25 @@ describe("notification dead-letter visibility (#1775)", () => {
     expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
   });
 
+  it("writes a second inbox row for a later notification with the same content", async () => {
+    await seedEvent(false);
+    await seedFewSpotsJob();
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
+    const first = await prisma.inAppNotification.findFirstOrThrow({ where: { userId: USER_ID, eventId: EVENT_ID } });
+    // ADR 0017 refires few_spots_left with the same title and count: a new notification, not a retry (#1775).
+    await seedFewSpotsJob(new Date(first.createdAt.getTime() + 1000));
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
+    const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID }, orderBy: { createdAt: "asc" } });
+    expect(inbox.map((n) => n.type)).toEqual(["few_spots_left", "few_spots_left"]);
+  });
+
   it("reports 24h NotificationJob dead-letters beside scheduler.failedJobs", async () => {
     const oldNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
     try {
       await seedEvent(false);
       await seedJob(2, new Date());
-      await prisma.schedulerHeartbeat.upsert({
-        where: { id: "scheduler" },
-        create: { id: "scheduler", lastSeenAt: new Date() },
-        update: { lastSeenAt: new Date() },
-      });
+      await prisma.schedulerHeartbeat.upsert({ where: { id: "scheduler" }, create: { id: "scheduler", lastSeenAt: new Date() }, update: { lastSeenAt: new Date() } });
       const res = await GET(ctx());
       expect(res.status).toBe(200);
       const body = await res.json();
@@ -761,9 +760,7 @@ describe("notification dead-letter visibility (#1775)", () => {
     const { generateKeyPairSync } = await import("crypto");
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({ project_id: "test-project", client_email: "sa@test.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "tok", expires_in: 3600 }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ name: "projects/test/messages/1" }) });
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "tok", expires_in: 3600 }) }).mockResolvedValueOnce({ ok: true, json: async () => ({ name: "projects/test/messages/1" }) });
     vi.stubGlobal("fetch", fetchMock);
     try {
       await seedEvent(true);
