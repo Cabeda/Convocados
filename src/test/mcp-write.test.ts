@@ -1288,6 +1288,42 @@ describe("MCP write tools — update_event", () => {
     expect(updated.nextResetAt!.getTime()).toBe(moved.getTime() + 75 * 60_000);
   });
 
+  it("writes the rescheduled time and its deadline in one update", async () => {
+    const owner = await createOwner();
+    const start = new Date(Date.now() + 86400_000);
+    const event = await createEvent(owner.id, {
+      dateTime: start,
+      durationMinutes: 75,
+      isRecurring: true,
+      recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1 }),
+      nextResetAt: new Date(start.getTime() + 75 * 60_000),
+    });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    const realUpdate = prisma.event.update.bind(prisma.event);
+    const spy = vi.spyOn(prisma.event, "update").mockImplementation(((args: any) =>
+      realUpdate(args)) as any);
+    const moved = new Date(start.getTime() + 86400_000);
+    try {
+      const res = await POST(ctx(callTool("convocados_update_event", {
+        eventId: event.id, dateTime: moved.toISOString(),
+      })));
+      expect(res.status).toBe(200);
+
+      const writes = spy.mock.calls
+        .map(([args]) => args as any)
+        .filter((args) => args.where?.id === event.id)
+        .map((args) => args.data);
+      // A second write for the deadline is the window the sweep can observe.
+      const timeWrite = writes.find((data) => data.dateTime instanceof Date);
+      expect(timeWrite, "the write that moves the occurrence").toBeDefined();
+      expect(timeWrite.nextResetAt).toBeInstanceOf(Date);
+      expect(timeWrite.nextResetAt.getTime()).toBe(moved.getTime() + 75 * 60_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("mirrors a reschedule onto the current Game", async () => {
     const owner = await createOwner();
     const event = await createEvent(owner.id);
