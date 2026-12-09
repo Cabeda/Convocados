@@ -1,6 +1,5 @@
 import { prisma } from "./db.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
-import { namesFromTeamsSnapshot } from "./snapshotParticipants";
 import { settledGameEligibleVotersByOccurrence, settledGamePlayersByOccurrence } from "./participants.server";
 
 export interface MvpSummary {
@@ -17,7 +16,6 @@ export interface MvpSummaryEntry {
   dateTime: Date | string;
   createdAt: Date | string;
   status: string;
-  teamsSnapshot: string | null;
 }
 
 interface MvpSummaryEvent {
@@ -67,8 +65,8 @@ export async function buildMvpSummaries(
   const namesByEntry = new Map<string, string[]>();
   const allNames = new Set<string>();
   for (const e of entries) {
-    // Durable Game roster when the caller resolved it (mrcokrf9), snapshot residue otherwise.
-    const names = playerNamesByEntry?.get(e.id) ?? namesFromTeamsSnapshot(e.teamsSnapshot);
+    // The caller resolves who played from the Game lineup (mrcokrf9).
+    const names = playerNamesByEntry?.get(e.id) ?? [];
     namesByEntry.set(e.id, names);
     for (const n of names) allNames.add(n);
   }
@@ -92,7 +90,8 @@ export async function buildMvpSummaries(
         currentGameId: event.currentGameId ?? null,
       },
       latestHistory: {
-        teamsSnapshot: e.teamsSnapshot,
+        id: e.id,
+        lineupNames: playerNamesByEntry?.get(e.id) ?? [],
         dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
       },
     })),
@@ -120,7 +119,8 @@ export async function buildMvpSummaries(
             currentGameId: event.currentGameId ?? null,
           },
           latestHistory: {
-            teamsSnapshot: e.teamsSnapshot,
+            id: e.id,
+            lineupNames: playerNamesByEntry?.get(e.id) ?? [],
             dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
           },
         })),

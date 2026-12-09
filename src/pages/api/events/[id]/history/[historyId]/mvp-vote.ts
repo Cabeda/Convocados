@@ -62,10 +62,10 @@ export const POST: APIRoute = async ({ params, request }) => {
   // Only players who actually played in this game can vote — the durable Game
   // roster is authoritative, snapshot is residue (mrcokrf9).
   const roster = await occurrenceRoster(params.id ?? "", {
+    historyId: history.id,
     dateTime: history.dateTime,
-    teamsSnapshot: history.teamsSnapshot,
   });
-  const rosterNames = roster.names;
+  const rosterNames = roster.playedNames;
 
   // Only players who actually played in this game can vote. Identity is the
   // linked EventPlayer (userId) — a renamed User.name must not buy a seat.
@@ -92,7 +92,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "votedForPlayerId or votedForName is required." }, { status: 400 });
   }
 
-  // Resolve target player — by ID first, then by name in teamsSnapshot
+  // Resolve target player — by ID first, then by name in the drawn lineup
   let targetPlayerId: string;
   let targetPlayerName: string;
 

@@ -1,12 +1,17 @@
 import { prisma, type Prisma } from "./db.server";
 import { namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
+import { occurrenceRoster } from "./gameRoster.server";
 
 export interface SettledGameParticipantContext {
   sessionUser: { id?: string; name?: string | null } | null;
   event: { id: string; dateTime: Date; currentGameId?: string | null };
   latestHistory: {
-    teamsSnapshot: string | null;
+    id?: string;
+    /** The frozen roster, for a legacy occurrence with no drawn side. */
+    teamsSnapshot?: string | null;
+    /** Who played, resolved from the Game lineup by the caller. */
+    lineupNames?: string[];
     dateTime: Date;
   } | null;
 }
@@ -90,9 +95,15 @@ async function settledGameEventPlayer(
       select: { eventPlayer: { select: { id: true, name: true } } },
     });
     // Once the game has a settled lineup, the drawn teams are the authority:
-    // being on the roster is not the same as having played this game.
+    // being on the roster is not the same as having played this game. The
+    // lineup reads GameParticipant.team; the frozen snapshot is only its
+    // legacy fallback.
     const playedNames = new Set(
-      namesFromTeamsSnapshot(latestHistory?.teamsSnapshot).map(normalizeName),
+      (await occurrenceRoster(event.id, {
+        historyId: latestHistory?.id,
+        dateTime: occurrenceDt,
+        teamsSnapshot: latestHistory?.teamsSnapshot,
+      })).playedNames.map(normalizeName),
     );
     if (onTeams && (playedNames.size === 0 || playedNames.has(normalizeName(onTeams.eventPlayer.name)))) {
       return onTeams.eventPlayer;
@@ -131,7 +142,14 @@ async function settledGameEventPlayer(
       select: { id: true, name: true },
     }),
   ]);
-  return linkedPlayerForRoster(latestHistory?.teamsSnapshot, [...eventPlayers, ...players]);
+  const legacyNames = new Set(
+    (await occurrenceRoster(event.id, {
+      historyId: latestHistory?.id,
+      dateTime: occurrenceDt,
+      teamsSnapshot: latestHistory?.teamsSnapshot,
+    })).playedNames.map(normalizeName),
+  );
+  return linkedPlayerForNames(legacyNames, [...eventPlayers, ...players]);
 }
 
 /**
@@ -217,34 +235,33 @@ async function resolveOccurrenceGames(
 }
 
 /**
- * The participants actually drawn into the settled teams. Being on the roster
- * is not the same as having played: a settled lineup is the authority, and the
- * single and batched lookups must apply that rule identically.
+ * The participants actually drawn into the settled teams. The durable
+ * `GameParticipant.team` assignment is the lineup; only a legacy occurrence
+ * whose teams were never written through to the Game falls back to the frozen
+ * roster names. Being on the roster is not the same as having played.
  */
 function drawnParticipants(
   roster: SettledOccurrenceRoster,
-  teamsSnapshot: string | null | undefined,
 ): SettledOccurrenceRoster["participants"] {
-  const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
-  if (names.size === 0) return roster.participants;
-  return roster.participants.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+  const onTeams = roster.participants.filter((p) => !!p.team?.trim());
+  if (onTeams.length > 0) return onTeams;
+  if (roster.legacyNames.size === 0) return roster.participants;
+  return roster.participants.filter((p) => roster.legacyNames.has(normalizeName(p.eventPlayer.name)));
 }
 
 /** The frozen-name bridge to the account's linked EventPlayer, or null. */
-function linkedPlayerForRoster(
-  teamsSnapshot: string | null | undefined,
+function linkedPlayerForNames(
+  needle: ReadonlySet<string>,
   linked: readonly SettledGameEventPlayer[],
 ): SettledGameEventPlayer | null {
-  const needle = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
   if (needle.size === 0) return null;
   return linked.find((p) => needle.has(normalizeName(p.name))) ?? null;
 }
 
 function legacyEligibleVoterCount(
-  teamsSnapshot: string | null | undefined,
   linked: readonly { name: string }[],
+  needle: ReadonlySet<string>,
 ): number {
-  const needle = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
   if (needle.size === 0) return 0;
   return new Set(linked.filter((p) => needle.has(normalizeName(p.name))).map((p) => normalizeName(p.name))).size;
 }
@@ -252,7 +269,9 @@ function legacyEligibleVoterCount(
 interface SettledOccurrenceRoster {
   gameId: string | null;
   durable: boolean;
-  participants: Array<{ eventPlayer: { id: string; name: string; userId: string | null } }>;
+  participants: Array<{ team: string | null; eventPlayer: { id: string; name: string; userId: string | null } }>;
+  /** The frozen roster names of this occurrence, when no durable side was drawn. */
+  legacyNames: Set<string>;
   linked: Array<{ id: string; name: string; userId: string | null }>;
   /** Accounts linked to a row on this Game's payment roll (`includePayments`). */
   paymentUserIds: Set<string>;
@@ -279,9 +298,9 @@ async function settledOccurrenceRosters(
     gameIds.length
       ? prisma.gameParticipant.findMany({
           where: { gameId: { in: gameIds }, archivedAt: null, status: { not: "pending" } },
-          select: { gameId: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
+          select: { gameId: true, team: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
         })
-      : Promise.resolve([] as Array<{ gameId: string; eventPlayer: { id: string; name: string; userId: string | null } }>),
+      : Promise.resolve([] as Array<{ gameId: string; team: string | null; eventPlayer: { id: string; name: string; userId: string | null } }>),
     gameIds.length
       ? prisma.gamePayment.findMany({
           where: { gameId: { in: gameIds }, archivedAt: null },
@@ -312,7 +331,7 @@ async function settledOccurrenceRosters(
   const participantsByGame = new Map<string, SettledOccurrenceRoster["participants"]>();
   for (const row of participants) {
     const list = participantsByGame.get(row.gameId) ?? [];
-    list.push({ eventPlayer: row.eventPlayer });
+    list.push({ team: row.team, eventPlayer: row.eventPlayer });
     participantsByGame.set(row.gameId, list);
   }
   const linkedByEvent = new Map<string, SettledOccurrenceRoster["linked"]>();
@@ -338,10 +357,13 @@ async function settledOccurrenceRosters(
 
   for (const o of occurrences) {
     const gameId = gameByKey.get(o.key) ?? null;
+    const legacy = o.latestHistory?.lineupNames
+      ?? namesFromTeamsSnapshot(o.latestHistory?.teamsSnapshot);
     out.set(o.key, {
       gameId,
       durable: !!gameId && durable.has(gameId),
       participants: gameId ? participantsByGame.get(gameId) ?? [] : [],
+      legacyNames: new Set(legacy.map(normalizeName)),
       linked: linkedByEvent.get(o.event.id) ?? [],
       paymentUserIds: (gameId && paymentUserIdsByGame.get(gameId)) || new Set<string>(),
       payerUserIds: (gameId && payerUserIdsByGame.get(gameId)) || new Set<string>(),
@@ -366,13 +388,13 @@ export async function settledGameEligibleVotersByOccurrence(
     // lookup can never disagree about one occurrence.
     if (roster.gameId && roster.durable) {
       const voters = new Set(
-        drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
+        drawnParticipants(roster)
           .map((p) => p.eventPlayer.userId)
           .filter((id): id is string => !!id),
       );
       out.set(o.key, voters.size);
     } else {
-      out.set(o.key, legacyEligibleVoterCount(o.latestHistory?.teamsSnapshot, roster.linked));
+      out.set(o.key, legacyEligibleVoterCount(roster.linked, roster.legacyNames));
     }
   }
   return out;
@@ -395,7 +417,7 @@ export async function settledGamePlayersByOccurrence(
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
     const onTeam = roster.gameId
-      ? drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
+      ? drawnParticipants(roster)
           .find((p) => p.eventPlayer.userId === userId)?.eventPlayer
       : undefined;
     if (onTeam) {
@@ -405,8 +427,8 @@ export async function settledGamePlayersByOccurrence(
     } else {
       out.set(
         o.key,
-        linkedPlayerForRoster(
-          o.latestHistory?.teamsSnapshot,
+        linkedPlayerForNames(
+          roster.legacyNames,
           roster.linked.filter((p) => p.userId === userId),
         ),
       );
@@ -434,7 +456,7 @@ export async function settledGameEditorsByOccurrence(
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
     if (roster.gameId) {
-      const onTeam = drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
+      const onTeam = drawnParticipants(roster)
         .some((p) => p.eventPlayer.userId === userId);
       const onLiveRoster = !!o.allowLiveRoster &&
         roster.participants.some((p) => p.eventPlayer.userId === userId);
@@ -445,8 +467,8 @@ export async function settledGameEditorsByOccurrence(
       } else {
         out.set(
           o.key,
-          !!linkedPlayerForRoster(
-            o.latestHistory?.teamsSnapshot,
+          !!linkedPlayerForNames(
+            roster.legacyNames,
             roster.linked.filter((p) => p.userId === userId),
           ),
         );
@@ -454,8 +476,8 @@ export async function settledGameEditorsByOccurrence(
     } else {
       out.set(
         o.key,
-        !!linkedPlayerForRoster(
-          o.latestHistory?.teamsSnapshot,
+        !!linkedPlayerForNames(
+          roster.legacyNames,
           roster.linked.filter((p) => p.userId === userId),
         ),
       );

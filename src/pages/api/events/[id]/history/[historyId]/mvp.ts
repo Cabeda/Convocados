@@ -117,12 +117,12 @@ export const GET: APIRoute = async ({ params, request }) => {
   let participants: Array<{ id: string; name: string; voteCount: number }> = [];
   let eligibleVoters = 0;
   const roster = await occurrenceRoster(params.id ?? "", {
+    historyId: history.id,
     dateTime: history.dateTime,
-    teamsSnapshot: history.teamsSnapshot,
   });
-  if (roster.names.length > 0) {
+  if (roster.playedNames.length > 0) {
     try {
-      const names = roster.names;
+      const names = roster.playedNames;
       // Build tally map from votes
       const tally = new Map<string, number>();
       for (const v of votes) {

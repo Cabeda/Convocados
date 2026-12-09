@@ -10,7 +10,7 @@ import { logEvent } from "../../../../../lib/eventLog.server";
 import { buildSettlementRows, chargedParticipants, resolveGameLineups, type PaymentMode } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
+import { occurrenceRoster } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
@@ -244,10 +244,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   // fetch /history/[id]/mvp per card — an N+1 that scaled with the page size.
   const gameHistoryIds = new Set(allHistory.map((h) => h.id));
   const mvpEntries = pageWithConfig.filter((entry) => gameHistoryIds.has(entry.id));
-  const rosterByEntry = await occurrenceRosterNamesMap(
-    event.id,
-    mvpEntries.map((e) => ({ key: e.id, dateTime: new Date(e.dateTime), teamsSnapshot: e.teamsSnapshot })),
-  );
+  const rosterByEntry = new Map(await Promise.all(mvpEntries.map(async (e) => [
+    e.id,
+    (await occurrenceRoster(event.id, { historyId: e.id, dateTime: new Date(e.dateTime) })).playedNames,
+  ] as const)));
   const mvpMap = await buildMvpSummaries(
     {
       id: event.id,
