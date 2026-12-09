@@ -1520,6 +1520,8 @@ statsGoals: "Goals",
   payerSaveToProfile: "Save to my profile for future games",
   payerSaveToProfileDesc: "Saved details are published to this game when sharing is on.",
   paymentsSettledAll: "All shares marked paid.",
+  paymentsShareSettled: "{name} marked as paid.",
+  paymentsProgress: "{paid} of {total} paid",
   paymentMethodsNotShared: "{name} hasn't shared payment details yet",
   // Event-page payment surface (replaces the split-the-cost accordion)
   costAndMethods: "Cost & payment methods",
