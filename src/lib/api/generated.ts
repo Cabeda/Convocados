@@ -949,6 +949,11 @@ export interface ApiOperations {
       inviteToken?: string;
     };
   };
+  "POST /api/events/{id}/share": {
+    params: {
+      id: string;
+    };
+  };
   "POST /api/events/{id}/merge-player": {
     params: {
       id: string;

@@ -106,6 +106,8 @@ interface MetaTagInput {
   title: string;
   description: string;
   url: string;
+  /** Event id, when known: enables the per-event og:image preview card. */
+  id?: string;
   dateTime?: Date;
   location?: string;
   playerCount?: number;
@@ -119,14 +121,20 @@ interface MetaTag {
 
 /** Generate Open Graph + Twitter Card meta tags */
 export function generateEventMetaTags(event: MetaTagInput): MetaTag[] {
+  // The preview image is what a WhatsApp paste shows before anyone taps: with
+  // an id it is the per-event card (/api/og/events/[id]); without one there is
+  // no card to point at, so omit og:image rather than guess.
+  const image = event.id ? `${new URL(event.url).origin}/api/og/events/${event.id}` : null;
   return [
     { property: "og:title", content: event.title },
     { property: "og:description", content: event.description },
     { property: "og:url", content: event.url },
     { property: "og:type", content: "website" },
     { property: "og:site_name", content: "Convocados" },
-    { property: "twitter:card", content: "summary" },
+    ...(image ? [{ property: "og:image", content: image }, { property: "og:image:alt", content: event.title }] : []),
+    { property: "twitter:card", content: image ? "summary_large_image" : "summary" },
     { property: "twitter:title", content: event.title },
     { property: "twitter:description", content: event.description },
+    ...(image ? [{ property: "twitter:image", content: image }] : []),
   ];
 }

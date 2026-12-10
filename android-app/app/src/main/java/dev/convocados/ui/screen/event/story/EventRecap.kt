@@ -1,5 +1,6 @@
 package dev.convocados.ui.screen.event.story
 
+import android.content.Intent
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.UserProfile
 import dev.convocados.ui.screen.event.EventDetailViewModel
 import dev.convocados.ui.screen.event.EventScreenState
+import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.formatMoney
@@ -222,6 +224,29 @@ fun EventRecap(
                     },
                     onViewSeason = { if (seasonId.isNotEmpty()) onViewSeason(seasonId) },
                     onDismiss = { viewModel.dismissRankReveal(dismissKey) },
+                    // Any scored game can be shared (web parity); the season line
+                    // joins only when this game counted for the viewer.
+                    onShareResult = if (pg.scoreOne != null && pg.scoreTwo != null) {
+                        {
+                            val seasonLine = rank?.let { r ->
+                                val tier = RankTierNames.getOrElse(r.tierAfter) { "" }
+                                val delta = r.delta.roundToInt()
+                                if (delta > 0) res.getString(R.string.share_result_season, r.seasonName, delta, tier, r.place)
+                                else res.getString(R.string.share_result_season_flat, r.seasonName, delta, tier, r.place)
+                            }
+                            val url = "${serverUrl.trimEnd('/')}/events/$eventId"
+                            val text = buildResultShareText(
+                                summaryInput.teamOneName, pg.scoreOne, summaryInput.teamTwoName, pg.scoreTwo, seasonLine, url,
+                            )
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, text.lineSequence().first())
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            viewModel.recordResultShare(eventId)
+                            runCatching { context.startActivity(Intent.createChooser(send, res.getString(R.string.share_result_chooser))) }
+                        }
+                    } else null,
                 )
             }
         },

@@ -127,6 +127,32 @@ class SeasonRankRevealTest {
     }
 
     @Test
+    fun `a counted game with a share action shows Share result and fires it`() {
+        var shared = false
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(
+                    rank = rank, standing = null, onWhyClick = {}, onViewSeason = {}, onDismiss = {},
+                    onShareResult = { shared = true }, animate = false,
+                )
+            }
+        }
+        composeRule.onNodeWithTag("season_rank_share").assertIsDisplayed()
+        composeRule.onNodeWithTag("season_rank_share").performClick()
+        assertTrue(shared)
+    }
+
+    @Test
+    fun `no share action means no share button`() {
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(rank = rank, standing = null, onWhyClick = {}, onViewSeason = {}, onDismiss = {}, animate = false)
+            }
+        }
+        composeRule.onNodeWithTag("season_rank_share").assertDoesNotExist()
+    }
+
+    @Test
     fun `a standing shows its Place`() {
         composeRule.setContent {
             MaterialTheme {

@@ -1,0 +1,102 @@
+import type { APIRoute } from "astro";
+import { prisma } from "~/lib/db.server";
+
+/**
+ * The link-preview card for an event: what WhatsApp shows when the game link
+ * is pasted. Deliberately text-only SVG (no image dependency); a
+ * password-locked event gets the generic card so the preview leaks nothing
+ * the lock exists to hide. Wording follows the scraper's Accept-Language
+ * when it sends one (WhatsApp's crawler usually does not — English then).
+ *
+ * shortcut: SVG, not PNG — several scrapers only rasterize PNG/JPEG. Upgrade
+ * to a rasterizer (satori/sharp) when the preview demonstrably does not render.
+ */
+
+type OgLocale = "en" | "pt" | "es" | "fr" | "de" | "it";
+const STRINGS: Record<OgLocale, { tagline: string; spots: (n: number) => string; balanced: string; genericSub: string }> = {
+  en: { tagline: "Organize your game in 30 seconds", spots: (n) => `${n} spot(s) left`, balanced: "balanced teams", genericSub: "A game is waiting for you" },
+  pt: { tagline: "Organiza o teu jogo em 30 segundos", spots: (n) => `${n} lugar(es) livre(s)`, balanced: "equipas equilibradas", genericSub: "Um jogo espera por ti" },
+  es: { tagline: "Organiza tu partido en 30 segundos", spots: (n) => `${n} plaza(s) libre(s)`, balanced: "equipos equilibrados", genericSub: "Un partido te espera" },
+  fr: { tagline: "Organise ton match en 30 secondes", spots: (n) => `${n} place(s) libre(s)`, balanced: "équipes équilibrées", genericSub: "Un match t'attend" },
+  de: { tagline: "Organisiere dein Spiel in 30 Sekunden", spots: (n) => `${n} Platz/Plätze frei`, balanced: "ausgeglichene Teams", genericSub: "Ein Spiel wartet auf dich" },
+  it: { tagline: "Organizza la tua partita in 30 secondi", spots: (n) => `${n} posto/i libero/i`, balanced: "squadre equilibrate", genericSub: "Una partita ti aspetta" },
+};
+const LOCALE_TAGS: Record<OgLocale, string> = { en: "en-GB", pt: "pt-PT", es: "es-ES", fr: "fr-FR", de: "de-DE", it: "it-IT" };
+
+function pickLocale(request: Request): OgLocale {
+  const head = (request.headers.get("accept-language") ?? "").toLowerCase();
+  for (const loc of Object.keys(STRINGS) as OgLocale[]) {
+    if (head.startsWith(loc) || head.includes(`,${loc}`) || head.includes(`;${loc}`)) return loc;
+  }
+  return "en";
+}
+
+const escapeXml = (s: string) =>
+  s.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c] ?? c);
+
+/** Word-wrap into at most two lines, ellipsis on overflow — 1200px at 72px fits ~30 chars/line. */
+function wrapTitle(title: string): string[] {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const attempt = current ? `${current} ${word}` : word;
+    if (attempt.length <= 30 || !current) {
+      current = attempt.length > 30 ? `${attempt.slice(0, 29)}…` : attempt;
+    } else if (lines.length === 0) {
+      lines.push(current);
+      current = word.length > 30 ? `${word.slice(0, 29)}…` : word;
+    } else {
+      break;
+    }
+    if (lines.length === 2) break;
+  }
+  if (current && lines.length < 2) lines.push(current);
+  if (lines.length === 2 && words.join(" ").length > lines.join(" ").length + 1) {
+    lines[1] = `${lines[1].replace(/…?$/, "")}…`;
+  }
+  return lines.length > 0 ? lines : ["Convocados"];
+}
+
+function card(title: string, sub: string | null, tagline: string): string {
+  const titleLines = wrapTitle(title).map((line, i) =>
+    `<text x="80" y="${220 + i * 84}" font-family="Arial, sans-serif" font-size="72" font-weight="bold" fill="#ffffff">${escapeXml(line)}</text>`);
+  const subY = 220 + titleLines.length * 84 + 10;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#14261c"/>
+  <rect x="0" y="520" width="1200" height="110" fill="#0d1a13"/>
+  ${titleLines.join("\n  ")}
+  ${sub ? `<text x="80" y="${subY}" font-family="Arial, sans-serif" font-size="40" fill="#b9d6c5">${escapeXml(sub.slice(0, 72))}</text>` : ""}
+  <text x="80" y="590" font-family="Arial, sans-serif" font-size="36" font-weight="bold" fill="#7fc7a4">Convocados</text>
+  <text x="80" y="470" font-family="Arial, sans-serif" font-size="30" fill="#7fc7a4">${escapeXml(tagline)}</text>
+</svg>`;
+}
+
+export const GET: APIRoute = async ({ params, request }) => {
+  const words = STRINGS[pickLocale(request)];
+  const id = params.id;
+  let body: string;
+  try {
+    const event = id
+      ? await prisma.event.findUnique({
+          where: { id },
+          select: { title: true, location: true, dateTime: true, timezone: true, maxPlayers: true, accessPassword: true, balanced: true, _count: { select: { players: true } } },
+        })
+      : null;
+    if (!event || event.accessPassword) {
+      body = card("Convocados", words.genericSub, words.tagline);
+    } else {
+      const spots = Math.max(0, event.maxPlayers - event._count.players);
+      const when = new Intl.DateTimeFormat(LOCALE_TAGS[pickLocale(request)], {
+        weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: event.timezone || undefined,
+      }).format(event.dateTime);
+      const sub = [when, event.location, words.spots(spots), event.balanced ? words.balanced : null].filter(Boolean).join(" · ");
+      body = card(event.title, sub, words.tagline);
+    }
+  } catch {
+    body = card("Convocados", words.genericSub, words.tagline);
+  }
+  return new Response(body, {
+    headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=300" },
+  });
+};

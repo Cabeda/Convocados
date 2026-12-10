@@ -222,6 +222,7 @@ sharing:
   wearos: false
   capabilities:
     share-link: { web: true, android: true, wearos: false }
+    share-result: { web: true, android: true, wearos: false }
     calendar-ics: { web: true, android: true, wearos: false }
 
 user-profile:

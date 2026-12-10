@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,6 +54,8 @@ fun SeasonRankReveal(
     onWhyClick: () -> Unit,
     onViewSeason: () -> Unit,
     onDismiss: () -> Unit,
+    /** Present only with a counted movement: sends the result to the group chat. */
+    onShareResult: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     inline: Boolean = false,
     animate: Boolean = true,
@@ -324,6 +327,19 @@ fun SeasonRankReveal(
                     .semantics { contentDescription = viewSeasonAria },
             ) {
                 Text(stringResource(R.string.post_game_rank_view_season), fontWeight = FontWeight.Bold)
+            }
+            // The caller decides when sharing makes sense (a score exists);
+            // a plain standing has nothing played behind it yet.
+            if (onShareResult != null) {
+                TextButton(
+                    onClick = onShareResult,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("season_rank_share"),
+                ) {
+                    Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.share_result), fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

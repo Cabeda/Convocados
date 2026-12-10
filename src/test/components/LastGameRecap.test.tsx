@@ -467,3 +467,23 @@ describe("LastGameRecap — one press and focus style for every tappable", () =>
     }
   });
 });
+
+describe("LastGameRecap — share the result", () => {
+  it("offers a share tile once there is a score, and sends the result to WhatsApp", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    show();
+    const tile = screen.getByTestId("recap-share-result");
+    expect(tile).toBeInTheDocument();
+    fireEvent.click(tile);
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    const [url] = open.mock.calls[0] as unknown as [string];
+    expect(url.startsWith("https://wa.me/?text=")).toBe(true);
+    expect(decodeURIComponent(url)).toContain("Shadow Foxes 5–3 Blue Lions");
+  });
+
+  it("hides the share tile while the game has no score", () => {
+    show({ status: missing, tasks: [] });
+    expect(screen.queryByTestId("recap-share-result")).not.toBeInTheDocument();
+  });
+});

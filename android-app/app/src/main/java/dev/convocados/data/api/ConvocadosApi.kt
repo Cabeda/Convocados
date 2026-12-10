@@ -158,6 +158,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun claimPlayer(eventId: String, playerId: String): OkResponse =
         client.post("/api/events/$eventId/claim-player", ClaimPlayerRequest(playerId))
 
+    /** Counts a result share for the admin loop; the share itself never depends on it succeeding. */
+    suspend fun recordResultShare(eventId: String): OkResponse =
+        client.post("/api/events/$eventId/share")
+
     // ── Teams ─────────────────────────────────────────────────────────────
     suspend fun randomizeTeams(eventId: String, balanced: Boolean = false): OkResponse {
         val qs = if (balanced) "?balanced=true" else ""

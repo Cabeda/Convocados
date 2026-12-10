@@ -2,9 +2,13 @@ import { Box, Button } from "@mui/material";
 import GroupsIcon from "@mui/icons-material/Groups";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import LeaderboardIcon from "@mui/icons-material/Leaderboard";
+import ShareIcon from "@mui/icons-material/Share";
 import { useT } from "~/lib/useT";
+import { apiRequest } from "~/lib/api/client";
 import { summarizePayments } from "~/lib/paymentSummary";
 import { buildRankExplainerHref, outcomeFromScore, type RankOutcome } from "~/lib/rankExplainer";
+import { TIER_NAMES } from "~/lib/seasonRank";
+import { buildResultShareText, shareableUrl, whatsAppShareUrl } from "../shareEvent";
 import type { PostGameStatus } from "./postGameStatus";
 import { tappable } from "./styles";
 import { typo } from "./typeScale";
@@ -66,8 +70,32 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
     }] : []),
     ...(ranking ? [ranking] : []),
   ];
+  // The bragging-rights tile: only once there is a score to send. The phone
+  // share sheet when there is one, WhatsApp Web otherwise — the group lives
+  // there either way.
+  const canShare = status.hasScore && status.scoreOne !== null && status.scoreTwo !== null;
+  const shareResult = async () => {
+    const url = shareableUrl(window.location);
+    const movement = status.seasonRank?.counted ? status.seasonRank : null;
+    const text = buildResultShareText({
+      teamOneName: status.teamOneName, teamTwoName: status.teamTwoName,
+      scoreOne: status.scoreOne, scoreTwo: status.scoreTwo,
+      seasonName: movement?.seasonName ?? null, delta: movement?.delta ?? null,
+      place: movement?.place ?? null, tierName: movement ? TIER_NAMES[movement.tierAfter] ?? null : null,
+    });
+    // Count the share for the admin loop (signed-in only; failures are silent —
+    // sharing must never depend on the counter).
+    try {
+      await apiRequest("POST /api/events/{id}/share", { params: { id: eventId } });
+    } catch { /* anonymous viewer or offline: the share still happens */ }
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try { await navigator.share({ title: text.split("\n")[0], text, url }); return; }
+      catch (e) { if ((e as { name?: string })?.name === "AbortError") return; }
+    }
+    window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer");
+  };
   return (
-    <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
+    <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length + (canShare ? 1 : 0)}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
       {tiles.map((l) => (
         <Button
           key={l.key} component="a" href={l.href}
@@ -81,6 +109,19 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
           <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{l.sub}</Box>
         </Button>
       ))}
+      {canShare && (
+        <Button
+          data-testid="recap-share-result" onClick={() => void shareResult()}
+          sx={{
+            minWidth: 0, minHeight: 84, flexDirection: "column", justifyContent: "flex-start", alignItems: "center", gap: 0.25, px: 0.75, pt: 1.25, pb: 1, borderRadius: 0,
+            textTransform: "none", color: "text.primary", bgcolor: "background.paper", hyphens: "manual", ...tappable,
+          }}
+        >
+          <Box aria-hidden sx={{ display: "flex", height: 20, color: "text.secondary" }}><ShareIcon fontSize="small" /></Box>
+          <Box sx={{ ...typo.label, textAlign: "center", overflowWrap: "break-word", maxWidth: "100%" }}>{t("recapLinkShare")}</Box>
+          <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{t("recapLinkShareSub")}</Box>
+        </Button>
+      )}
     </Box>
   );
 }

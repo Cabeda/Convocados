@@ -92,6 +92,83 @@ export async function getAdminStats() {
   );
   const reclaimedNotifications = await countReclaimedDeliveredNotifications(now);
 
+  // The growth loop, derived from rows that already exist (shares are recorded
+  // as EventLog rows by POST /api/events/[id]/share). Balanced adoption and
+  // Season/Crew uptake say whether the loop's fuel is used; invite outcomes,
+  // claims and shares say whether it spreads; multi-group users are the chain
+  // actually forming.
+  const percentOf = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
+  const [
+    balancedEvents,
+    activeSeasons,
+    totalCrews,
+    seasonMembers,
+    invitesAccepted,
+    invitesDeclined,
+    invitesPending,
+    claimedPlayers,
+    anonymousPlayers,
+    playerGroups,
+    acceptedInvites,
+    resultShares,
+  ] = await Promise.all([
+    prisma.event.count({ where: { balanced: true } }),
+    prisma.season.count({ where: { status: "active" } }),
+    prisma.crew.count(),
+    prisma.seasonMembership.count({ where: { status: "active" } }),
+    prisma.playerInvite.count({ where: { status: "accepted" } }),
+    prisma.playerInvite.count({ where: { status: "declined" } }),
+    prisma.playerInvite.count({ where: { status: "pending" } }),
+    prisma.eventPlayer.count({ where: { userId: { not: null } } }),
+    prisma.eventPlayer.count({ where: { userId: null } }),
+    prisma.eventPlayer.groupBy({
+      by: ["userId", "eventId"],
+      where: { userId: { not: null } },
+      _count: { _all: true },
+      _min: { createdAt: true },
+      _max: { createdAt: true },
+    }),
+    prisma.playerInvite.findMany({
+      where: { status: "accepted" },
+      select: { eventPlayer: { select: { userId: true } } },
+    }),
+    prisma.eventLog.count({ where: { action: "result_shared" } }),
+  ]);
+  // The chain, with its window: a user counts when their first-to-last group
+  // join spans at most 30 days — someone who drifted into a second group last
+  // year is history, not momentum.
+  const joinsPerUser = new Map<string, { events: number; first: number; last: number }>();
+  for (const row of playerGroups) {
+    if (!row.userId || !row._min.createdAt || !row._max.createdAt) continue;
+    const entry = joinsPerUser.get(row.userId) ?? { events: 0, first: Infinity, last: 0 };
+    entry.events += 1;
+    entry.first = Math.min(entry.first, row._min.createdAt.getTime());
+    entry.last = Math.max(entry.last, row._max.createdAt.getTime());
+    joinsPerUser.set(row.userId, entry);
+  }
+  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const multiGroupUsers = [...joinsPerUser.values()].filter((j) => j.events > 1 && j.last - j.first <= THIRTY_DAYS_MS).length;
+  // Accept → claim: of the invites accepted, how many ended up bound to an account.
+  const inviteClaims = acceptedInvites.filter((inv) => inv.eventPlayer?.userId).length;
+  const loop = {
+    balancedEvents,
+    balancedSharePct: percentOf(balancedEvents, totalEvents),
+    activeSeasons,
+    totalCrews,
+    seasonMembers,
+    invitesAccepted,
+    invitesDeclined,
+    invitesPending,
+    inviteAcceptRatePct: percentOf(invitesAccepted, invitesAccepted + invitesDeclined),
+    inviteClaimRatePct: percentOf(inviteClaims, invitesAccepted),
+    claimedPlayers,
+    anonymousPlayers,
+    claimRatePct: percentOf(claimedPlayers, claimedPlayers + anonymousPlayers),
+    multiGroupUsers,
+    resultShares,
+    resultShareRatePct: percentOf(resultShares, totalGamesPlayed),
+  };
+
   return {
     totalUsers,
     totalEvents,
@@ -108,6 +185,7 @@ export async function getAdminStats() {
     jobFailures,
     reclaimedNotifications,
     pushTimeouts: getPushTimeoutCount(),
+    loop,
   };
 }
 

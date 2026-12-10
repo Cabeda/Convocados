@@ -478,6 +478,10 @@
     <string name="post_game_rank_why_aria">Come funziona la Classifica della Stagione</string>
     <string name="post_game_rank_dismiss">Nascondi Classifica</string>
     <string name="post_game_rank_cue">Questa partita aggiorna la tua Classifica — inserisci prima il risultato</string>
+    <string name="share_result">Condividi risultato</string>
+    <string name="share_result_season">%1$s: +%2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_season_flat">%1$s: %2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_chooser">Condividi risultato via</string>
     <string name="post_game_rank_view_season">Vedi stagione</string>
     <string name="post_game_rank_view_season_aria">Apri %1$s nella pagina della stagione</string>
     <string name="post_game_rank_crew_label">Crew</string>
