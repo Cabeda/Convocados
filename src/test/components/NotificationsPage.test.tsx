@@ -148,8 +148,70 @@ describe("NotificationsPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
 
     expect(await screen.findByText("Kim left")).toBeInTheDocument();
+    // Page 1 survives the append, and page 2 lands exactly once.
+    expect(screen.getByText("You were nominated as captain of Old Bones")).toBeInTheDocument();
+    expect(screen.getAllByText("Kim left")).toHaveLength(1);
     const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
     expect(urls.some((u) => u.includes("cursor=n2"))).toBe(true);
+  });
+
+  it("archives one row with the row's own id and leaves the rest", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed()), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Archive" }))[0]);
+
+    await waitFor(() => {
+      const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ action: "archive", ids: ["n1"] });
+    });
+    await waitFor(() => expect(screen.queryByText("You were nominated as captain of Old Bones")).not.toBeInTheDocument());
+    expect(screen.getByText("Ana joined")).toBeInTheDocument();
+  });
+
+  it("restores one archived row only, leaving the other archived", async () => {
+    window.history.pushState({}, "", "/notifications?archived=true");
+    const archivedRows = [
+      { id: "a1", type: "player_joined", title: "Friday Futsal", body: "first archived", url: null, readAt: "2026-10-26T10:00:00.000Z", createdAt: "2026-10-26T10:00:00.000Z", eventId: null },
+      { id: "a2", type: "player_left", title: "Sunday League", body: "second archived", url: null, readAt: "2026-10-25T10:00:00.000Z", createdAt: "2026-10-25T10:00:00.000Z", eventId: null },
+    ];
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: archivedRows, unreadCount: 0, archivedCount: 2 })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Restore" }))[0]);
+
+    await waitFor(() => {
+      const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ action: "unarchive", ids: ["a1"] });
+    });
+    await waitFor(() => expect(screen.queryByText("first archived")).not.toBeInTheDocument());
+    expect(screen.getByText("second archived")).toBeInTheDocument();
+  });
+
+  it("keeps loaded pages when a page-2 row is archived", async () => {
+    const page2Rows = [
+      { id: "n3", type: "player_left", title: "Sunday League", body: "page two first", url: null, readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: null },
+      { id: "n4", type: "player_left", title: "Sunday League", body: "page two second", url: null, readAt: null, createdAt: "2026-10-24T10:00:00.000Z", eventId: null },
+    ];
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ nextCursor: "n2", hasMore: true })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: page2Rows })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("page two second")).toBeInTheDocument();
+
+    // Archive the first page-2 row (third Archive button overall).
+    fireEvent.click(screen.getAllByRole("button", { name: "Archive" })[2]);
+
+    await waitFor(() => expect(screen.queryByText("page two first")).not.toBeInTheDocument());
+    expect(screen.getByText("page two second")).toBeInTheDocument();
+    expect(screen.getByText("You were nominated as captain of Old Bones")).toBeInTheDocument();
   });
 
   it("clears the inbox into the archive after confirming", async () => {

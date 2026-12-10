@@ -97,7 +97,23 @@ export default function NotificationsPage() {
       await apiRequest("POST /api/me/notifications", {
         body: ids ? { action, ids } : { action },
       });
-      await load();
+      if (ids) {
+        // Drop the affected rows locally: refetching page 1 would collapse
+        // any pages Load more appended and strand the reader at the top.
+        setFeed((prev) => {
+          if (!prev) return prev;
+          const removed = prev.notifications.filter((row) => ids.includes(row.id));
+          const removedUnread = removed.filter((row) => !row.readAt).length;
+          return {
+            ...prev,
+            notifications: prev.notifications.filter((row) => !ids.includes(row.id)),
+            unreadCount: Math.max(0, prev.unreadCount + (action === "unarchive" ? removedUnread : -removedUnread)),
+            archivedCount: Math.max(0, prev.archivedCount + (action === "archive" ? removed.length : -removed.length)),
+          };
+        });
+      } else {
+        await load();
+      }
       announceRead();
     } catch (writeError) {
       setError(apiErrorMessage(writeError, t("somethingWentWrong")));
@@ -220,8 +236,10 @@ export default function NotificationsPage() {
                   <DialogContentText>{t("clearInboxDesc")}</DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                  <Button onClick={() => setConfirmClear(false)} disabled={busy}>{t("cancel")}</Button>
-                  <Button onClick={() => void archiveRows("archive")} disabled={busy} autoFocus>
+                  {/* Cancel takes the initial focus: the repeat-Enter keystroke
+                      must never be the destructive confirm. */}
+                  <Button onClick={() => setConfirmClear(false)} disabled={busy} autoFocus>{t("cancel")}</Button>
+                  <Button onClick={() => void archiveRows("archive")} disabled={busy}>
                     {t("clearInbox")}
                   </Button>
                 </DialogActions>
