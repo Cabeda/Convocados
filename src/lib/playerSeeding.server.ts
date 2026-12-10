@@ -36,6 +36,9 @@ export type NextComparison =
       kind: "next";
       candidateName: string;
       anchorName: string;
+      /** Profile photo of the linked account, when the player has one. */
+      candidateImageUrl: string | null;
+      anchorImageUrl: string | null;
       informativeVotes: number;
       votesNeeded: number;
     }
@@ -51,6 +54,7 @@ const SKIPS_PER_CANDIDATE = 2;
 interface RosterPlayer {
   name: string;
   userId: string | null;
+  imageUrl: string | null;
 }
 
 interface SeedingContext {
@@ -110,19 +114,33 @@ async function loadContext(eventId: string, voterUserId: string): Promise<Seedin
       where: { gameId: event.currentGameId, status: "active", archivedAt: null },
       select: { eventPlayer: { select: { name: true, userId: true } } },
     });
-    roster = participants.map((p) => ({ name: p.eventPlayer.name, userId: p.eventPlayer.userId }));
+    roster = participants.map((p) => ({ name: p.eventPlayer.name, userId: p.eventPlayer.userId, imageUrl: null }));
   }
   if (roster.length === 0) {
     const eventPlayers = await prisma.eventPlayer.findMany({
       where: { eventId },
       select: { name: true, userId: true },
     });
-    roster = eventPlayers.map((p) => ({ name: p.name, userId: p.userId }));
+    roster = eventPlayers.map((p) => ({ name: p.name, userId: p.userId, imageUrl: null }));
   }
   if (roster.length === 0) {
     roster = await prisma.player
       .findMany({ where: { eventId, archivedAt: null }, select: { name: true, userId: true } })
-      .then((rows) => rows.map((p) => ({ name: p.name, userId: p.userId })));
+      .then((rows) => rows.map((p) => ({ name: p.name, userId: p.userId, imageUrl: null })));
+  }
+
+  // Profile photos for linked accounts — the swipe deck shows a face when
+  // there is one (same image the player lists already render).
+  const linkedIds = roster.map((p) => p.userId).filter((id): id is string => !!id);
+  if (linkedIds.length > 0) {
+    const users = await prisma.user.findMany({
+      where: { id: { in: linkedIds } },
+      select: { id: true, image: true },
+    });
+    const imageById = new Map(users.map((u) => [u.id, u.image]));
+    for (const player of roster) {
+      player.imageUrl = player.userId ? imageById.get(player.userId) ?? null : null;
+    }
   }
 
   const [ratingRows, voteRows] = await Promise.all([
@@ -235,6 +253,8 @@ export async function nextComparison(eventId: string, voter: SeedingVoter): Prom
         kind: "next",
         candidateName: candidate.player.name,
         anchorName: anchor.name,
+        candidateImageUrl: candidate.player.imageUrl,
+        anchorImageUrl: ctx.roster.find((p) => sameName(p.name, anchor.name))?.imageUrl ?? null,
         informativeVotes: candidate.estimate.informativeVotes,
         votesNeeded: SEED_VOTES_NEEDED,
       };

@@ -276,6 +276,20 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun setInitialRating(eventId: String, name: String, initialRating: Int): SetInitialRatingResponse =
         client.patch("/api/events/$eventId/ratings", SetInitialRatingRequest(name, initialRating))
 
+    suspend fun fetchKnowPlayerNext(eventId: String): KnowPlayerNext =
+        client.get("/api/events/$eventId/know-player")
+
+    suspend fun postKnowPlayerVote(
+        eventId: String,
+        candidateName: String,
+        anchorName: String,
+        choice: String,
+    ): KnowPlayerVoteResponse =
+        client.post(
+            "/api/events/$eventId/know-player",
+            KnowPlayerVoteRequest(candidateName, anchorName, choice),
+        )
+
     suspend fun purgePlayer(eventId: String, name: String): OkResponse =
         client.delete("/api/events/$eventId/purge-player", PurgePlayerRequest(name))
 

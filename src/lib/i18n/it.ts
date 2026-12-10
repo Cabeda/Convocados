@@ -448,7 +448,7 @@ const it: TranslationKeys = {
   initialRatingSaved: "Rating iniziale salvato.",
   initialRatingNeedsRecalculate: "Rating iniziale salvato. Ricalcola le classifiche per applicare allo storico.",
   knowPlayerTitle: "Conosci {name}? Classifichiamolo",
-  knowPlayerHint: "Cinque tocchi rapidi impostano un rating iniziale equo per squadre equilibrate.",
+  knowPlayerHint: "Scorri la carta o tocca un nome: cinque letture impostano un rating iniziale equo per squadre equilibrate.",
   knowPlayerAboutSame: "Più o meno alla pari",
   knowPlayerDontKnow: "Non lo so",
   knowPlayerProgress: "Classificazione di {name} · {n}/{total} letture",

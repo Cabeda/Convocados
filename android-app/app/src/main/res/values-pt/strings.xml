@@ -326,6 +326,14 @@
     <string name="claim_confirm">Tens a certeza de que queres reivindicar \"%1$s\"? Este jogador será associado à tua conta.</string>
     <string name="claim">Reivindicar</string>
     <string name="ratings_hidden">As classificações deste evento estão ocultas pelos organizadores.</string>
+    <string name="know_player_rank_button">Classificar novos jogadores</string>
+    <string name="know_player_title">Conheces %1$s? Vamos classificá-lo</string>
+    <string name="know_player_hint">Desliza o cartão ou toca num nome — cinco leituras definem um rating inicial justo para equipas equilibradas.</string>
+    <string name="know_player_about_same">Mais ou menos iguais</string>
+    <string name="know_player_dont_know">Não sei</string>
+    <string name="know_player_progress">A classificar %1$s · %2$d/%3$d leituras</string>
+    <string name="know_player_done">Feito — obrigado! As equipas acabaram de ficar mais equilibradas.</string>
+    <string name="know_player_all_done">Todos aqui já têm uma leitura de rating. Novos jogadores aparecem aqui quando entram.</string>
     <string name="set_initial_rating">Definir rating inicial</string>
     <string name="set_initial_rating_confirm">Definir rating inicial para %1$s</string>
     <string name="initial_rating">Inicial</string>

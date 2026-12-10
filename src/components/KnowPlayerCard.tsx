@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- Sync-from-server pattern: server data initializes local state, async fetch responses set state. Common in this codebase. */
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
-  Box, Typography, Stack, Button, alpha, useTheme, CircularProgress,
+  Box, Typography, Stack, Button, Avatar, alpha, useTheme, CircularProgress,
 } from "@mui/material";
 import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -14,6 +14,8 @@ interface NextPair {
   done: boolean;
   candidateName?: string;
   anchorName?: string;
+  candidateImageUrl?: string | null;
+  anchorImageUrl?: string | null;
   informativeVotes?: number;
   votesNeeded?: number;
 }
@@ -26,19 +28,74 @@ interface Props {
   onCompleted?: () => void;
 }
 
+/** px of drag before a swipe commits; below it the card springs back. */
+const SWIPE_THRESHOLD = 90;
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function PlayerFace({ name, imageUrl }: { name: string; imageUrl?: string | null }) {
+  return (
+    <Stack spacing={1} sx={{ alignItems: "center" }}>
+      <Avatar
+        src={imageUrl ?? undefined}
+        alt={name}
+        sx={{ width: 76, height: 76, fontSize: "1.6rem", fontWeight: 700 }}
+      >
+        {initials(name)}
+      </Avatar>
+      <Typography variant="h6" fontWeight={700} sx={{ textAlign: "center", lineHeight: 1.2 }}>
+        {name}
+      </Typography>
+    </Stack>
+  );
+}
+
+function SwipeBadge({
+  label, sx, opacity,
+}: {
+  label: string;
+  sx: Record<string, unknown>;
+  opacity: number;
+}) {
+  return (
+    <Box
+      sx={{
+        position: "absolute", px: 1, py: 0.25, borderRadius: 1, pointerEvents: "none",
+        border: "2px solid", borderColor: "primary.main", color: "primary.main",
+        bgcolor: alpha("#ffffff", 0.85), fontWeight: 800, fontSize: "0.8rem",
+        textTransform: "uppercase", letterSpacing: 0.5,
+        opacity: Math.min(1, Math.max(0, opacity)),
+        ...sx,
+      }}
+    >
+      {label}
+    </Box>
+  );
+}
+
 /**
- * "Know this player?" — the 5-tap pairwise seeding game. Two names, one tap:
- * who's stronger? "About the same" is knowing both and calling them even;
- * "Don't know" is the pair-level escape and never moves the estimate. Renders
- * nothing for signed-out/ineligible viewers and when nothing is pending.
+ * "Know this player?" — the swipe-deck pairwise seeding game. The newcomer's
+ * card sits on top of the anchor's; drag it right/left to call the winner,
+ * up for "don't know", down for "about the same" — or tap the name buttons,
+ * which always stay as the non-gesture path. "Don't know" never moves the
+ * estimate. Renders nothing for signed-out/ineligible viewers and when
+ * nothing is pending.
  */
 export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) {
-  const t = useT();
   const theme = useTheme();
+  const tt = useT();
   const [pair, setPair] = useState<NextPair | null>(null);
   const [loading, setLoading] = useState(true);
   const [answered, setAnswered] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
 
   const fetchNext = useCallback(async () => {
     try {
@@ -61,6 +118,8 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
   const answer = async (choice: Choice) => {
     if (!pair?.candidateName || !pair.anchorName || busy) return;
     setBusy(true);
+    setDrag(null);
+    dragStart.current = null;
     try {
       const res = (await apiRequest("POST /api/events/{id}/know-player", {
         params: { id: eventId },
@@ -79,6 +138,32 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
     setBusy(false);
   };
 
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (busy) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragStart.current = { x: e.clientX, y: e.clientY };
+    setDrag({ x: 0, y: 0 });
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return;
+    setDrag({
+      x: e.clientX - dragStart.current.x,
+      y: e.clientY - dragStart.current.y,
+    });
+  };
+
+  const onPointerEnd = () => {
+    const offset = drag;
+    dragStart.current = null;
+    setDrag(null);
+    if (!offset || busy) return;
+    if (offset.x > SWIPE_THRESHOLD) void answer("candidate");
+    else if (offset.x < -SWIPE_THRESHOLD) void answer("anchor");
+    else if (offset.y < -SWIPE_THRESHOLD) void answer("skip");
+    else if (offset.y > SWIPE_THRESHOLD) void answer("tie");
+  };
+
   if (loading) return showEmptyState ? <CircularProgress size={20} /> : null;
 
   if (pair?.done || !pair) {
@@ -90,16 +175,19 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
           border: `1px solid ${alpha(theme.palette.success.main, 0.25)}`,
         }}>
           <CheckCircleIcon sx={{ color: "success.main", fontSize: 20 }} />
-          <Typography variant="body2" fontWeight={600}>{t("knowPlayerDone")}</Typography>
+          <Typography variant="body2" fontWeight={600}>{tt("knowPlayerDone")}</Typography>
         </Box>
       );
     }
     return showEmptyState ? (
       <Typography data-testid="know-player-all-done" variant="body2" color="text.secondary">
-        {t("knowPlayerAllDone")}
+        {tt("knowPlayerAllDone")}
       </Typography>
     ) : null;
   }
+
+  const dx = drag?.x ?? 0;
+  const dy = drag?.y ?? 0;
 
   return (
     <Box data-testid="know-player-card" sx={{
@@ -111,12 +199,48 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <SportsSoccerIcon sx={{ color: "primary.main", fontSize: 20 }} />
           <Typography variant="subtitle1" component="h2" fontWeight={700}>
-            {t("knowPlayerTitle", { name: pair.candidateName ?? "" })}
+            {tt("knowPlayerTitle", { name: pair.candidateName ?? "" })}
           </Typography>
         </Box>
         <Typography variant="body2" color="text.secondary">
-          {t("knowPlayerHint")}
+          {tt("knowPlayerHint")}
         </Typography>
+
+        {/* The deck: anchor peeking behind, newcomer on top and draggable. */}
+        <Box sx={{ position: "relative", height: 196, mx: 1 }}>
+          <Box
+            sx={{
+              position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+              borderRadius: 3, bgcolor: "background.paper", border: "1px solid", borderColor: "divider",
+              transform: "translateY(12px) scale(0.95)", opacity: 0.75,
+            }}
+          >
+            <PlayerFace name={pair.anchorName ?? ""} imageUrl={pair.anchorImageUrl} />
+          </Box>
+          <Box
+            data-testid="know-player-swipe-card"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerEnd}
+            onPointerCancel={onPointerEnd}
+            onDragStart={(e) => e.preventDefault()}
+            sx={{
+              position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+              borderRadius: 3, bgcolor: "background.paper",
+              border: "2px solid", borderColor: alpha(theme.palette.primary.main, 0.35),
+              boxShadow: 3, cursor: busy ? "default" : "grab", touchAction: "none", userSelect: "none",
+              transform: `translate(${dx}px, ${dy}px) rotate(${dx / 14}deg)`,
+              transition: drag ? "none" : "transform 180ms ease-out",
+            }}
+          >
+            <PlayerFace name={pair.candidateName ?? ""} imageUrl={pair.candidateImageUrl} />
+            <SwipeBadge label={pair.candidateName ?? ""} sx={{ top: 12, left: 12 }} opacity={dx / SWIPE_THRESHOLD} />
+            <SwipeBadge label={pair.anchorName ?? ""} sx={{ top: 12, right: 12 }} opacity={-dx / SWIPE_THRESHOLD} />
+            <SwipeBadge label={tt("knowPlayerDontKnow")} sx={{ top: 12, left: "50%", transform: "translateX(-50%)" }} opacity={-dy / SWIPE_THRESHOLD} />
+            <SwipeBadge label={tt("knowPlayerAboutSame")} sx={{ bottom: 12, left: "50%", transform: "translateX(-50%)" }} opacity={dy / SWIPE_THRESHOLD} />
+          </Box>
+        </Box>
+
         <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
           <Button
             data-testid="know-player-candidate"
@@ -147,7 +271,7 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
             disabled={busy}
             onClick={() => answer("tie")}
           >
-            {t("knowPlayerAboutSame")}
+            {tt("knowPlayerAboutSame")}
           </Button>
           <Button
             data-testid="know-player-skip"
@@ -157,11 +281,11 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
             disabled={busy}
             onClick={() => answer("skip")}
           >
-            {t("knowPlayerDontKnow")}
+            {tt("knowPlayerDontKnow")}
           </Button>
         </Box>
         <Typography variant="caption" color="text.secondary">
-          {t("knowPlayerProgress", {
+          {tt("knowPlayerProgress", {
             name: pair.candidateName ?? "",
             n: pair.informativeVotes ?? 0,
             total: pair.votesNeeded ?? 5,

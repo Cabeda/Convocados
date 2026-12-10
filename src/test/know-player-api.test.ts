@@ -114,6 +114,22 @@ describe("Know this player — seeding API", () => {
     expect(JSON.stringify(body)).not.toContain("rating");
   });
 
+  it("carries profile image urls for linked players (and null for anonymous ones)", async () => {
+    const event = await seedEvent();
+    await seedUser("carol1", "Carol");
+    await prisma.user.update({ where: { id: "carol1" }, data: { image: "https://img.example/carol.png" } });
+    await prisma.eventPlayer.updateMany({
+      where: { eventId: event.id, name: "C1000" },
+      data: { userId: "carol1" },
+    });
+    asUser("voter1", "Vera");
+
+    const body = await (await GET(ctx({ id: event.id }))).json();
+    expect(body.anchorName).toBe("C1000");
+    expect(body.anchorImageUrl).toBe("https://img.example/carol.png");
+    expect(body.candidateImageUrl).toBeNull();
+  });
+
   it("rejects anonymous callers", async () => {
     const event = await seedEvent();
     asAnonymous();

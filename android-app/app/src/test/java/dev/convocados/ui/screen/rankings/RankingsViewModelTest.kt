@@ -67,6 +67,31 @@ class RankingsViewModelTest {
         coVerify(atLeast = 2) { api.fetchRatings("e1", null) }
     }
 
+    @Test
+    fun `know player load and answer advances to the server next pair`() = runTest {
+        val first = KnowPlayerNext(done = false, candidateName = "Jay", anchorName = "Carol", informativeVotes = 1, votesNeeded = 5)
+        coEvery { api.fetchKnowPlayerNext("e1") } returns first
+        coEvery { api.postKnowPlayerVote("e1", "Jay", "Carol", "candidate") } returns
+            KnowPlayerVoteResponse(ok = true, next = KnowPlayerNext(done = true))
+        coEvery { api.fetchEvent("e1") } returns EventDetail(id = "e1", title = "Game", dateTime = "2024-01-01T10:00:00Z", maxPlayers = 10)
+        coEvery { api.fetchRatings("e1", null) } returns PaginatedRatings(data = emptyList())
+        coEvery { api.fetchSeasons("e1") } returns SeasonsResponse(seasons = emptyList())
+
+        val vm = RankingsViewModel(api)
+        advanceUntilIdle()
+
+        vm.loadKnowPlayer("e1")
+        advanceUntilIdle()
+        assertEquals(first, vm.knowNext.value)
+
+        vm.answerKnowPlayer("e1", "candidate")
+        advanceUntilIdle()
+
+        assertEquals(true, vm.knowNext.value?.done)
+        assertEquals(false, vm.knowBusy.value)
+        coVerify { api.postKnowPlayerVote("e1", "Jay", "Carol", "candidate") }
+    }
+
     private fun stubSeason(rank: SeasonRankPayload, board: LeaderboardPayload) {
         val event = EventDetail(id = "e1", title = "Game", dateTime = "2024-01-01T10:00:00Z", maxPlayers = 10)
         coEvery { api.fetchEvent("e1") } returns event

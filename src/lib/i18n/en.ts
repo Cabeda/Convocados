@@ -476,7 +476,7 @@ const en = {
   initialRatingSaved: "Initial rating saved.",
   initialRatingNeedsRecalculate: "Initial rating saved. Recalculate ratings to apply to game history.",
   knowPlayerTitle: "Know {name}? Let's rank them",
-  knowPlayerHint: "Five quick taps set a fair starting rating for balanced teams.",
+  knowPlayerHint: "Swipe the card or tap a name — five reads set a fair starting rating for balanced teams.",
   knowPlayerAboutSame: "About the same",
   knowPlayerDontKnow: "Don't know",
   knowPlayerProgress: "Ranking {name} · {n}/{total} reads",

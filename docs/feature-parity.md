@@ -135,7 +135,8 @@
 | Elo Ratings | ✅ | ✅ | ❌ |
 | Recalculate Elo | ✅ | ✅ | ❌ |
 | Manual Rating | ✅ | ✅ | ❌ |
-| Know Player Seeding | ✅ | ❌ | ❌ |
+| Know Player Seeding | ✅ | ✅ | ❌ |
+| Know Player Event Card | ✅ | ❌ | ❌ |
 
 ### Payments
 

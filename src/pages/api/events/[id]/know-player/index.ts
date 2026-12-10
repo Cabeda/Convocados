@@ -18,6 +18,8 @@ function serializeNext(next: NextComparison) {
         done: false as const,
         candidateName: next.candidateName,
         anchorName: next.anchorName,
+        candidateImageUrl: next.candidateImageUrl,
+        anchorImageUrl: next.anchorImageUrl,
         informativeVotes: next.informativeVotes,
         votesNeeded: next.votesNeeded ?? SEED_VOTES_NEEDED,
       };

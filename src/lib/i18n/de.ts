@@ -448,7 +448,7 @@ const de: TranslationKeys = {
   initialRatingSaved: "Anfangsrating gespeichert.",
   initialRatingNeedsRecalculate: "Anfangsrating gespeichert. Berechne die Bewertungen neu, um es auf den Verlauf anzuwenden.",
   knowPlayerTitle: "Kennst du {name}? Lass uns ihn einordnen",
-  knowPlayerHint: "Fünf schnelle Taps legen ein faires Startrating für ausgewogene Teams fest.",
+  knowPlayerHint: "Wische die Karte oder tippe auf einen Namen — fünf Stimmen legen ein faires Startrating für ausgewogene Teams fest.",
   knowPlayerAboutSame: "Etwa gleich",
   knowPlayerDontKnow: "Weiß ich nicht",
   knowPlayerProgress: "{name} wird eingeordnet · {n}/{total} Stimmen",

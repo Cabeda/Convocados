@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -45,6 +46,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.KnowPlayerNext
 import dev.convocados.data.api.LeaderboardPayload
 import dev.convocados.data.api.Player
 import dev.convocados.data.api.PlayerRating
@@ -98,6 +100,11 @@ class RankingsViewModel @Inject constructor(
     val canEdit: StateFlow<Boolean> = _canEdit
     private val _canManage = MutableStateFlow(false)
     val canManage: StateFlow<Boolean> = _canManage
+    /** The swipe deck's next pair; null until loaded, `done` when nothing is pending. */
+    private val _knowNext = MutableStateFlow<KnowPlayerNext?>(null)
+    val knowNext: StateFlow<KnowPlayerNext?> = _knowNext
+    private val _knowBusy = MutableStateFlow(false)
+    val knowBusy: StateFlow<Boolean> = _knowBusy
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
     private val _seasonRank = MutableStateFlow<SeasonRankPayload?>(null)
@@ -149,6 +156,32 @@ class RankingsViewModel @Inject constructor(
                     fetchSeasonTable(id, active.id)
                 }
             }
+        }
+    }
+
+    fun loadKnowPlayer(eventId: String) {
+        viewModelScope.launch {
+            runCatching { api.fetchKnowPlayerNext(eventId) }
+                .onSuccess { _knowNext.value = it }
+                .onFailure { _knowNext.value = KnowPlayerNext() }
+        }
+    }
+
+    /** One swipe/tap answer; the server's reply already carries the next pair. */
+    fun answerKnowPlayer(eventId: String, choice: String) {
+        val current = _knowNext.value ?: return
+        val candidate = current.candidateName ?: return
+        val anchor = current.anchorName ?: return
+        if (_knowBusy.value) return
+        viewModelScope.launch {
+            _knowBusy.value = true
+            runCatching { api.postKnowPlayerVote(eventId, candidate, anchor, choice) }
+                .onSuccess { res ->
+                    _knowNext.value = res.next
+                    if (res.next.done) load(eventId) // a seed landed — refresh the ladder
+                }
+                .onFailure { loadKnowPlayer(eventId) }
+            _knowBusy.value = false
         }
     }
 
@@ -292,6 +325,8 @@ fun RankingsScreen(
     val seasonRank by viewModel.seasonRank.collectAsStateWithLifecycle()
     val seasonRankName by viewModel.seasonRankName.collectAsStateWithLifecycle()
     val seasonLeaderboard by viewModel.seasonLeaderboard.collectAsStateWithLifecycle()
+    val knowNext by viewModel.knowNext.collectAsStateWithLifecycle()
+    val knowBusy by viewModel.knowBusy.collectAsStateWithLifecycle()
 
     // The Season table follows the games: refetch it every ~15 s while this screen is resumed.
     PollWhileResumed(enabled = seasonRank != null) { viewModel.refreshSeasonTable(eventId) }
@@ -325,6 +360,7 @@ fun RankingsScreen(
     var editTarget by remember { mutableStateOf<RankingRow?>(null) }
     var editValue by remember { mutableStateOf("") }
     var purgeTarget by remember { mutableStateOf<RankingRow?>(null) }
+    var knowOpen by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -363,6 +399,12 @@ fun RankingsScreen(
                                         viewModel.recalculate(eventId)
                                         scope.launch { snackbarHostState.showSnackbar(recalculatingMsg) }
                                     }) { Icon(Icons.Default.Refresh, stringResource(R.string.recalculate), tint = accent) }
+                                }
+                                if (canManage) {
+                                    IconButton(onClick = {
+                                        knowOpen = true
+                                        viewModel.loadKnowPlayer(eventId)
+                                    }) { Icon(Icons.Default.SportsSoccer, stringResource(R.string.know_player_rank_button), tint = accent) }
                                 }
                             }
                             Text(event?.title ?: stringResource(R.string.rankings), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
@@ -491,6 +533,29 @@ fun RankingsScreen(
             text = { Text(stringResource(R.string.purge_player_confirm, target.name), color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = { TextButton(onClick = { viewModel.purgePlayer(eventId, target.name); purgeTarget = null }) { Text(stringResource(R.string.remove), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { purgeTarget = null }) { Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.outline) } },
+        )
+    }
+
+    // Know-this-player swipe deck (rapid pairwise seeding for admins)
+    if (knowOpen) {
+        AlertDialog(
+            onDismissRequest = { knowOpen = false },
+            title = { Text(stringResource(R.string.know_player_rank_button)) },
+            text = {
+                val next = knowNext
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (next == null) {
+                        CircularProgressIndicator()
+                    } else if (next.done || next.candidateName == null) {
+                        Text(stringResource(R.string.know_player_all_done), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text(stringResource(R.string.know_player_title, next.candidateName), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.know_player_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        KnowPlayerDeck(next, knowBusy) { choice -> viewModel.answerKnowPlayer(eventId, choice) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { knowOpen = false }) { Text(stringResource(R.string.continue_action), color = MaterialTheme.colorScheme.primary) } },
         )
     }
 
