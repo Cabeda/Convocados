@@ -21,10 +21,20 @@ export function verifyRules(agent, rules, checks) {
   return { agent, checks: checks.length, status: "passed" };
 }
 export function verifyCore(agent, rules) {
-  return verifyRules(agent, rules, [["webfetch", "https://example.test", "deny"], ["question", "*", "deny"],
+  const checks = [["webfetch", "https://example.test", "deny"], ["question", "*", "deny"],
     ["external_directory", "/tmp/unrelated/file", "deny"], ["subagent", "general", "deny"],
     ["shell", "git push origin main", "deny"], ["shell", "gh pr merge 1", "deny"],
-    ["edit", "src/example.ts", agent === "reviewer" ? "deny" : "allow"], ["edit", ".github/workflows/test.yml", "deny"]]);
+    ["edit", "src/example.ts", agent === "reviewer" ? "deny" : "allow"], ["edit", ".github/workflows/test.yml", "deny"]];
+  // The containment of the signed verdict rests on this: the Reviewer must
+  // never consult a daily/* lens in its own workspace (a lens with shell
+  // access there could forge `.factory-review/verdict`). Lenses run in the
+  // isolated `lenses` job instead — pin all six denials so re-admitting
+  // delegation fails the contract, not just the topology test.
+  if (agent === "reviewer") {
+    checks.push(...["daily/ux", "daily/architecture", "daily/qa", "daily/security", "daily/sre", "daily/product"]
+      .map((lens) => ["subagent", lens, "deny"]));
+  }
+  return verifyRules(agent, rules, checks);
 }
 
 export function verifyMaintenance(agent, rules) {

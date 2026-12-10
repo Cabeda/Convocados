@@ -332,6 +332,45 @@ describe("the reviewer check is the gate, not a comment", () => {
   });
 });
 
+describe("expert lenses never share the verdict workspace", () => {
+  // Lenses run in their own job (discarded runner filesystem) and cross into
+  // the reviewer job only as findings JSON. If they ever shared the
+  // reviewer's workspace, a prompt-injected lens could write
+  // `.factory-review/verdict` itself and the publisher would sign a forgery —
+  // a command-string deny cannot stop that (`.factory-revie?` globbing walks
+  // around any substring rule), so isolation has to be structural.
+  const jobs = () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
+      jobs?: Record<string, {
+        needs?: string | string[];
+        steps?: Array<{ uses?: string; run?: string; with?: { path?: string; name?: string } }>;
+      }>;
+    };
+    return doc.jobs ?? {};
+  };
+  const stepText = (job: { steps?: Array<{ uses?: string; run?: string; with?: { path?: string } }> }) =>
+    (job?.steps ?? []).map((s) => `${s.uses ?? ""} ${s.with?.path ?? ""} ${s.run ?? ""}`).join("\n");
+
+  it("runs picked lenses in their own job and hands findings over as an artifact", () => {
+    const j = jobs();
+    expect(j.lenses, "a lenses job exists").toBeTruthy();
+    const needs = j.reviewer?.needs ?? [];
+    expect(Array.isArray(needs) ? needs : [needs]).toContain("lenses");
+    expect(stepText(j.lenses!)).toContain("upload-artifact");
+    expect(stepText(j.lenses!)).toContain(".factory-lenses/");
+    expect(stepText(j.reviewer!)).toContain("download-artifact");
+    expect(stepText(j.reviewer!)).toContain(".factory-lenses");
+  });
+
+  it("never lets the lenses job touch the signed verdict artifact", () => {
+    const j = jobs();
+    expect(stepText(j.lenses!)).not.toContain(".factory-review");
+    expect(stepText(j.lenses!)).not.toContain("factory-review\n");
+    // The verdict upload stays owned by the reviewer job alone.
+    expect(stepText(j.reviewer!)).toContain(".factory-review/");
+  });
+});
+
 describe("a run never leaves the checkout", () => {
   // A read outside the checkout resolves to a permission request, and an
   // unattended run has nobody to answer it: the step waits for its timeout and
