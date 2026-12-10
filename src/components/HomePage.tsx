@@ -141,6 +141,7 @@ export function FeaturedGameCard({ game, locale, t }: { game: UpNextGame; locale
   const rule = parseRecurrenceRule(game.recurrenceRule ?? null);
   const displayDate = rule && date < new Date() ? nextOccurrence(date, rule, new Date(), game.timezone || "UTC") : date;
   const timezone = game.timezone || "UTC";
+  const spots = Math.max(0, game.maxPlayers - game.playerCount);
   return (
     <Paper elevation={0} sx={(theme) => ({
       borderRadius: `${matchDay.radius}px`, p: `${matchDay.inset}px`,
@@ -151,18 +152,18 @@ export function FeaturedGameCard({ game, locale, t }: { game: UpNextGame; locale
         <Typography variant="h5" component="h3" sx={{ overflowWrap: "anywhere" }}>{game.title}</Typography>
         {Number.isFinite(displayDate.getTime()) && (
           <Box component="time" dateTime={displayDate.toISOString()}>
-            <Typography component="span" variant="body2" display="block">
+            <Typography component="span" variant="body2" sx={{ display: "block" }}>
               {formatDateInTz(displayDate, locale, timezone, { weekday: "long", month: "long", day: "numeric" })}
             </Typography>
-            <Typography component="span" display="block" sx={display.xl}>
+            <Typography component="span" sx={{ ...display.xl, display: "block" }}>
               {formatDateInTz(displayDate, locale, timezone, { hour: "2-digit", minute: "2-digit" })}
             </Typography>
           </Box>
         )}
         {game.location && <Typography variant="body2">{game.location}</Typography>}
         <Typography variant="body2" fontWeight={700}>
-          {isLive ? t("liveNow") : game.playerCount >= game.maxPlayers
-            ? t("full") : t("spotsLeft", { n: game.maxPlayers - game.playerCount })}
+          {isLive ? t("liveNow") : spots === 0 ? t("full")
+            : spots === 1 ? t("ngSpotLeftOne") : t("ngSpotsLeft", { n: spots })}
         </Typography>
         <Button variant="contained" href={`/events/${game.id}`} sx={{ alignSelf: { sm: "flex-start" }, minHeight: 48 }}>
           {t("openGame")}

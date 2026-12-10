@@ -815,7 +815,8 @@ internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
             text = when {
                 live -> stringResource(R.string.live_now)
                 spots == 0 -> stringResource(R.string.full)
-                else -> stringResource(R.string.spots_left, spots)
+                spots == 1 -> stringResource(R.string.story_ng_spot_left_one)
+                else -> stringResource(R.string.story_ng_spots_left, spots.toString())
             },
             style = MaterialTheme.typography.labelLarge,
         )
