@@ -111,6 +111,88 @@ describe("POST /api/auth/mobile-native — email-signin", () => {
   });
 });
 
+describe("POST /api/auth/mobile-native — passkey sign-in (#2311 PR-2)", () => {
+  it("passkey-signin-options returns the options JSON and the challenge cookie to echo back", async () => {
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ challenge: "chal-123", rpId: "convocados.cabeda.dev", userVerification: "required" }),
+      {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "__Secure-better-auth-passkey=tok123.sig456; Path=/; HttpOnly; Secure",
+        },
+      },
+    ));
+
+    const res = await POST(ctx({ action: "passkey-signin-options" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.options.challenge).toBe("chal-123");
+    expect(body.challengeCookie).toContain("better-auth-passkey=tok123.sig456");
+    const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
+    expect(forwarded.url).toContain("/passkey/generate-authenticate-options");
+  });
+
+  it("passkey-signin issues app tokens for a verified assertion, forwarding the challenge cookie", async () => {
+    await prisma.user.create({
+      data: { id: "u1", email: "test@example.com", name: "Tester", emailVerified: true, createdAt: new Date(), updatedAt: new Date() },
+    });
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ session: { id: "s1" }, user: { id: "u1" } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      assertion: { id: "cred-1", response: { clientDataJSON: "e30" } },
+      challengeCookie: "__Secure-better-auth-passkey=tok123.sig456",
+    }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.access_token).toBeDefined();
+    const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
+    expect(forwarded.url).toContain("/passkey/verify-authentication");
+    expect(forwarded.headers.get("cookie")).toContain("better-auth-passkey=tok123.sig456");
+  });
+
+  it("passkey-signin with a garbage assertion → 401 and no tokens stored", async () => {
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ code: "AUTHENTICATION_FAILED", message: "nope" }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    ));
+
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      assertion: { id: "garbage" },
+      challengeCookie: "better-auth-passkey=tok123.sig456",
+    }));
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.access_token).toBeUndefined();
+    expect(await prisma.oauthAccessToken.count()).toBe(0);
+  });
+
+  it("passkey-signin without the challenge cookie is refused before verification", async () => {
+    const callsBefore = mockAuthHandler.mock.calls.length;
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      assertion: { id: "cred-1" },
+    }));
+    expect(res.status).toBe(400);
+    expect(mockAuthHandler.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("passkey-signin without an assertion is refused before verification", async () => {
+    const callsBefore = mockAuthHandler.mock.calls.length;
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      challengeCookie: "better-auth-passkey=tok123.sig456",
+    }));
+    expect(res.status).toBe(400);
+    expect(mockAuthHandler.mock.calls.length).toBe(callsBefore);
+  });
+});
+
 describe("POST /api/auth/mobile-native — email-signup", () => {
   it("returns 400 when email is missing", async () => {
     const res = await POST(ctx({ action: "email-signup", email: "", password: "pass", name: "Test" }));

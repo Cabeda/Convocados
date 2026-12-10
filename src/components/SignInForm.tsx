@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   TextField, Button, Stack, Alert, Link, Divider, Tabs, Tab, Box,
 } from "@mui/material";
 import GoogleIcon from "@mui/icons-material/Google";
 import EmailIcon from "@mui/icons-material/Email";
+import FingerprintIcon from "@mui/icons-material/Fingerprint";
 import { useT } from "~/lib/useT";
 import { signIn } from "~/lib/auth.client";
 import { sanitizeCallbackUrl } from "~/lib/safeRedirect";
@@ -57,6 +58,64 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
   const [unverified, setUnverified] = useState(false);
   const [loading, setLoading] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
+  // Passkey support is a static browser capability — read it once. When
+  // absent the form renders exactly as before (no button, no preload).
+  const [passkeySupported] = useState(
+    () => typeof window !== "undefined" && "PublicKeyCredential" in window,
+  );
+  const autofillStarted = useRef(false);
+
+  // Shared success contract for passkey sign-in (button + conditional UI):
+  // same onSuccess/navigation split as the password path above.
+  const handlePasskeySuccess = () => {
+    if (onSuccess) onSuccess();
+    else window.location.href = callbackURL;
+  };
+
+  const handlePasskeySignIn = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const result = await signIn.passkey();
+      if (result.error) {
+        // User dismissed the OS sheet — not an error worth a banner.
+        if (!("code" in result.error) || (result.error.code ?? "").toUpperCase() !== "AUTH_CANCELLED") {
+          setError(t("authError"));
+        }
+      } else {
+        handlePasskeySuccess();
+      }
+    } catch {
+      setError(t("authError"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Conditional UI: if the browser can do passkey autofill, start it on
+  // mount so users with a passkey get the OS sheet with no button press.
+  // Fire-and-forget: cancellations and failures stay silent (the button
+  // and the retained fallbacks remain on screen).
+  useEffect(() => {
+    if (!passkeySupported || autofillStarted.current) return;
+    autofillStarted.current = true;
+    const pkc = (window as any).PublicKeyCredential;
+    if (typeof pkc?.isConditionalMediationAvailable !== "function") return;
+    void pkc
+      .isConditionalMediationAvailable()
+      .then((available: boolean) => {
+        if (!available) return null;
+        return signIn.passkey({ autoFill: true });
+      })
+      .then((result: Awaited<ReturnType<typeof signIn.passkey>> | null) => {
+        if (result && !result.error) handlePasskeySuccess();
+      })
+      .catch(() => {
+        // Swallowed by design — see above.
+      });
+    // handlePasskeySuccess closes over callbackURL/onSuccess (stable props here).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passkeySupported]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,6 +203,21 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
         {t("signInWithGoogle")}
       </Button>
 
+      {passkeySupported && (
+        <Button
+          variant="outlined"
+          size="large"
+          fullWidth
+          startIcon={<FingerprintIcon />}
+          onClick={handlePasskeySignIn}
+          type="button"
+          disabled={loading}
+          data-testid="passkey-signin"
+        >
+          {t("signInWithPasskey")}
+        </Button>
+      )}
+
       <Divider>{t("or")}</Divider>
 
       <Tabs value={tab} onChange={handleTabChange} variant="fullWidth" sx={{ minHeight: 40 }}>
@@ -166,7 +240,7 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
             onChange={(e) => setEmail(e.target.value)}
             required
             fullWidth
-            autoComplete="email"
+            autoComplete="email webauthn"
           />
           <Button type="submit" variant="contained" size="large" disabled={loading || magicLinkSent} fullWidth>
             {loading ? t("sendingMagicLink") : t("magicLinkBtn")}
@@ -184,7 +258,7 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
             onChange={(e) => setEmail(e.target.value)}
             required
             fullWidth
-            autoComplete="email"
+            autoComplete="email webauthn"
           />
           <TextField
             label={t("password")}
@@ -193,7 +267,7 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
             onChange={(e) => setPassword(e.target.value)}
             required
             fullWidth
-            autoComplete="current-password"
+            autoComplete="current-password webauthn"
           />
           <Button type="submit" variant="contained" size="large" disabled={loading} fullWidth>
             {loading ? t("signingIn") : t("signIn")}

@@ -6,6 +6,8 @@ import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
+import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
@@ -21,12 +23,17 @@ import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
 import io.ktor.http.*
+import io.ktor.http.content.TextContent
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,6 +55,36 @@ sealed interface AuthResult {
     data class MagicLinkSent(val message: String) : AuthResult
     data class Error(val message: String) : AuthResult
     data object Cancelled : AuthResult
+}
+
+/** Server passkey ceremony options + the challenge cookie to echo back (#2311 PR-2). */
+data class PasskeySignInOptions(val requestJson: String, val challengeCookie: String)
+
+/** Build the Credential Manager request carrying the server's WebAuthn options. */
+fun buildPasskeySignInRequest(requestJson: String): GetCredentialRequest =
+    GetCredentialRequest.Builder()
+        .addCredentialOption(GetPublicKeyCredentialOption(requestJson))
+        .build()
+
+/** Parse the mobile-native `passkey-signin-options` bridge response. */
+fun parsePasskeySignInOptions(body: String): PasskeySignInOptions? {
+    val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+    val options = root["options"] ?: return null
+    val cookie = (root["challengeCookie"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        ?: return null
+    return PasskeySignInOptions(Json.encodeToString(options), cookie)
+}
+
+/** Body for the `passkey-signin` bridge action: assertion + echoed challenge cookie. */
+fun buildPasskeySignInBody(assertionJson: String, challengeCookie: String): String {
+    val assertion = Json.parseToJsonElement(assertionJson)
+    return Json.encodeToString(
+        buildJsonObject {
+            put("action", "passkey-signin")
+            put("assertion", assertion)
+            put("challengeCookie", challengeCookie)
+        },
+    )
 }
 
 /** Result of linking a Google credential to the signed-in user (ADR 0040). */
@@ -121,6 +158,52 @@ class AuthManager @Inject constructor(
                 Log.e(TAG, "Credential Manager error", e)
                 AuthResult.Error(e.message ?: "Authentication failed")
             }
+        }
+    }
+
+    // ── Passkey Sign-In via Credential Manager (#2311 PR-2) ──────────────────
+    // Sign-in only: passkeys are created/managed on the web (registration needs
+    // a Better Auth session cookie, which the app doesn't hold). The same
+    // credential works here because web and app share the RP ID via Digital
+    // Asset Links. The challenge cookie bridges the two ceremony steps — the
+    // app has no cookie jar, so the single cookie travels explicitly, in
+    // memory only, for the duration of one attempt.
+
+    /** Fetch WebAuthn authentication options (+ challenge cookie) from the bridge. */
+    suspend fun fetchPasskeySignInOptions(): PasskeySignInOptions? {
+        val response = httpClient.post("$baseUrl/api/auth/mobile-native") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("action" to "passkey-signin-options"))
+        }
+        if (!response.status.isSuccess()) return null
+        return parsePasskeySignInOptions(response.body<String>())
+    }
+
+    /** Exchange a Credential Manager passkey assertion for app tokens. */
+    suspend fun handlePasskeyCredential(
+        response: GetCredentialResponse,
+        challengeCookie: String,
+    ): AuthResult {
+        return try {
+            val credential = response.credential as? PublicKeyCredential
+                ?: return AuthResult.Error("Passkey sign-in failed")
+            val assertionJson = credential.authenticationResponseJson
+                ?: return AuthResult.Error("Passkey sign-in failed")
+
+            val tokenResponse = httpClient.post("$baseUrl/api/auth/mobile-native") {
+                contentType(ContentType.Application.Json)
+                setBody(TextContent(buildPasskeySignInBody(assertionJson, challengeCookie), ContentType.Application.Json))
+            }
+            if (!tokenResponse.status.isSuccess()) {
+                val err = runCatching { tokenResponse.body<MobileAuthMessage>() }.getOrNull()
+                return AuthResult.Error(err?.error ?: err?.message ?: "Passkey sign-in failed")
+            }
+            val tokens: OAuthTokenResponse = tokenResponse.body()
+            storeTokens(tokens)
+            AuthResult.Success(tokenStore.getTokens()!!)
+        } catch (e: Exception) {
+            Log.e(TAG, "Passkey credential handling failed", e)
+            AuthResult.Error(e.message ?: "Passkey sign-in failed")
         }
     }
 

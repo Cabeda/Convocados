@@ -10,6 +10,10 @@ auth:
     email-magic-link: { web: true, android: true, wearos: false }
     google-sso: { web: true, android: true, wearos: true }
     oauth2-pkce: { web: true, android: true, wearos: true }
+    # Passkey sign-in (#2311): web (add/manage on web) + Android Credential
+    # Manager sign-in sharing the web RP ID. Wear is sign-in-only candidate —
+    # passkeys can't be created on Wear OS: https://github.com/Cabeda/Convocados/issues/2314
+    passkey: { web: true, android: true, wearos: false }
 
 my-games:
   web: true
