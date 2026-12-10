@@ -204,7 +204,9 @@
     <string name="error_offline_message">We\'re sorry — we couldn\'t load this game. Check your internet connection and try again.</string>
     <string name="retry">Try again</string>
     <string name="back_to_games">Back to my games</string>
-    <string name="offline_stale_banner">You\'re offline — showing the last saved data for this game.</string>
+    <string name="offline_showing">Offline — showing what we had at %1$s</string>
+    <string name="event_push_row">Enable notifications for game reminders and player updates on this device.</string>
+    <string name="event_push_blocked">Notifications are blocked on this device. Enable them in system settings to get game reminders.</string>
     <string name="share">Share</string>
     <string name="randomize">Randomize</string>
     <string name="settings">Settings</string>
@@ -388,6 +390,7 @@
     <string name="competition_settings">Competition</string>
     <string name="competitive_rankings">Competitive rankings</string>
     <string name="competitive_rankings_desc">One switch turns on skill ratings, balanced teams, Season Rank, and MVP impact.</string>
+    <string name="competitive_settings_locked">Competitive settings are locked while a Season is active.</string>
     <string name="advanced_settings">Advanced</string>
     <string name="mvp_voting">MVP voting</string>
     <string name="mvp_elo">MVP ELO</string>
@@ -497,7 +500,6 @@
     <string name="season_complete">Complete Season</string>
     <string name="season_cancel">Cancel Season</string>
     <string name="season_reopen">Reopen Season</string>
-    <string name="crew_league">Crew league</string>
     <string name="crew_captain">Captain: %1$s</string>
     <string name="crews">Crews</string>
     <string name="season_enroll_recent">Enroll recent players</string>
@@ -551,7 +553,9 @@
     <string name="season_rules_points">Win = 3 RP, draw = 1 RP, loss = 0 RP, counted from zero each Season.</string>
     <string name="season_rules_tiers">Tiers start at: %1$s</string>
     <string name="season_rules_shared_place">Rows level on all of these share a Place.</string>
-    <string name="season_standings">Player standings</string>
+    <string name="season_standings">Season standings</string>
+    <string name="season_standings_players">Players</string>
+    <string name="season_standings_crews">Crews</string>
     <string name="post_game_rank_place">Place %1$d</string>
     <string name="post_game_rank_place_move">Place %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>

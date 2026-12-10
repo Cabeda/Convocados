@@ -60,7 +60,7 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
             ))}
           </ToggleButtonGroup>
         )}
-        <StakesPreview seasonName={data.seasonName} roundAvailable={data.roundAvailable} roundsCounted={data.roundsCounted} scenario={stakes.scenario} liveRoundScore={stakes.liveCrewScore} />
+        <StakesPreview seasonName={data.seasonName} roundAvailable={data.roundAvailable} roundsCounted={data.roundsCounted} scenario={stakes.scenario} liveRoundScore={stakes.liveCrewScore} liveMembers={stakes.liveMembers} />
         {mine && data.rankEnabled && (
           <Typography data-testid="stakes-you" sx={{ mt: 1.5, ...typo.caption }}>
             {t("stakesPreviewYou", { delta: signed(mine.rpDelta), rp: mine.rankAfter, place: mine.placeAfter, tier: tierName(mine.tierAfter) })}

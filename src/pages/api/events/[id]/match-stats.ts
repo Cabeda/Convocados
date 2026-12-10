@@ -1,8 +1,9 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getScoringType } from "../../../../lib/scoring";
-import { checkOwnership, getSession } from "../../../../lib/auth.helpers.server";
+import { getSession } from "../../../../lib/auth.helpers.server";
 import { hasEventPasswordAccess } from "../../../../lib/eventAuthz.server";
+import { resolveCompetitiveDataAccess } from "../../../../lib/eventReadAccess.server";
 
 interface Tally {
   name: string;
@@ -25,25 +26,17 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   // Same gates as the Event's other reads: the password protects the Event
   // itself, and showCompetitiveData hides the table from everyone but the
-  // owner and admins.
-  let isOwner = false;
-  let isAdmin = false;
-  if (event.accessPassword || (!event.showCompetitiveData && event.ownerId)) {
-    const session = await getSession(request);
-    ({ isOwner, isAdmin } = await checkOwnership(
-      request,
-      event.ownerId,
-      session ?? undefined,
-      event.id,
-    ));
-    if (event.accessPassword && !isOwner && !isAdmin) {
-      if (!(await hasEventPasswordAccess(request, event, session))) {
-        return Response.json({ error: "Event access required." }, { status: 403 });
-      }
+  // owner and admins. The verdict comes from the shared accessor so it matches
+  // /history and /match-events exactly.
+  const session = await getSession(request);
+  const competitive = await resolveCompetitiveDataAccess(event, session?.user?.id ?? null);
+  if (event.accessPassword && !competitive.isOwner && !competitive.isAdmin) {
+    if (!(await hasEventPasswordAccess(request, event, session))) {
+      return Response.json({ error: "Event access required." }, { status: 403 });
     }
   }
 
-  if (!event.showCompetitiveData && event.ownerId && !isOwner && !isAdmin) {
+  if (!competitive.visible) {
     return Response.json({ scorers: [], scoringType });
   }
 

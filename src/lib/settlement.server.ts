@@ -27,6 +27,7 @@ import { payerPaymentDetailsPath } from "./paymentDetailsLink";
 import { enqueueNotification } from "./notificationQueue.server";
 import { isGameEnded } from "./gameStatus";
 import { fireWebhooks } from "./webhook.server";
+import { loadGameLineupNames } from "./gameRoster.server";
 
 export { shareFor } from "./gameCost";
 
@@ -165,7 +166,7 @@ export async function activeParticipants(gameId: string) {
 /** Minimal client shape the sync routine needs — a `prisma` instance or a tx client. */
 type DbClient = Prisma.TransactionClient | typeof prisma;
 
-/** Player names embedded in a `GameHistory.teamsSnapshot` JSON blob. */
+/** Player names embedded in a frozen lineup JSON blob. */
 export function lineupNamesFromSnapshot(snapshot: string | null): Set<string> {
   const names = new Set<string>();
   if (!snapshot) return names;
@@ -188,7 +189,8 @@ export function lineupNamesFromSnapshot(snapshot: string | null): Set<string> {
  *
  * - The event's current game reads its live `teamResults` (its lineup has not
  *   been snapshotted yet).
- * - Past games read the frozen `GameHistory.teamsSnapshot` for their dateTime.
+ * - Past games read the durable `GameParticipant` team assignment, with a
+ *   frozen-snapshot fallback only for a Game that has no durable lineup yet.
  *
  * A game with no resolvable lineup is simply absent from the map; callers fall
  * back to the ordered starters (order < maxPlayers), matching team generation.
@@ -210,16 +212,8 @@ export async function resolveGameLineups(
 
   const remaining = games.filter((g) => !lineups.has(g.id));
   if (remaining.length) {
-    const histories = await db.gameHistory.findMany({
-      where: { eventId: event.id, teamsSnapshot: { not: null } },
-      select: { dateTime: true, teamsSnapshot: true },
-    });
-    const byTime = new Map<number, string | null>();
-    for (const h of histories) byTime.set(h.dateTime.getTime(), h.teamsSnapshot);
-    for (const g of remaining) {
-      const names = lineupNamesFromSnapshot(byTime.get(g.dateTime.getTime()) ?? null);
-      if (names.size) lineups.set(g.id, names);
-    }
+    const durable = await loadGameLineupNames(db, event.id, remaining);
+    for (const [gameId, names] of durable) lineups.set(gameId, names);
   }
 
   return lineups;
@@ -230,7 +224,7 @@ export async function resolveGameLineups(
  * durable roll and every money surface (banner, history config).
  *
  * Precedence, strongest first:
- *   1. a resolved lineup (live teamResults / frozen teamsSnapshot) is authoritative;
+ *   1. a resolved lineup (live teamResults / durable GameParticipant) is authoritative;
  *   2. team membership, when any participant has a team — a bench player moved
  *      onto a team keeps their join order, so an order-only slice drops them;
  *   3. queue order (order < maxPlayers) — the pre-draw fallback team generation uses.
@@ -359,7 +353,7 @@ async function frozenShareForPlayedGame(
 async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: string): Promise<void> {
   const [effective, game, participants, event] = await Promise.all([
     effectiveGameCost(gameId, eventId, db),
-    db.game.findUnique({ where: { id: gameId }, select: { payerEventPlayerId: true, status: true, dateTime: true } }),
+    db.game.findUnique({ where: { id: gameId }, select: { payerEventPlayerId: true, payerStoodDownAt: true, status: true, dateTime: true } }),
     db.gameParticipant.findMany({
       where: activeParticipantsWhere(gameId),
       include: { eventPlayer: { select: { id: true, name: true, userId: true } } },
@@ -374,6 +368,9 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
   const { total, mode, maxPlayers } = effective;
   const share = shareFor(total, participants.length, maxPlayers);
   const played = game?.status === "played";
+  // A stand-down withdraws the role without clearing the id: for settlement the
+  // game has no payer, so the auto-settled share reverts like a payer change.
+  const activePayerId = game?.payerStoodDownAt ? null : (game?.payerEventPlayerId ?? null);
 
   // Revert rows auto-settled as payer that are no longer the payer, then settle
   // the current player-payer. Runs for played games too (payer changes post-game).
@@ -387,7 +384,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
       where: {
         gameId,
         method: "payer",
-        ...(game?.payerEventPlayerId ? { eventPlayerId: { not: game.payerEventPlayerId } } : {}),
+        ...(activePayerId ? { eventPlayerId: { not: activePayerId } } : {}),
       },
       include: { eventPlayer: { select: { userId: true, name: true } } },
     });
@@ -407,17 +404,17 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
       where: {
         gameId,
         method: "payer",
-        ...(game?.payerEventPlayerId ? { eventPlayerId: { not: game.payerEventPlayerId } } : {}),
+        ...(activePayerId ? { eventPlayerId: { not: activePayerId } } : {}),
       },
       data: { status: "pending", paidAt: null, method: null },
     });
-    if (game?.payerEventPlayerId) {
+    if (activePayerId) {
       const payerRow = await db.gamePayment.findUnique({
-        where: { gameId_eventPlayerId: { gameId, eventPlayerId: game.payerEventPlayerId } },
+        where: { gameId_eventPlayerId: { gameId, eventPlayerId: activePayerId } },
         include: { eventPlayer: { select: { userId: true, name: true } } },
       });
       // An archived payer's share debit is reversed; delete the auto credit too.
-      if (payerRow?.archivedAt || (payerRow && !chargedIds.has(game.payerEventPlayerId))) {
+      if (payerRow?.archivedAt || (payerRow && !chargedIds.has(activePayerId))) {
         const userId = payerRow.eventPlayer.userId ?? systemUserId(eventId, payerRow.eventPlayer.name);
         await db.walletTransaction.deleteMany({
           where: {
@@ -432,7 +429,7 @@ async function syncGamePaymentsCore(db: DbClient, gameId: string, eventId: strin
         });
       } else {
         await db.gamePayment.updateMany({
-          where: { gameId, eventPlayerId: game.payerEventPlayerId },
+          where: { gameId, eventPlayerId: activePayerId },
           data: { status: "paid", paidAt: new Date(), method: "payer" },
         });
         if (payerRow && payerRow.amount > 0) {
@@ -929,6 +926,7 @@ export async function setPaymentConfig(
       dateTime: true,
       status: true,
       payerEventPlayerId: true,
+      payerStoodDownAt: true,
       payerExternalName: true,
     },
   });
@@ -939,7 +937,7 @@ export async function setPaymentConfig(
     await prisma.$transaction([
       prisma.game.update({
         where: { id: gameId },
-        data: { paymentMode: "untracked", payerEventPlayerId: null, payerExternalName: null },
+        data: { paymentMode: "untracked", payerEventPlayerId: null, payerExternalName: null, payerStoodDownAt: null },
       }),
       prisma.walletTransaction.deleteMany({
         where: {
@@ -967,15 +965,21 @@ export async function setPaymentConfig(
   }
 
   const payerExternalName = config.payerExternalName?.trim() || null;
+  // ADR 0055: the Vacant dialog opens with no payer selected, so an empty save
+  // must not erase who stood down (the Owner still needs to know who to ask
+  // back). Picking a payer still ends the stand-down.
+  const keepsVacancy = !!game.payerStoodDownAt && !config.payerEventPlayerId && !payerExternalName;
+  const nextPayerEventPlayerId = keepsVacancy ? game.payerEventPlayerId : (config.payerEventPlayerId || null);
+  const nextPayerExternalName = keepsVacancy ? game.payerExternalName : payerExternalName;
   await prisma.$transaction(async (tx) => {
     await tx.game.update({
       where: { id: gameId },
       data: {
         paymentMode: "tracked",
-        payerEventPlayerId: config.payerEventPlayerId ?? null,
-        payerExternalName,
+        payerEventPlayerId: nextPayerEventPlayerId,
+        payerExternalName: nextPayerExternalName,
         // Setting a payer ends any stand-down: the role is held again.
-        payerStoodDownAt: null,
+        payerStoodDownAt: keepsVacancy ? game.payerStoodDownAt : null,
       },
     });
     await syncGamePaymentsTx(tx, gameId, eventId);
@@ -986,22 +990,22 @@ export async function setPaymentConfig(
   // reports which in `gameEnded`; it only holds back a cancelled game and a game with no cost.
   // Compare each payer space on its own so a roster id is never compared against
   // a typed external name.
-  const nextEventPlayerId = config.payerEventPlayerId ?? null;
+  const nextEventPlayerId = nextPayerEventPlayerId;
   const payerChanged =
     nextEventPlayerId !== (game.payerEventPlayerId ?? null) ||
-    payerExternalName !== (game.payerExternalName ?? null);
+    nextPayerExternalName !== (game.payerExternalName ?? null);
   // A cancelled game never happened: nobody is told who is collecting for it.
   if (payerChanged && game.status !== "cancelled") {
-    await notifyPayerChange(eventId, gameId, game.payerEventPlayerId, nextEventPlayerId, payerExternalName, actorUserId).catch(
+    await notifyPayerChange(eventId, gameId, game.payerEventPlayerId, nextEventPlayerId, nextPayerExternalName, actorUserId).catch(
       () => {},
     );
   }
 
-  if ((nextEventPlayerId || payerExternalName) && payerChanged) {
+  if ((nextEventPlayerId || nextPayerExternalName) && payerChanged) {
     await fireGamePayerSet(
       eventId,
       { id: game.id, dateTime: game.dateTime, status: game.status },
-      { eventPlayerId: nextEventPlayerId, externalName: payerExternalName },
+      { eventPlayerId: nextEventPlayerId, externalName: nextPayerExternalName },
     ).catch(() => {});
   }
 }
@@ -1304,13 +1308,16 @@ export async function getSettlementSummary(
 
   for (const game of games) {
     const lineup = lineups.get(game.id);
-    const activeRows = lineup
-      ? game.payments.filter((r) => lineup.has(r.eventPlayer.name))
-      : game.payments;
+    const activeRows = effectivePaymentRows(
+      game,
+      lineup ? game.payments.filter((r) => lineup.has(r.eventPlayer.name)) : game.payments,
+    );
     if (activeRows.length === 0) continue; // no tracked payments → nothing to settle
 
     const payerName = effectivePayerName(game);
     const payerIsPlayer = !!payerName && !!game.payerEventPlayer;
+    // A stood-down payer holds no claim on the roll; the retained id is history
+    // (ADR 0055), so the share they fronted is owed again, not settled.
     const payerEventPlayerId = game.payerStoodDownAt ? null : (game.payerEventPlayer?.id ?? null);
 
     // The payer holds the money, so they see who still owes and settle each
@@ -1453,6 +1460,83 @@ export function buildSettlementRows(
   });
 }
 
+/**
+ * ADR 0055: a stood-down payer has fronted nothing, so the share auto-settled
+ * because they held the role is not money in — it reverts to pending. A share
+ * settled by hand keeps its money. Every reader of GamePayment rows passes them
+ * through here, so no surface reports the withdrawn payer's share as paid.
+ */
+export function effectivePaymentRows<T extends { status: string; method?: string | null }>(
+  game: { payerStoodDownAt?: Date | null },
+  payments: readonly T[],
+): T[] {
+  if (!game.payerStoodDownAt) return [...payments];
+  return payments.map((payment) =>
+    payment.method === "payer" ? { ...payment, status: "pending", method: null } : payment,
+  );
+}
+
+/** The Game fields the settlement projection reads. */
+export interface GameSettlementSource {
+  id: string;
+  paymentMode: string | null;
+  payerEventPlayerId: string | null;
+  payerStoodDownAt?: Date | null;
+  payerEventPlayer?: { name: string } | null;
+  payerExternalName?: string | null;
+  payments: Array<{
+    eventPlayerId: string;
+    amount: number;
+    status: string;
+    /** "payer" marks the share auto-settled because this player fronts the cost. */
+    method?: string | null;
+  }>;
+}
+
+/**
+ * The one settlement projection every money surface reads (ADR 0055): who is
+ * collecting, whether the role is Vacant, whether the game has a cost, and each
+ * player's share. Callers resolve the charged participants and the effective
+ * cost; they never re-derive the payer or the rows.
+ */
+export function projectGameSettlement(
+  game: GameSettlementSource,
+  participants: Array<{ eventPlayer: { id: string; name: string } }>,
+  total: number,
+  maxPlayers: number,
+): CurrentGameSettlement {
+  const payerName = effectivePayerName(game);
+  return {
+    gameId: game.id,
+    mode: (game.paymentMode as PaymentMode | null) ?? "tracked",
+    payerName,
+    payerIsPlayer: !!payerName && !!game.payerEventPlayer,
+    hasCost: total > 0,
+    rows: buildSettlementRows(
+      {
+        // A stand-down vacates the role: the retained id is history (and an
+        // invitation back), not a claim on a share, so no row is the payer.
+        payerEventPlayerId: payerName ? game.payerEventPlayerId : null,
+        payments: effectivePaymentRows(game, game.payments),
+      },
+      participants,
+      total,
+      maxPlayers,
+    ),
+  };
+}
+
+/**
+ * The legacy-shaped payments list for a tracked game, derived from the
+ * projected settlement rows so /history and /history/{id} answer alike.
+ */
+export function settlementPaymentsSnapshot(settlement: CurrentGameSettlement | null): string | null {
+  if (!settlement || settlement.mode !== "tracked" || settlement.rows.length === 0) return null;
+  return JSON.stringify(
+    settlement.rows.map((r) => ({ playerName: r.name, amount: r.amount, status: r.status })),
+  );
+}
+
 /** Payment config + rows for any single game (current, played, or untracked). */
 export async function getGameSettlement(eventId: string, gameId: string): Promise<CurrentGameSettlement | null> {
   const game = await prisma.game.findUnique({
@@ -1485,20 +1569,7 @@ export async function getGameSettlement(eventId: string, gameId: string): Promis
     : undefined;
   const charged = chargedParticipants(participants, lineup, maxPlayers);
 
-  const payerName = effectivePayerName(game);
-  return {
-    gameId: game.id,
-    mode: (game.paymentMode as PaymentMode | null) ?? "tracked",
-    payerName,
-    payerIsPlayer: !!payerName && !!game.payerEventPlayer,
-    hasCost: total > 0,
-    rows: buildSettlementRows(
-      payerName ? game : { ...game, payerEventPlayerId: null },
-      charged,
-      total,
-      maxPlayers,
-    ),
-  };
+  return projectGameSettlement(game, charged, total, maxPlayers);
 }
 
 /**
@@ -1568,8 +1639,9 @@ export async function getWrapUpGameSettlement(eventId: string): Promise<WrapUpGa
   const payerId = game.payerEventPlayerId;
   // Only lineup players owe — a bench player's row (if any) is never shown.
   const lineup = (await resolveGameLineups(prisma, event, [{ id: game.id, dateTime: game.dateTime }])).get(game.id);
-  const activeRows = game.payments.filter(
-    (p) => !p.archivedAt && (!lineup || lineup.has(p.eventPlayer.name)),
+  const activeRows = effectivePaymentRows(
+    game,
+    game.payments.filter((p) => !p.archivedAt && (!lineup || lineup.has(p.eventPlayer.name))),
   );
   if (activeRows.length === 0) return null;
 

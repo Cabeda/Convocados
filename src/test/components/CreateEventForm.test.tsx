@@ -275,6 +275,98 @@ describe("CreateEventForm — quick-add density", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Quick-add cost parsing (#2189) — a real form round-trip: what the browser
+// leaves in the field, not just what parseFloat would do to the string.
+// ---------------------------------------------------------------------------
+describe("CreateEventForm — quick-add cost amounts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockReset();
+    delete (window as any).location;
+    (window as any).location = { href: "", pathname: "/", search: "" };
+  });
+
+  function stubCreation(id = "cost-event") {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
+  }
+
+  const costCall = (id = "cost-event") =>
+    mockFetch.mock.calls.find(([url]) => String(url).endsWith(`/api/events/${id}/cost`));
+
+  it.each([
+    ["1.50", 1.5],
+    ["1,50", 1.5],
+    ["1.234,50", 1234.5],
+    ["1,234.50", 1234.5],
+    ["1 234,50", 1234.5],
+    ["1234", 1234],
+    ["1.234", 1234],
+    ["1,234", 1234],
+  ])("keeps %s in the field and sends %d as the cost", async (typed, expected) => {
+    const user = userEvent.setup();
+    stubCreation();
+    renderWithTheme(<CreateEventForm quick />);
+
+    const costInput = screen.getByLabelText(/Total cost/i);
+    await user.type(costInput, typed);
+    // A `type=number` input sanitizes "1,50" and "1 234,50" to "" before React
+    // ever sees them, so the value must survive as typed.
+    expect(costInput).toHaveValue(typed);
+
+    await user.click(screen.getByRole("button", { name: /Create game/i }));
+
+    await waitFor(() => {
+      expect(costCall()).toBeDefined();
+      expect(JSON.parse(costCall()![1].body)).toMatchObject({ totalAmount: expected, currency: "EUR" });
+    });
+  });
+
+  it("still creates the game with a blank cost and never calls the cost endpoint", async () => {
+    const user = userEvent.setup();
+    stubCreation("blank-cost");
+    renderWithTheme(<CreateEventForm quick />);
+
+    await user.click(screen.getByRole("button", { name: /Create game/i }));
+
+    await waitFor(() => {
+      expect(window.location.href).toBe("/events/blank-cost?created=1");
+    });
+    expect(costCall("blank-cost")).toBeUndefined();
+  });
+
+  it("still creates the game with a zero cost and never calls the cost endpoint", async () => {
+    const user = userEvent.setup();
+    stubCreation("zero-cost");
+    renderWithTheme(<CreateEventForm quick />);
+
+    await user.type(screen.getByLabelText(/Total cost/i), "0");
+    await user.click(screen.getByRole("button", { name: /Create game/i }));
+
+    await waitFor(() => {
+      expect(window.location.href).toBe("/events/zero-cost?created=1");
+    });
+    expect(costCall("zero-cost")).toBeUndefined();
+  });
+
+  it.each(["1x50", "1.234.50", "1,50 EUR", "0.001"])(
+    "blocks creation with clear feedback for %s instead of silently dropping the cost",
+    async (typed) => {
+      const user = userEvent.setup();
+      renderWithTheme(<CreateEventForm quick />);
+
+      await user.type(screen.getByLabelText(/Total cost/i), typed);
+      await user.click(screen.getByRole("button", { name: /Create game/i }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Enter a valid amount, for example 12.50 or 12,50.");
+      expect(mockFetch.mock.calls.filter(([url]) => String(url).endsWith("/api/events"))).toHaveLength(0);
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Recurrence submission — all presets
 // ---------------------------------------------------------------------------
 describe("CreateEventForm — recurrence submission", () => {

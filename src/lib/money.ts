@@ -49,6 +49,35 @@ export function toCents(amount: number): number {
   return Math.round(amount * 100);
 }
 
+const DECIMAL_INPUT = /^\d+(?:[.,]\d{1,2})?$/;
+const GROUPED_INPUT = /^[1-9]\d{0,2}([., \u00a0\u202f])\d{3}(?:\1\d{3})*$/;
+const GROUPED_DECIMAL_INPUT = /^(.+)([.,])(\d{1,2})$/;
+
+function finiteAmount(amount: number): number | null {
+  return Number.isFinite(amount) ? amount : null;
+}
+
+/**
+ * Parse a user-typed amount into major units, rejecting anything ambiguous
+ * rather than filtering it. This is the web half of the contract Android's
+ * `Money.parseAmount` already enforces: a dot or comma with one/two trailing
+ * digits is cents (`1.50`/`1,50` → 1.5), strict triples are grouping
+ * (`1.234`/`1,234` → 1234), and `1.234,50`/`1,234.50` → 1234.5. Malformed
+ * values (`1.234.50`, `1,50 EUR`, `0.001`) return null so a caller can ask the
+ * user instead of silently creating the event without the intended cost.
+ */
+export function parseMoneyAmount(raw: string): number | null {
+  const text = raw.trim();
+  if (DECIMAL_INPUT.test(text)) return finiteAmount(Number(text.replace(",", ".")));
+  if (GROUPED_INPUT.test(text)) return finiteAmount(Number(text.replace(/\D/g, "")));
+
+  const match = GROUPED_DECIMAL_INPUT.exec(text);
+  if (!match) return null;
+  const [, whole, separator, cents] = match;
+  if (!GROUPED_INPUT.test(whole) || whole.includes(separator)) return null;
+  return finiteAmount(Number(`${whole.replace(/\D/g, "")}.${cents}`));
+}
+
 /** Short date label, e.g. "5 Aug". */
 export function formatShortDate(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(iso));

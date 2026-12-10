@@ -26,14 +26,14 @@ export function NotificationSettingsSection() {
   useEffect(() => {
     apiRequest("GET /api/me/notification-preferences")
       .then((body) => {
-        const data = body as Record<string, unknown>;
         const merged: Prefs = { ...DEFAULTS };
         for (const key of Object.keys(DEFAULTS) as (keyof Prefs)[]) {
-          if (typeof data[key] === "boolean") merged[key] = data[key] as boolean;
+          const value = body[key];
+          if (typeof value === "boolean") merged[key] = value;
         }
-        if (typeof data.digestTime === "string") {
-          setDigestTime(data.digestTime);
-          setSavedDigestTime(data.digestTime);
+        if (typeof body.digestTime === "string") {
+          setDigestTime(body.digestTime);
+          setSavedDigestTime(body.digestTime);
         }
         setPrefs(merged);
       })
