@@ -32,7 +32,11 @@ class EventSettingsTransferUiTest {
     private val ana = Player("p2", "Ana", 1, userId = "ana-1")
     private val guest = Player("p3", "Guest", 2, userId = null)
 
-    private fun show(viewerId: String?, players: List<Player> = listOf(owner, ana, guest), onTransfer: (String) -> Unit = {}) =
+    private fun show(
+        viewerId: String?,
+        players: List<Player> = listOf(owner, ana, guest),
+        onTransfer: suspend (String) -> Boolean = { true },
+    ) =
         composeRule.setContent {
             ConvocadosTheme(themeMode = ThemeMode.Light) {
                 Surface { Column { TransferOwnershipSection(ownerId = owner.userId, viewerId = viewerId, players = players, onTransfer = onTransfer) } }
@@ -64,13 +68,23 @@ class EventSettingsTransferUiTest {
 
     @Test fun `choosing a person names them, and only the confirm sends`() {
         val sent = mutableListOf<String>()
-        show("owner-1") { sent += it }
+        show("owner-1", onTransfer = { sent += it; true })
         composeRule.onNodeWithTag("transfer-open").performClick()
         composeRule.onNodeWithTag("transfer-candidate-p2").performClick()
         assertEquals(emptyList<String>(), sent)
         composeRule.onNodeWithText("Ana").assertIsDisplayed()
         composeRule.onNodeWithTag("transfer-confirm").performClick()
         assertEquals(listOf("ana-1"), sent)
+    }
+
+    @Test fun `a rejected transfer leaves the confirm open`() {
+        show("owner-1", onTransfer = { false })
+        composeRule.onNodeWithTag("transfer-open").performClick()
+        composeRule.onNodeWithTag("transfer-candidate-p2").performClick()
+        composeRule.onNodeWithTag("transfer-confirm").performClick()
+        // The organizer still owns the game: the dialog must not close as if it worked.
+        composeRule.onNodeWithTag("transfer-dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Ana").assertIsDisplayed()
     }
 
     @Test fun `no account-backed candidate leaves the row disabled`() {

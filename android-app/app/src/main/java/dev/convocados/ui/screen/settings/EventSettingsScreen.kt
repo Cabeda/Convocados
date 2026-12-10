@@ -34,10 +34,12 @@ import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.Player
+import dev.convocados.data.repository.UserRepository
 import dev.convocados.ui.screen.create.SPORT_PRESETS
 import dev.convocados.ui.screen.event.SectionTitle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -45,6 +47,7 @@ import javax.inject.Inject
 class EventSettingsViewModel @Inject constructor(
     private val api: ConvocadosApi,
     private val repository: dev.convocados.data.repository.EventRepository,
+    private val userRepository: UserRepository,
 ) : ViewModel() {
     private val _event = MutableStateFlow<EventDetail?>(null)
     val event: StateFlow<EventDetail?> = _event
@@ -66,7 +69,12 @@ class EventSettingsViewModel @Inject constructor(
     }
 
     fun loadViewer() {
-        viewModelScope.launch { runCatching { _viewerId.value = api.fetchUserInfo().id } }
+        viewModelScope.launch {
+            // Seed from the profile the app already cached: a failed or expired profile
+            // refresh must not hide the owner-only hand-over control the organizer came for.
+            _viewerId.value = userRepository.userProfile.first()?.id ?: _viewerId.value
+            runCatching { _viewerId.value = api.fetchUserInfo().id }
+        }
     }
 
     fun load(id: String) {
@@ -94,7 +102,21 @@ class EventSettingsViewModel @Inject constructor(
     fun savePassword(id: String, pw: String?) = exec { api.updatePassword(id, pw); load(id) }
     fun archive(id: String) = exec { repository.archiveEvent(id); _event.value = _event.value?.copy(archivedAt = "archived") }
     fun unarchive(id: String) = exec { repository.unarchiveEvent(id); load(id) }
-    fun transferOwnership(id: String, targetUserId: String) = exec { api.transferOwnership(id, targetUserId); load(id) }
+    /**
+     * Hands the game over and reports whether the server accepted it, so the confirm
+     * dialog can stay open on a rejected write instead of closing as if the organizer
+     * had already given the game away.
+     */
+    suspend fun transferOwnership(id: String, targetUserId: String): Boolean = try {
+        api.transferOwnership(id, targetUserId)
+        _message.value = null
+        load(id)
+        true
+    } catch (e: Exception) {
+        _message.value = e.message ?: "Request failed"
+        load(id)
+        false
+    }
 
     fun toggleCompetition(id: String, enabled: Boolean) = viewModelScope.launch {
         runCatching {
@@ -327,8 +349,9 @@ internal fun TransferOwnershipSection(
     ownerId: String?,
     viewerId: String?,
     players: List<Player>,
-    onTransfer: (String) -> Unit,
+    onTransfer: suspend (String) -> Boolean,
 ) {
+    val scope = rememberCoroutineScope()
     if (ownerId == null || viewerId == null || viewerId != ownerId) return
     val candidates = players.filter { it.userId != null && it.userId != ownerId }
     var open by remember { mutableStateOf(false) }
@@ -367,7 +390,10 @@ internal fun TransferOwnershipSection(
             confirmButton = {
                 if (selected != null) {
                     TextButton(
-                        onClick = { selected?.userId?.let(onTransfer); close() },
+                        onClick = {
+                            val target = selected?.userId
+                            if (target != null) scope.launch { if (onTransfer(target)) close() }
+                        },
                         modifier = Modifier.testTag("transfer-confirm"),
                     ) { Text(stringResource(R.string.transfer_ownership)) }
                 }
