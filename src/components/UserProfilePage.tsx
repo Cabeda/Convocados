@@ -452,7 +452,7 @@ function ChangePasswordSection({ hasPassword }: { hasPassword: boolean }) {
       const result = await authClient.changePassword({
         currentPassword,
         newPassword,
-        revokeOtherSessions: false,
+        revokeOtherSessions: true,
       });
       if (result.error) {
         setError(result.error.message || t("passwordChangeError"));
