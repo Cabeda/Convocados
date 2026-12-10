@@ -12,7 +12,7 @@ import { effectivePaymentMethodsRaw } from "../../../../lib/paymentMethods";
 import { resolvePaymentDetails } from "../../../../lib/paymentDetailsResolve.server";
 import { listCurrentGamePayments } from "../../../../lib/eventPayments.server";
 import { gamePhase } from "../../../../lib/gameStatus";
-import { postLedgerEntry } from "../../../../lib/ledger.server";
+import { postLedgerEntry, creditRestoredKey } from "../../../../lib/ledger.server";
 
 /** PUT — set or update event cost. Creates/recalculates player payment records. */
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -206,7 +206,8 @@ export const DELETE: APIRoute = async ({ params, request }) => {
           gameUnits: -r.gameUnits,
           reason: "credit_restored",
           eventInstanceId: liveGameId,
-          idempotencyKey: `costdeleted:creditrestored:${r.id}`,
+          // Shared with cancelCurrentGame: whichever reverser runs second dedupes.
+          idempotencyKey: creditRestoredKey(r.id),
         },
         tx,
       );

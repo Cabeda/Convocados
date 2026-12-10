@@ -374,6 +374,45 @@ it("DELETE /cost after cancelling the current Game does not return its Game Unit
   // cannot cover two games.
   expect(await availableUnits()).toBe(1);
 });
+it("cancelling after DELETE /cost does not return the same Game Unit a second time", async () => {
+  const { event, game } = await seed();
+  const startsAt = new Date(Date.now() + 86_400_000);
+  await prisma.event.update({ where: { id: event.id }, data: { dateTime: startsAt } });
+  await prisma.game.update({ where: { id: game.id }, data: { dateTime: startsAt } });
+  const user = await prisma.user.create({ data: { id: "unit-user-mirror", name: "Ana", email: "ana-mirror@example.com" } });
+  await row(event.id, game.id, "Ana");
+  // One earned unit, spent on the current Game's share.
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 0, currency: "EUR", direction: "credit", gameUnits: 1, reason: "missed_game_credit" },
+  });
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR", direction: "debit", reason: "per_game_share", eventInstanceId: game.id },
+  });
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 0, currency: "EUR", direction: "credit", gameUnits: -1, reason: "credit_redeemed", eventInstanceId: game.id },
+  });
+  const availableUnits = async () => {
+    const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id, userId: user.id } });
+    return computeAvailableUnits(txs as unknown as WalletTx[]);
+  };
+  expect(await availableUnits()).toBe(0);
+
+  // DELETE returns the unit while the Game is still live; the Game itself is
+  // not cancelled, so the owner can still cancel it afterwards.
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+  expect(await availableUnits()).toBe(1);
+
+  await cancelCurrentGame(event.id, { id: null, name: null });
+
+  // The mirror order must not return the same unit again: one earned unit
+  // cannot cover two games.
+  expect(await availableUnits()).toBe(1);
+  expect(await prisma.walletTransaction.count({
+    where: { eventId: event.id, eventInstanceId: game.id, reason: "credit_restored" },
+  })).toBe(1);
+});
 it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment rows", async () => {
   const { event, game } = await seed();
   await row(event.id, game.id, "Alice");
