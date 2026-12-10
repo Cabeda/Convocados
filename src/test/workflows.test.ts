@@ -32,7 +32,7 @@ interface Workflow {
 interface WorkflowJob {
   uses?: string;
   permissions?: Record<string, unknown> | string;
-  steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
+  steps?: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }>;
 }
 
 const workflowFiles = readdirSync(workflowsDir)
@@ -732,6 +732,29 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const cap = step?.["timeout-minutes"] ?? 0;
     expect(cap).toBeGreaterThanOrEqual(15);
     expect(cap).toBeLessThanOrEqual(65);
+  });
+
+  it("every job invoking scripts/factory checks out submodules (symlinked Mordecai runtime)", () => {
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const steps = job.steps ?? [];
+        const invokesFactory = steps.some((s) => typeof s.run === "string" && s.run.includes("scripts/factory/"));
+        if (!invokesFactory) continue;
+        const hasSubmoduleCheckout = steps.some(
+          (s) =>
+            s.uses?.startsWith("actions/checkout@") &&
+            (s.with?.submodules === true || s.with?.submodules === "true" || s.with?.submodules === "recursive"),
+        );
+        expect(hasSubmoduleCheckout, `${file} job ${jobName} invokes scripts/factory without submodules: true`).toBe(true);
+      }
+    }
+  });
+
+  it("worktree bootstrap initializes the Mordecai submodule before installing", () => {
+    const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
+    expect(script).toContain("git submodule update --init --recursive");
+    expect(script.indexOf("git submodule update --init")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
   });
 
   it("forbids rebuilding what the checks already produced", () => {

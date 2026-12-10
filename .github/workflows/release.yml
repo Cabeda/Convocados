@@ -242,6 +242,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          submodules: true
           ref: v${{ needs.release.outputs.version }}
 
       - uses: actions/setup-java@v6
@@ -335,6 +336,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          submodules: true
           ref: v${{ needs.release.outputs.version }}
 
       - uses: actions/setup-java@v6
@@ -433,6 +435,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          submodules: true
           ref: v${{ needs.release.outputs.version }}
 
       - uses: pnpm/action-setup@v6
@@ -533,6 +536,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          submodules: true
           ref: v${{ needs.release.outputs.version }}
 
       - uses: actions/setup-java@v6
@@ -698,6 +702,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          submodules: true
           ref: v${{ needs.release.outputs.version }}
 
       - uses: superfly/flyctl-actions/setup-flyctl@master

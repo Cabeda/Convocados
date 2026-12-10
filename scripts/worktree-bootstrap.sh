@@ -32,6 +32,10 @@ SOURCE=${SOURCE:-$MAIN_WT}
 
 echo "▶ bootstrapping worktree: $ROOT (source: $SOURCE)"
 
+# 0. Materialize the Mordecai submodule: scripts/factory, .opencode, and
+#    factory-kit are symlinks into it and dangle until initialized.
+git submodule update --init --recursive
+
 # 1. Install without running postinstall scripts (the native build is broken
 #    locally; the prebuilt binary is copied below instead).
 pnpm install --frozen-lockfile --ignore-scripts
