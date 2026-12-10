@@ -69,20 +69,37 @@ function main(): void {
     const decision = comments.findLast((comment: { body: string; created_at: string; user: { login: string } }) =>
       comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at > since);
     // Parked on an unrelated blocker: the factory resumes it on its own once
-    // the blocker Issue closes. No owner command, no decision block.
+    // the blocker Issue closes. No owner command, no decision block. Only a
+    // marker posted during THIS hold counts — a marker from an earlier park
+    // must never clear a later, unrelated hold. And `--pick`/`--pending` are
+    // read-only modes: pick only targets the Change; the write-capable decide
+    // run posts the ack and clears the hold, wake reads the ack back.
+    const unblocked = comments.some((comment: { body: string; created_at: string; user: { login: string } }) =>
+      publishers.includes(comment.user.login) && comment.body.includes("<!-- factory:unblocked:") && comment.created_at > since);
     if (held && !pending) {
-      const blocker = latestBlockedBy(comments.map((comment: { body: string }) => comment.body));
+      const blocker = latestBlockedBy(comments
+        .filter((comment: { created_at: string }) => !since || comment.created_at > since)
+        .map((comment: { body: string }) => comment.body));
       if (blocker) {
         const [blockerIssue] = get(`issues/${blocker}`);
         if (blockerIssue?.state === "closed") {
-          const ack = `<!-- factory:unblocked:${blocker} -->`;
-          if (!comments.some((comment: { body: string }) => comment.body.includes(ack))) {
-            gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${ack}\nBlocker #${blocker} is closed. Resuming this work with a renewed attempt budget.`);
+          if (pick) { targets.push(issue.number); continue; }
+          if (!pendingOnly) {
+            // Same durable handoff as an owner resume: wake re-reads this
+            // Change by its pending label after the holds are gone.
+            if (target && !pending) {
+              gh("label", "create", pendingLabel, "--repo", repo, "--color", "d4c5f9", "--force");
+              gh("issue", "edit", String(issue.number), "--repo", repo, "--add-label", pendingLabel);
+            }
+            const ack = `<!-- factory:unblocked:${blocker} -->`;
+            if (!comments.some((comment: { body: string }) => comment.body.includes(ack))) {
+              gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${ack}\nBlocker #${blocker} is closed. Resuming this work with a renewed attempt budget.`);
+            }
+            for (const label of heldLabels) {
+              if (issue.labels.some((current) => current.name === label)) removeLabel(label);
+            }
+            resumed = true;
           }
-          for (const label of heldLabels) {
-            if (issue.labels.some((current) => current.name === label)) removeLabel(label);
-          }
-          resumed = true;
           continue;
         }
       }
@@ -96,7 +113,7 @@ function main(): void {
         { repo, number: issue.number, key: process.env.FACTORY_APP_KEY ?? "" });
     }
     if (pendingOnly) {
-      resumed ||= pending && !held && !!decision;
+      resumed ||= (pending && !held && !!decision) || (!held && unblocked);
       continue;
     }
     if (pick) {

@@ -664,6 +664,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // one instead of posting nothing and looking unreviewed to every trigger.
     expect(sign).toContain("did not finish writing its review");
     expect(sign).toContain('verdict="refuse"');
+    // The check step reads the verdict FILE, so the synthesized refusal must
+    // land there too — otherwise an approve-then-timeout publishes green.
+    expect(sign).toContain("printf 'refuse\\n' > .factory-review/verdict");
     // One signed verdict per head, whatever raced to post it first.
     expect(sign).toContain("already carries a signed verdict");
     expect(sign).toContain("factory:reviewed:");

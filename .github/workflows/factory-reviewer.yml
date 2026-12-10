@@ -358,8 +358,11 @@ jobs:
           # review of it completes. The publisher signs it like any verdict.
           if [ ! -s "$body" ] || ! LC_ALL=C grep -q '[^[:space:]]' "$body"; then
             # Even a verdict file that says approve proves nothing without the
-            # review it was verdict on: unfinished is refused, always.
+            # review it was verdict on: unfinished is refused, always. The
+            # check step reads the verdict FILE, so refuse must land there too,
+            # or an approve-then-timeout would publish a green check.
             verdict="refuse"
+            printf 'refuse\n' > .factory-review/verdict
             printf '%s\n' "Verdict: $verdict" "" "The Reviewer did not finish writing its review for this head, so no findings were produced. A missing review is never an approval: this Change needs a completed review of this head before it can merge." > "$body"
             echo "::warning title=Review did not finish::The Reviewer wrote no body; posting a synthesized $verdict verdict so this head has one."
           fi
