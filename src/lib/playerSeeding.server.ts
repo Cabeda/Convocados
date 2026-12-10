@@ -24,7 +24,8 @@ import {
   type SeedingChoice,
   type SeedingVote,
 } from "./playerSeeding";
-import { DEFAULT_SIGMA, ratingToMu } from "./skill";
+import { DEFAULT_MU, DEFAULT_SIGMA, ratingToMu } from "./skill";
+import { logEvent } from "./eventLog.server";
 
 export interface SeedingVoter {
   userId: string;
@@ -217,7 +218,11 @@ function candidateEstimate(ctx: SeedingContext, candidateName: string) {
   return applySeedingVotes(ctx.votesByCandidate.get(candidateName) ?? []);
 }
 
-export async function nextComparison(eventId: string, voter: SeedingVoter): Promise<NextComparison> {
+export async function nextComparison(
+  eventId: string,
+  voter: SeedingVoter,
+  preferredCandidateName?: string,
+): Promise<NextComparison> {
   const ctx = await loadContext(eventId, voter.userId);
 
   // Order that minimises total questions when a creator adds a pile of names
@@ -251,6 +256,16 @@ export async function nextComparison(eventId: string, voter: SeedingVoter): Prom
         a.rosterIndex - b.rosterIndex
       );
     });
+
+  if (preferredCandidateName) {
+    // The post-add deck asks for the player just named: serve them first, and
+    // report done when they are not rankable by this voter (already seeded,
+    // has games, or this voter already said they don't know them).
+    const idx = candidates.findIndex((c) => sameName(c.player.name, preferredCandidateName));
+    if (idx < 0) return { kind: "done" };
+    const [preferred] = candidates.splice(idx, 1);
+    candidates.unshift(preferred);
+  }
 
   for (const candidate of candidates) {
     const exclude = new Set(
@@ -396,6 +411,51 @@ export async function dismissCandidate(
   }
 
   return { ok: true, next: await nextComparison(eventId, voter) };
+}
+
+/**
+ * Admin "this seed is wrong, start over" — pre-debut only. Deletes the
+ * candidate's votes and returns their rating to the fresh prior so the group
+ * ranks them again. A player with real games is refused: match evidence
+ * outranks opinions, and the initial-rating edit is the tool for that case.
+ */
+export async function resetCandidate(
+  eventId: string,
+  candidateName: string,
+  actorName: string | null,
+  actorId: string | null,
+): Promise<RecordVoteResult> {
+  const ctx = await loadContext(eventId, "");
+  const candidate = ctx.roster.find((p) => sameName(p.name, candidateName));
+  if (!candidate) return { ok: false, status: 400, error: "That player is not in this game." };
+  const row = ctx.ratingByName.get(candidate.name);
+  if (row && row.gamesPlayed > 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: "This player already has games — edit their initial rating instead of re-ranking by opinion.",
+    };
+  }
+
+  await prisma.knowPlayerVote.deleteMany({ where: { eventId, candidateName: candidate.name } });
+  await prisma.playerRating.upsert({
+    where: { eventId_name: { eventId, name: candidate.name } },
+    create: {
+      eventId,
+      name: candidate.name,
+      rating: 1000,
+      ratingMu: DEFAULT_MU,
+      ratingSigma: DEFAULT_SIGMA,
+      initialRating: null,
+    },
+    update: { rating: 1000, ratingMu: DEFAULT_MU, ratingSigma: DEFAULT_SIGMA, initialRating: null },
+  });
+  await prisma.eventPlayer.updateMany({
+    where: { eventId, name: candidate.name },
+    data: { rating: 1000, ratingMu: DEFAULT_MU, ratingSigma: DEFAULT_SIGMA },
+  });
+  logEvent(eventId, "know_player_reset", actorName, actorId, { player: candidate.name });
+  return { ok: true, next: await nextComparison(eventId, { userId: actorId ?? "", name: actorName ?? "" }) };
 }
 
 /**

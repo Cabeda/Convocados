@@ -393,6 +393,9 @@ data class KnowPlayerVoteResponse(
 )
 
 @Serializable
+data class KnowPlayerResetRequest(val candidateName: String)
+
+@Serializable
 data class PaginatedRatings(
     val data: List<PlayerRating> = emptyList(),
     val nextCursor: String? = null,

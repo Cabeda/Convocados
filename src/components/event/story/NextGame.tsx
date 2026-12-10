@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
+import { KnowPlayerCard } from "../../KnowPlayerCard";
 import { useLocale, useT } from "~/lib/useT";
 import { nextOccurrence, parseRecurrenceRule } from "~/lib/recurrence";
 import { canUndoRemoval, nextGamePhase, removeRule, rsvpView, type RemoveRule } from "~/lib/nextGame";
@@ -31,7 +32,7 @@ import { WaitingRow } from "./WaitingRow";
 import { TeamsBlock } from "./TeamsBlock";
 import { srOnly, tappable } from "./styles";
 import { useEventPrice } from "./useEventPrice";
-import { useFriendActions } from "./useFriendActions";
+import { useFriendActions, isEmailLike } from "./useFriendActions";
 import { useFriendSuggestions } from "./useFriendSuggestions";
 import { useInviteActions } from "./useInviteActions";
 import type { MyRsvp } from "./useMyRsvp";
@@ -159,6 +160,23 @@ export function NextGame(p: NextGameProps) {
     eventId: p.eventId, enabled: addingEver, signedIn: !!viewer, organizer: perms.canManageInvites, hasGame: !!event.gameId, takenNames: takenStable,
   });
   const friends = useFriendActions({ add: roster.add, invites, signedIn: !!viewer, takenNames: takenStable, notify: p.notify });
+  // The post-add game: whoever just added a name is offered the swipe deck for
+  // that player right away (optional, dismissible — the panel stays open
+  // underneath so adding the next name is one tap after closing).
+  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const offerRankGame = (name?: string) => {
+    if (viewer && event.eloEnabled && name && !isEmailLike(name)) setJustAdded(name);
+  };
+  const submitAndRank = async (text: string, position?: string) => {
+    const r = await friends.submit(text, position);
+    if (r?.ok) offerRankGame("name" in r ? r.name : undefined);
+    return r;
+  };
+  const submitNamedAndRank = async (email: string, name: string, position?: string) => {
+    const r = await friends.submitNamedEmail(email, name, position);
+    if (r?.ok) offerRankGame("name" in r ? r.name : name);
+    return r;
+  };
   // The server lets anyone take an anonymous row off; the page narrows it (see removeRule).
   const addedHere = addedNamesHere(p.eventId);
   const ruleFor = (player: Player): RemoveRule => removeRule({
@@ -318,7 +336,7 @@ export function NextGame(p: NextGameProps) {
       <AddFriendPanel
         variant={viewer ? "friend" : "self"}
         full={event.players.length >= event.maxPlayers} positionsEnabled={!!event.positionsEnabled} suggestions={suggestions} busy={friends.busy || roster.busy}
-        onSubmit={viewer ? friends.submit : friends.submitName} onAddNamedEmail={friends.submitNamedEmail} onSubmitMany={friends.submitMany} onLink={friends.linkFor}
+        onSubmit={viewer ? submitAndRank : friends.submitName} onAddNamedEmail={submitNamedAndRank} onSubmitMany={friends.submitMany} onLink={friends.linkFor}
         onClose={() => { setAdding(false); setTimeout(() => addButtonRef.current?.focus(), 0); }}
       />
     </Box>
@@ -416,6 +434,23 @@ export function NextGame(p: NextGameProps) {
           } finally { setLeaveBusy(false); setLeaving(null); }
         }}
       />
+
+      {/* Optional post-add ranking game for the player just named. */}
+      <Dialog open={justAdded !== null} onClose={() => setJustAdded(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
+        <DialogContent>
+          {justAdded && (
+            <KnowPlayerCard
+              eventId={p.eventId}
+              preferredCandidateName={justAdded}
+              onUnavailable={() => setJustAdded(null)}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setJustAdded(null)}>{t("done")}</Button>
+        </DialogActions>
+      </Dialog>
     </PageSection>
 
     {phase !== "signupsSoon" && (

@@ -133,6 +133,19 @@ describe("KnowPlayerCard", () => {
     );
   });
 
+  it("asks for the preferred candidate and reports unavailable when they are done", async () => {
+    const onUnavailable = vi.fn();
+    apiRequest.mockResolvedValueOnce({ done: true });
+
+    renderWithTheme(<KnowPlayerCard eventId="e1" preferredCandidateName="Jay" onUnavailable={onUnavailable} />);
+
+    await waitFor(() => expect(onUnavailable).toHaveBeenCalledTimes(1));
+    expect(apiRequest).toHaveBeenCalledWith("GET /api/events/{id}/know-player", {
+      params: { id: "e1" },
+      query: { candidate: "Jay" },
+    });
+  });
+
   it("renders the all-done empty state only when asked (dialog variant)", async () => {
     apiRequest.mockResolvedValueOnce({ done: true });
 

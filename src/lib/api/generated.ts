@@ -1081,6 +1081,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    query: {
+      candidate?: string;
+    };
   };
   "POST /api/events/{id}/know-player": {
     params: {
@@ -1093,6 +1096,14 @@ export interface ApiOperations {
     };
   };
   "POST /api/events/{id}/know-player/dismiss": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+    };
+  };
+  "POST /api/events/{id}/know-player/reset": {
     params: {
       id: string;
     };

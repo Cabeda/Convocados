@@ -15,6 +15,7 @@ import HowToRegIcon from "@mui/icons-material/HowToReg";
 import MergeIcon from "@mui/icons-material/MergeType";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { KnowPlayerCard } from "./KnowPlayerCard";
 import { ResponsiveLayout } from "./ResponsiveLayout";
@@ -90,6 +91,8 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
 
   // Know-this-player seeding dialog state
   const [knowOpen, setKnowOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
 
   // Merge player state
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -185,6 +188,23 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
       setSnack({ msg: t("purgePlayerError"), severity: "error" });
     }
     setPurging(false);
+  };
+
+  const handleResetSeed = async () => {
+    if (!resetTarget) return;
+    setResetting(true);
+    try {
+      await apiRequest("POST /api/events/{id}/know-player/reset", {
+        params: { id: eventId },
+        body: { candidateName: resetTarget },
+      });
+      setSnack({ msg: t("knowPlayerResetDone"), severity: "success" });
+      setResetTarget(null);
+      load();
+    } catch (requestError) {
+      setSnack({ msg: apiErrorMessage(requestError, "Error"), severity: "error" });
+    }
+    setResetting(false);
   };
 
   const handleSaveInitialRating = async () => {
@@ -509,6 +529,13 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
                                       </IconButton>
                                     </Tooltip>
                                   )}
+                                  {canManage && r.gamesPlayed === 0 && r.initialRating !== null && (
+                                    <Tooltip title={t("knowPlayerResetSeed")}>
+                                      <IconButton size="small" onClick={() => setResetTarget(r.name)}>
+                                        <RestartAltIcon sx={{ fontSize: 20 }} />
+                                      </IconButton>
+                                    </Tooltip>
+                                  )}
                                   {canManage && (
                                     <Tooltip title={t("purgePlayer")}>
                                       <IconButton size="small" color="error" sx={{ ml: 0.5 }} onClick={() => setPurgeTarget(r.name)}>
@@ -599,6 +626,22 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
               disabled={saving || !!editError || editValue === ""}
             >
               {saving ? t("loading") : t("saveProfile")}
+            </Button>
+          </DialogActions>
+        </Dialog>
+
+        {/* Reset a pre-debut seed so the group ranks the player again */}
+        <Dialog open={!!resetTarget} onClose={() => !resetting && setResetTarget(null)} maxWidth="xs" fullWidth>
+          <DialogTitle>{t("knowPlayerResetSeed")}</DialogTitle>
+          <DialogContent>
+            <DialogContentText>
+              {t("knowPlayerResetConfirm", { name: resetTarget ?? "" })}
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setResetTarget(null)} disabled={resetting}>{t("cancel")}</Button>
+            <Button color="error" variant="contained" onClick={handleResetSeed} disabled={resetting}>
+              {resetting ? t("loading") : t("knowPlayerResetSeed")}
             </Button>
           </DialogActions>
         </Dialog>

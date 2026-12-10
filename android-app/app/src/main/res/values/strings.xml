@@ -374,6 +374,8 @@
     <string name="know_player_progress">Ranking %1$s · %2$d/%3$d reads</string>
     <string name="know_player_done">Done — thanks! Teams just got fairer.</string>
     <string name="know_player_all_done">Everyone here already has a rating read. New players will show up here as they join.</string>
+    <string name="know_player_reset_seed">Reset ranking reads</string>
+    <string name="know_player_reset_confirm">Clear %1$s\'s ranking reads and start again? Their rating returns to 1000 until the group ranks them again.</string>
     <string name="set_initial_rating">Set initial rating</string>
     <string name="set_initial_rating_confirm">Set initial rating for %1$s</string>
     <string name="initial_rating">Initial</string>

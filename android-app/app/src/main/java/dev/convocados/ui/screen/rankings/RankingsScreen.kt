@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -182,6 +183,15 @@ class RankingsViewModel @Inject constructor(
                 }
                 .onFailure { loadKnowPlayer(eventId) }
             _knowBusy.value = false
+        }
+    }
+
+    /** Admin seed reset (pre-debut only, enforced server-side); reloads the ladder on success. */
+    fun resetKnowPlayer(eventId: String, candidateName: String) {
+        viewModelScope.launch {
+            runCatching { api.postKnowPlayerReset(eventId, candidateName) }
+                .onSuccess { load(eventId) }
+                .onFailure { _message.value = it.message }
         }
     }
 
@@ -361,6 +371,7 @@ fun RankingsScreen(
     var editValue by remember { mutableStateOf("") }
     var purgeTarget by remember { mutableStateOf<RankingRow?>(null) }
     var knowOpen by remember { mutableStateOf(false) }
+    var resetTarget by remember { mutableStateOf<RankingRow?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -476,6 +487,7 @@ fun RankingsScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (canClaim) IconButton(onClick = { claimTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.HowToReg, stringResource(R.string.claim_as_me), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
                                     if (canEdit && r.rating != null) IconButton(onClick = { editTarget = r; editValue = (r.initialRating ?: r.rating).toString() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Edit, stringResource(R.string.set_initial_rating), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
+                                    if (canManage && r.gamesPlayed == 0 && r.initialRating != null) IconButton(onClick = { resetTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.RestartAlt, stringResource(R.string.know_player_reset_seed), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
                                     if (canManage) IconButton(onClick = { purgeTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Delete, stringResource(R.string.purge_player), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
                                 }
                             }
@@ -533,6 +545,17 @@ fun RankingsScreen(
             text = { Text(stringResource(R.string.purge_player_confirm, target.name), color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = { TextButton(onClick = { viewModel.purgePlayer(eventId, target.name); purgeTarget = null }) { Text(stringResource(R.string.remove), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { purgeTarget = null }) { Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.outline) } },
+        )
+    }
+
+    // Reset a pre-debut seed so the group ranks the player again
+    resetTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { resetTarget = null },
+            title = { Text(stringResource(R.string.know_player_reset_seed)) },
+            text = { Text(stringResource(R.string.know_player_reset_confirm, target.name), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            confirmButton = { TextButton(onClick = { viewModel.resetKnowPlayer(eventId, target.name); resetTarget = null }) { Text(stringResource(R.string.know_player_reset_seed), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { resetTarget = null }) { Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.outline) } },
         )
     }
 

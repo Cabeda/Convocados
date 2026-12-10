@@ -13,6 +13,7 @@ const mockCheckOwnership = vi.mocked(checkOwnership);
 
 import { GET, POST } from "~/pages/api/events/[id]/know-player/index";
 import { POST as dismiss } from "~/pages/api/events/[id]/know-player/dismiss";
+import { POST as resetSeed } from "~/pages/api/events/[id]/know-player/reset";
 import { notifyKnowPlayer } from "~/lib/playerSeeding.server";
 
 function ctx(params: Record<string, string>, body?: unknown) {
@@ -328,6 +329,57 @@ describe("Know this player — seeding API", () => {
     const again = await dismiss(ctx({ id: event.id }, { candidateName: "Jay" }));
     expect(again.status).toBe(200);
     expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id, candidateName: "Jay" } })).toBe(1);
+  });
+
+  it("serves the just-added player first when the deck asks for them by name", async () => {
+    const event = await seedEvent();
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Marco" } });
+    asUser("voter1", "Vera");
+
+    const request = new Request("http://localhost/api/test?candidate=Marco");
+    const res = await GET({ request, params: { id: event.id } } as any);
+    expect(res.status).toBe(200);
+    expect((await res.json()).candidateName).toBe("Marco");
+  });
+
+  it("admin reset clears a pre-debut seed so the group can rank the player again", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+    const vote = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "F1225", choice: "tie" }));
+    expect(vote.status).toBe(200);
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(1);
+
+    mockCheckOwnership.mockResolvedValue({
+      isOwner: true, isAdmin: false, session: { user: { id: "owner1", name: "Owner" } },
+    } as any);
+    const res = await resetSeed(ctx({ id: event.id }, { candidateName: "Jay" }));
+    expect(res.status).toBe(200);
+
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(0);
+    const jay = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Jay" } },
+    });
+    expect(jay?.rating).toBe(1000);
+    expect(jay?.initialRating).toBeNull();
+
+    // And the deck offers Jay again.
+    asUser("voter1", "Vera");
+    const next = await (await GET(ctx({ id: event.id }))).json();
+    expect(next.candidateName).toBe("Jay");
+    expect(next.informativeVotes).toBe(0);
+  });
+
+  it("reset refuses a player who already has real games, and refuses non-managers", async () => {
+    const event = await seedEvent({ jayGames: 2 });
+    mockCheckOwnership.mockResolvedValue({
+      isOwner: true, isAdmin: false, session: { user: { id: "owner1", name: "Owner" } },
+    } as any);
+    const veteran = await resetSeed(ctx({ id: event.id }, { candidateName: "Jay" }));
+    expect(veteran.status).toBe(400);
+
+    asUser("voter1", "Vera");
+    const participant = await resetSeed(ctx({ id: event.id }, { candidateName: "Jay" }));
+    expect(participant.status).toBe(403);
   });
 
   it("lets the owner seed even without a linked player row", async () => {

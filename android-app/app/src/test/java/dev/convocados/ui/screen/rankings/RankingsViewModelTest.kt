@@ -92,6 +92,26 @@ class RankingsViewModelTest {
         coVerify { api.postKnowPlayerVote("e1", "Jay", "Carol", "candidate") }
     }
 
+    @Test
+    fun `reset know player calls api and reloads`() = runTest {
+        val event = EventDetail(id = "e1", title = "Game", dateTime = "2024-01-01T10:00:00Z", maxPlayers = 10)
+        coEvery { api.fetchEvent("e1") } returns event
+        coEvery { api.fetchRatings("e1", null) } returns PaginatedRatings(data = emptyList())
+        coEvery { api.fetchSeasons("e1") } returns SeasonsResponse(seasons = emptyList())
+        coEvery { api.postKnowPlayerReset("e1", "Jay") } returns OkResponse()
+
+        val vm = RankingsViewModel(api)
+        advanceUntilIdle()
+        vm.load("e1")
+        advanceUntilIdle()
+
+        vm.resetKnowPlayer("e1", "Jay")
+        advanceUntilIdle()
+
+        coVerify { api.postKnowPlayerReset("e1", "Jay") }
+        coVerify(atLeast = 2) { api.fetchRatings("e1", null) }
+    }
+
     private fun stubSeason(rank: SeasonRankPayload, board: LeaderboardPayload) {
         val event = EventDetail(id = "e1", title = "Game", dateTime = "2024-01-01T10:00:00Z", maxPlayers = 10)
         coEvery { api.fetchEvent("e1") } returns event

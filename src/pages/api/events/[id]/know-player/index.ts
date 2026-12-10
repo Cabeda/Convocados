@@ -37,7 +37,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const resolved = await resolveSeedingVoter(request, event);
   if ("error" in resolved) return Response.json({ error: resolved.error }, { status: resolved.status });
 
-  return Response.json(serializeNext(await nextComparison(event.id, resolved.voter)));
+  // `?candidate=` is the post-add deck asking for the player just named.
+  const preferred = new URL(request.url).searchParams.get("candidate") ?? undefined;
+  return Response.json(serializeNext(await nextComparison(event.id, resolved.voter, preferred)));
 };
 
 /**

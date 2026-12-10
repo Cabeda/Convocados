@@ -1760,7 +1760,10 @@ export const openApiSpec = {
       get: {
         summary: "Next 'know this player' comparison for the signed-in participant (names only, no ratings)",
         tags: ["Ratings"],
-        parameters: [eventIdParam],
+        parameters: [
+          eventIdParam,
+          { name: "candidate", in: "query", required: false, schema: { type: "string" }, description: "Serve this candidate first (the post-add deck); done when they are not rankable by this voter" },
+        ],
         responses: { "200": { description: "Next comparison or { done: true }" }, ...errorResponses },
       },
       post: {
@@ -1784,6 +1787,18 @@ export const openApiSpec = {
           content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
         },
         responses: { "200": { description: "Candidate dismissed for this voter" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/know-player/reset": {
+      post: {
+        summary: "Admin-only: clear a pre-debut player's ranking reads so the group ranks them again",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
+        },
+        responses: { "200": { description: "Seed reset" }, ...errorResponses },
       },
     },
     "/api/events/{id}/purge-player": {

@@ -290,6 +290,9 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
             KnowPlayerVoteRequest(candidateName, anchorName, choice),
         )
 
+    suspend fun postKnowPlayerReset(eventId: String, candidateName: String): OkResponse =
+        client.post("/api/events/$eventId/know-player/reset", KnowPlayerResetRequest(candidateName))
+
     suspend fun purgePlayer(eventId: String, name: String): OkResponse =
         client.delete("/api/events/$eventId/purge-player", PurgePlayerRequest(name))
 

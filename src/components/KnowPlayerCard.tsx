@@ -26,6 +26,10 @@ interface Props {
   showEmptyState?: boolean;
   /** Fired once the last pending newcomer is seeded. */
   onCompleted?: () => void;
+  /** Post-add deck: serve this player first; `done` when they are not rankable by this voter. */
+  preferredCandidateName?: string;
+  /** Fired once when the preferred candidate cannot be served (caller closes its dialog). */
+  onUnavailable?: () => void;
 }
 
 /** px of drag before a swipe commits; below it the card springs back. */
@@ -87,7 +91,7 @@ function SwipeBadge({
  * estimate. Renders nothing for signed-out/ineligible viewers and when
  * nothing is pending.
  */
-export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) {
+export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferredCandidateName, onUnavailable }: Props) {
   const theme = useTheme();
   const tt = useT();
   const [pair, setPair] = useState<NextPair | null>(null);
@@ -95,31 +99,43 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
   const [answered, setAnswered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const unavailableFiredRef = useRef(false);
+
+  const onUnavailableRef = useRef(onUnavailable);
+  useEffect(() => {
+    onUnavailableRef.current = onUnavailable;
+  });
+
+  const fireUnavailable = useCallback(() => {
+    if (!preferredCandidateName || unavailableFiredRef.current) return;
+    unavailableFiredRef.current = true;
+    onUnavailableRef.current?.();
+  }, [preferredCandidateName]);
 
   const fetchNext = useCallback(async () => {
     try {
       const next = (await apiRequest("GET /api/events/{id}/know-player", {
         params: { id: eventId },
+        ...(preferredCandidateName ? { query: { candidate: preferredCandidateName } } : {}),
       })) as NextPair;
-      setPair(
-        next && !next.done && next.candidateName && next.anchorName
-          ? next
-          : { done: true },
-      );
+      const usable = next && !next.done && next.candidateName && next.anchorName ? next : { done: true };
+      setPair(usable);
+      if (usable.done) fireUnavailable();
     } catch {
       setPair(null); // anonymous / ineligible / ratings off — stay invisible
+      fireUnavailable();
     }
     setLoading(false);
-  }, [eventId]);
+  }, [eventId, preferredCandidateName, fireUnavailable]);
 
-  useEffect(() => { fetchNext(); }, [fetchNext]);
+  useEffect(() => { void fetchNext(); }, [fetchNext]);
 
   const answer = async (choice: Choice) => {
     if (!pair?.candidateName || !pair.anchorName || busy) return;
     setBusy(true);
     setDrag(null);
-    dragStart.current = null;
+    dragStartRef.current = null;
     try {
       const res = (await apiRequest("POST /api/events/{id}/know-player", {
         params: { id: eventId },
@@ -141,21 +157,21 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted }: Props) 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (busy) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    dragStart.current = { x: e.clientX, y: e.clientY };
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
     setDrag({ x: 0, y: 0 });
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStart.current) return;
+    if (!dragStartRef.current) return;
     setDrag({
-      x: e.clientX - dragStart.current.x,
-      y: e.clientY - dragStart.current.y,
+      x: e.clientX - dragStartRef.current.x,
+      y: e.clientY - dragStartRef.current.y,
     });
   };
 
   const onPointerEnd = () => {
     const offset = drag;
-    dragStart.current = null;
+    dragStartRef.current = null;
     setDrag(null);
     if (!offset || busy) return;
     if (offset.x > SWIPE_THRESHOLD) void answer("candidate");
