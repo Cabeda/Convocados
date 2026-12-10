@@ -8,7 +8,8 @@ import SportsIcon from "@mui/icons-material/Sports";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { ThemeModeProvider } from "./ThemeModeProvider";
-import { PlayerProgressCard, type PlayerProgressData } from "./PlayerProgressCard";
+import { PlayerProgressCard } from "./PlayerProgressCard";
+import type { PlayerProgress } from "~/lib/playerProgress";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
@@ -52,7 +53,7 @@ interface StatsData {
     totalAssists?: number;
   };
   events: EventStats[];
-  progress?: PlayerProgressData;
+  progress?: PlayerProgress;
 }
 
 function StatCard({ label, value, color }: { label: string; value: string | number; color?: string }) {

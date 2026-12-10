@@ -377,6 +377,9 @@
     <string name="attendance_streak">Presença: %1$d%% · Sequência: %2$d</string>
     <string name="progress_streak">Sequência de %1$d jogos</string>
     <string name="progress_form">Forma</string>
+    <string name="form_w">V</string>
+    <string name="form_d">E</string>
+    <string name="form_l">D</string>
     <string name="progress_form_wins">%1$d dos últimos %2$d vencidos</string>
     <string name="next_up">A seguir</string>
     <string name="milestone_tier">Faltam %1$d RP para %2$s</string>

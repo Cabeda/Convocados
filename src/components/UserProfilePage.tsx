@@ -28,7 +28,8 @@ import { detectLocale } from "~/lib/i18n";
 import { dateFormatTag } from "~/lib/timezones";
 import { PAYMENT_DETAILS_HASH } from "~/lib/paymentDetailsLink";
 import { GameCard, type GameSummary } from "./GameCard";
-import { PlayerProgressCard, type PlayerProgressData } from "./PlayerProgressCard";
+import { PlayerProgressCard } from "./PlayerProgressCard";
+import type { PlayerProgress } from "~/lib/playerProgress";
 import { authClient } from "~/lib/auth.client";
 import { apiFetch, apiRequest, ApiError } from "~/lib/api/client";
 
@@ -135,7 +136,7 @@ function StatsTabContent({ userId, isOwnProfile, userName }: { userId: string; i
   const [data, setData] = useState<StatsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [progress, setProgress] = useState<PlayerProgressData | null>(null);
+  const [progress, setProgress] = useState<PlayerProgress | null>(null);
   const [progressGoals, setProgressGoals] = useState<number | null>(null);
 
   useEffect(() => {
@@ -150,7 +151,7 @@ function StatsTabContent({ userId, isOwnProfile, userName }: { userId: string; i
     if (!isOwnProfile) return;
     apiRequest("GET /api/me/stats")
       .then((body) => {
-        const me = body as { progress?: PlayerProgressData; summary?: { totalGoals?: number } };
+        const me = body as { progress?: PlayerProgress; summary?: { totalGoals?: number } };
         setProgress(me.progress ?? null);
         setProgressGoals(me.summary?.totalGoals ?? null);
       })

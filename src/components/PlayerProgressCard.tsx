@@ -12,24 +12,11 @@ import GroupIcon from "@mui/icons-material/Group";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import { useT } from "~/lib/useT";
 import type { TranslationKey } from "~/lib/i18n";
+import type { PlayerProgress, FormResult } from "~/lib/playerProgress";
 
-export interface ProgressBadge { id: string; earned: boolean; value: number; target: number }
-export interface ProgressSeason {
-  eventId: string; eventTitle: string; rp: number; tierName: string | null;
-  nextTierName: string | null; toNextRp: number | null; pct: number;
-  chaseName: string | null; chaseGap: number | null;
-}
-export interface ProgressMilestone {
-  kind: "tier" | "games50" | "mvp5" | "goals5"; remaining: number; pct: number;
-  toNextRp: number | null; nextTierName: string | null;
-}
-export interface PlayerProgressData {
-  form: string[]; formWins: number; streak: number; longestStreak: number; bestMonthGoals: number;
-  badges: ProgressBadge[];
-  quest: { play: { value: number; target: number }; score: { value: number; target: number }; vote: { value: number; target: number } };
-  milestone: ProgressMilestone | null;
-  season: ProgressSeason | null;
-}
+const FORM_KEYS: Record<FormResult, TranslationKey> = {
+  W: "statsFormW", D: "statsFormD", L: "statsFormL",
+};
 
 const BADGE_KEYS: Record<string, TranslationKey> = {
   firstWin: "statsBadgeFirstWin", tenGames: "statsBadgeTenGames", everPresent: "statsBadgeEverPresent",
@@ -47,7 +34,7 @@ const BADGE_ICONS: Record<string, typeof StarIcon> = {
  * standalone stats page and the own-profile stats tab so both stay identical.
  */
 export function PlayerProgressCard({ progress, avgRating, totalGoals, userName }: {
-  progress: PlayerProgressData;
+  progress: PlayerProgress;
   avgRating: number;
   totalGoals: number;
   userName: string;
@@ -103,7 +90,7 @@ export function PlayerProgressCard({ progress, avgRating, totalGoals, userName }
                     width: 22, height: 22, borderRadius: "50%", display: "grid", placeItems: "center",
                     fontSize: "0.65rem", fontWeight: 800, color: "common.white",
                     bgcolor: r === "W" ? "success.main" : r === "D" ? "grey.500" : "error.main",
-                  }}>{r}</Box>
+                  }}>{t(FORM_KEYS[r])}</Box>
                 ))}
                 <Typography variant="caption" sx={{ opacity: 0.85 }}>{t("statsFormWins", { wins: progress.formWins, total: progress.form.length })}</Typography>
               </Stack>

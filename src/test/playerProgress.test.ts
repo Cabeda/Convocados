@@ -57,9 +57,10 @@ describe("derivePlayerProgress", () => {
       totalGames: 20,
       totalMvps: 5,
       totalGoals: 10,
-      season: { ...base.season!, toNextRp: 25 },
+      season: { ...base.season!, toNextRp: 3 },
     });
-    expect(p.milestone).toMatchObject({ kind: "tier", remaining: 1, toNextRp: 25, nextTierName: "Platinum" });
+    // RP_WIN = 3: 3 RP to the next tier is one win away.
+    expect(p.milestone).toMatchObject({ kind: "tier", remaining: 1, toNextRp: 3, nextTierName: "Platinum" });
   });
 
   it("falls back to the next-5-goals milestone with no season", () => {

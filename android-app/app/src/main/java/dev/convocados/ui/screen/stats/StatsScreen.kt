@@ -273,7 +273,7 @@ private fun ProgressHero(progress: PlayerProgress, summary: dev.convocados.data.
                         Box(
                             Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(bg),
                             contentAlignment = Alignment.Center,
-                        ) { Text(r, color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text(formLetter(r), color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                     Text(stringResource(R.string.progress_form_wins, progress.formWins, progress.form.size),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -363,6 +363,15 @@ private fun QuestRow(label: String, value: Int, target: Int) {
         )
     }
 }
+
+@Composable
+private fun formLetter(r: String): String = stringResource(
+    when (r) {
+        "W" -> R.string.form_w
+        "D" -> R.string.form_d
+        else -> R.string.form_l
+    },
+)
 
 private fun badgeEmoji(id: String): String = when (id) {
     "firstWin" -> "🏅"

@@ -377,6 +377,9 @@
     <string name="attendance_streak">Présence : %1$d%% · Série : %2$d</string>
     <string name="progress_streak">Série de %1$d matchs</string>
     <string name="progress_form">Forme</string>
+    <string name="form_w">V</string>
+    <string name="form_d">N</string>
+    <string name="form_l">D</string>
     <string name="progress_form_wins">%1$d des %2$d derniers gagnés</string>
     <string name="next_up">Prochain objectif</string>
     <string name="milestone_tier">Encore %1$d RP avant %2$s</string>

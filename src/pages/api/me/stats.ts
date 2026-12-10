@@ -214,7 +214,9 @@ export const GET: APIRoute = async ({ request }) => {
       const eventHistory = enrichedHistoryByEvent.get(r.eventId) ?? [];
       const attendanceResult = calculateAttendance(eventHistory);
       const playerName = playerNameByEvent.get(r.eventId) ?? userName;
-      const playerAttendance = attendanceResult.players.find((p) => p.name === playerName);
+      const playerAttendance = attendanceResult.players.find(
+        (p) => p.name.toLowerCase() === playerName.toLowerCase(),
+      );
 
       return {
         eventId: r.eventId,
@@ -329,12 +331,15 @@ export const GET: APIRoute = async ({ request }) => {
   // fail because a Season replay did.
   let season: PlayerProgressSeason | null = null;
   try {
+    const actives = eventsByGames.length > 0
+      ? await prisma.season.findMany({
+          where: { OR: eventsByGames.map((ev) => activeSeasonWhere(ev.eventId, now)) },
+          orderBy: { registrationOpensAt: "desc" },
+          select: { id: true, eventId: true },
+        })
+      : [];
     for (const ev of eventsByGames) {
-      const active = await prisma.season.findFirst({
-        where: activeSeasonWhere(ev.eventId, now),
-        orderBy: { registrationOpensAt: "desc" },
-        select: { id: true },
-      });
+      const active = actives.find((s) => s.eventId === ev.eventId);
       if (!active) continue;
       const payload = await getSeasonRankPayload(ev.eventId, active.id);
       const mineName = (playerNameByEvent.get(ev.eventId) ?? "").toLowerCase();

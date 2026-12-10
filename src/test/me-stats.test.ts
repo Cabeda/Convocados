@@ -138,6 +138,71 @@ describe("GET /api/me/stats", () => {
     expect(body.progress.season).toBeNull();
   });
 
+  it("derives progress inputs from played games, rosters, goals and votes", async () => {
+    const user = await seedUser();
+    const event = await seedEvent("evt-progress-full", "Full Progress Game");
+    await prisma.playerRating.create({
+      data: {
+        eventId: event.id, userId: user.id, name: user.name,
+        rating: 1200, gamesPlayed: 12, wins: 7, draws: 2, losses: 3,
+      },
+    });
+    const player = await prisma.player.create({
+      data: { eventId: event.id, userId: user.id, name: user.name },
+    });
+    // Roster name differs in case from the rating name on purpose: streak and
+    // longestStreak must agree (case-insensitive identity, finding: mixed rules).
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "stats user" }, { name: "Bob" }, { name: "Cleo" }] },
+      { team: "B", players: [{ name: "Dan" }, { name: "Eli" }, { name: "Fred" }] },
+    ]);
+    const fortyDaysAgo = new Date(Date.now() - 40 * 86_400_000);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: fortyDaysAgo, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 0, scoreTwo: 2, teamsSnapshot: snapshot,
+      },
+    });
+    const recent = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1, teamsSnapshot: snapshot,
+      },
+    });
+    await prisma.matchEvent.create({
+      data: { gameHistoryId: recent.id, type: "goal", scorerName: user.name, count: 3, team: "one" },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: recent.id, voterPlayerId: player.id, voterName: user.name,
+        votedForPlayerId: "someone-else", votedForName: "Bob",
+      },
+    });
+
+    vi.mocked(authenticateRequest).mockResolvedValue(null);
+    vi.mocked(getSession).mockResolvedValue({ user: { id: user.id, name: user.name } } as any);
+
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    // Attendance streak resolves despite the case-differing roster name.
+    // Both seeded games were played, so the run is 2 (form is L then W).
+    expect(body.events[0].attendance.currentStreak).toBe(2);
+    expect(body.progress.form).toEqual(["L", "W"]);
+    expect(body.progress.formWins).toBe(1);
+    expect(body.progress.streak).toBe(2);
+    expect(body.progress.longestStreak).toBe(2);
+    expect(body.progress.bestMonthGoals).toBe(3);
+    expect(body.progress.badges.find((b: any) => b.id === "hatTrick").earned).toBe(true);
+    expect(body.progress.quest).toEqual({
+      play: { value: 1, target: 3 },
+      score: { value: 1, target: 1 },
+      vote: { value: 1, target: 1 },
+    });
+    expect(body.progress.milestone).toMatchObject({ kind: "goals5", remaining: 2 });
+  });
+
   it("handles OAuth bearer token authentication", async () => {
     const user = await seedUser();
     vi.mocked(authenticateRequest).mockResolvedValue({ userId: user.id, clientId: "test", scopes: ["*"], authMethod: "oauth" as const });

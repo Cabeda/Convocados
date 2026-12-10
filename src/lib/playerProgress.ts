@@ -5,6 +5,8 @@
  * single nearest milestone, and the active-Season chase target.
  */
 
+import { RP_WIN } from "./seasonRank";
+
 export type BadgeId =
   | "firstWin"
   | "tenGames"
@@ -60,7 +62,7 @@ export type MilestoneKind = "tier" | "games50" | "mvp5" | "goals5";
 
 export interface PlayerMilestone {
   kind: MilestoneKind;
-  /** Estimated games until done (tier: RP / ~30 per good game). */
+  /** Estimated games until done (tier: RP toNext / RP_WIN, the win payout). */
   remaining: number;
   pct: number;
   toNextRp: number | null;
@@ -103,7 +105,7 @@ export function derivePlayerProgress(input: PlayerProgressInput): PlayerProgress
   if (input.season?.tierName && input.season.toNextRp !== null && input.season.nextTierName) {
     candidates.push({
       kind: "tier",
-      remaining: Math.max(1, Math.ceil(input.season.toNextRp / 30)),
+      remaining: Math.max(1, Math.ceil(input.season.toNextRp / RP_WIN)),
       pct: input.season.pct,
       toNextRp: input.season.toNextRp,
       nextTierName: input.season.nextTierName,

@@ -377,6 +377,9 @@
     <string name="attendance_streak">Asistencia: %1$d%% · Racha: %2$d</string>
     <string name="progress_streak">Racha de %1$d partidos</string>
     <string name="progress_form">Forma</string>
+    <string name="form_w">V</string>
+    <string name="form_d">E</string>
+    <string name="form_l">D</string>
     <string name="progress_form_wins">%1$d de los últimos %2$d ganados</string>
     <string name="next_up">Siguiente</string>
     <string name="milestone_tier">Faltan %1$d RP para %2$s</string>
