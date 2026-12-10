@@ -77,7 +77,7 @@ class StakesUiTest {
             data = data, scenarioIndex = index, onScenario = onScenario, teamNames = "Lions" to "Tigers",
             crewOf = { mapOf("Ana" to "Reds", "Bruno" to "Blues")[it] },
             stakes = mapOf("Ana" to PlayerStakeView(3, 3, 9, 2, 2), "Bruno" to PlayerStakeView(0, 0, 4, 1, 3)),
-            liveCrewScore = emptyMap(), onDismiss = onDismiss,
+            liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = onDismiss,
         )
     }
 
@@ -103,6 +103,19 @@ class StakesUiTest {
         composeRule.onNodeWithTag("stakes-counted-c2").assertTextEquals("Bruno")
     }
 
+    @Test fun `the names under a crew follow the same live lineup as its score`() {
+        val answered = preview.copy(scenarios = listOf(scenario("teamOne", 3, 0)))
+        themed {
+            StakesSheet(
+                data = answered, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = emptyMap(),
+                liveCrewScore = mapOf("c1" to 0.0), liveCrewMembers = mapOf("c1" to listOf("Bia")), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("Reds 0 pts #1 of the table ▲1")).assertIsDisplayed()
+        composeRule.onNodeWithTag("stakes-counted-c1").assertTextEquals("Bia")
+    }
+
     @Test fun `choosing a result tells the page which one`() {
         val chosen = mutableListOf<Int>()
         themed(sheet(preview, onScenario = { chosen += it }))
@@ -121,7 +134,7 @@ class StakesUiTest {
             StakesSheet(
                 data = preview, scenarioIndex = 2, onScenario = {}, teamNames = "Lions" to "Tigers",
                 crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6, 1, 4)),
-                liveCrewScore = emptyMap(), onDismiss = {},
+                liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = {},
             )
         }
         composeRule.onNode(hasText("+0 RP → 6 RP · Silver · Place 4")).assertIsDisplayed()
@@ -133,7 +146,7 @@ class StakesUiTest {
             StakesSheet(
                 data = preview, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
                 crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6)),
-                liveCrewScore = emptyMap(), onDismiss = {},
+                liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = {},
             )
         }
         composeRule.onNode(hasText("+0 RP → 6 RP")).assertIsDisplayed()

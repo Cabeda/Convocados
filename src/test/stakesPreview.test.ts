@@ -6,6 +6,7 @@ import {
   countedMembers,
   crewMapFromLineup,
   liveContribution,
+  liveCrewMembers,
   liveCrewRoundScore,
   projectStakes,
   roundPoints,
@@ -81,6 +82,18 @@ describe("stakesPreview — scoring helpers", () => {
       points,
     );
     expect(roundScore).toEqual({ c1: 1.5 });
+  });
+
+  it("lists the live names behind each Crew's live score from the same roster", () => {
+    const members = liveCrewMembers(
+      [
+        { name: "Ana", side: "teamOne" },
+        { name: "Bia", side: "teamTwo" },
+        { name: "Guest", side: "teamOne" },
+      ],
+      { Ana: { crewId: "c1", crewName: "Sharks" }, Bia: { crewId: "c1", crewName: "Sharks" }, Guest: null },
+    );
+    expect(members).toEqual({ c1: ["Ana", "Bia"] });
   });
 });
 

@@ -45,6 +45,20 @@ describe("StakesPreview (Crew race strip)", () => {
     expect(screen.getByTestId("stakes-preview")).toHaveTextContent("3 pts");
   });
 
+  it("names the live lineup behind a live score, not the last projection's lineup", () => {
+    renderWithTheme(
+      <StakesPreview
+        seasonName="Season 1" roundAvailable roundsCounted={3}
+        scenario={{ ...scenario, players: [stake("Ana", "c1", "Sharks", 3)] }}
+        liveRoundScore={{ c1: 0 }}
+        liveMembers={{ c1: ["Bia"] }}
+      />,
+    );
+    expect(screen.getByTestId("stakes-preview")).toHaveTextContent("0 pts");
+    expect(screen.getByTestId("stakes-counted-c1")).toHaveTextContent("Bia");
+    expect(screen.getByTestId("stakes-counted-c1")).not.toHaveTextContent("Ana");
+  });
+
   it("names the members whose points count toward each Crew's projected result", () => {
     renderWithTheme(
       <StakesPreview

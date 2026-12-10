@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
 import dev.convocados.data.api.StakesPreview
-import dev.convocados.data.api.StakesScenario
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.seasons.formatRpDelta
@@ -64,6 +63,8 @@ fun StakesSheet(
     stakes: Map<String, PlayerStakeView>,
     /** Live round score per Crew while a move is still being confirmed by the server. */
     liveCrewScore: Map<String, Double>,
+    /** The lineup names behind [liveCrewScore], from the same current lineup. */
+    liveCrewMembers: Map<String, List<String>>,
     onDismiss: () -> Unit,
 ) {
     val scenario = data.scenarioAt(scenarioIndex)
@@ -104,9 +105,13 @@ fun StakesSheet(
                             }
                         }
                     }
-                    CrewTable(data, scenario, scenario.crews.sortedBy { it.positionAfter }.map { c ->
+                    val crews = scenario.crews.sortedBy { it.positionAfter }
+                    val membersByCrew = crews.associate { c ->
+                        c.crewId to if (liveCrewScore.containsKey(c.crewId)) liveCrewMembers[c.crewId].orEmpty() else countedMembers(scenario, c.crewId)
+                    }
+                    CrewTable(data, crews.map { c ->
                         CrewChip(c.crewId, c.name, liveCrewScore[c.crewId] ?: c.roundScore.toDouble(), c.positionAfter, c.passed)
-                    })
+                    }, membersByCrew)
                 } else {
                     Text(
                         stringResource(R.string.story_stakes_no_round, data.roundsCounted),
@@ -165,7 +170,7 @@ private fun yourResultLine(mine: PlayerStakeView): String {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CrewTable(data: StakesPreview, scenario: StakesScenario, chips: List<CrewChip>) {
+private fun CrewTable(data: StakesPreview, chips: List<CrewChip>, membersByCrew: Map<String, List<String>>) {
     if (chips.isEmpty()) return
     Column(Modifier.testTag("stakes-crews")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,7 +181,7 @@ private fun CrewTable(data: StakesPreview, scenario: StakesScenario, chips: List
             chips.forEach { c ->
                 Column {
                     CrewChipView(c, withPlace = true)
-                    val members = countedMembers(scenario, c.crewId)
+                    val members = membersByCrew[c.crewId].orEmpty()
                     if (members.isNotEmpty()) {
                         Text(
                             members.joinToString(", "),

@@ -12,6 +12,8 @@ export interface StakesPreviewProps {
   scenario: StakesScenario | null;
   /** Live round score per Crew, derived client-side while teams are dragged. */
   liveRoundScore?: Record<string, number>;
+  /** The lineup names behind `liveRoundScore`, from the same live roster. */
+  liveMembers?: Record<string, string[]>;
 }
 
 /**
@@ -20,7 +22,7 @@ export interface StakesPreviewProps {
  * team panels; this strip shows only the one thing that is not per-player: where
  * each Crew would sit in the table under the selected result.
  */
-export function StakesPreview({ seasonName, roundAvailable, roundsCounted, scenario, liveRoundScore }: StakesPreviewProps) {
+export function StakesPreview({ seasonName, roundAvailable, roundsCounted, scenario, liveRoundScore, liveMembers }: StakesPreviewProps) {
   const t = useT();
 
   if (!roundAvailable) {
@@ -45,12 +47,14 @@ export function StakesPreview({ seasonName, roundAvailable, roundsCounted, scena
       <Stack direction="row" spacing={0.75} sx={{ flexWrap: "wrap" }}>
         {crews.map((c) => {
           const color = crewColor(c.crewId);
-          const score = liveRoundScore?.[c.crewId] ?? c.roundScore;
+          const liveScore = liveRoundScore?.[c.crewId];
+          const score = liveScore ?? c.roundScore;
           const up = c.passed > 0;
           const down = c.passed < 0;
-          // Who counts toward this Crew's projected score — the same rows it was
-          // computed from, so the names and the number always agree.
-          const members = countedMembers(scenario, c.crewId);
+          // Who counts toward this Crew's projected score — the same live roster
+          // as a live score, the scenario rows otherwise, so the names and the
+          // number always agree.
+          const members = liveScore !== undefined ? (liveMembers?.[c.crewId] ?? []) : countedMembers(scenario, c.crewId);
           return (
             <Box key={c.crewId} data-testid={`stakes-crew-${c.crewId}`} sx={{ display: "flex", flexDirection: "column", gap: 0.25, maxWidth: 240 }}>
               <Chip

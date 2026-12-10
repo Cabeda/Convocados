@@ -40,15 +40,19 @@ fun liveContribution(teamOne: List<String>, teamTwo: List<String>, outcome: Stri
     return map
 }
 
-/** A Crew's round score: the mean of its members in the lineup. */
-fun liveCrewRoundScore(roster: List<String>, crewByPlayer: Map<String, CrewRef?>, contributionByPlayer: Map<String, Int>): Map<String, Double> {
-    val points = LinkedHashMap<String, MutableList<Int>>()
+/** The roster names behind each Crew's live score, from the same roster and Crew map. */
+fun liveCrewMembers(roster: List<String>, crewByPlayer: Map<String, CrewRef?>): Map<String, List<String>> {
+    val members = LinkedHashMap<String, MutableList<String>>()
     for (name in roster) {
         val crew = crewByPlayer[name] ?: continue
-        points.getOrPut(crew.crewId) { mutableListOf() }.add(contributionByPlayer[name] ?: 0)
+        members.getOrPut(crew.crewId) { mutableListOf() }.add(name)
     }
-    return points.mapValues { (_, list) -> list.sum().toDouble() / list.size }
+    return members
 }
+
+/** A Crew's round score: the mean of its members in the lineup. */
+fun liveCrewRoundScore(roster: List<String>, crewByPlayer: Map<String, CrewRef?>, contributionByPlayer: Map<String, Int>): Map<String, Double> =
+    liveCrewMembers(roster, crewByPlayer).mapValues { (_, names) -> names.sumOf { contributionByPlayer[it] ?: 0 }.toDouble() / names.size }
 
 /**
  * The lineup players whose points make up a Crew's projected round score, in lineup order. A guest,

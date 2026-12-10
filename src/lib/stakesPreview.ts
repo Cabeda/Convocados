@@ -169,23 +169,30 @@ export function countedMembers(scenario: StakesScenario, crewId: string): string
   return scenario.players.filter((p) => p.crewId === crewId).map((p) => p.name);
 }
 
+/** The roster names behind each Crew's live score, from the same roster and Crew map. */
+export function liveCrewMembers(
+  roster: ReadonlyArray<{ name: string; side: Side }>,
+  crewByPlayer: Record<string, { crewId: string; crewName: string } | null>,
+): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const { name } of roster) {
+    const crew = crewByPlayer[name];
+    if (!crew) continue;
+    (map[crew.crewId] ??= []).push(name);
+  }
+  return map;
+}
+
 /** A Crew's round score (mean of its lineup members) over the given roster. */
 export function liveCrewRoundScore(
   roster: ReadonlyArray<{ name: string; side: Side }>,
   crewByPlayer: Record<string, { crewId: string; crewName: string } | null>,
   contributionByPlayer: Record<string, number>,
 ): Record<string, number> {
-  const points = new Map<string, number[]>();
-  for (const { name } of roster) {
-    const crew = crewByPlayer[name];
-    if (!crew) continue;
-    const list = points.get(crew.crewId) ?? [];
-    list.push(contributionByPlayer[name] ?? 0);
-    points.set(crew.crewId, list);
-  }
   const map: Record<string, number> = {};
-  for (const [crewId, list] of points) {
-    map[crewId] = list.reduce((sum, value) => sum + value, 0) / list.length;
+  for (const [crewId, names] of Object.entries(liveCrewMembers(roster, crewByPlayer))) {
+    const points = names.map((name) => contributionByPlayer[name] ?? 0);
+    map[crewId] = points.reduce((sum, value) => sum + value, 0) / points.length;
   }
   return map;
 }

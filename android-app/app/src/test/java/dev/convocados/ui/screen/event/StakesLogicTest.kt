@@ -14,6 +14,7 @@ import dev.convocados.ui.screen.event.story.crewChips
 import dev.convocados.ui.screen.event.story.crewColorArgb
 import dev.convocados.ui.screen.event.story.crewMapFromLineup
 import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewMembers
 import dev.convocados.ui.screen.event.story.liveCrewRoundScore
 import dev.convocados.ui.screen.event.story.scenarioAt
 import dev.convocados.ui.screen.event.story.stakeMap
@@ -56,6 +57,11 @@ class StakesLogicTest {
         assertEquals(CrewRef("c1", "Reds"), map["Ana"])
         assertTrue("Bruno" in map && map["Bruno"] == null)
         assertFalse("Guest" in map)
+    }
+
+    @Test fun `the live members are the current lineup grouped by crew`() {
+        val crews = mapOf("Ana" to CrewRef("c1", "Reds"), "Bia" to CrewRef("c1", "Reds"), "Guest" to null)
+        assertEquals(mapOf("c1" to listOf("Ana", "Bia")), liveCrewMembers(listOf("Ana", "Bia", "Guest"), crews))
     }
 
     @Test fun `a crew's round score is the mean of its people in the lineup`() {
