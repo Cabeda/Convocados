@@ -334,6 +334,8 @@
     <string name="know_player_progress">%1$s wird eingeordnet · %2$d/%3$d Stimmen</string>
     <string name="know_player_done">Fertig — danke! Die Teams sind gerade fairer geworden.</string>
     <string name="know_player_all_done">Alle hier haben bereits eine Rating-Einschätzung. Neue Spieler erscheinen hier, sobald sie beitreten.</string>
+    <string name="know_player_reset_seed">Ranking-Stimmen zurücksetzen</string>
+    <string name="know_player_reset_confirm">Die Stimmen zu %1$s löschen und von vorne anfangen? Das Rating geht auf 1000 zurück, bis die Gruppe ihn erneut einordnet.</string>
     <string name="set_initial_rating">Startwertung festlegen</string>
     <string name="set_initial_rating_confirm">Startwertung für %1$s festlegen</string>
     <string name="initial_rating">Initial</string>

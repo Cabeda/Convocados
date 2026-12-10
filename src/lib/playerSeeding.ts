@@ -58,7 +58,7 @@ export interface SeedingEstimate {
 }
 
 /**
- * The anchor nearest the current estimate (the binary-search step), skipping
+ * The anchor nearest the current estimate (the insertion-search step), skipping
  * names already asked about. Deterministic: ties keep the first ladder entry
  * in ascending rating order.
  */

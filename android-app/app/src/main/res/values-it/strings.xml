@@ -334,6 +334,8 @@
     <string name="know_player_progress">Classificazione di %1$s · %2$d/%3$d letture</string>
     <string name="know_player_done">Fatto — grazie! Le squadre sono appena diventate più equilibrate.</string>
     <string name="know_player_all_done">Tutti qui hanno già una lettura del rating. I nuovi giocatori appariranno qui quando si uniranno.</string>
+    <string name="know_player_reset_seed">Azzera i voti di classifica</string>
+    <string name="know_player_reset_confirm">Cancellare i voti su %1$s e ricominciare? Il rating torna a 1000 finché il gruppo non lo classifica di nuovo.</string>
     <string name="set_initial_rating">Imposta valutazione iniziale</string>
     <string name="set_initial_rating_confirm">Imposta la valutazione iniziale per %1$s</string>
     <string name="initial_rating">Iniziale</string>

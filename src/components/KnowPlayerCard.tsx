@@ -180,6 +180,12 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
     else if (offset.y > SWIPE_THRESHOLD) void answer("tie");
   };
 
+  // A cancelled drag (system gesture, scroll takeover) never commits a vote.
+  const onPointerCancel = () => {
+    dragStartRef.current = null;
+    setDrag(null);
+  };
+
   if (loading) return showEmptyState ? <CircularProgress size={20} /> : null;
 
   if (pair?.done || !pair) {
@@ -238,7 +244,7 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
-            onPointerCancel={onPointerEnd}
+            onPointerCancel={onPointerCancel}
             onDragStart={(e) => e.preventDefault()}
             sx={{
               position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",

@@ -228,7 +228,7 @@ export async function nextComparison(
   // Order that minimises total questions when a creator adds a pile of names
   // and swipes through them: finish whoever is already started (most reads
   // first — each finished player joins the ladder as a real anchor, so the
-  // next insertion is a true binary search), then untouched players in
+  // next insertion searches a real ladder), then untouched players in
   // roster (join) order. Round-robin by fewest votes would spend early
   // questions against the all-1000 prior crowd and context-switch constantly.
   const candidates = ctx.roster
@@ -395,16 +395,21 @@ export async function dismissCandidate(
     });
   }
 
-  const ping = await prisma.inAppNotification.findFirst({
-    where: {
-      userId: voter.userId,
-      eventId,
-      type: "know_player",
-      readAt: null,
-      body: { contains: `"name":${JSON.stringify(candidate.name)}` },
-    },
+  // Match on the parsed name, not SQL LIKE: `_`/`%` in a name are wildcards
+  // there and could clear a different player's ping.
+  const pings = await prisma.inAppNotification.findMany({
+    where: { userId: voter.userId, eventId, type: "know_player", readAt: null },
     orderBy: { createdAt: "desc" },
-    select: { id: true },
+    take: 20,
+    select: { id: true, body: true },
+  });
+  const ping = pings.find((p) => {
+    try {
+      const params = JSON.parse(p.body.slice(p.body.indexOf(":") + 1)) as { name?: unknown };
+      return params.name === candidate.name;
+    } catch {
+      return false;
+    }
   });
   if (ping) {
     await prisma.inAppNotification.update({ where: { id: ping.id }, data: { readAt: new Date() } });
@@ -426,7 +431,16 @@ export async function resetCandidate(
   actorId: string | null,
 ): Promise<RecordVoteResult> {
   const ctx = await loadContext(eventId, "");
-  const candidate = ctx.roster.find((p) => sameName(p.name, candidateName));
+  let candidate = ctx.roster.find((p) => sameName(p.name, candidateName));
+  if (!candidate) {
+    // Rankings lists every seeded group member, not only the current game's
+    // participants — fall back to the group roster so the button never lies.
+    const ep = await prisma.eventPlayer.findFirst({
+      where: { eventId, name: candidateName },
+      select: { name: true, userId: true },
+    });
+    if (ep) candidate = { ...ep, imageUrl: null };
+  }
   if (!candidate) return { ok: false, status: 400, error: "That player is not in this game." };
   const row = ctx.ratingByName.get(candidate.name);
   if (row && row.gamesPlayed > 0) {

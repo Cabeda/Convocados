@@ -108,6 +108,29 @@ describe("KnowPlayerCard", () => {
     );
   });
 
+  it("a cancelled drag past the threshold posts nothing", async () => {
+    apiRequest.mockResolvedValueOnce({
+      done: false,
+      candidateName: "Jay",
+      anchorName: "Carol",
+      informativeVotes: 0,
+      votesNeeded: 5,
+    });
+
+    renderWithTheme(<KnowPlayerCard eventId="e1" />);
+    const card = await screen.findByTestId("know-player-swipe-card");
+    fireEvent.pointerDown(card, { clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(card, { clientX: 300, clientY: 100, pointerId: 1 });
+    fireEvent.pointerCancel(card, { clientX: 300, clientY: 100, pointerId: 1 });
+
+    await waitFor(() =>
+      expect(apiRequest).not.toHaveBeenCalledWith(
+        "POST /api/events/{id}/know-player",
+        expect.anything(),
+      ),
+    );
+  });
+
   it("sends a skip for 'don't know' and never renders when nothing is pending", async () => {
     apiRequest
       .mockResolvedValueOnce({

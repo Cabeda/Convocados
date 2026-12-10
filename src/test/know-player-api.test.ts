@@ -382,6 +382,39 @@ describe("Know this player — seeding API", () => {
     expect(participant.status).toBe(403);
   });
 
+  it("coalesces join pings: two different newcomers within the hour produce one ping", async () => {
+    const event = await seedEvent();
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Marco" } });
+    const lite = { id: event.id, title: event.title, ownerId: "owner1", eloEnabled: true };
+    await notifyKnowPlayer(lite, "Jay", `http://localhost/events/${event.id}`);
+    await notifyKnowPlayer(lite, "Marco", `http://localhost/events/${event.id}`);
+
+    const jobs = await prisma.notificationJob.findMany({ where: { eventId: event.id, type: "know_player" } });
+    expect(jobs).toHaveLength(1);
+    expect(JSON.parse(jobs[0].payload).params.name).toBe("Jay");
+  });
+
+  it("does not ping about a newcomer already seeded by three consistent reads (bracket rule)", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+    // Beat 1000, beat 1075, lose to 1150 → bracket [1075, 1150], seeded at 3 reads.
+    for (const [anchorName, choice] of [
+      ["C1000", "candidate"],
+      ["D1075", "candidate"],
+      ["E1150", "anchor"],
+    ] as const) {
+      const res = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName, choice }));
+      expect(res.status).toBe(200);
+    }
+
+    await notifyKnowPlayer(
+      { id: event.id, title: event.title, ownerId: "owner1", eloEnabled: true },
+      "Jay",
+      `http://localhost/events/${event.id}`,
+    );
+    expect(await prisma.notificationJob.count({ where: { eventId: event.id, type: "know_player" } })).toBe(0);
+  });
+
   it("lets the owner seed even without a linked player row", async () => {
     const event = await seedEvent();
     asUser("owner1", "Owner");

@@ -56,7 +56,7 @@ describe("playerSeeding — pairwise placement", () => {
     expect(r.rating).toBeGreaterThan(1000);
   });
 
-  it(`needs ${SEED_VOTES_NEEDED} informative votes to be seeded and sigma shrinks`, () => {
+  it("seeds early once the bracket narrows to ≤80 (3 consistent reads); sigma shrinks by the full run", () => {
     const seq: SeedingVote[] = [];
     // True level ~1100: beat everyone below, lose to the top anchor.
     seq.push(vote("P2", 1000, "candidate"));
