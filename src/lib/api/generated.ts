@@ -1092,6 +1092,14 @@ export interface ApiOperations {
       choice: "candidate" | "anchor" | "tie" | "skip";
     };
   };
+  "POST /api/events/{id}/know-player/dismiss": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+    };
+  };
   "DELETE /api/events/{id}/purge-player": {
     params: {
       id: string;

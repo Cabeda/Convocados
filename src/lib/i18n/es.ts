@@ -455,6 +455,8 @@ const es: TranslationKeys = {
   knowPlayerDone: "Hecho — ¡gracias! Los equipos acaban de ser más equilibrados.",
   knowPlayerAllDone: "Todos aquí ya tienen una lectura de rating. Los nuevos jugadores aparecerán aquí al unirse.",
   knowPlayerRankButton: "Valorar jugadores nuevos",
+  knowPlayerActionRank: "Valorar a {name}",
+  knowPlayerActionDontKnow: "No conozco a {name}",
   notifyKnowPlayer: "¿Conoces a {name}? Valóralo en menos de un minuto",
   editRating: "Editar",
   eloHowItWorks: "Cómo funciona el ELO",

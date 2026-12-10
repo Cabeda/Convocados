@@ -12,6 +12,7 @@ import { checkOwnership } from "~/lib/auth.helpers.server";
 const mockCheckOwnership = vi.mocked(checkOwnership);
 
 import { GET, POST } from "~/pages/api/events/[id]/know-player/index";
+import { POST as dismiss } from "~/pages/api/events/[id]/know-player/dismiss";
 import { notifyKnowPlayer } from "~/lib/playerSeeding.server";
 
 function ctx(params: Record<string, string>, body?: unknown) {
@@ -156,8 +157,11 @@ describe("Know this player — seeding API", () => {
     const event = await seedEvent();
     asUser("voter1", "Vera");
 
+    // Answers may seed Jay before 5 reads once his bracket narrows (≥3 reads,
+    // ≤80 wide) — stop as soon as the server says done.
     for (let i = 0; i < 5; i++) {
       const next = await (await GET(ctx({ id: event.id }))).json();
+      if (next.done) break;
       expect(next.candidateName).toBe("Jay");
       const res = await POST(ctx({ id: event.id }, {
         candidateName: next.candidateName,
@@ -166,6 +170,7 @@ describe("Know this player — seeding API", () => {
       }));
       expect(res.status).toBe(200);
     }
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id, candidateName: "Jay" } })).toBeGreaterThanOrEqual(3);
 
     const jay = await prisma.playerRating.findUnique({
       where: { eventId_name: { eventId: event.id, name: "Jay" } },
@@ -276,6 +281,53 @@ describe("Know this player — seeding API", () => {
       `http://localhost/events/${event.id}`,
     );
     expect(await prisma.notificationJob.count({ where: { eventId: event.id, type: "know_player" } })).toBe(0);
+  });
+
+  it("finishes a started candidate before starting a fresh one (creator rapid mode)", async () => {
+    const event = await seedEvent();
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Marco" } });
+    asUser("voter1", "Vera");
+
+    // One read on Marco (not the first name on the roster) — the deck now
+    // keeps serving Marco until he is placed, instead of round-robining.
+    const res = await POST(ctx({ id: event.id }, { candidateName: "Marco", anchorName: "C1000", choice: "candidate" }));
+    expect(res.status).toBe(200);
+
+    const next = await (await GET(ctx({ id: event.id }))).json();
+    expect(next.candidateName).toBe("Marco");
+  });
+
+  it("one-tap 'don't know him' from a notification excludes the candidate and marks the ping read", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+    const notif = await prisma.inAppNotification.create({
+      data: {
+        userId: "voter1",
+        eventId: event.id,
+        type: "know_player",
+        title: event.title,
+        body: `notifyKnowPlayer:${JSON.stringify({ name: "Jay" })}`,
+        url: `/events/${event.id}?knowPlayer=1`,
+      },
+    });
+
+    const res = await dismiss(ctx({ id: event.id }, { candidateName: "Jay" }));
+    expect(res.status).toBe(200);
+
+    const vote = await prisma.knowPlayerVote.findFirst({ where: { eventId: event.id, candidateName: "Jay" } });
+    expect(vote?.choice).toBe("skip");
+    expect(vote?.anchorName).toBe("");
+
+    const next = await (await GET(ctx({ id: event.id }))).json();
+    expect(next.done).toBe(true);
+
+    const updated = await prisma.inAppNotification.findUnique({ where: { id: notif.id } });
+    expect(updated?.readAt).not.toBeNull();
+
+    // Idempotent: tapping again is fine.
+    const again = await dismiss(ctx({ id: event.id }, { candidateName: "Jay" }));
+    expect(again.status).toBe(200);
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id, candidateName: "Jay" } })).toBe(1);
   });
 
   it("lets the owner seed even without a linked player row", async () => {

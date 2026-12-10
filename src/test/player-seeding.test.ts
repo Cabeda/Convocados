@@ -63,7 +63,10 @@ describe("playerSeeding — pairwise placement", () => {
     seq.push(vote("P4", 1150, "anchor"));
     seq.push(vote("P3", 1075, "candidate"));
     let r = applySeedingVotes(seq);
-    expect(r.seeded).toBe(false);
+    // Bracket [1075, 1150] is already ≤80 wide after 3 consistent reads —
+    // placed well enough for balanced teams, no need to burn all 5.
+    expect(r.bracketHigh - r.bracketLow).toBeLessThanOrEqual(80);
+    expect(r.seeded).toBe(true);
 
     seq.push(vote("P1", 925, "candidate"));
     seq.push(vote("P0", 850, "candidate"));
@@ -73,6 +76,15 @@ describe("playerSeeding — pairwise placement", () => {
     expect(r.sigma).toBeLessThan(DEFAULT_SIGMA);
     expect(r.rating).toBeGreaterThan(1000);
     expect(r.rating).toBeLessThan(1200);
+  });
+
+  it("contradictory answers keep the bracket wide — no early seeding", () => {
+    const r = applySeedingVotes([
+      vote("P5", 1225, "candidate"),
+      vote("P0", 850, "anchor"),
+      vote("P2", 1000, "candidate"),
+    ]);
+    expect(r.seeded).toBe(false);
   });
 
   it("clamps wild vote runs to a sane band instead of exploding", () => {

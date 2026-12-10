@@ -175,9 +175,12 @@ async function loadContext(eventId: string, voterUserId: string): Promise<Seedin
     if (row.voterUserId === voterUserId) {
       voterSeenPairs.add(pairKey(row.candidateName, row.anchorName));
       if (row.choice === "skip") {
+        // An anchorless skip is the explicit "don't know him" from a
+        // notification action — it alone retires this candidate for the voter.
+        const weight = row.anchorName === "" ? SKIPS_PER_CANDIDATE : 1;
         voterSkipCountByCandidate.set(
           row.candidateName,
-          (voterSkipCountByCandidate.get(row.candidateName) ?? 0) + 1,
+          (voterSkipCountByCandidate.get(row.candidateName) ?? 0) + weight,
         );
       }
     }
@@ -217,10 +220,18 @@ function candidateEstimate(ctx: SeedingContext, candidateName: string) {
 export async function nextComparison(eventId: string, voter: SeedingVoter): Promise<NextComparison> {
   const ctx = await loadContext(eventId, voter.userId);
 
+  // Order that minimises total questions when a creator adds a pile of names
+  // and swipes through them: finish whoever is already started (most reads
+  // first — each finished player joins the ladder as a real anchor, so the
+  // next insertion is a true binary search), then untouched players in
+  // roster (join) order. Round-robin by fewest votes would spend early
+  // questions against the all-1000 prior crowd and context-switch constantly.
   const candidates = ctx.roster
-    .filter((p) => !isVoterPlayer(p, voter))
-    .map((player) => ({
+    .map((player, rosterIndex) => ({ player, rosterIndex }))
+    .filter(({ player }) => !isVoterPlayer(player, voter))
+    .map(({ player, rosterIndex }) => ({
       player,
+      rosterIndex,
       estimate: candidateEstimate(ctx, player.name),
       row: ctx.ratingByName.get(player.name),
       skips: ctx.voterSkipCountByCandidate.get(player.name) ?? 0,
@@ -231,11 +242,15 @@ export async function nextComparison(eventId: string, voter: SeedingVoter): Prom
         !c.estimate.seeded &&
         (!c.row || c.row.gamesPlayed === 0),
     )
-    .sort(
-      (a, b) =>
-        a.estimate.informativeVotes - b.estimate.informativeVotes ||
-        a.player.name.localeCompare(b.player.name),
-    );
+    .sort((a, b) => {
+      const aStarted = a.estimate.informativeVotes > 0 ? 0 : 1;
+      const bStarted = b.estimate.informativeVotes > 0 ? 0 : 1;
+      return (
+        aStarted - bStarted ||
+        b.estimate.informativeVotes - a.estimate.informativeVotes ||
+        a.rosterIndex - b.rosterIndex
+      );
+    });
 
   for (const candidate of candidates) {
     const exclude = new Set(
@@ -330,6 +345,60 @@ export async function recordVote(
 }
 
 /**
+ * The notification's "Don't know him" button: the voter declares they cannot
+ * judge this candidate at all. Recorded as one anchorless skip (which alone
+ * retires the candidate for this voter — see loadContext) and the ping that
+ * brought them here is marked read. Idempotent; a no-op for a player who is
+ * already seeded or has real games.
+ */
+export async function dismissCandidate(
+  eventId: string,
+  voter: SeedingVoter,
+  candidateName: string,
+): Promise<RecordVoteResult> {
+  const ctx = await loadContext(eventId, voter.userId);
+  const candidate = ctx.roster.find((p) => sameName(p.name, candidateName));
+  if (!candidate) return { ok: false, status: 400, error: "That player is not in this game." };
+  if (isVoterPlayer(candidate, voter)) {
+    return { ok: false, status: 403, error: "You cannot rank yourself." };
+  }
+
+  const row = ctx.ratingByName.get(candidate.name);
+  const already = ctx.voterSeenPairs.has(pairKey(candidate.name, ""));
+  if (!already && !candidateEstimate(ctx, candidate.name).seeded && (!row || row.gamesPlayed === 0)) {
+    await prisma.knowPlayerVote.create({
+      data: {
+        eventId,
+        candidateName: candidate.name,
+        anchorName: "",
+        anchorMu: SEED_PRIOR.mu,
+        anchorSigma: SEED_PRIOR.sigma,
+        voterUserId: voter.userId,
+        voterName: voter.name,
+        choice: "skip",
+      },
+    });
+  }
+
+  const ping = await prisma.inAppNotification.findFirst({
+    where: {
+      userId: voter.userId,
+      eventId,
+      type: "know_player",
+      readAt: null,
+      body: { contains: `"name":${JSON.stringify(candidate.name)}` },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  if (ping) {
+    await prisma.inAppNotification.update({ where: { id: ping.id }, data: { readAt: new Date() } });
+  }
+
+  return { ok: true, next: await nextComparison(eventId, voter) };
+}
+
+/**
  * When a newcomer joins, invite the group to rank them. Fire-and-forget from
  * the join fan-out; deduped against a same-candidate invite from the last 7
  * days so a leave/re-join cycle does not re-ping everyone.
@@ -347,9 +416,9 @@ export async function notifyKnowPlayer(
   if (row && row.gamesPlayed > 0) return;
   const votes = await prisma.knowPlayerVote.findMany({
     where: { eventId: event.id, candidateName: playerName },
-    select: { choice: true },
+    select: { anchorName: true, anchorMu: true, anchorSigma: true, choice: true },
   });
-  if (applySeedingVotes(votes.map((v) => ({ anchorName: "", anchorMu: SEED_PRIOR.mu, anchorSigma: SEED_PRIOR.sigma, choice: v.choice as SeedingChoice }))).seeded) return;
+  if (applySeedingVotes(votes.map((v) => ({ anchorName: v.anchorName, anchorMu: v.anchorMu, anchorSigma: v.anchorSigma, choice: v.choice as SeedingChoice }))).seeded) return;
 
   const recent = await prisma.notificationJob.findFirst({
     where: {
@@ -361,6 +430,19 @@ export async function notifyKnowPlayer(
     select: { id: true },
   });
   if (recent) return;
+
+  // Coalesce a creator bulk-adding names: one ping per hour per event, not
+  // one per name. The deck (event page / Rankings) surfaces every pending
+  // newcomer regardless of which ping brought someone in.
+  const recentAny = await prisma.notificationJob.findFirst({
+    where: {
+      eventId: event.id,
+      type: "know_player",
+      createdAt: { gt: new Date(Date.now() - 3600_000) },
+    },
+    select: { id: true },
+  });
+  if (recentAny) return;
 
   const [members, admins] = await Promise.all([
     prisma.eventPlayer.findMany({

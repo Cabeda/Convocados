@@ -1774,6 +1774,18 @@ export const openApiSpec = {
         responses: { "200": { description: "Answer recorded; next comparison returned" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/know-player/dismiss": {
+      post: {
+        summary: "One-tap 'don't know him' from a notification: retire a candidate for this voter",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
+        },
+        responses: { "200": { description: "Candidate dismissed for this voter" }, ...errorResponses },
+      },
+    },
     "/api/events/{id}/purge-player": {
       delete: {
         summary: "Delete a player and their rating history",

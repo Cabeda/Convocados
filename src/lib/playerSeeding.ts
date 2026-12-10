@@ -52,6 +52,9 @@ export interface SeedingEstimate {
   sigma: number;
   informativeVotes: number;
   seeded: boolean;
+  /** Highest anchor beaten/tied and lowest anchor lost to/tied — the placement bracket. */
+  bracketLow: number;
+  bracketHigh: number;
 }
 
 /**
@@ -78,20 +81,36 @@ export function pickAnchor(
   return best;
 }
 
+/**
+ * Placements stop early once the bracket narrows: with ≥3 informative answers
+ * and a consistent (low ≤ high) bracket ≤80 wide, the newcomer is placed
+ * within 80 points — enough for balanced teams without burning all 5 reads.
+ * Contradictory answers invert the bracket and always run the full 5.
+ */
+export const SEED_BRACKET_WIDTH = 80;
+export const SEED_MIN_EARLY_VOTES = 3;
+
 /** Fold every informative vote into the newcomer's OpenSkill posterior. */
 export function applySeedingVotes(votes: SeedingVote[]): SeedingEstimate {
   let candidate: Rating = openskillRating({ mu: DEFAULT_MU, sigma: DEFAULT_SIGMA });
   let informativeVotes = 0;
+  let bracketLow = SEED_RATING_MIN;
+  let bracketHigh = SEED_RATING_MAX;
 
   for (const vote of votes) {
     if (vote.choice === "skip") continue;
     const anchorRating: Rating = { mu: vote.anchorMu, sigma: vote.anchorSigma };
+    const anchorScalar = muToRating(vote.anchorMu);
     if (vote.choice === "candidate") {
       candidate = rate([[candidate], [anchorRating]], { score: [1, 0] })[0][0];
+      bracketLow = Math.max(bracketLow, anchorScalar);
     } else if (vote.choice === "anchor") {
       candidate = rate([[anchorRating], [candidate]])[1][0];
+      bracketHigh = Math.min(bracketHigh, anchorScalar);
     } else {
       candidate = rate([[candidate], [anchorRating]], { score: [1, 1] })[0][0];
+      bracketLow = Math.max(bracketLow, anchorScalar - 40);
+      bracketHigh = Math.min(bracketHigh, anchorScalar + 40);
     }
     informativeVotes += 1;
   }
@@ -99,12 +118,18 @@ export function applySeedingVotes(votes: SeedingVote[]): SeedingEstimate {
   const unclamped = muToRating(candidate.mu);
   const clampedRating = Math.min(SEED_RATING_MAX, Math.max(SEED_RATING_MIN, unclamped));
   const mu = clampedRating === unclamped ? candidate.mu : ratingToMu(clampedRating);
+  const bracketPlaced =
+    informativeVotes >= SEED_MIN_EARLY_VOTES &&
+    bracketLow <= bracketHigh &&
+    bracketHigh - bracketLow <= SEED_BRACKET_WIDTH;
   return {
     rating: clampedRating,
     mu,
     sigma: candidate.sigma,
     informativeVotes,
-    seeded: informativeVotes >= SEED_VOTES_NEEDED,
+    seeded: informativeVotes >= SEED_VOTES_NEEDED || bracketPlaced,
+    bracketLow,
+    bracketHigh,
   };
 }
 

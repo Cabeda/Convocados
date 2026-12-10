@@ -483,6 +483,8 @@ const en = {
   knowPlayerDone: "Done — thanks! Teams just got fairer.",
   knowPlayerAllDone: "Everyone here already has a rating read. New players will show up here as they join.",
   knowPlayerRankButton: "Rank new players",
+  knowPlayerActionRank: "Rank {name}",
+  knowPlayerActionDontKnow: "Don't know {name}",
   notifyKnowPlayer: "Know {name}? Rank them in under a minute",
   editRating: "Edit",
   eloHowItWorks: "How ELO works",
