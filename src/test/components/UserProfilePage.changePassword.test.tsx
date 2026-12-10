@@ -87,7 +87,7 @@ describe("UserProfilePage password change", () => {
     const current = await screen.findByLabelText("Current password");
     // Reviewer finding 2 (ux): the sign-out-other-devices side effect must be
     // disclosed where the action lives, not only in a transient snackbar.
-    expect(screen.getByText("Changing your password also signs out other devices.")).toBeInTheDocument();
+    expect(screen.getByText("Changing your password also signs out other browsers.")).toBeInTheDocument();
     await user.type(current, "old-password-1");
     await user.type(screen.getByLabelText("New password"), "new-password-2");
     await user.type(screen.getByLabelText("Confirm new password"), "new-password-2");
@@ -108,7 +108,7 @@ describe("UserProfilePage password change", () => {
     const user = userEvent.setup();
     render(<UserProfilePage userId="u1" />);
 
-    const button = await screen.findByRole("button", { name: "Sign out other devices" });
+    const button = await screen.findByRole("button", { name: "Sign out of other browsers" });
     await user.click(button);
 
     await waitFor(() => expect(revokeOtherSessions).toHaveBeenCalled());
