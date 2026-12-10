@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import SeasonPage from "~/components/SeasonPage";
@@ -145,10 +145,12 @@ describe("LeaderboardTables conditional states", () => {
     expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
-  it("explains an empty player league", () => {
+  it("explains an empty player league and an empty Crew league on their tabs", () => {
     renderWithTheme(
       <LeaderboardTables data={data} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />,
     );
+    expect(screen.getByText("No completed competitive games in this scope.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
     expect(screen.getByText("No Crew standings are available for this scope.")).toBeInTheDocument();
   });
 });

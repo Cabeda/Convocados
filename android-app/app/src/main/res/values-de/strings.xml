@@ -538,7 +538,6 @@
     <string name="season_complete">Saison abschließen</string>
     <string name="season_cancel">Saison absagen</string>
     <string name="season_reopen">Saison erneut öffnen</string>
-    <string name="crew_league">Crew-Liga</string>
     <string name="crew_captain">Kapitän: %1$s</string>
     <string name="crews">Crews</string>
     <string name="season_enroll_recent">Neue Spieler einschreiben</string>
@@ -592,7 +591,9 @@
     <string name="season_rules_points">Sieg = 3 RP, Unentschieden = 1 RP, Niederlage = 0 RP, jede Saison bei null gezählt.</string>
     <string name="season_rules_tiers">Die Stufen beginnen bei: %1$s</string>
     <string name="season_rules_shared_place">Zeilen, die in allen Kriterien gleich sind, teilen sich einen Platz.</string>
-    <string name="season_standings">Spielerwertung</string>
+    <string name="season_standings">Saisonwertung</string>
+    <string name="season_standings_players">Spieler</string>
+    <string name="season_standings_crews">Crews</string>
     <string name="post_game_rank_place">Platz %1$d</string>
     <string name="post_game_rank_place_move">Platz %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
