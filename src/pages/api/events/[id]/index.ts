@@ -4,7 +4,7 @@ import { advanceDueRecurringEvent } from "../../../../lib/advanceOccurrence.serv
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
-import { findActiveSeason } from "../../../../lib/seasonSetup.server";
+import { findActiveSeason, findCompetitionLock } from "../../../../lib/seasonSetup.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
@@ -323,6 +323,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   // recap's Ranking tile opens it instead of the Skill Rating page.
   const activeSeason = await findActiveSeason(event.id);
 
+  // The Season that locks competition settings (active or under review) — surfaced so the
+  // settings screens disable the switch instead of letting the organizer find the 409.
+  const competitionLock = await findCompetitionLock(event.id);
+
   // Whether a last game exists to recap, for everyone (signed out too): the page reserves the recap's
   // place only when there is one, so a brand-new weekly game does not jump when it turns out to have none.
   const latestHistory = await prisma.gameHistory.findFirst({
@@ -335,6 +339,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     hasLastGame: hasRecappableGame(latestHistory),
     postGameStatus,
     activeSeason,
+    competitionLocked: !!competitionLock,
     teamResults: filteredTeamResults,
     teamBalance,
     gameId: event.currentGameId ?? null,

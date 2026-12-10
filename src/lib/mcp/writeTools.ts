@@ -17,7 +17,7 @@ import { anchorDayOf, buildRecurrenceRule, parseRecurrenceRule, serializeRecurre
 import { applyRosterChange } from "../applyRosterChange.server";
 import { getDefaultDurationMinutes } from "../sports";
 import { scheduleEventReminders } from "../scheduler.server";
-import { syncOccurrenceTime } from "../advanceOccurrence.server";
+import { updateOccurrenceTime } from "../advanceOccurrence.server";
 import { announceEventDetailsChange } from "../eventDetailsAnnouncement.server";
 import { fromDateTimeLocalValue, toDateTimeLocalValue } from "../timezones";
 import { cancelCurrentGame, CancelError } from "../cancelEvent.server";
@@ -513,12 +513,9 @@ async function updateEvent(args: Record<string, unknown>, ctx: AuthContext) {
     throw new McpError("No fields to update — provide at least one of title, location, dateTime, timezone, sport, maxPlayers, isPublic", -32602, 400);
   }
 
-  await prisma.event.update({ where: { id: eventId }, data });
-
-  // Reschedule reminder jobs and move the occurrence deadline with the new time.
-  if (data.dateTime) {
-    await syncOccurrenceTime(event, { dateTime: data.dateTime });
-  }
+  // Reschedule reminder jobs and move the occurrence deadline in the same
+  // UPDATE as the new time, so the sweep cannot observe a half-applied edit.
+  await updateOccurrenceTime(event, data);
 
   // Only a real time or place change is announced; a same-value edit is a no-op.
   const dateTimeChanged = data.dateTime !== undefined && data.dateTime.getTime() !== event.dateTime.getTime();

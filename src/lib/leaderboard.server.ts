@@ -5,12 +5,11 @@ import {
   filterLeaderboardGames,
   normalizeName,
   type GameStatsByGame,
-  type LeaderboardGame,
   type PlayerGameStats,
   type SeasonMember,
 } from "./leaderboard";
 import { seasonCompetitiveWindow } from "./seasonSetup.server";
-import { toLeaderboardGame } from "./gameSnapshot";
+import { loadReplayGames } from "./gameRoster.server";
 
 export interface LeaderboardScope {
   type: "event" | "season";
@@ -25,6 +24,8 @@ export interface LeaderboardPayload {
   players: ReturnType<typeof calculateLeaderboard>["players"];
   crews: ReturnType<typeof calculateLeaderboard>["crews"];
   gamesCount: number;
+  /** The Season's scoring rule, so the table can label full and half rounds. */
+  ruleVersion?: string;
   hidden?: boolean;
 }
 
@@ -138,13 +139,9 @@ export async function computeLeaderboardPayload(
     prisma.season.findMany({ where: { eventId, status: { not: "cancelled" } }, include: { memberships: { include: { eventPlayer: true, crew: true } } }, orderBy: { registrationOpensAt: "desc" } }),
   ]);
 
-  // GameHistory is the only immutable source of the teams that actually played.
-  // Live Game rows keep participants but not team assignments, so using the
-  // event's current teamResults would silently rewrite older matches.
-  const allGames = history
-    .map(toLeaderboardGame)
-    .filter((game): game is LeaderboardGame => game !== null)
-    .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+  // Game is the one occurrence record: its participants carry the lineups, and
+  // a Game whose teams were never drawn is filtered out (see `loadReplayGames`).
+  const allGames = await loadReplayGames(eventId, history);
   const eligibleGames = filterLeaderboardGames(allGames);
   const latestGameTime = eligibleGames.length ? new Date(eligibleGames[eligibleGames.length - 1].dateTime).getTime() : null;
 
@@ -179,7 +176,8 @@ export async function computeLeaderboardPayload(
   const endsAt = window?.endsAt ?? null;
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
   const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
-  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats });
+  const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
+  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
 
   return {
     scope: {
@@ -189,6 +187,7 @@ export async function computeLeaderboardPayload(
       startsAt: toIso(startsAt),
       endsAt: toIso(endsAt),
     },
+    ruleVersion,
     ...standings,
   };
 }

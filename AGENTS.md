@@ -295,9 +295,10 @@ obeys without reaching for anything:
   predicate rather than a sentence someone remembers.
 - **Only the validated ready queue is automatically implemented.** Discovery files evidence
   first. The dispatcher admits `ready-for-agent` Issues within the configured concurrency cap.
-- **The Fixer answers the Reviewer, and stops after three rounds.** A review that carries
-  findings restarts the Fixer on the same branch; past the third round it hands the remaining
-  disagreement to Cabeda. Two machines arguing is not convergence.
+- **The Fixer answers the Reviewer, and stops after ten rounds.** A review that carries
+  findings restarts the Fixer on the same branch; past the tenth round it hands the remaining
+  disagreement to Cabeda. Two machines arguing is not convergence. The number is
+  `limits.attemptsPerTask` in `factory.json`.
 - **`wayfinder:grilling` marks an Issue whose spec is not yet implementable** — it needs a
   grilling session first. Both the Fixer and the Factory ignore it; promotion to
   `ready-for-agent` is Cabeda's call.
@@ -414,7 +415,7 @@ Before submitting a PR:
 - [ ] Type checking passes (`pnpm typecheck`)
 - [ ] Coverage thresholds only raised, never lowered (see Core Principle 5, detail in [`CODING_STANDARDS.md`](CODING_STANDARDS.md))
 - [ ] No metric gamed to pass — thresholds, loads, budgets and assertions unchanged (see [`CODING_STANDARDS.md`](CODING_STANDARDS.md))
-- [ ] Within 400 changed lines and 20 files, or the issue was split
+- [ ] Within 400 changed lines and 20 files, or the issue was split — or the factory approved it as-is over the advisory cap (Gate 1 warns and proceeds; size is never escalated to the owner as a decision, owner 2026-12-10)
 - [ ] i18n strings added to all 6 locales
 - [ ] Platform parity considered (web ↔ Android apps)
 - [ ] PR body written with the `pr` skill when the session has it

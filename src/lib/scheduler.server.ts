@@ -2,6 +2,7 @@ import { prisma } from "./db.server";
 import { createLogger } from "./logger.server";
 import { drainNotificationQueue } from "./notificationQueue.server";
 import { deliverReminder, markReminderSent, type GameReminderType } from "./reminders.server";
+import { isCurrentGameCancelled } from "./currentGame.server";
 import { findSplitIdentities, collapseSplitIdentities, reconcilePaymentNames } from "./backfillMergedIdentity.server";
 import { recalculateAllRatings } from "./elo.server";
 
@@ -28,12 +29,26 @@ const REMINDER_OFFSETS = {
 /**
  * Schedule reminder jobs for an event.
  * Creates 24h, 2h, 1h pre-game reminders and a post-game reminder.
+ *
+ * A cancelled current Game arms nothing: the occurrence is over, and a re-time
+ * after the cancel would otherwise re-arm the whole chain for a game nobody
+ * plays (#2223). The advance paths swap in a fresh Game before calling here,
+ * so they still arm normally.
  */
 export async function scheduleEventReminders(
   eventId: string,
   dateTime: Date,
   durationMinutes: number
 ) {
+  const current = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { currentGameId: true },
+  });
+  if (await isCurrentGameCancelled(current?.currentGameId ?? null)) {
+    log.info({ eventId }, "Reminders not armed: the current Game is cancelled");
+    return;
+  }
+
   const jobs = [
     { type: "reminder_24h", runAt: new Date(dateTime.getTime() - REMINDER_OFFSETS.reminder_24h) },
     { type: "reminder_2h", runAt: new Date(dateTime.getTime() - REMINDER_OFFSETS.reminder_2h) },
@@ -159,7 +174,22 @@ export async function getRecentJobFailures(limit = 50) {
       lastError: true,
     },
   });
-  return rows.map((r) => ({ ...r, deadLettered: r.failedAt !== null }));
+  return rows.map((r) => ({ ...r, deadLettered: r.failedAt !== null, source: "scheduled" as const }));
+}
+
+/** NotificationJob dead-letters inside the failed-job window (#1775). */
+export async function countNotificationDeadLetters(now: Date = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - FAILED_JOB_WINDOW_HOURS * 3_600_000);
+  return prisma.notificationJob.count({ where: { failedAt: { gte: since } } });
+}
+
+/** Notification dead-letters, newest first, for the admin failure table. */
+export async function getRecentNotificationDeadLetters(limit = 50) {
+  const rows = await prisma.notificationJob.findMany({
+    where: { failedAt: { not: null } }, orderBy: { failedAt: "desc" }, take: limit,
+    select: { id: true, type: true, eventId: true, retryCount: true, failedAt: true },
+  });
+  return rows.map((r) => ({ ...r, runAt: r.failedAt as Date, lastError: null, deadLettered: true, source: "notification" as const }));
 }
 
 /**
@@ -243,7 +273,7 @@ async function _processReminderJob(job: { id: string; eventId: string | null; ty
 
   const reminderType = job.type.replace("reminder_", "") as GameReminderType;
   const outcome = await deliverReminder(job.eventId, reminderType);
-  if (outcome === "already-sent" || outcome === "archived") return;
+  if (outcome === "already-sent" || outcome === "archived" || outcome === "cancelled") return;
   if (outcome === "delivered-with-failures") {
     log.warn({ eventId: job.eventId, type: reminderType }, "Reminder delivered with email failures");
   }
@@ -261,7 +291,7 @@ async function _processPostGameJob(job: { id: string; eventId: string | null }) 
   if (!job.eventId) return;
 
   const outcome = await deliverReminder(job.eventId, "post-game");
-  if (outcome === "already-sent" || outcome === "archived") return;
+  if (outcome === "already-sent" || outcome === "archived" || outcome === "cancelled") return;
   await drainNotificationQueue();
   await markReminderSent(job.eventId, "post-game");
   await escalatePaymentsNow(job.eventId);

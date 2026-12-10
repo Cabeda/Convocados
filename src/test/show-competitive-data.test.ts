@@ -9,6 +9,9 @@ const prisma = new PrismaClient();
 import { PUT as updateShowCompetitiveData } from "~/pages/api/events/[id]/show-competitive-data";
 import { GET as getRatings } from "~/pages/api/events/[id]/ratings/index";
 import { GET as getHistory } from "~/pages/api/events/[id]/history/index";
+import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
+import { GET as getMatchStats } from "~/pages/api/events/[id]/match-stats";
+import { GET as getMatchEvents } from "~/pages/api/events/[id]/history/[historyId]/match-events";
 
 function ctx(params: Record<string, string>, body?: unknown, method = "GET") {
   const request = new Request("http://localhost/api/test", {
@@ -167,3 +170,114 @@ describe("GET /api/events/[id]/history with showCompetitiveData", () => {
     expect(body.data[0].teamTwoName).toBe("Bears");
   });
 });
+
+// ─── Every competitive-data route shares one visibility verdict ─────────────
+
+// #2220: showCompetitiveData hid scores on /history, but the goal timeline
+// (scorer, assist, team, minute) still shipped to every viewer, and
+// /match-events only ever let the owner through. These four viewers must now
+// get the same verdict from every route that reads the same MatchEvent rows.
+const COMPETITIVE_DATA_VIEWERS = [
+  { viewer: "owner", seesCompetitiveData: true },
+  { viewer: "admin", seesCompetitiveData: true },
+  { viewer: "player", seesCompetitiveData: false },
+  { viewer: "anonymous", seesCompetitiveData: false },
+] as const;
+
+type CompetitiveDataViewer = (typeof COMPETITIVE_DATA_VIEWERS)[number]["viewer"];
+
+async function seedCompetitiveDataEvent() {
+  const ownerId = await seedUser();
+  const adminId = await seedUser();
+  const playerId = await seedUser();
+  const eventId = await seedEvent({ ownerId, showCompetitiveData: false });
+  await prisma.eventAdmin.create({ data: { eventId, userId: adminId } });
+  // A linked roster player: having played the game is not a licence to read
+  // what the owner hid.
+  await prisma.eventPlayer.create({ data: { eventId, name: "Alice", userId: playerId } });
+  const history = await prisma.gameHistory.create({
+    data: {
+      eventId,
+      dateTime: new Date(),
+      status: "played",
+      teamOneName: "Ninjas",
+      teamTwoName: "Gunas",
+      scoreOne: 1,
+      scoreTwo: 1,
+    },
+  });
+  await prisma.matchEvent.create({
+    data: { gameHistoryId: history.id, type: "goal", team: "one", scorerName: "Alice" },
+  });
+  await prisma.matchEvent.create({
+    data: { gameHistoryId: history.id, type: "goal", team: "two", scorerName: "Bob" },
+  });
+  return { eventId, historyId: history.id, ownerId, adminId, playerId };
+}
+
+async function actAsCompetitiveViewer(
+  viewer: CompetitiveDataViewer,
+  ids: { ownerId: string; adminId: string; playerId: string },
+) {
+  const userId = viewer === "owner"
+    ? ids.ownerId
+    : viewer === "admin"
+      ? ids.adminId
+      : viewer === "player"
+        ? ids.playerId
+        : null;
+  vi.spyOn(auth.api, "getSession").mockResolvedValue(
+    userId ? ({ user: { id: userId, name: viewer } } as any) : null,
+  );
+}
+
+describe.each(COMPETITIVE_DATA_VIEWERS)(
+  "showCompetitiveData=false — $viewer",
+  ({ viewer, seesCompetitiveData }) => {
+    it(`${seesCompetitiveData ? "keeps" : "hides"} scores and the goal timeline on /history`, async () => {
+      const ids = await seedCompetitiveDataEvent();
+      await actAsCompetitiveViewer(viewer, ids);
+
+      const res = await getHistory(ctx({ id: ids.eventId }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.data[0].scoreOne).toBe(seesCompetitiveData ? 1 : null);
+      expect(body.data[0].matchEvents).toHaveLength(seesCompetitiveData ? 2 : 0);
+    });
+
+    it(`${seesCompetitiveData ? "keeps" : "hides"} scores and the goal timeline on /history/[historyId]`, async () => {
+      const ids = await seedCompetitiveDataEvent();
+      await actAsCompetitiveViewer(viewer, ids);
+
+      const res = await getHistoryEntry(ctx({ id: ids.eventId, historyId: ids.historyId }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.scoreOne).toBe(seesCompetitiveData ? 1 : null);
+      expect(body.matchEvents).toHaveLength(seesCompetitiveData ? 2 : 0);
+    });
+
+    it(`${seesCompetitiveData ? "keeps" : "hides"} the scorer table on /match-stats`, async () => {
+      const ids = await seedCompetitiveDataEvent();
+      await actAsCompetitiveViewer(viewer, ids);
+
+      const res = await getMatchStats(ctx({ id: ids.eventId }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.scorers).toHaveLength(seesCompetitiveData ? 2 : 0);
+    });
+
+    it(`${seesCompetitiveData ? "serves" : "refuses"} the timeline on /history/[historyId]/match-events`, async () => {
+      const ids = await seedCompetitiveDataEvent();
+      await actAsCompetitiveViewer(viewer, ids);
+
+      const res = await getMatchEvents(ctx({ id: ids.eventId, historyId: ids.historyId }));
+      if (seesCompetitiveData) {
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.events).toHaveLength(2);
+      } else {
+        expect(res.status).toBe(403);
+      }
+    });
+  },
+);

@@ -25,7 +25,6 @@ data class StakesPlayer(
     val crewName: String? = null,
     val contribution: Int = 0,
     val rpDelta: Int = 0,
-    val provisional: Boolean = false,
 )
 @Serializable
 data class StakesCrew(

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Container, Stack, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Container, Stack, TextField, ToggleButton,
+  ToggleButtonGroup, Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -20,10 +21,16 @@ interface SeasonSummary {
 
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 
+/** "manual" is the UI's word for no cadence (the API's `null`). */
+const CADENCE_CHOICES = ["manual", "quarterly", "yearly", "portuguese-league"] as const;
+type CadenceChoice = (typeof CADENCE_CHOICES)[number];
+
 export default function SeasonListPage({ eventId }: { eventId: string }) {
   const t = useT();
   const [seasons, setSeasons] = useState<SeasonSummary[]>([]);
   const [canManage, setCanManage] = useState(false);
+  const [cadence, setCadence] = useState<CadenceChoice>("manual");
+  const [savingCadence, setSavingCadence] = useState(false);
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,13 +48,16 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       init: { signal: controller.signal },
     })
       .then((payload) => {
-        const data = payload as { locked?: boolean; seasons?: SeasonSummary[]; canManage?: boolean };
+        const data = payload as {
+          locked?: boolean; seasons?: SeasonSummary[]; canManage?: boolean; seasonCadence?: Exclude<CadenceChoice, "manual"> | null;
+        };
         if (data.locked) {
           setLocked(true);
           return;
         }
         setSeasons(Array.isArray(data.seasons) ? data.seasons : []);
         setCanManage(!!data.canManage);
+        setCadence(data.seasonCadence ?? "manual");
       })
       .catch((fetchError: unknown) => {
         if (controller.signal.aborted) return;
@@ -89,6 +99,37 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setCreating(false);
     }
   };
+
+  const chooseCadence = async (choice: CadenceChoice) => {
+    setSavingCadence(true);
+    setError(null);
+    try {
+      await apiRequest("PUT /api/events/{id}/season-cadence", {
+        params: { id: eventId },
+        body: { cadence: choice === "manual" ? null : choice },
+      });
+      setCadence(choice);
+      setShowForm(false);
+      loadSeasons();
+    } catch (requestError) {
+      setError(apiErrorMessage(requestError, t("somethingWentWrong")));
+    } finally {
+      setSavingCadence(false);
+    }
+  };
+
+  const cadenceLabel = (choice: CadenceChoice) => ({
+    manual: t("seasonCadenceManual"),
+    quarterly: t("seasonCadenceQuarterly"),
+    yearly: t("seasonCadenceYearly"),
+    "portuguese-league": t("seasonCadenceLeague"),
+  }[choice]);
+  const cadenceHint = (choice: CadenceChoice) => ({
+    manual: t("seasonCadenceManualHint"),
+    quarterly: t("seasonCadenceQuarterlyHint"),
+    yearly: t("seasonCadenceYearlyHint"),
+    "portuguese-league": t("seasonCadenceLeagueHint"),
+  }[choice]);
 
   const canSubmit = name.trim().length > 0 && !!opensAt && !!closesAt && closesAt > opensAt;
 
@@ -140,12 +181,35 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
             <BoxHeader title={t("seasons")} description={t("seasonHistoryDescription")} />
             {!loading && !error && !locked && canManage && (
               <>
-                {!showForm && (
+                <Card variant="outlined">
+                  <CardContent>
+                    <Stack spacing={1.5}>
+                      <Typography variant="h6" component="h2">{t("seasonCadenceTitle")}</Typography>
+                      <Typography variant="body2" color="text.secondary">{t("seasonCadenceDescription")}</Typography>
+                      <ToggleButtonGroup
+                        exclusive
+                        size="small"
+                        color="primary"
+                        value={cadence}
+                        disabled={savingCadence}
+                        aria-label={t("seasonCadenceTitle")}
+                        onChange={(_, choice: CadenceChoice | null) => { if (choice && choice !== cadence) void chooseCadence(choice); }}
+                        sx={{ flexWrap: "wrap" }}
+                      >
+                        {CADENCE_CHOICES.map((choice) => (
+                          <ToggleButton key={choice} value={choice}>{cadenceLabel(choice)}</ToggleButton>
+                        ))}
+                      </ToggleButtonGroup>
+                      <Typography variant="body2" color="text.secondary">{cadenceHint(cadence)}</Typography>
+                    </Stack>
+                  </CardContent>
+                </Card>
+                {cadence === "manual" && !showForm && (
                   <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setShowForm(true); setFormError(null); }} sx={{ alignSelf: "flex-start" }}>
                     {t("startNewSeason")}
                   </Button>
                 )}
-                {showForm && (
+                {cadence === "manual" && showForm && (
                   <Card variant="outlined">
                     <CardContent>
                       <Stack spacing={2}>

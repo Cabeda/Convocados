@@ -122,6 +122,8 @@ data class EventDetail(
     val hasLastGame: Boolean = false,
     /** The Season whose period contains today; the recap's Ranking row opens it. */
     val activeSeason: ActiveSeason? = null,
+    /** An active or under-review Season locks the competition switch (ADR 0031 §12). */
+    val competitionLocked: Boolean = false,
 )
 
 @Serializable
@@ -670,6 +672,8 @@ data class SettlementSummary(
     val viewerEventPlayerId: String? = null,
     val activePlayerCount: Int = 0,
     val maxPlayers: Int = 0,
+    /** The Event's currency; the amounts carry no symbol of their own. */
+    val currency: String = "EUR",
 )
 
 @Serializable

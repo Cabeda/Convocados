@@ -37,7 +37,9 @@ class SeasonRankStringsParityTest {
         "season_table_caption_ranked",
         "season_table_caption_sorted",
         "season_table_reset",
-        "season_col_name",
+        "season_col_player",
+        "season_col_place",
+        "season_table_sort_by",
         "season_col_rp",
         "season_col_played",
         "season_col_wins",
@@ -49,8 +51,15 @@ class SeasonRankStringsParityTest {
         "season_col_goals",
         "season_col_assists",
         "season_col_mvp",
-        "season_table_record",
-        "season_table_team_gd",
+        "season_abbr_played",
+        "season_abbr_wins",
+        "season_abbr_draws",
+        "season_abbr_losses",
+        "season_abbr_goals_for",
+        "season_abbr_goals_against",
+        "season_abbr_goal_difference",
+        "season_abbr_goals",
+        "season_abbr_assists",
         "season_table_team_goals_note",
         "season_table_games_title",
         "season_table_no_games",
@@ -72,6 +81,8 @@ class SeasonRankStringsParityTest {
         "season_rules_tiers",
         "season_rules_shared_place",
         "season_standings",
+        "season_standings_players",
+        "season_standings_crews",
         "story_stakes_you_rp",
     )
 
@@ -81,6 +92,17 @@ class SeasonRankStringsParityTest {
         "post_game_rank_unlock",
         "story_stakes_provisional",
         "story_stakes_rank_delta",
+        // The card list gave way to the grid: its record / team-GD line and the Name sort label are gone.
+        "season_table_record",
+        "season_table_team_gd",
+        "season_col_name",
+        // The Player/Crew leagues are now tabs under one Season standings surface.
+        "crew_league",
+        // ADR 0058 retired the decay / inactive-rank settings; the phone must not keep asking the organizer.
+        "rank_decay",
+        "inactive_rank_behavior",
+        "inactive_rank_freeze",
+        "inactive_rank_reset",
     )
 
     @Test
@@ -94,7 +116,7 @@ class SeasonRankStringsParityTest {
     }
 
     @Test
-    fun `the provisional copy is gone from all locales`() {
+    fun `the retired copy is gone from all locales`() {
         for (suffix in listOf("", "-pt", "-es", "-fr", "-de", "-it")) {
             val parsed = parseResources(readStringsFile(suffix))
             for (key in removedKeys) {

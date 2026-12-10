@@ -31,8 +31,6 @@ const baseEvent = {
   hideEloInTeams: false,
   showCompetitiveData: true,
   allowManualRating: true,
-  rankDecayEnabled: false,
-  inactiveRankBehavior: "freeze",
   splitCostsEnabled: true,
   mvpEnabled: true,
   mvpEloEnabled: false,

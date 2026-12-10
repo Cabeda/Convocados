@@ -15,14 +15,36 @@ export function blockKind(status: string | null | undefined, outcome: string | n
   return ownerQuestion(question) ? "decision" : "unknown";
 }
 
-export function blockNotice(kind: BlockKind, owner: string, rawQuestion?: string | null): string {
+export function blockNotice(kind: BlockKind, owner: string, rawQuestion?: string | null, facts?: string): string {
   const marker = `<!-- factory:block:${kind} -->`;
+  const context = facts?.trim() ? `\n\nState when this hold was posted: ${facts.trim()}` : "";
   if (kind === "decision") {
     const question = ownerQuestion(rawQuestion);
-    return `${marker}\n@${owner} the handoff requests owner input. Review its concrete choice and recommendation, record your answer, then comment /factory resume.${question ? `\n\n**Question:** ${question.question}\n\n**Recommendation:** ${question.recommendation}` : ""}`;
+    return `${marker}\n@${owner} the handoff requests owner input. Review its concrete choice and recommendation, record your answer, then comment /factory resume.${question ? `\n\n**Question:** ${question.question}\n\n**Recommendation:** ${question.recommendation}` : ""}${context}`;
   }
-  if (kind === "technical") return `${marker}\n**Technical recovery required.** Inspect the linked run and retained work, fix the execution or validation failure, and revalidate within the existing budget. A technical failure does not establish a missing owner decision. An exhausted budget still requires an authenticated owner resume; this report grants no additional attempts.`;
-  return `${marker}\n@${owner} this hold has not been classified. Inspect its evidence: technical failures need diagnosis and recovery; an owner decision must state a concrete choice and recommendation. The label alone does not establish a missing decision. Existing hold, budget and owner-resume rules still apply.`;
+  if (kind === "technical") return `${marker}\n**Technical recovery required.** Inspect the linked run and retained work, fix the execution or validation failure, and revalidate within the existing budget. A technical failure does not establish a missing owner decision. An exhausted budget still requires an authenticated owner resume; this report grants no additional attempts.${context}`;
+  return `${marker}\n@${owner} this hold has not been classified. Inspect its evidence: technical failures need diagnosis and recovery; an owner decision must state a concrete choice and recommendation. The label alone does not establish a missing decision. Existing hold, budget and owner-resume rules still apply.${context}`;
+}
+
+/**
+ * An unrelated blocker parks the Change instead of escalating it: the factory
+ * files (or reuses) an Issue for the blocker, posts this marker, and holds the
+ * Change under `factory:blocked`. The picker skips held Changes, and the
+ * decisions sweep auto-resumes the Change when the blocker Issue closes.
+ */
+export function blockedByMarker(issue: number): string {
+  return `<!-- factory:blocked-by:#${issue} -->`;
+}
+
+/** The most recent blocker Issue a thread names, or null when it was never parked. */
+export function latestBlockedBy(bodies: Array<string | null | undefined>): number | null {
+  let found: number | null = null;
+  for (const body of bodies) {
+    for (const match of body?.matchAll(/<!-- factory:blocked-by:#(\d+) -->/g) ?? []) {
+      found = Number(match[1]);
+    }
+  }
+  return found;
 }
 
 interface Report { body: string; author: string; createdAt: string }

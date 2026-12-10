@@ -82,6 +82,48 @@ describe("PaymentsPage settle-all affordance (#1236)", () => {
     expect(screen.queryByRole("button", { name: /mark all paid/i })).not.toBeInTheDocument();
   });
 
+  it("lets a non-manager payer see who has not paid and settle each share", async () => {
+    const rows = [
+      { eventPlayerId: "ep-b", name: "Bob", amount: 6, status: "pending", isPayer: false },
+      { eventPlayerId: "ep-c", name: "Cara", amount: 6, status: "sent", isPayer: false },
+    ];
+    mockFetch({
+      [SETTLEMENT_URL]: summary({ games: [unsettledGame({ viewerIsPayer: true, debtorNames: ["Bob", "Cara"], rows })] }),
+    });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(screen.getByText("Cara")).toBeInTheDocument();
+
+    const bobRow = screen.getByText("Bob").closest("li") as HTMLElement;
+    fireEvent.click(within(bobRow).getByRole("button", { name: /mark paid/i }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        SETTLEMENT_URL,
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ gameId: "g1", eventPlayerId: "ep-b" }),
+        }),
+      ),
+    );
+  });
+
+  it("does not list other players' rows for a player who is not the payer", async () => {
+    mockFetch({
+      [SETTLEMENT_URL]: summary({
+        games: [unsettledGame({
+          viewerIsPayer: false,
+          rows: [{ eventPlayerId: "ep-ana", name: "Ana", amount: 6, status: "pending", isPayer: false }],
+        })],
+      }),
+    });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    await screen.findByRole("heading", { name: /unsettled games/i });
+    expect(screen.queryByRole("button", { name: /^mark paid$/i })).not.toBeInTheDocument();
+  });
+
   it("offers Undo after mark-all-paid and reverts each share", async () => {
     const requests: Array<{ url: string; method?: string; body?: string }> = [];
     vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
@@ -133,6 +175,148 @@ describe("PaymentsPage settle-all affordance (#1236)", () => {
         expect.objectContaining({ method: "PUT" }),
       ),
     );
+  });
+});
+
+describe("PaymentsPage settling one share", () => {
+  const owed = (id: string, name: string, status = "pending") => ({ eventPlayerId: id, name, amount: 6, status, isPayer: false });
+
+  /** A server that remembers settlements, with the PUT held open until the test lets it answer. */
+  function serverWithHeldPut(opts: { putStatus?: number; getFailsAfterPut?: boolean } = {}) {
+    const paid = new Set<string>();
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    let putSeen = false;
+    const view = () => {
+      const rows = [owed("ep-b", "Bob"), owed("ep-c", "Cara"), owed("ep-d", "Dani", "sent")]
+        .map((r) => (paid.has(r.eventPlayerId) ? { ...r, status: "paid" } : r));
+      const open = rows.filter((r) => r.status !== "paid");
+      return summary({
+        games: open.length === 0 ? [] : [unsettledGame({
+          viewerIsPayer: true, rows, debtorCount: open.length, paidCount: 3 - open.length + 1, debtorNames: open.map((r) => r.name),
+        })],
+      });
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      calls.push({ method, url: u, body: init?.body as string | undefined });
+      const headers = new Headers({ "Content-Type": "application/json" });
+      if (u === SETTLEMENT_URL && method === "GET" && opts.getFailsAfterPut && putSeen) {
+        return { ok: false, status: 500, headers, json: async () => ({ error: "down" }) };
+      }
+      if (u === SETTLEMENT_URL && method === "GET") {
+        // A real network answer takes a moment; an instant one would hide a spinner React never gets to paint.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { ok: true, status: 200, headers, json: async () => view() };
+      }
+      if (u === SETTLEMENT_URL && method === "PUT") {
+        putSeen = true;
+        await held;
+        if (opts.putStatus && opts.putStatus >= 400) return { ok: false, status: opts.putStatus, headers, json: async () => ({ error: "nope" }) };
+        paid.add(JSON.parse(String(init?.body)).eventPlayerId);
+        return { ok: true, status: 200, headers, json: async () => ({ ok: true }) };
+      }
+      if (u === SETTLEMENT_URL && method === "DELETE") {
+        paid.delete(JSON.parse(String(init?.body)).eventPlayerId);
+        return { ok: true, status: 200, headers, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404, headers, json: async () => ({ error: "not found" }) };
+    }));
+    return { calls, release: () => release() };
+  }
+
+  const rowOf = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
+
+  it("keeps the page and the other rows on screen, and shows the share as paid at once", async () => {
+    const server = serverWithHeldPut();
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Bob");
+
+    fireEvent.click(within(rowOf("Bob")).getByRole("button", { name: /mark paid/i }));
+
+    // The request has not answered yet: Bob is already settled on screen, nothing else moved.
+    await waitFor(() => expect(screen.queryByText("Bob")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: /unsettled games/i })).toBeInTheDocument();
+    expect(screen.getByText("Cara")).toBeInTheDocument();
+    expect(screen.getByText("Dani")).toBeInTheDocument();
+
+    server.release();
+    expect(await screen.findByText("Bob marked as paid.")).toBeInTheDocument();
+    expect(screen.getByText("Cara")).toBeInTheDocument();
+    expect(screen.queryByText("Bob")).not.toBeInTheDocument();
+  });
+
+  it("never swaps the page for a spinner while it re-reads the summary", async () => {
+    const server = serverWithHeldPut();
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Bob");
+    const heading = screen.getByRole("heading", { name: /unsettled games/i });
+
+    fireEvent.click(within(rowOf("Bob")).getByRole("button", { name: /mark paid/i }));
+    server.release();
+    await screen.findByText("Bob marked as paid.");
+
+    // The same heading node: the page was never unmounted and rebuilt.
+    expect(screen.getByRole("heading", { name: /unsettled games/i })).toBe(heading);
+    expect(server.calls.filter((c) => c.method === "GET" && c.url === SETTLEMENT_URL).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("puts the share back and says so when the server refuses", async () => {
+    const server = serverWithHeldPut({ putStatus: 403 });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Bob");
+
+    fireEvent.click(within(rowOf("Bob")).getByRole("button", { name: /mark paid/i }));
+    server.release();
+
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /unsettled games/i })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Bob marked as paid.")).not.toBeInTheDocument();
+  });
+
+  it("never leaves a refused share looking paid when the re-read fails too", async () => {
+    const server = serverWithHeldPut({ putStatus: 403, getFailsAfterPut: true });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Bob");
+
+    fireEvent.click(within(rowOf("Bob")).getByRole("button", { name: /mark paid/i }));
+    await waitFor(() => expect(screen.queryByText("Bob")).not.toBeInTheDocument());
+    server.release();
+
+    // The write failed and the server cannot be asked: the screen goes back to what it knew.
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("reverts just that share from the Undo on the snackbar", async () => {
+    const server = serverWithHeldPut();
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Cara");
+
+    fireEvent.click(within(rowOf("Cara")).getByRole("button", { name: /mark paid/i }));
+    server.release();
+    await screen.findByText("Cara marked as paid.");
+    fireEvent.click(screen.getByRole("button", { name: /undo/i }));
+
+    await waitFor(() => {
+      const del = server.calls.filter((c) => c.method === "DELETE");
+      expect(del).toHaveLength(1);
+      expect(JSON.parse(del[0].body!)).toEqual({ gameId: "g1", eventPlayerId: "ep-c" });
+    });
+    expect(await screen.findByText("Cara")).toBeInTheDocument();
+  });
+
+  it("shows how many shares are paid and lists the one reported as sent first to confirm", async () => {
+    serverWithHeldPut();
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+    await screen.findByText("Bob");
+
+    expect(screen.getByText("1 of 4 paid")).toBeInTheDocument();
+    const confirm = within(rowOf("Dani")).getByRole("button", { name: /mark paid/i });
+    expect(confirm.className).toMatch(/contained/);
   });
 });
 

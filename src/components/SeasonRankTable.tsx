@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Paper, Typography, Box, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TableSortLabel, LinearProgress, Alert, Button, Collapse, IconButton, Link, alpha, useMediaQuery, useTheme, Skeleton,
+  TableSortLabel, Alert, Button, Collapse, IconButton, Link, alpha, useTheme, Skeleton,
 } from "@mui/material";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import { TIER_COLORS, TIER_NAMES } from "~/lib/seasonRank";
@@ -37,7 +37,7 @@ export interface SeasonRankPayload {
   youName?: string | null;
 }
 
-type SortKey = "place" | "name" | "rp" | "played" | "wins" | "goalsFor" | "goalsAgainst" | "goalDifference" | "goals" | "assists" | "mvp";
+type SortKey = "place" | "name" | "rp" | "played" | "wins" | "draws" | "losses" | "goalsFor" | "goalsAgainst" | "goalDifference" | "goals" | "assists" | "mvp";
 type SortState = { key: SortKey; dir: "asc" | "desc" } | null;
 
 interface Row {
@@ -50,7 +50,6 @@ interface Row {
   tierName: string;
   played: number;
   decidedBy: TieBreakKey | null;
-  pct: number;
   toNext: number;
   nextTier: string | null;
   wins: number;
@@ -71,9 +70,9 @@ const HIDDEN_TEXT = {
   position: "absolute", width: "1px", height: "1px", margin: "-1px", padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0,
 } as const;
 
-/** Numbers sort high-to-low on a first click; names, Place and games played (fewer is better) low-to-high. */
+/** Numbers sort high-to-low on a first click; names, Place, games played, losses and goals against (fewer is better) low-to-high. */
 const DEFAULT_DIR: Record<SortKey, "asc" | "desc"> = {
-  place: "asc", name: "asc", played: "asc", rp: "desc", wins: "desc", goalsFor: "desc", goalsAgainst: "desc",
+  place: "asc", name: "asc", played: "asc", losses: "asc", goalsAgainst: "asc", rp: "desc", wins: "desc", draws: "desc", goalsFor: "desc",
   goalDifference: "desc", goals: "desc", assists: "desc", mvp: "desc",
 };
 
@@ -86,6 +85,8 @@ function sortValue(row: Row, key: SortKey): number | string {
     case "rp": return row.rp;
     case "played": return row.played;
     case "wins": return row.wins;
+    case "draws": return row.draws;
+    case "losses": return row.losses;
     case "goalsFor": return row.goalsFor;
     case "goalsAgainst": return row.goalsAgainst;
     case "goalDifference": return row.goalDifference;
@@ -102,7 +103,6 @@ function buildRows(data: SeasonRankPayload | null, standings: PlayerStanding[] |
   const placeCount = new Map<number, number>();
   for (const p of data.players) placeCount.set(p.place, (placeCount.get(p.place) ?? 0) + 1);
   return data.players.map((p, officialIndex) => {
-    const lo = edges[p.tier] ?? 0;
     const hi = edges[p.tier + 1];
     const s = byName.get(p.name);
     return {
@@ -115,7 +115,6 @@ function buildRows(data: SeasonRankPayload | null, standings: PlayerStanding[] |
       tierName: p.tierName ?? TIER_NAMES[p.tier] ?? TIER_NAMES[0],
       played: p.games,
       decidedBy: p.decidedBy ?? null,
-      pct: hi === undefined ? 100 : Math.round(((p.display - lo) / Math.max(1, hi - lo)) * 100),
       toNext: hi === undefined ? 0 : Math.max(0, hi - p.display),
       nextTier: hi === undefined ? null : TIER_NAMES[p.tier + 1] ?? null,
       wins: s?.wins ?? 0,
@@ -151,7 +150,6 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
 }) {
   const theme = useTheme();
   const { locale, t } = useLocale();
-  const compact = useMediaQuery(theme.breakpoints.down("sm"), { noSsr: true });
   const [data, setData] = useState<SeasonRankPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState>(null);
@@ -200,7 +198,7 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
 
   const columnName: Record<SortKey, string> = {
     place: t("seasonRankColPlace"), name: t("leaderboardPlayer"), rp: t("seasonRankColRp"), played: t("seasonRankColPlayed"),
-    wins: t("seasonRankColWins"), goalsFor: t("seasonRankColGoalsFor"), goalsAgainst: t("seasonRankColGoalsAgainst"),
+    wins: t("seasonRankColWins"), draws: t("seasonRankColDraws"), losses: t("seasonRankColLosses"), goalsFor: t("seasonRankColGoalsFor"), goalsAgainst: t("seasonRankColGoalsAgainst"),
     goalDifference: t("seasonRankColGoalDifference"), goals: t("seasonRankColGoals"), assists: t("seasonRankColAssists"), mvp: t("seasonRankColMvp"),
   };
 
@@ -210,20 +208,38 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
     return key === "place" && dir === "asc" ? null : { key, dir };
   });
 
-  // On a phone only the columns that decide the table stay; the rest live in the row's panel.
-  // The column being sorted always stays, so the order is never unexplained.
-  const visible = (key: SortKey, essential = false) => !compact || essential || sort?.key === key;
+  // The grid (FotMob-style): every column at every width, scrolling sideways inside the container.
+  // Chevron, Place and Player pin to the left, RP to the right; their cells need an opaque background
+  // (the row's own tint painted over the paper colour) so scrolling cells never show through.
+  const tint = (a: number) => `linear-gradient(${alpha(theme.palette.primary.main, a)}, ${alpha(theme.palette.primary.main, a)})`;
+  const headTint = tint(theme.palette.mode === "dark" ? 0.15 : 0.06);
+  const youTint = tint(0.08);
+  const edgeShadow = alpha(theme.palette.common.black, 0.22);
+  const CHEVRON_W = 32;
+  const PLACE_W = 36;
+  const placeLeft = detail ? CHEVRON_W : 0;
+  const nameLeft = placeLeft + PLACE_W;
+  const pinLeft = (left: number, opts: { last?: boolean; head?: boolean; you?: boolean } = {}) => ({
+    position: "sticky", left, zIndex: opts.head ? 3 : 2, bgcolor: "background.paper",
+    backgroundImage: opts.head ? headTint : opts.you ? youTint : "none",
+    ...(opts.last ? { boxShadow: `inset -1px 0 0 ${theme.palette.divider}, 3px 0 4px -3px ${edgeShadow}` } : {}),
+  } as const);
+  const pinRight = (opts: { head?: boolean; you?: boolean } = {}) => ({
+    position: "sticky", right: 0, zIndex: opts.head ? 3 : 2, bgcolor: "background.paper",
+    backgroundImage: opts.head ? headTint : opts.you ? youTint : "none",
+    boxShadow: `inset 1px 0 0 ${theme.palette.divider}, -3px 0 4px -3px ${edgeShadow}`,
+  } as const);
+  const NUM = { px: 0.5, minWidth: 30, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" } as const;
 
-  const headerCell = (key: SortKey, short: string, opts: { essential?: boolean; align?: "left" | "center" | "right"; title?: string; width?: number } = {}) => {
-    if (!visible(key, opts.essential)) return null;
+  const headerCell = (key: SortKey, short: string, opts: { align?: "left" | "center" | "right"; title?: string; sx?: object } = {}) => {
     const active = sort ? sort.key === key : key === "place";
     const dir = sort ? sort.dir : "asc";
     const name = opts.title ?? columnName[key];
     return (
       <TableCell
-        align={opts.align ?? "right"}
+        align={opts.align ?? "center"}
         sortDirection={active ? dir : false}
-        sx={{ fontWeight: 700, whiteSpace: "nowrap", ...(opts.width ? { width: opts.width } : {}) }}
+        sx={{ fontWeight: 700, ...NUM, ...opts.sx }}
       >
         <TableSortLabel active={active} direction={dir} onClick={() => onSort(key)} title={name}>
           <span aria-hidden="true">{short}</span>
@@ -255,22 +271,13 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
     return lines;
   };
 
-  const sortedKey = sort?.key;
-  const columnCount = 4 + (detail ? 1 : 0) + (compact ? 0 : 1)
-    + (["played", "wins", "goalsFor", "goalsAgainst", "goalDifference"] as const).filter((k) => (k === "played" || detail) && (!compact || sortedKey === k)).length
-    + (["goals", "assists", "mvp"] as const).filter((k) => (k === "goals" ? showGoals : k === "assists" ? showAssists : showMvp) && (!compact || sortedKey === k)).length;
+  // chevron? + Place + Player + P + RP, then W D L GF GA GD with the standings, then the optional G / A / MVP.
+  const columnCount = 4 + (detail ? 7 : 0) + [showGoals, showAssists, showMvp].filter(Boolean).length;
   const sortedByOther = sort !== null;
-  const stat = (label: string, value: string | number, title?: string) => (
-    <Box key={label} title={title} sx={{ minWidth: 88 }}>
-      <Typography variant="caption" color="text.secondary" component="dt">{label}</Typography>
-      <Typography variant="body2" fontWeight={600} component="dd" sx={{ m: 0 }}>{value}</Typography>
-    </Box>
-  );
-
-  const rankCell = (r: Row) => (
-    <TableCell align="center">
+  const rankCell = (r: Row, you: boolean) => (
+    <TableCell align="center" sx={{ ...NUM, ...pinRight({ you }) }}>
       <Chip label={r.rp} size="small" variant="outlined"
-        sx={{ fontWeight: 700, minWidth: 48, color: TIER_COLORS[r.tier], borderColor: alpha(TIER_COLORS[r.tier], 0.4), bgcolor: alpha(TIER_COLORS[r.tier], 0.08) }} />
+        sx={{ fontWeight: 700, minWidth: 44, fontVariantNumeric: "tabular-nums", color: TIER_COLORS[r.tier], borderColor: alpha(TIER_COLORS[r.tier], 0.4), bgcolor: alpha(TIER_COLORS[r.tier], 0.08) }} />
     </TableCell>
   );
 
@@ -293,38 +300,42 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
           </Box>
         </Box>
         <TableContainer sx={{ overflowX: "auto" }}>
-          <Table size="small" aria-label={t("seasonRankTitle")}>
+          <Table size="small" aria-label={t("seasonRankTitle")} sx={{ width: "max-content", minWidth: "100%" }}>
             <TableHead>
               <TableRow sx={{ bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.15 : 0.06) }}>
                 {detail && (
-                  <TableCell sx={{ width: 40, p: 0.5 }}><Box component="span" sx={HIDDEN_TEXT}>{t("seasonRankDetails")}</Box></TableCell>
+                  <TableCell sx={{ width: CHEVRON_W, minWidth: CHEVRON_W, maxWidth: CHEVRON_W, p: 0.5, ...pinLeft(0, { head: true }) }}>
+                    <Box component="span" sx={HIDDEN_TEXT}>{t("seasonRankDetails")}</Box>
+                  </TableCell>
                 )}
-                {headerCell("place", "#", { essential: true, align: "left", width: 56 })}
-                {headerCell("name", t("leaderboardPlayer"), { essential: true, align: "left" })}
-                <TableCell sx={{ fontWeight: 700 }}>{t("seasonRankTier")}</TableCell>
-                {headerCell("rp", t("seasonRankColRp"), { essential: true, align: "center" })}
+                {headerCell("place", "#", { align: "left", sx: { width: PLACE_W, minWidth: PLACE_W, maxWidth: PLACE_W, ...pinLeft(placeLeft, { head: true }) } })}
+                {headerCell("name", t("leaderboardPlayer"), { align: "left", sx: { ...pinLeft(nameLeft, { head: true, last: true }) } })}
                 {headerCell("played", t("leaderboardPlayed"), { title: t("seasonRankColPlayed") })}
-                {detail && headerCell("wins", `${t("leaderboardWins")}-${t("leaderboardDraws")}-${t("leaderboardLosses")}`, { align: "center", title: t("seasonRankColWins") })}
+                {detail && headerCell("wins", t("leaderboardWins"), { title: t("seasonRankColWins") })}
+                {detail && headerCell("draws", t("leaderboardDraws"), { title: t("seasonRankColDraws") })}
+                {detail && headerCell("losses", t("leaderboardLosses"), { title: t("seasonRankColLosses") })}
                 {detail && headerCell("goalsFor", t("leaderboardGoalsFor"), { title: teamGoals(t("seasonRankColGoalsFor")) })}
                 {detail && headerCell("goalsAgainst", t("leaderboardGoalsAgainst"), { title: teamGoals(t("seasonRankColGoalsAgainst")) })}
                 {detail && headerCell("goalDifference", t("leaderboardGoalDifference"), { title: teamGoals(t("seasonRankColGoalDifference")) })}
                 {showGoals && headerCell("goals", t("seasonRankShortGoals"))}
                 {showAssists && headerCell("assists", t("seasonRankShortAssists"))}
                 {showMvp && headerCell("mvp", t("seasonRankShortMvp"))}
-                {!compact && <TableCell sx={{ fontWeight: 700, minWidth: 150 }}>{t("seasonRankProgress")}</TableCell>}
+                {headerCell("rp", t("seasonRankColRp"), { sx: { minWidth: 64, ...pinRight({ head: true }) } })}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.map((r) => {
                 const open = expanded === r.name;
+                const you = r.name === data.youName;
                 const panelId = `season-rank-panel-${r.officialIndex}`;
                 const nameId = `season-rank-name-${r.officialIndex}`;
                 const lines = open ? placeLines(r) : [];
+                const num = (value: string | number, extra: object = {}) => <TableCell align="center" sx={{ ...NUM, ...extra }}>{value}</TableCell>;
                 return (
                   <Fragment key={r.name}>
-                    <TableRow sx={{ bgcolor: r.name === data.youName ? alpha(theme.palette.primary.main, 0.08) : undefined, "& > td": open ? { borderBottom: 0 } : undefined }}>
+                    <TableRow sx={{ bgcolor: you ? alpha(theme.palette.primary.main, 0.08) : undefined, "& > td": open ? { borderBottom: 0 } : undefined }}>
                       {detail && (
-                        <TableCell sx={{ p: 0.5 }}>
+                        <TableCell sx={{ width: CHEVRON_W, minWidth: CHEVRON_W, maxWidth: CHEVRON_W, p: 0.5, ...pinLeft(0, { you }) }}>
                           <IconButton
                             size="small"
                             aria-expanded={open}
@@ -336,79 +347,50 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
                           </IconButton>
                         </TableCell>
                       )}
-                      {visible("place", true) && (
-                        <TableCell>
-                          <Typography variant="body2" color="text.secondary" component="span" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                            {r.shared && (
-                              <>
-                                <Box component="span" aria-hidden="true">=</Box>
-                                <Box component="span" sx={HIDDEN_TEXT}>{t("seasonRankSharedPlace")} </Box>
-                              </>
-                            )}
-                            {r.place}
-                          </Typography>
-                        </TableCell>
-                      )}
-                      <TableCell id={nameId}>
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
-                          <Typography variant="body2" fontWeight={500} component="span">{r.name}</Typography>
+                      <TableCell sx={{ width: PLACE_W, minWidth: PLACE_W, maxWidth: PLACE_W, px: 0.75, ...pinLeft(placeLeft, { you }) }}>
+                        <Typography variant="body2" color="text.secondary" component="span" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                          {r.shared && (
+                            <>
+                              <Box component="span" aria-hidden="true">=</Box>
+                              <Box component="span" sx={HIDDEN_TEXT}>{t("seasonRankSharedPlace")} </Box>
+                            </>
+                          )}
+                          {r.place}
+                        </Typography>
+                      </TableCell>
+                      <TableCell id={nameId} sx={{ px: 0.75, minWidth: 88, maxWidth: { xs: 108, sm: 220 }, ...pinLeft(nameLeft, { you, last: true }) }}>
+                        <Typography variant="body2" fontWeight={500} component="div" noWrap title={r.name}>{r.name}</Typography>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25, minWidth: 0 }}>
+                          <Chip
+                            label={r.tierName}
+                            size="small"
+                            sx={{ height: 16, fontSize: "0.65rem", fontWeight: 700, color: TIER_COLORS[r.tier], bgcolor: alpha(TIER_COLORS[r.tier], 0.14), border: `1px solid ${alpha(TIER_COLORS[r.tier], 0.45)}`, "& .MuiChip-label": { px: 0.75 } }}
+                          />
                           {r.crewName && (
-                            <Chip size="small" variant="outlined" label={r.crewName} sx={{ height: 18, fontSize: "0.65rem", "& .MuiChip-label": { px: 0.75 } }} />
+                            <Chip size="small" variant="outlined" label={r.crewName} sx={{ height: 16, fontSize: "0.65rem", minWidth: 0, maxWidth: 60, "& .MuiChip-label": { px: 0.75, overflow: "hidden", textOverflow: "ellipsis" } }} />
                           )}
                         </Box>
                       </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={r.tierName}
-                          size="small"
-                          sx={{ fontWeight: 700, color: TIER_COLORS[r.tier], bgcolor: alpha(TIER_COLORS[r.tier], 0.14), border: `1px solid ${alpha(TIER_COLORS[r.tier], 0.45)}` }}
-                        />
-                      </TableCell>
-                      {rankCell(r)}
-                      {visible("played") && <TableCell align="right">{r.played}</TableCell>}
-                      {detail && visible("wins") && <TableCell align="center" sx={{ whiteSpace: "nowrap" }}>{r.wins}-{r.draws}-{r.losses}</TableCell>}
-                      {detail && visible("goalsFor") && <TableCell align="right">{r.goalsFor}</TableCell>}
-                      {detail && visible("goalsAgainst") && <TableCell align="right">{r.goalsAgainst}</TableCell>}
-                      {detail && visible("goalDifference") && (
-                        <TableCell align="right" sx={{ color: r.goalDifference > 0 ? "success.main" : r.goalDifference < 0 ? "error.main" : "text.secondary" }}>
-                          {signed(r.goalDifference)}
-                        </TableCell>
-                      )}
-                      {showGoals && visible("goals") && <TableCell align="right">{r.goals}</TableCell>}
-                      {showAssists && visible("assists") && <TableCell align="right">{r.assists}</TableCell>}
-                      {showMvp && visible("mvp") && <TableCell align="right">{r.mvp}</TableCell>}
-                      {!compact && (
-                        <TableCell>
-                          <LinearProgress variant="determinate" value={Math.max(0, Math.min(100, r.pct))}
-                            sx={{ height: 7, borderRadius: 4, bgcolor: alpha(theme.palette.text.primary, 0.08), "& .MuiLinearProgress-bar": { bgcolor: TIER_COLORS[r.tier], borderRadius: 4 } }} />
-                          <Typography variant="caption" color="text.secondary">
-                            {r.nextTier ? t("seasonRankToNext", { n: r.toNext, tier: r.nextTier }) : t("seasonRankTopTier")}
-                          </Typography>
-                        </TableCell>
-                      )}
+                      {num(r.played)}
+                      {detail && num(r.wins)}
+                      {detail && num(r.draws)}
+                      {detail && num(r.losses)}
+                      {detail && num(r.goalsFor)}
+                      {detail && num(r.goalsAgainst)}
+                      {detail && num(signed(r.goalDifference), { color: r.goalDifference > 0 ? "success.main" : r.goalDifference < 0 ? "error.main" : "text.secondary" })}
+                      {showGoals && num(r.goals)}
+                      {showAssists && num(r.assists)}
+                      {showMvp && num(r.mvp)}
+                      {rankCell(r, you)}
                     </TableRow>
                     {detail && open && (
                       <TableRow>
                         <TableCell colSpan={columnCount} sx={{ p: 0 }}>
                           <Collapse in timeout="auto">
-                            <Box id={panelId} role="region" aria-labelledby={nameId} sx={{ px: 2, py: 1.5, bgcolor: alpha(theme.palette.text.primary, 0.03) }}>
-                              <Box component="dl" sx={{ display: "flex", flexWrap: "wrap", gap: 2, m: 0 }}>
-                                {stat(t("seasonRankColPlayed"), r.played)}
-                                {stat(t("seasonRankColWins"), r.wins)}
-                                {stat(t("seasonRankColDraws"), r.draws)}
-                                {stat(t("seasonRankColLosses"), r.losses)}
-                                {stat(t("seasonRankColGoalsFor"), r.goalsFor, teamGoals(t("seasonRankColGoalsFor")))}
-                                {stat(t("seasonRankColGoalsAgainst"), r.goalsAgainst, teamGoals(t("seasonRankColGoalsAgainst")))}
-                                {stat(t("seasonRankColGoalDifference"), signed(r.goalDifference), teamGoals(t("seasonRankColGoalDifference")))}
-                                {stat(t("seasonRankColGoals"), r.goals)}
-                                {stat(t("seasonRankColAssists"), r.assists)}
-                                {stat(t("seasonRankColMvp"), r.mvp)}
-                              </Box>
-                              {compact && (
-                                <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, mb: 0 }}>
-                                  {r.nextTier ? t("seasonRankToNext", { n: r.toNext, tier: r.nextTier }) : t("seasonRankTopTier")}
-                                </Typography>
-                              )}
+                            <Box id={panelId} role="region" aria-labelledby={nameId} sx={{ position: "sticky", left: 0, boxSizing: "border-box", width: "min(100%, calc(100vw - 32px))", px: 2, py: 1.5, bgcolor: alpha(theme.palette.text.primary, 0.03) }}>
+                              <Typography variant="caption" color="text.secondary" component="p" sx={{ m: 0 }}>
+                                {r.nextTier ? t("seasonRankToNext", { n: r.toNext, tier: r.nextTier }) : t("seasonRankTopTier")}
+                              </Typography>
                               <Typography variant="subtitle2" component="h4" sx={{ mt: 1.5 }}>{t("seasonRankWhyPlace", { place: r.place })}</Typography>
                               <Box component="ul" sx={{ m: 0, pl: 2.5, typography: "body2" }}>
                                 {r.played === 0 && <li>{t("seasonRankNoGamesYet")}</li>}
@@ -424,7 +406,6 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
                                         <Typography variant="caption" color="text.secondary" component="span">{t("seasonRankSide", { n: g.side })}</Typography>
                                         <span>{g.ownScore}–{g.opponentScore}</span>
                                         <Chip size="small" label={g.result} color={g.result === "W" ? "success" : g.result === "L" ? "error" : "default"} variant="outlined" sx={{ height: 20, fontWeight: 700 }} />
-                                        <strong>{`+${g.rp} RP`}</strong>
                                         {g.goals > 0 && <span>{g.goals} {t("seasonRankShortGoals")}</span>}
                                         {g.assists > 0 && <span>{g.assists} {t("seasonRankShortAssists")}</span>}
                                         {g.mvp && <Chip size="small" label={t("seasonRankShortMvp")} sx={{ height: 20, fontWeight: 700 }} />}

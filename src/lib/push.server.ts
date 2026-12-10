@@ -95,6 +95,7 @@ const CAPACITY_SUFFIX_POLICY: Record<NotificationJobType, CapacitySuffixPolicy> 
   player_invited: "none",
   crew_captain_nominated: "none",
   crew_captain_accepted: "none",
+  season_prep: "none",
 };
 
 function isCapacityJobType(type?: NotificationJobType): boolean {
@@ -286,11 +287,13 @@ async function sendFcmMessage(token: string, title: string, body: string, data?:
   }
 }
 
-/** Send FCM messages in batch */
-async function sendFcmBatch(messages: { token: string; title: string; body: string; data?: Record<string, string> }[]): Promise<void> {
-  if (messages.length === 0) return;
+/** Send FCM messages in batch, reporting what the provider actually accepted. */
+async function sendFcmBatch(messages: { token: string; title: string; body: string; data?: Record<string, string> }[]): Promise<{ attempted: number; accepted: number }> {
+  if (messages.length === 0) return { attempted: 0, accepted: 0 };
   const limit = pLimit(PUSH_CONCURRENCY);
-  await Promise.allSettled(messages.map((m) => limit(() => sendFcmMessage(m.token, m.title, m.body, m.data))));
+  const results = await Promise.allSettled(messages.map((m) => limit(() => sendFcmMessage(m.token, m.title, m.body, m.data))));
+  const accepted = results.filter((result) => result.status === "fulfilled" && result.value).length;
+  return { attempted: messages.length, accepted };
 }
 
 /**
@@ -368,13 +371,13 @@ async function sendAppPushToEventUsers(
   spotsLeft: number,
   jobType?: NotificationJobType,
   reminderType?: "24h" | "2h" | "1h",
-): Promise<void> {
-  if (userIds.length === 0) return;
+): Promise<{ attempted: number; accepted: number }> {
+  if (userIds.length === 0) return { attempted: 0, accepted: 0 };
 
   const tokens = await prisma.appPushToken.findMany({
     where: { userId: { in: userIds }, platform: { in: FCM_PLATFORMS } },
   });
-  if (tokens.length === 0) return;
+  if (tokens.length === 0) return { attempted: 0, accepted: 0 };
 
   const fcmMessages: { token: string; title: string; body: string; data?: Record<string, string> }[] = [];
 
@@ -391,7 +394,7 @@ async function sendAppPushToEventUsers(
     fcmMessages.push({ token: token.token, title, body: composedBody, data: { url, ...(jobType ? { type: jobType } : {}), ...(reminderType ? { reminderType } : {}), ...params } });
   }
 
-  await sendFcmBatch(fcmMessages);
+  return sendFcmBatch(fcmMessages);
 }
 
 export async function sendPushToEvent(
@@ -420,7 +423,7 @@ export async function sendPushToEvent(
   // every channel; a direct call resolves it here instead.
   const { userIds: recipientList, decisions } =
     audience ?? await resolveJobAudience(eventId, jobType, { excludeUserIds: senderUserIds });
-  if (recipientList.length === 0) return;
+  if (recipientList.length === 0) return { attempted: 0, accepted: 0, ok: true };
 
   // Batch-load prefs — one query for the whole job, whatever the channel count.
   const prefsRows = await prisma.notificationPreferences.findMany({
@@ -428,12 +431,9 @@ export async function sendPushToEvent(
   });
   const prefsMap = new Map(prefsRows.map((p) => [p.userId, { ...DEFAULTS, ...p }]));
 
-  const promises: Promise<unknown>[] = [];
-
   // App push (FCM)
-  promises.push(
-    sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType),
-  );
+  const appPush = sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType);
+  const webPushAttempts: Promise<{ attempted: boolean; accepted: boolean }>[] = [];
 
   // Web push
   if (hasVapid) {
@@ -446,17 +446,17 @@ export async function sendPushToEvent(
       const webpush = await getWebPush();
       const limit = pLimit(PUSH_CONCURRENCY);
 
-      promises.push(
+      webPushAttempts.push(
         ...subs.map((sub) =>
           limit(async () => {
             // This fan-out is the user-follower channel; device followers are
             // resolved separately (#1639). The query above already filters to
             // users, so a null owner here is not deliverable.
-            if (!sub.userId) return;
+            if (!sub.userId) return { attempted: false, accepted: false };
             if (jobType) {
               const prefs = prefsMap.get(sub.userId) ?? DEFAULTS;
-              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) return;
-              if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) return;
+              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) return { attempted: false, accepted: false };
+              if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) return { attempted: false, accepted: false };
             }
 
             const t = createT((sub.locale as Locale) ?? "en");
@@ -472,6 +472,7 @@ export async function sendPushToEvent(
                 { timeout: PUSH_FETCH_TIMEOUT_MS },
               );
               log.info({ endpoint: sub.endpoint.slice(0, 50) }, "Push notification sent");
+              return { attempted: true, accepted: true };
             } catch (err: unknown) {
               if (isTimeoutError(err)) countPushTimeout("webpush", err);
               const pushErr = err as { statusCode?: number; message?: string };
@@ -482,6 +483,7 @@ export async function sendPushToEvent(
               if (pushErr?.statusCode === 410 || pushErr?.statusCode === 404 || pushErr?.statusCode === 401 || pushErr?.statusCode === 403) {
                 await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
               }
+              return { attempted: true, accepted: false };
             }
           }),
         ),
@@ -489,7 +491,27 @@ export async function sendPushToEvent(
     }
   }
 
-  await Promise.allSettled(promises);
+  const webSettled = Promise.allSettled(webPushAttempts);
+  let attempted = 0;
+  let accepted = 0;
+  try {
+    const app = await appPush;
+    attempted += app.attempted;
+    accepted += app.accepted;
+  } catch {
+    // The app fan-out threw before reporting a count; treat it as a failed channel.
+    attempted += 1;
+  }
+  for (const result of await webSettled) {
+    if (result.status === "fulfilled") {
+      if (result.value.attempted) attempted += 1;
+      if (result.value.accepted) accepted += 1;
+    } else {
+      attempted += 1;
+    }
+  }
+
+  return { attempted, accepted, ok: attempted === 0 || accepted > 0 };
 }
 
 /**
