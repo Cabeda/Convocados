@@ -22,6 +22,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,10 @@ import dev.convocados.data.api.PublicEvent
 import dev.convocados.data.api.UpNextGame
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.RecentlyViewedEvent
+import dev.convocados.designsystem.StoryNumeralRole
+import dev.convocados.ui.screen.event.story.gameDateParts
+import dev.convocados.ui.theme.MatchDaySurface
+import dev.convocados.ui.theme.style
 import dev.convocados.ui.theme.contentMaxWidthDp
 import dev.convocados.ui.theme.layoutForWidthDp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -384,7 +389,11 @@ fun GamesScreen(
                             )
                         }
                     } else {
-                        items(upNext, key = { "upnext-${it.id}" }) { game ->
+                        val featured = upNext.first()
+                        item(key = "featured-${featured.id}") {
+                            FeaturedGame(featured, onOpen = { onEventClick(featured.id) })
+                        }
+                        items(upNext.drop(1), key = { "upnext-${it.id}" }) { game ->
                             UpNextCard(game = game, onClick = { onEventClick(game.id) })
                         }
                     }
@@ -786,14 +795,43 @@ private fun SectionHeader(title: String) {
     )
 }
 
+/** Home has no viewer RSVP state: open Match Detail for the existing, permission-aware action. */
+@Composable
+internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val date = remember(game.dateTime, game.timezone, locale) {
+        runCatching { gameDateParts(Instant.parse(game.dateTime).toEpochMilli(), game.timezone, locale) }.getOrNull()
+    }
+    val live = game.status == "in_progress"
+    val spots = (game.maxPlayers - game.playerCount).coerceAtLeast(0)
+    MatchDaySurface(Modifier.testTag("featured-game")) {
+        Text(game.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        if (date != null) {
+            Text(date.spoken, style = MaterialTheme.typography.labelLarge)
+            Text(date.time, style = StoryNumeralRole.Xl.style(), modifier = Modifier.testTag("featured-kickoff"))
+        }
+        if (game.location.isNotBlank()) Text(game.location, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            text = when {
+                live -> stringResource(R.string.live_now)
+                spots == 0 -> stringResource(R.string.full)
+                else -> stringResource(R.string.spots_left, spots)
+            },
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("featured-open")) {
+            Text(stringResource(R.string.game_details))
+        }
+    }
+}
+
 /** ADR 0041: a game the user plays/organizes, with a Live badge for in-progress games. */
 @Composable
 private fun UpNextCard(game: UpNextGame, onClick: () -> Unit) {
     val isLive = game.status == "in_progress"
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = MaterialTheme.shapes.large,
+    OutlinedCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -807,7 +845,7 @@ private fun UpNextCard(game: UpNextGame, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (isLive) {
-                    AssistChip(onClick = onClick, label = { Text(stringResource(R.string.live_now)) })
+                    Text(stringResource(R.string.live_now), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -896,10 +934,10 @@ private fun HomeActionCard(action: HomeAction, onClick: () -> Unit) {
         )
         else -> Triple(Icons.Default.Info, "", MaterialTheme.colorScheme.primary)
     }
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = MaterialTheme.shapes.large,
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))

@@ -142,6 +142,7 @@ import dev.convocados.ui.screen.event.story.removeRule
 import dev.convocados.ui.screen.event.story.splitRoster
 import dev.convocados.ui.screen.event.story.waitingCounts
 import dev.convocados.designsystem.StoryTextRole
+import dev.convocados.ui.theme.MatchDaySurface
 import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
@@ -1692,59 +1693,23 @@ fun EventDetailScreen(
                             onMore = { menuOpen = true },
                             onOpenPlace = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(mapsUri(ev.location)))) } },
                             onAddPlace = onSettings,
+                            showEditShortcut = false,
                         )
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            // The last game: ONE recap card (full, then a one-line strip, then gone) with only what is
-                            // left for the viewer. The next game below owns the "when".
-                            EventRecap(
-                                eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
-                                viewModel = viewModel,
-                                onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
-                                onShownChange = { recapVisible = it },
-                                onPayRowShown = { payRowShown = it },
-                                highlightPay = payHighlight,
-                            )
-                            // Match events (ADR 0039): logged only once the game is settled.
-                            val settledHistoryId = ds.postGame?.latestHistoryId
-                            if (settledHistoryId != null && ds.postGame.gameEnded == true && !usesStructuredTennisScore(ds.event.sport, null)) {
-                                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                    Box(Modifier.padding(16.dp)) {
-                                        MatchEventsSection(
-                                            events = ds.matchEvents?.events?.map {
-                                                MatchEventItem(
-                                                    scorerName = it.scorerName,
-                                                    assistName = it.assistName,
-                                                    minute = it.minute,
-                            count = it.count,
-                                                    ownGoal = it.ownGoal,
-                                                    penalty = it.penalty,
-                                                )
-                                            } ?: emptyList(),
-                                            players = (ds.event.players).map { MatchEventPlayer(it.id, it.name) },
-                                            loading = ds.matchEventsLoading,
-                                            saving = ds.matchEventsSaving,
-                                            loadOnAppear = { viewModel.loadMatchEvents(eventId, settledHistoryId) },
-                                            onAdd = { draft ->
-                                                viewModel.addMatchEvent(
-                                                    eventId,
-                                                    settledHistoryId,
-                                                    MatchEventRequest(
-                                                        type = "goal",
-                                                        team = draft.team,
-                                                        minute = draft.minute,
-                        count = draft.count,
-                                                        ownGoal = draft.ownGoal,
-                                                        penalty = draft.penalty,
-                                                        scorerEventPlayerId = draft.scorerEventPlayerId,
-                                                        scorerName = draft.scorerName,
-                                                    ),
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
+                            val showRecapFirst = !rosterOpen || autoOpenPay || payHighlight
+                            val recap: @Composable () -> Unit = {
+                                EventRecap(
+                                    eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
+                                    viewModel = viewModel,
+                                    onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
+                                    onShownChange = { recapVisible = it },
+                                    onPayRowShown = { payRowShown = it },
+                                    highlightPay = payHighlight,
+                                )
                             }
+                            if (showRecapFirst) recap()
+
                             // The next game: its date and time said once, then the viewer's answer.
                             if (gamePhase != NextGamePhase.None) {
                                 val mayViewPrice = canViewPrice(canEdit, isParticipant = myPlayer != null || ds.isPlayer, isOwnerless = isOwnerless, isPublic = ev.isPublic)
@@ -1753,12 +1718,12 @@ fun EventDetailScreen(
                                 val priceEach = if (cost != null && share != null) stringResource(R.string.story_price_each, formatMoney(share, cost.currency)) else null
                                 val priceTotal = if (cost != null && canEdit) stringResource(R.string.story_price_total, formatMoney(cost.totalAmount, cost.currency)) else null
                                 // The date and time, then the one line that says who collects the money: they belong together.
-                                Column {
+                                MatchDaySurface {
                                     NextGameHeader(
                                         ui = NextGameUi(
                                             phase = gamePhase, startMs = startMs, endMs = endMs,
                                             displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
-                                            timezone = ev.timezone, showLabel = nextGameLabelShown(recapVisible, ev.hasLastGame, ds.postGame != null),
+                                            timezone = ev.timezone, showLabel = !showRecapFirst || nextGameLabelShown(recapVisible, ev.hasLastGame, ds.postGame != null),
                                             repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
                                             priceEach = priceEach, priceTotal = priceTotal,
                                             askForPrice = canEdit && ds.costLoaded && share == null,
@@ -1833,6 +1798,48 @@ fun EventDetailScreen(
                                         }
                                     },
                                 )
+                            }
+                            if (!showRecapFirst) recap()
+
+                            // Match events (ADR 0039): logged only once the game is settled.
+                            val settledHistoryId = ds.postGame?.latestHistoryId
+                            if (settledHistoryId != null && ds.postGame.gameEnded == true && !usesStructuredTennisScore(ds.event.sport, null)) {
+                                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                    Box(Modifier.padding(16.dp)) {
+                                        MatchEventsSection(
+                                            events = ds.matchEvents?.events?.map {
+                                                MatchEventItem(
+                                                    scorerName = it.scorerName,
+                                                    assistName = it.assistName,
+                                                    minute = it.minute,
+                                                    count = it.count,
+                                                    ownGoal = it.ownGoal,
+                                                    penalty = it.penalty,
+                                                )
+                                            } ?: emptyList(),
+                                            players = (ds.event.players).map { MatchEventPlayer(it.id, it.name) },
+                                            loading = ds.matchEventsLoading,
+                                            saving = ds.matchEventsSaving,
+                                            loadOnAppear = { viewModel.loadMatchEvents(eventId, settledHistoryId) },
+                                            onAdd = { draft ->
+                                                viewModel.addMatchEvent(
+                                                    eventId,
+                                                    settledHistoryId,
+                                                    MatchEventRequest(
+                                                        type = "goal",
+                                                        team = draft.team,
+                                                        minute = draft.minute,
+                                                        count = draft.count,
+                                                        ownGoal = draft.ownGoal,
+                                                        penalty = draft.penalty,
+                                                        scorerEventPlayerId = draft.scorerEventPlayerId,
+                                                        scorerName = draft.scorerName,
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
                             }
                             val renameFailedText = stringResource(R.string.story_tb_rename_failed)
                             val claimFailed = claimable?.let { stringResource(R.string.story_ng_claim_error, it.name) }

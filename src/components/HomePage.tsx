@@ -34,6 +34,8 @@ import { parseRecurrenceRule, describeRecurrenceRule, nextOccurrence } from "~/l
 import { formatMoney, toCents } from "~/lib/money";
 import { detectLocale, type Locale, type TFunction } from "~/lib/i18n";
 import { GameCard, type GameSummary } from "./GameCard";
+import { display } from "./event/story/typeScale";
+import { matchDay } from "~/theme/tokens";
 
 const POLL_INTERVAL = 30_000;
 const HIGH_INTENT_HOURS = 48;
@@ -132,8 +134,45 @@ function formatKickoff(date: Date, locale: Locale, timezone: string) {
   });
 }
 
-/** Hero card for a game the user plays/organizes. Shows a live badge or a
- *  live-ticking countdown to kickoff. */
+/** Home links to Match Detail, where RSVP and its permission checks live. */
+export function FeaturedGameCard({ game, locale, t }: { game: UpNextGame; locale: Locale; t: TFunction }) {
+  const date = new Date(game.dateTime);
+  const isLive = game.status === "in_progress";
+  const rule = parseRecurrenceRule(game.recurrenceRule ?? null);
+  const displayDate = rule && date < new Date() ? nextOccurrence(date, rule, new Date(), game.timezone || "UTC") : date;
+  const timezone = game.timezone || "UTC";
+  return (
+    <Paper elevation={0} sx={(theme) => ({
+      borderRadius: `${matchDay.radius}px`, p: `${matchDay.inset}px`,
+      bgcolor: matchDay.colors[theme.palette.mode].container,
+      color: matchDay.colors[theme.palette.mode].onContainer,
+    })}>
+      <Stack spacing={1.5}>
+        <Typography variant="h5" component="h3" sx={{ overflowWrap: "anywhere" }}>{game.title}</Typography>
+        {Number.isFinite(displayDate.getTime()) && (
+          <Box component="time" dateTime={displayDate.toISOString()}>
+            <Typography component="span" variant="body2" display="block">
+              {formatDateInTz(displayDate, locale, timezone, { weekday: "long", month: "long", day: "numeric" })}
+            </Typography>
+            <Typography component="span" display="block" sx={display.xl}>
+              {formatDateInTz(displayDate, locale, timezone, { hour: "2-digit", minute: "2-digit" })}
+            </Typography>
+          </Box>
+        )}
+        {game.location && <Typography variant="body2">{game.location}</Typography>}
+        <Typography variant="body2" fontWeight={700}>
+          {isLive ? t("liveNow") : game.playerCount >= game.maxPlayers
+            ? t("full") : t("spotsLeft", { n: game.maxPlayers - game.playerCount })}
+        </Typography>
+        <Button variant="contained" href={`/events/${game.id}`} sx={{ alignSelf: { sm: "flex-start" }, minHeight: 48 }}>
+          {t("openGame")}
+        </Button>
+      </Stack>
+    </Paper>
+  );
+}
+
+/** A secondary upcoming game with its live status or countdown. */
 function UpNextCard({ game, locale, t }: { game: UpNextGame; locale: Locale; t: TFunction }) {
   const date = new Date(game.dateTime);
   const isLive = game.status === "in_progress";
@@ -144,12 +183,8 @@ function UpNextCard({ game, locale, t }: { game: UpNextGame; locale: Locale; t: 
   const recurrenceDesc = rule ? describeRecurrenceRule(rule, locale) : null;
   return (
     <Paper
-      elevation={2}
-      sx={{
-        borderRadius: 3, p: 2.5,
-        borderLeft: 4,
-        borderColor: isLive ? "error.main" : "primary.main",
-      }}
+      variant="outlined"
+      sx={{ borderRadius: 3, p: 2 }}
     >
       <Stack spacing={1}>
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
@@ -520,7 +555,8 @@ export default function HomePage() {
                   </Typography>
                   {upNext.length > 0 ? (
                     <Stack spacing={1.5}>
-                      {upNext.map((g) => <UpNextCard key={g.id} game={g} locale={locale} t={t} />)}
+                      <FeaturedGameCard game={upNext[0]} locale={locale} t={t} />
+                      {upNext.slice(1).map((game) => <UpNextCard key={game.id} game={game} locale={locale} t={t} />)}
                     </Stack>
                   ) : (
                     <Alert severity="info">{t("noUpcomingGames")}</Alert>

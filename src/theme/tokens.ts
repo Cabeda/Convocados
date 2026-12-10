@@ -1,3 +1,7 @@
+import matchDay from "./match-day.json";
+
+export { matchDay };
+
 export type PaletteMode = "light" | "dark";
 
 export interface PaletteTokens {
@@ -50,23 +54,23 @@ export interface DesignTokens {
 export const tokens: DesignTokens = {
   palette: {
     light: {
-      primary: { main: "#1b6b4a", light: "#4e9d7a", dark: "#004d2e", contrastText: "#ffffff" },
+      primary: { main: matchDay.colors.light.primary, light: "#4e9d7a", dark: "#004d2e", contrastText: matchDay.colors.light.onPrimary },
       secondary: { main: "#4a6358", light: "#7b9489", dark: "#1d3a2e" },
       error: { main: "#ba1a1a" },
       warning: { main: "#7d5700" },
-      success: { main: "#1b6b4a" },
+      success: { main: matchDay.colors.light.primary },
       attention: { fill: "#f2a900", ring: "#7d5700" },
-      background: { default: "#f8faf6", paper: "#ffffff" },
+      background: { default: matchDay.colors.light.base, paper: matchDay.colors.light.paper },
       divider: "#c2c9c1",
     },
     dark: {
-      primary: { main: "#7edcab", light: "#a8ecc8", dark: "#4faa80", contrastText: "#003822" },
+      primary: { main: matchDay.colors.dark.primary, light: "#a8ecc8", dark: "#4faa80", contrastText: matchDay.colors.dark.onPrimary },
       secondary: { main: "#b2ccbf", light: "#cee8da", dark: "#8aab9c" },
       error: { main: "#ffb4ab" },
       warning: { main: "#f5bf48" },
-      success: { main: "#7edcab" },
+      success: { main: matchDay.colors.dark.primary },
       attention: { fill: "#f2c14e", ring: "#f2c14e" },
-      background: { default: "#111412", paper: "#1a1d1b" },
+      background: { default: matchDay.colors.dark.base, paper: matchDay.colors.dark.paper },
       divider: "#3a3f3b",
     },
   },
