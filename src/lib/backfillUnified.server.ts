@@ -21,6 +21,11 @@ export type BackfillDb = Prisma.TransactionClient | PrismaClient;
  * reused, participants are upserted, existing `GamePayment` rows always win
  * (the live settlement is authoritative), and MvpVote rows are linked only once.
  *
+ * An existing `Game` is the durable occurrence: its snapshot is residue. The
+ * expand may refresh rows that already exist, but it never creates an identity,
+ * participant or payment from the snapshot. Otherwise the next claim, merge,
+ * purge or cron expand would resurrect a merged or purged name.
+ *
  * The GameHistory row itself is left intact — this is the expand half of an
  * expand/contract migration, so both models stay readable until readers move.
  */
@@ -83,6 +88,14 @@ async function ensureEventPlayer(db: BackfillDb, eventId: string, name: string):
   return ep.id;
 }
 
+async function findEventPlayerId(db: BackfillDb, eventId: string, name: string): Promise<string | null> {
+  const ep = await db.eventPlayer.findUnique({
+    where: { eventId_name: { eventId, name: name.trim() } },
+    select: { id: true },
+  });
+  return ep?.id ?? null;
+}
+
 interface HistoryRow {
   id: string;
   eventId: string;
@@ -116,6 +129,9 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
     where: { eventId: history.eventId, dateTime: history.dateTime },
     orderBy: { createdAt: "desc" },
   });
+  // Captured before the create below: a pre-existing Game means the occurrence
+  // already has a durable home and the snapshot must not seed it.
+  const gameExisted = game !== null;
 
   if (!game) {
     game = await db.game.create({
@@ -153,6 +169,13 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
     }
   }
 
+  // A Game that already owns a durable roster is authoritative. Its snapshot is
+  // residue, so never add a participant/payment from it: that is how a merged or
+  // purged name would come back on the next expand.
+  const hasDurableRoster = gameExisted
+    ? (await db.gameParticipant.count({ where: { gameId: game.id } })) > 0
+    : false;
+
   // 2. Roster: teamsSnapshot → GameParticipant(team, slot, order).
   if (teams.length > 0) {
     let fallbackOrder = 0;
@@ -160,7 +183,17 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
       for (const player of team.players ?? []) {
         const name = player.name?.trim();
         if (!name) continue;
-        const eventPlayerId = await ensureEventPlayer(db, history.eventId, name);
+        // On an existing Game the snapshot may refresh a row that is already
+        // there, but a name whose identity was erased must stay erased.
+        const eventPlayerId = gameExisted
+          ? await findEventPlayerId(db, history.eventId, name)
+          : await ensureEventPlayer(db, history.eventId, name);
+        if (!eventPlayerId) continue;
+        const existing = await db.gameParticipant.findUnique({
+          where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
+          select: { id: true },
+        });
+        if (!existing && hasDurableRoster) continue;
         await db.gameParticipant.upsert({
           where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
           create: {
@@ -189,7 +222,10 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
     for (const entry of payments) {
       const name = entry.playerName?.trim();
       if (!name) continue;
-      const eventPlayerId = await ensureEventPlayer(db, history.eventId, name);
+      const eventPlayerId = gameExisted
+        ? await findEventPlayerId(db, history.eventId, name)
+        : await ensureEventPlayer(db, history.eventId, name);
+      if (!eventPlayerId) continue;
       const existing = await db.gamePayment.findUnique({
         where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
       });
@@ -197,6 +233,7 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
         result.paymentsSkipped++;
         continue;
       }
+      if (hasDurableRoster) continue;
       await db.gamePayment.create({
         data: {
           gameId: game.id,

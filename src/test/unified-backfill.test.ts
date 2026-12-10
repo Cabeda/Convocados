@@ -152,6 +152,61 @@ describe("backfillUnifiedModel — never clobbers live settlement", () => {
   });
 });
 
+describe("backfillUnifiedModel — an existing Game owns the durable roll", () => {
+  const teamsSnapshot = JSON.stringify([
+    { team: "A", players: [{ name: "Alice", order: 0 }] },
+    { team: "B", players: [{ name: "Bob", order: 0 }] },
+  ]);
+  const paymentsSnapshot = JSON.stringify([{ playerName: "Alice", amount: 5, status: "pending" }]);
+
+  it("does not recreate an identity erased by a purge or merge", async () => {
+    const event = await seedEvent();
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: DATE, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    // The surviving identity owns a durable row; Alice's was erased and now
+    // survives only in the frozen snapshot.
+    const bob = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bob.id, order: 0 } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot, paymentsSnapshot,
+      },
+    });
+
+    const result = await backfillUnifiedModel({ eventId: event.id });
+
+    expect(result.gamesCreated).toBe(0);
+    expect(result.gamesReused).toBe(1);
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Alice" } })).toBeNull();
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Alice" } } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Alice" } })).toBe(0);
+  });
+
+  it("does not recreate a purged identity when a Game has no roster left", async () => {
+    const event = await seedEvent();
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: DATE, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    // Purged as the occurrence's only player: no EventPlayer, no participant,
+    // no payment — the name survives only in the snapshot.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot, paymentsSnapshot,
+      },
+    });
+
+    const result = await backfillUnifiedModel({ eventId: event.id });
+
+    expect(result.gamesReused).toBe(1);
+    expect(await prisma.eventPlayer.count({ where: { eventId: event.id, name: "Alice" } })).toBe(0);
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(0);
+  });
+});
+
 describe("backfillUnifiedModel — edge cases", () => {
   it("maps a cancelled history to a cancelled Game with no roster", async () => {
     const event = await seedEvent();

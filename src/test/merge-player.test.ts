@@ -5,6 +5,7 @@ import { checkOwnership } from "~/lib/auth.helpers.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { occurrenceRoster } from "~/lib/gameRoster.server";
+import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   checkOwnership: vi.fn(),
@@ -264,6 +265,52 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(await prisma.gameParticipant.count({ where: { gameId: game.id } })).toBe(1);
     expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Gonçalo Silva" } })).toBe(1);
     expect(await prisma.gamePayment.count({ where: { OR: [{ playerName: "Gonçalo" }, { eventPlayer: { name: "Gonçalo" } }] } })).toBe(0);
+  });
+
+  it("does not resurrect the merged-away identity when the expand runs again", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
+
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date("2026-03-01"), status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    const sourceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo" } });
+    const targetEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: sourceEp.id, order: 0, team: "A" },
+        { gameId: game.id, eventPlayerId: targetEp.id, order: 0, team: "B" },
+      ],
+    });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: sourceEp.id, playerName: "Gonçalo", amount: 5, status: "pending" },
+    });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }] },
+      { team: "B", players: [{ name: "Gonçalo Silva", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: game.dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+        paymentsSnapshot: JSON.stringify([{ playerName: "Gonçalo", amount: 5, status: "pending" }]),
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The next expand (a later claim/merge/purge, or the cron job) must not
+    // recreate the merged-away identity from the frozen snapshot.
+    await backfillUnifiedModel({ eventId: event.id });
+
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Gonçalo" } })).toBeNull();
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Gonçalo" } } })).toBe(0);
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Gonçalo Silva" } } })).toBe(1);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Gonçalo" } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Gonçalo Silva" } })).toBe(1);
   });
 
   it("renames source EventPlayer to target when target has no EventPlayer yet", async () => {

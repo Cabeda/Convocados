@@ -3,6 +3,7 @@ import type * as AuthHelpersServer from "~/lib/auth.helpers.server";
 import { prisma } from "~/lib/db.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { occurrenceRoster } from "~/lib/gameRoster.server";
+import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
 import { DELETE } from "~/pages/api/events/[id]/purge-player";
 
 vi.mock("~/lib/auth.helpers.server", async () => {
@@ -177,6 +178,51 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     // The frozen traces are residue: they stay exactly as written.
     const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
     expect(frozen!.teamsSnapshot).toBe(snapshot);
+  });
+
+  it("does not resurrect a purged identity on the next expand", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-03");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 2, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    const bob = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Bob" } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: alice.id, order: 0 },
+        { gameId: game.id, eventPlayerId: bob.id, order: 1 },
+      ],
+    });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: alice.id, playerName: "Alice", amount: 5, status: "pending" },
+    });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+        paymentsSnapshot: JSON.stringify([{ playerName: "Alice", amount: 5, status: "pending" }]),
+      },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    const res = await DELETE(deleteCtx("e-purge", { name: "Alice" }));
+    expect(res.status).toBe(200);
+
+    // The next expand (a later claim/merge/purge, or the cron job) must not
+    // recreate the purged identity from the frozen snapshot.
+    await backfillUnifiedModel({ eventId: "e-purge" });
+
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: "e-purge", name: "Alice" } })).toBeNull();
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Alice" } } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Alice" } })).toBe(0);
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Bob" } } })).toBe(1);
   });
 
   it("deletes the purged player's durable GamePayment and leaves the frozen payments snapshot alone", async () => {
