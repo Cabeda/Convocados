@@ -148,11 +148,35 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const existing = await prisma.eventCost.findUnique({ where: { eventId } });
   if (!existing) return Response.json({ error: "No cost set." }, { status: 404 });
 
+  // #2173: only the live roll the deleted EventCost stood for goes with it. A
+  // played Game's rows and ledger are frozen history the history surface reads.
+  const currentGame = event.currentGameId
+    ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true } })
+    : null;
+  const liveGameId = currentGame && currentGame.status !== "played" ? currentGame.id : null;
+
   await prisma.$transaction([
     prisma.eventCost.delete({ where: { id: existing.id } }),
-    // #2173: the live rows live on the Event's Games; "remove cost and all
-    // payments" must clear them, not only the cascading legacy rows.
-    prisma.gamePayment.deleteMany({ where: { game: { eventId } } }),
+    ...(liveGameId
+      ? [
+          // syncGamePayments posted these against the roll; left behind, the
+          // join gate charges or credits money for a cost that no longer exists.
+          prisma.walletTransaction.deleteMany({
+            where: {
+              eventInstanceId: liveGameId,
+              OR: [
+                { reason: "per_game_share", direction: "debit" },
+                { reason: "payment_received", direction: "credit", markedById: "payer-auto" },
+              ],
+            },
+          }),
+          prisma.gamePayment.deleteMany({ where: { gameId: liveGameId } }),
+          prisma.game.update({
+            where: { id: liveGameId },
+            data: { costTotalAmount: null, costCurrency: null },
+          }),
+        ]
+      : []),
   ]);
 
   return Response.json({ ok: true });

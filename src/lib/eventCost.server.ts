@@ -149,9 +149,14 @@ export async function setEventCost(
     }
 
     const activeNames = new Set(legacyPlayers.map((p) => p.name));
-    await prisma.playerPayment.deleteMany({
-      where: { eventCostId: eventCost.id, playerName: { notIn: [...activeNames] } },
-    });
+    // #2173: a current-Game Event leaves the legacy ledger untouched until the
+    // model drop (#1987). `legacyPlayers` is empty there, and `notIn: []`
+    // matches every row — the purge would delete what the old path wrote.
+    if (!event.currentGameId) {
+      await prisma.playerPayment.deleteMany({
+        where: { eventCostId: eventCost.id, playerName: { notIn: [...activeNames] } },
+      });
+    }
 
     if (event.currentGameId) {
       await syncGamePayments(event.currentGameId, eventId);
@@ -228,12 +233,16 @@ export async function setEventCost(
   }
 
   const activeNames = new Set(legacyPlayers.map((p) => p.name));
-  await prisma.playerPayment.deleteMany({
-    where: {
-      eventCostId: eventCost.id,
-      playerName: { notIn: [...activeNames] },
-    },
-  });
+  // #2173: same guard as the this_game branch — a current-Game Event keeps the
+  // legacy rows the pre-change code wrote until #1987 drops the model.
+  if (!event.currentGameId) {
+    await prisma.playerPayment.deleteMany({
+      where: {
+        eventCostId: eventCost.id,
+        playerName: { notIn: [...activeNames] },
+      },
+    });
+  }
 
   if (event.currentGameId) {
     await syncGamePayments(event.currentGameId, eventId);

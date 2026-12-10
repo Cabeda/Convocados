@@ -117,6 +117,52 @@ it("DELETE /cost removes the cost and clears the Game roll it stood for", async 
   expect(res.status).toBe(200);
   expect(await prisma.gamePayment.count({ where: { game: { eventId: event.id } } })).toBe(0);
 });
+it("setEventCost leaves an existing legacy PlayerPayment row untouched for a current-Game Event", async () => {
+  const { event, eventCost } = await seed();
+  const legacy = await prisma.playerPayment.create({
+    data: { eventCostId: eventCost.id, playerName: "Legacy", amount: 5, status: "paid" },
+  });
+  for (const scope of ["this_game", "all_future"] as const) {
+    await setEventCost(event.id, { totalAmount: 80, scope });
+    expect(await prisma.playerPayment.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({ status: "paid" });
+  }
+});
+it("DELETE /cost clears the current Game's roll and ledger but never a played Game's frozen history", async () => {
+  const { event, game } = await seed();
+  const played = await prisma.game.create({ data: { eventId: event.id, dateTime: DATE, status: "played" } });
+  const user = await prisma.user.create({ data: { id: "user1", name: "Payer", email: "payer@example.com" } });
+  await prisma.game.update({ where: { id: game.id }, data: { costTotalAmount: 80, costCurrency: "EUR" } });
+  await row(event.id, game.id, "Now");
+  const frozen = await row(event.id, played.id, "Then", "paid", 5);
+  const ledger = (gameId: string) => [
+    prisma.walletTransaction.create({
+      data: {
+        eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR",
+        direction: "debit", reason: "per_game_share", eventInstanceId: gameId,
+      },
+    }),
+    prisma.walletTransaction.create({
+      data: {
+        eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR",
+        direction: "credit", reason: "payment_received", statusAfter: "paid",
+        markedById: "payer-auto", eventInstanceId: gameId,
+      },
+    }),
+  ];
+  await prisma.$transaction(ledger(game.id));
+  await prisma.$transaction(ledger(played.id));
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+  expect(await prisma.eventCost.count({ where: { eventId: event.id } })).toBe(0);
+  // A played Game's rows and ledger are frozen history the history surface reads.
+  expect(await prisma.gamePayment.count({ where: { id: frozen.id } })).toBe(1);
+  expect(await prisma.walletTransaction.count({ where: { eventInstanceId: played.id } })).toBe(2);
+  // The live current Game's roll, its ledger and its cost override are gone.
+  expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(0);
+  expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id } })).toBe(0);
+  expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).costTotalAmount).toBeNull();
+});
 it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment rows", async () => {
   const { event, game } = await seed();
   await row(event.id, game.id, "Alice");
