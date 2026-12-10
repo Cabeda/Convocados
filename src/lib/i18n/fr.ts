@@ -53,6 +53,7 @@ const fr: TranslationKeys = {
   maxPlayers: "Joueurs max",
   maxPlayersHelper: "Les joueurs au-delà de cette limite vont sur le banc",
   maxPlayersError: "Le nombre de joueurs doit être entre 2 et 100",
+  invalidCostAmount: "Saisissez un montant valide, par exemple 12,50 ou 12.50.",
   activePlayers: "En jeu ({n}/{max})",
   benchPlayers: "Banc ({n})",
   benchFull: "Le banc est plein (maximum {max} joueurs sur le banc).",
