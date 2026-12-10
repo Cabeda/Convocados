@@ -763,6 +763,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
     expect(script).toContain("git submodule update --init --recursive");
     expect(script.indexOf("git submodule update --init")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
+    expect(hooks).toContain("git submodule update --init --recursive");
   });
 
   it("forbids rebuilding what the checks already produced", () => {

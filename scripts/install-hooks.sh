@@ -7,6 +7,12 @@
 HOOKS_DIR="$(git rev-parse --git-path hooks)"
 SCRIPTS_DIR="$(dirname "$0")"
 
+# Materialize the Mordecai submodule first: the hooks run factory scripts
+# through the symlinks, which dangle until initialized.
+if [ -f .gitmodules ]; then
+  git submodule update --init --recursive
+fi
+
 echo "Installing git hooks..."
 
 mkdir -p "$HOOKS_DIR"
