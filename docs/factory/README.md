@@ -80,6 +80,29 @@ backstop.
 repairable by editing our code, so it must fail fast as Blocked instead of burning the CI
 loop.
 
+## Models: provider-agnostic fallback chain
+
+`runtime.modelChain` in `factory.json` is the factory's ordered `provider/model`
+list (currently OpenCode Go's Muse Ember, then DeepSeek V4.1 Flash). It is
+provider-agnostic by construction: an entry is whatever `/models` shows after
+connecting a provider — OpenCode Go, a ChatGPT Plus/Pro sign-in (the Codex
+sign-in methods count against the plan, no API key), or Claude Agent on top of
+a local Claude Code login (`claude auth login` first). Moving the factory to
+another subscription is reordering this list and pointing the `FACTORY_MODEL`
+repo variable at the new head — workflows pass it as `--model`, and it must
+name the chain head.
+
+`.opencode/plugins/model-fallback.js` enforces the chain in every session
+started from this checkout (project plugins load automatically; the pure
+rules live in `scripts/factory/model-chain.mjs` and are unit-tested). On an
+availability failure (429/408/5xx/overload/timeout) it cools the model down
+for five minutes and switches the session to the next healthy entry — any
+provider. Per-request routing back to the head happens only within one
+provider (the resolve hook cannot cross providers), so a cross-provider
+fallback stays selected for that session; the next run starts at the head
+again. A model missing from the catalog fails before any request and cannot
+be rescued by the chain — entries must be models `/models` actually lists.
+
 ## Roles
 
 Each role is a **primary agent** in `.opencode/agents/` — primary, because the action's

@@ -88,6 +88,7 @@
   "runtime": {
     "opencode": "2.4.5",
     "browser": "0.45.0",
+    "modelChain": ["opencode-go/muse-ember-1.1-free", "opencode-go/deepseek-v4.1-flash"],
     "compaction": { "keepTokens": 16000, "buffer": "15%" }
   },
   "workspace": { "generatedPaths": [".astro/types.d.ts"] },

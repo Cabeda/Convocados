@@ -5,6 +5,7 @@ import { env } from "node:process";
 import process, { argv } from "node:process";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
+import { parseModelChain } from "./model-chain.mjs";
 
 export function opencodeArgs(args, config = loadConfig()) {
   const version = config.runtime?.opencode;
@@ -13,6 +14,7 @@ export function opencodeArgs(args, config = loadConfig()) {
 }
 /** @template {object} [T={}] @param {T} [overlay] */
 export function opencodeConfig(config = loadConfig(), overlay = {}) {
+  if (config.runtime?.modelChain !== undefined) parseModelChain(config.runtime.modelChain);
   const { keepTokens, buffer } = config.runtime?.compaction ?? {};
   if (!Number.isSafeInteger(keepTokens) || keepTokens < 1000 || !/^(?:[1-9]|[1-4]\d)%$/.test(buffer ?? "")) throw new Error("Configure a bounded context retention policy");
   return { compaction: { auto: true, keep: { tokens: keepTokens }, buffer }, ...overlay };
