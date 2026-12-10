@@ -96,6 +96,11 @@ function png(width: number, height: number, pixel: (x: number, y: number) => num
  */
 const MIN_SIDE = 384;
 
+// See the note at the spawn tests below: under suite/coverage contention the
+// per-pixel 384² encodes + decodes starve past vitest's 30s testTimeout on a
+// merely busy machine. The in-process checks need the same bound.
+const HEAVY_TIMEOUT_MS = 120_000;
+
 let dir: string;
 
 beforeEach(() => {
@@ -150,7 +155,7 @@ describe("the rejection this gate prevents", () => {
     const errors = check();
     expect(errors).toHaveLength(2);
     for (const error of errors) expect(error).toContain("only the app interface");
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   it("rejects a circular mask — a round capture with transparent corners", () => {
     const [r, g, b] = appBg();
@@ -168,7 +173,7 @@ describe("the rejection this gate prevents", () => {
     const joined = errors.join("\n");
     expect(joined).toContain("WO-G5");
     expect(joined).toContain("transparent");
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   it("rejects any transparent pixel, not just the corners", () => {
     const [r, g, b] = appBg();
@@ -182,12 +187,12 @@ describe("the rejection this gate prevents", () => {
     const errors = check();
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("(4,4)");
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   it("accepts a full-bleed capture on the app background", () => {
     writeShapes(() => [...appBg(), 255]);
     expect(check()).toEqual([]);
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   it("tolerates anti-aliased edge pixels a few levels off the background", () => {
     const [r, g, b] = appBg();
@@ -197,14 +202,14 @@ describe("the rejection this gate prevents", () => {
         : [r, g, b, 255],
     );
     expect(check()).toEqual([]);
-  });
+  }, HEAVY_TIMEOUT_MS);
 });
 
 describe("both display shapes are represented", () => {
   it("rejects a set with no round screenshot", () => {
     writeShape("games_square.png", appBg());
     expect(check()[0]).toContain("round");
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   it("rejects a set with no square screenshot", () => {
     writeShape("games_round.png", appBg());
@@ -212,7 +217,7 @@ describe("both display shapes are represented", () => {
     expect(errors).toEqual(
       expect.arrayContaining([expect.stringContaining("square")]),
     );
-  });
+  }, HEAVY_TIMEOUT_MS);
 });
 
 describe("Play's square requirement", () => {
@@ -224,7 +229,7 @@ describe("Play's square requirement", () => {
     expect(errors).toEqual(
       expect.arrayContaining([expect.stringContaining("Play requires square (1:1)")]),
     );
-  });
+  }, HEAVY_TIMEOUT_MS);
 });
 
 describe("Play's minimum size", () => {
@@ -234,7 +239,7 @@ describe("Play's minimum size", () => {
     expect(errors).toEqual(
       expect.arrayContaining([expect.stringContaining("384")]),
     );
-  });
+  }, HEAVY_TIMEOUT_MS);
 });
 
 describe("degenerate inputs", () => {
