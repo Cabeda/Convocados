@@ -72,6 +72,12 @@ if ! pnpm audit --audit-level high; then
   failed=1
 fi
 
+echo "→ Workflow guard..."
+if ! node "$root/scripts/factory/check-workflows.mjs" --consumer; then
+  echo "✗ Workflow guard failed. Push aborted."
+  failed=1
+fi
+
 # SAST (semgrep) — optional, slow (~60s). Warn-only in pre-push, CI enforces.
 if command -v semgrep >/dev/null 2>&1; then
   echo "→ SAST scan (semgrep owasp-top-ten, blocking only)..."

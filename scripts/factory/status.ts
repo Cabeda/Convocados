@@ -1,0 +1,1 @@
+../../.factory-runtime/scripts/factory/status.ts

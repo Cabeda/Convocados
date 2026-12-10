@@ -106,7 +106,7 @@ console.log(JSON.stringify(candidates.map(pr => Object.fromEntries(fields.map(fi
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output },
         stdio: "pipe",
       });
-      expect(readFileSync(output, "utf8")).toBe("pr=1800\n");
+      expect(readFileSync(output, "utf8")).toBe("pr=1800\nprs=[1800]\n");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
