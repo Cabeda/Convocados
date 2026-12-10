@@ -91,17 +91,19 @@ async function seedDifferingGame() {
 }
 
 /**
- * The drifted occurrence: the organizer edited the kickoff time, so the live
- * Game moved while its GameHistory stayed at the original dateTime — and a
- * stale Game still sits at that original time with a different lineup.
+ * The drifted occurrence, exactly as `PUT /api/events/{id}/datetime` leaves it:
+ * the organizer moved the kickoff later, so the live Game was re-timed *with*
+ * the Event while its GameHistory stayed at the original dateTime. No Game is
+ * left behind at the history's dateTime — the one Game moved with it.
  */
 async function seedDriftedGame() {
+  const moved = new Date(kickoff.getTime() + 3_600_000);
   const owner = await prisma.user.create({ data: { id: "owner-drift", name: "Olga", email: "od@test" } });
   const anaUser = await prisma.user.create({ data: { id: "u-ana-drift", name: "Ana", email: "ad@test" } });
   const event = await prisma.event.create({
     data: {
       title: "Drifted", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
-      dateTime: kickoff, durationMinutes: 30,
+      dateTime: moved, durationMinutes: 30,
       teamOneName: "Foxes", teamTwoName: "Lions",
     },
   });
@@ -115,17 +117,11 @@ async function seedDriftedGame() {
       ]),
     },
   });
-  // A stale Game left behind at the history's dateTime, with a different lineup.
-  const stale = await prisma.game.create({
-    data: {
-      eventId: event.id, dateTime: kickoff, status: "played",
-      teamOneName: "Reds", teamTwoName: "Blues",
-    },
-  });
-  // The occurrence the organizer moved: this is the settled Game.
+  // The single Game the organizer moved: it is now at the Event's new time and
+  // nothing sits at the history's original time.
   const live = await prisma.game.create({
     data: {
-      eventId: event.id, dateTime: new Date(kickoff.getTime() + 3_600_000), status: "played", scoreOne: 1, scoreTwo: 0,
+      eventId: event.id, dateTime: moved, status: "played", scoreOne: 1, scoreTwo: 0,
       teamOneName: "Foxes", teamTwoName: "Lions",
     },
   });
@@ -146,9 +142,6 @@ async function seedDriftedGame() {
       data: { gameId: live.id, eventPlayerId, team, slot, order, status: "active" },
     });
   }
-  await prisma.gameParticipant.create({
-    data: { gameId: stale.id, eventPlayerId: cara.id, team: "Reds", slot: 0, order: 0, status: "active" },
-  });
   return { eventId: event.id, historyId: history.id, ana: anaUser.id };
 }
 
@@ -230,10 +223,10 @@ describe("post-game banner follows the drawn Game lineup", () => {
 });
 
 describe("a rescheduled occurrence still reads who played from the settled Game", () => {
-  // A kickoff-time edit moves the Game but not its GameHistory, so dateTime is
-  // no longer how the occurrence and its Game are paired. Every reader must
-  // resolve the Game the way the settlement seats do (currentGameId before a
-  // reset), or the two halves of one request read different games.
+  // A kickoff-time edit re-times the current Game with the Event but leaves its
+  // GameHistory at the old dateTime, so dateTime alone no longer pairs the
+  // occurrence with its Game. Every reader must follow the occurrence to that
+  // moved current Game, not fall through to the frozen snapshot.
   it("lists the drawn Game lineup on the ballot, not the stale Game's", async () => {
     const seed = await seedDriftedGame();
     signIn({ id: seed.ana, name: "Ana" });

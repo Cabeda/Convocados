@@ -248,29 +248,38 @@ describe("isSettledGameParticipant payment names from GamePayment", () => {
     expect(isParticipant).toBe(false);
   });
 
-  it("reads the lineup from the settled Game, not from a Game sharing the history dateTime", async () => {
-    const drift = new Date(Date.now() - 3_600_000);
-    const event = await seedEvent({ dateTime: drift });
-    // A stale Game at the history's dateTime carries a different lineup.
-    const stale = await seedGame(event.id, { dateTime: drift });
-    // The live Game drifted out of the event's dateTime after a datetime edit.
+  it("reads the lineup from the re-timed current Game after a kickoff-time edit", async () => {
+    const historyDt = new Date(Date.now() - 3_600_000);
+    // The kickoff edit moves the Event and its current Game together; the
+    // GameHistory stays behind at the old time (the state PUT /datetime leaves).
+    const movedDt = new Date(Date.now() - 1_800_000);
+    const event = await seedEvent({ dateTime: movedDt });
     const live = await seedGame(event.id, {
-      dateTime: new Date(Date.now() - 1_800_000),
+      dateTime: movedDt,
       teamOneName: "Reds",
       teamTwoName: "Blues",
     });
     await prisma.event.update({ where: { id: event.id }, data: { currentGameId: live.id } });
-    const history = await seedHistory(event.id, { id: "hist-drift", dateTime: drift, teamsSnapshot: null });
-
-    const cara = await seedEP(event.id, "Cara");
-    await prisma.gameParticipant.create({
-      data: { gameId: stale.id, eventPlayerId: cara.id, team: "Reds", order: 0 },
+    const history = await seedHistory(event.id, {
+      id: "hist-drift",
+      dateTime: historyDt,
+      teamsSnapshot: JSON.stringify([
+        { team: "Reds", players: [{ name: "Ghost Gary", order: 0 }] },
+        { team: "Blues", players: [{ name: "Phantom Pia", order: 0 }] },
+      ]),
     });
+
     const ana = await prisma.eventPlayer.create({
       data: { eventId: event.id, name: "Ana", userId: "ana-1" },
     });
+    const bob = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Bob" },
+    });
     await prisma.gameParticipant.create({
       data: { gameId: live.id, eventPlayerId: ana.id, team: "Reds", order: 0 },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: live.id, eventPlayerId: bob.id, team: "Blues", order: 1 },
     });
 
     const player = await settledGamePlayer({
@@ -279,8 +288,9 @@ describe("isSettledGameParticipant payment names from GamePayment", () => {
       latestHistory: history,
     });
 
-    // Ana is on the settled Game's drawn side; a lineup read by dateTime would
-    // see only Cara and wrongly deny her.
+    // Ana is on the re-timed Game's drawn side; reading the lineup by the
+    // history's dateTime would find no Game and fall to the stale snapshot,
+    // wrongly denying her.
     expect(player?.name).toBe("Ana");
   });
 });

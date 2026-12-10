@@ -22,40 +22,49 @@ interface SettledGameEventPlayer {
 }
 
 /**
- * The Game row for the settled occurrence: the live currentGameId before a
- * reset, otherwise the one matching the latest history's dateTime. This is the
- * same occurrence rule the payment roll and roster readers use.
+ * The Game row for the settled occurrence.
+ *
+ * A played occurrence pairs with the Game sitting at its history's dateTime:
+ * after a series reset the outgoing (played) Game stays there while
+ * `currentGameId` already points at the new one. A kickoff-time edit instead
+ * re-times the *current* Game together with the Event but not its GameHistory,
+ * so the played Game is no longer at the history's dateTime — it is the current
+ * Game, now sharing the Event's current time. Prefer the Game at the occurrence
+ * time, then that moved current Game; never a Game the occurrence did not point
+ * to.
  */
 async function settledGame(
   event: SettledGameParticipantContext["event"],
   occurrenceDt: Date,
-  hasReset: boolean,
 ): Promise<{ id: string } | null> {
-  if (!hasReset && event.currentGameId) {
-    return prisma.game.findFirst({
-      where: { id: event.currentGameId, eventId: event.id },
-      select: { id: true },
-    });
-  }
-  return prisma.game.findFirst({
+  const atOccurrence = await prisma.game.findFirst({
     where: { eventId: event.id, dateTime: occurrenceDt },
     orderBy: { createdAt: "desc" },
     select: { id: true },
   });
+  if (atOccurrence) return atOccurrence;
+
+  if (event.currentGameId) {
+    return prisma.game.findFirst({
+      where: { id: event.currentGameId, eventId: event.id, dateTime: event.dateTime },
+      select: { id: true },
+    });
+  }
+  return null;
 }
 
 /**
  * The settled occurrence's Game id. Display readers (MVP ballot, post-game
  * banner) must resolve the occurrence exactly like the settlement seats, so a
- * kickoff-time edit — which moves the Game, not its GameHistory — cannot make
- * one half of a request read the stale Game the other half left behind.
+ * kickoff-time edit — which moves the Game with the Event, not its GameHistory —
+ * cannot make one half of a request read the stale Game the other half left
+ * behind.
  */
 export async function settledGameId(
   event: SettledGameParticipantContext["event"],
   latestHistory: { dateTime: Date } | null,
 ): Promise<string | null> {
-  const hasReset = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
-  const game = await settledGame(event, latestHistory?.dateTime ?? event.dateTime, hasReset);
+  const game = await settledGame(event, latestHistory?.dateTime ?? event.dateTime);
   return game?.id ?? null;
 }
 
@@ -108,8 +117,7 @@ async function settledGameEventPlayer(
   if (!userId) return null;
 
   const occurrenceDt = latestHistory?.dateTime ?? event.dateTime;
-  const hasReset = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
-  const game = await settledGame(event, occurrenceDt, hasReset);
+  const game = await settledGame(event, occurrenceDt);
 
   if (game) {
     const onTeams = await prisma.gameParticipant.findFirst({
@@ -207,30 +215,24 @@ export interface SettledOccurrence {
 }
 
 /**
- * Resolve each occurrence's Game the way `settledGame` does, in one read:
- * currentGameId before a reset, otherwise the latest Game at the history's
- * dateTime.
+ * Resolve each occurrence's Game the way `settledGame` does, in one read: the
+ * Game at the history's dateTime (the played Game after a reset), else the
+ * re-timed current Game that now shares the Event's current time.
  */
 async function resolveOccurrenceGames(
   occurrences: SettledOccurrence[],
 ): Promise<Map<string, string | null>> {
   const currentGameIds = new Set<string>();
   const dates = new Map<string, { eventId: string; dateTime: Date }>();
-  const usesCurrent = new Set<string>();
   for (const o of occurrences) {
-    const hasReset = !!o.latestHistory && o.event.dateTime.getTime() > o.latestHistory.dateTime.getTime();
-    if (!hasReset && o.event.currentGameId) {
-      usesCurrent.add(o.key);
-      currentGameIds.add(o.event.currentGameId);
-    } else {
-      const dateTime = o.latestHistory?.dateTime ?? o.event.dateTime;
-      dates.set(`${o.event.id}:${dateTime.getTime()}`, { eventId: o.event.id, dateTime });
-    }
+    const dateTime = o.latestHistory?.dateTime ?? o.event.dateTime;
+    dates.set(`${o.event.id}:${dateTime.getTime()}`, { eventId: o.event.id, dateTime });
+    if (o.event.currentGameId) currentGameIds.add(o.event.currentGameId);
   }
 
   const or: Prisma.GameWhereInput[] = [];
-  if (currentGameIds.size > 0) or.push({ id: { in: [...currentGameIds] } });
   for (const { eventId, dateTime } of dates.values()) or.push({ eventId, dateTime });
+  if (currentGameIds.size > 0) or.push({ id: { in: [...currentGameIds] } });
 
   const games = or.length
     ? await prisma.game.findMany({
@@ -248,13 +250,19 @@ async function resolveOccurrenceGames(
 
   const out = new Map<string, string | null>();
   for (const o of occurrences) {
-    if (usesCurrent.has(o.key)) {
-      const game = o.event.currentGameId ? byId.get(o.event.currentGameId) : undefined;
-      out.set(o.key, game && game.eventId === o.event.id ? game.id : null);
-    } else {
-      const dateTime = o.latestHistory?.dateTime ?? o.event.dateTime;
-      out.set(o.key, byEventDate.get(`${o.event.id}:${dateTime.getTime()}`) ?? null);
+    const dateTime = o.latestHistory?.dateTime ?? o.event.dateTime;
+    const atOccurrence = byEventDate.get(`${o.event.id}:${dateTime.getTime()}`);
+    if (atOccurrence) {
+      out.set(o.key, atOccurrence);
+      continue;
     }
+    const current = o.event.currentGameId ? byId.get(o.event.currentGameId) : undefined;
+    out.set(
+      o.key,
+      current && current.eventId === o.event.id && current.dateTime.getTime() === o.event.dateTime.getTime()
+        ? current.id
+        : null,
+    );
   }
   return out;
 }
