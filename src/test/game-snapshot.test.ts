@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseTeamsSnapshot, toLeaderboardGame } from "~/lib/gameSnapshot";
+import { parseTeamsSnapshot } from "~/lib/gameSnapshot";
 
 const valid = JSON.stringify([
   { team: "Ninjas", players: [{ name: "Alice" }, { name: "Bob" }] },
@@ -49,35 +49,6 @@ describe("gameSnapshot", () => {
           ]),
         ),
       ).toBeNull();
-    });
-  });
-
-  describe("toLeaderboardGame", () => {
-    const row = {
-      id: "g1",
-      dateTime: new Date("2026-01-01T10:00:00Z"),
-      status: "played",
-      isFriendly: false,
-      scoreOne: 3,
-      scoreTwo: 2,
-      teamsSnapshot: valid,
-    };
-
-    it("maps a history row to a replay game", () => {
-      expect(toLeaderboardGame(row)).toMatchObject({
-        id: "g1",
-        status: "played",
-        scoreOne: 3,
-        scoreTwo: 2,
-        teams: [
-          { name: "Ninjas", players: ["Alice", "Bob"] },
-          { name: "Gunas", players: ["Cara", "Dan"] },
-        ],
-      });
-    });
-
-    it("returns null when the snapshot is unusable", () => {
-      expect(toLeaderboardGame({ ...row, teamsSnapshot: null })).toBeNull();
     });
   });
 });

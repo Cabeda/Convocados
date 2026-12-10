@@ -107,6 +107,20 @@ export async function findActiveSeason(eventId: string, at = new Date()): Promis
 }
 
 /**
+ * The Season that locks competition settings: any active or under-review
+ * Season, regardless of today's date (ADR 0031 §12). This is the same
+ * predicate `PUT /api/events/:id/competition` enforces with its 409, so the
+ * UI can reflect the lock before attempting a doomed write.
+ */
+export async function findCompetitionLock(eventId: string): Promise<{ id: string; name: string; status: string } | null> {
+  return prisma.season.findFirst({
+    where: { eventId, status: { in: ["active", "review"] } },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, name: true, status: true },
+  });
+}
+
+/**
  * Attendance window for season recommendations and candidate stats: the
  * season period up to now. Future games have not been played yet, so they
  * never count toward attendance.

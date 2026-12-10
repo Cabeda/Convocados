@@ -55,6 +55,7 @@ const en = {
   maxPlayers: "Max players",
   maxPlayersHelper: "Players beyond this limit go to the bench",
   maxPlayersError: "Max players must be between 2 and 100",
+  invalidCostAmount: "Enter a valid amount, for example 12.50 or 12,50.",
 
   // Bench
   activePlayers: "Playing ({n}/{max})",
@@ -166,8 +167,9 @@ const en = {
   openGame: "Open game",
   leaderboard: "Standings",
   leaderboardDescription: "Football-style standings from played, non-friendly games.",
-  playerLeague: "Player league",
-  crewLeague: "Crew league",
+  seasonStandings: "Season standings",
+  seasonStandingsPlayers: "Players",
+  seasonStandingsCrews: "Crews",
   allGames: "All games",
   leaderboardGames: "{n} games counted",
   leaderboardPlayer: "Player",

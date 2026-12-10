@@ -175,7 +175,9 @@
     <string name="error_offline_message">Lo sentimos — no pudimos cargar este partido. Comprueba tu conexión a internet e inténtalo de nuevo.</string>
     <string name="retry">Reintentar</string>
     <string name="back_to_games">Volver a mis partidos</string>
-    <string name="offline_stale_banner">Estás sin conexión — mostrando los últimos datos guardados de este partido.</string>
+    <string name="offline_showing">Sin conexión — mostrando lo que teníamos a las %1$s</string>
+    <string name="event_push_row">Activa las notificaciones para recibir recordatorios de partidos y novedades de jugadores en este dispositivo.</string>
+    <string name="event_push_blocked">Las notificaciones están bloqueadas en este dispositivo. Actívalas en los ajustes del sistema para recibir recordatorios de partidos.</string>
     <string name="share">Compartir</string>
     <string name="randomize">Sortear</string>
     <string name="settings">Ajustes</string>
@@ -347,6 +349,7 @@
     <string name="competition_settings">Competición</string>
     <string name="competitive_rankings">Clasificaciones competitivas</string>
     <string name="competitive_rankings_desc">Un interruptor activa clasificaciones, equipos equilibrados, Clasificación de Temporada e impacto del MVP.</string>
+    <string name="competitive_settings_locked">Los ajustes competitivos están bloqueados mientras una temporada esté activa.</string>
     <string name="advanced_settings">Avanzado</string>
     <string name="mvp_voting">Votación MVP</string>
     <string name="mvp_elo">ELO del MVP</string>
@@ -536,7 +539,6 @@
     <string name="season_complete">Completar temporada</string>
     <string name="season_cancel">Cancelar temporada</string>
     <string name="season_reopen">Reabrir temporada</string>
-    <string name="crew_league">Liga de crews</string>
     <string name="crew_captain">Capitán: %1$s</string>
     <string name="crews">Crews</string>
     <string name="season_enroll_recent">Inscribir jugadores recientes</string>
@@ -590,7 +592,9 @@
     <string name="season_rules_points">Victoria = 3 RP, empate = 1 RP, derrota = 0 RP, contados desde cero cada Temporada.</string>
     <string name="season_rules_tiers">Los niveles empiezan en: %1$s</string>
     <string name="season_rules_shared_place">Las filas iguales en todos estos criterios comparten puesto.</string>
-    <string name="season_standings">Clasificación de jugadores</string>
+    <string name="season_standings">Clasificación de la temporada</string>
+    <string name="season_standings_players">Jugadores</string>
+    <string name="season_standings_crews">Equipos</string>
     <string name="post_game_rank_place">Puesto %1$d</string>
     <string name="post_game_rank_place_move">Puesto %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>

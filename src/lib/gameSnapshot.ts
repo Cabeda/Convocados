@@ -1,6 +1,6 @@
 import type { LeaderboardGame } from "./leaderboard";
 
-/** One team as stored in a `GameHistory.teamsSnapshot`. */
+/** One team as stored in a frozen team snapshot. */
 export interface SnapshotTeamInput {
   team: string;
   players: Array<{ name: string }>;
@@ -10,11 +10,11 @@ export interface SnapshotTeamInput {
 export type SnapshotTeams = [LeaderboardGame["teams"][0], LeaderboardGame["teams"][1]];
 
 /**
- * Parse a `GameHistory.teamsSnapshot` into the two match lineups.
+ * Parse a frozen team snapshot into the two match lineups.
  *
- * GameHistory is the only immutable source of the teams that actually played —
- * live Game rows keep participants but not assignments. Returns null on null,
- * malformed, or incomplete input so callers can filter the game out.
+ * Still read by the history, stats and MVP slices that hold old records; replay
+ * reads Game rows and only falls back here when no Game exists. Returns null on
+ * null, malformed, or incomplete input so callers can filter the game out.
  */
 export function parseTeamsSnapshot(value: string | null): SnapshotTeams | null {
   if (!value) return null;
@@ -45,31 +45,4 @@ export function parseTeamsSnapshot(value: string | null): SnapshotTeams | null {
   } catch {
     return null;
   }
-}
-
-/** The GameHistory row shape a leaderboard/rank replay needs. */
-export interface SnapshotGameRow {
-  id: string;
-  dateTime: Date;
-  status: string;
-  isFriendly: boolean;
-  scoreOne: number | null;
-  scoreTwo: number | null;
-  teamsSnapshot: string | null;
-}
-
-/** Map a GameHistory row to a replay game, or null when it has no usable lineups. */
-export function toLeaderboardGame(row: SnapshotGameRow): LeaderboardGame | null {
-  const teams = parseTeamsSnapshot(row.teamsSnapshot);
-  return teams
-    ? {
-        id: row.id,
-        dateTime: row.dateTime,
-        status: row.status,
-        isFriendly: row.isFriendly,
-        scoreOne: row.scoreOne,
-        scoreTwo: row.scoreTwo,
-        teams,
-      }
-    : null;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import SeasonPage from "~/components/SeasonPage";
@@ -87,6 +87,21 @@ describe("SeasonPage conditional states", () => {
 
     expect(await screen.findByText("Captain: Ana")).toBeInTheDocument();
   });
+
+  it("ships a Crew-only Season standings card with no tab row on the web Season page", async () => {
+    vi.mocked(fetch).mockImplementation((input) => String(input).includes("crew-proposals")
+      ? Promise.resolve(new Response(JSON.stringify(emptyProposalPanel), { status: 200, headers: JSON_HEADERS }))
+      : Promise.resolve(new Response(JSON.stringify({ season: {
+          id: "season-1", name: "Spring", status: "registration", registrationOpensAt: "2026-01-01T00:00:00.000Z", registrationClosesAt: "2026-02-01T00:00:00.000Z", crews: [],
+          leaderboard: { gamesCount: 1, players: [], scope: { type: "season", seasonId: "season-1", name: "Spring", startsAt: null, endsAt: null },
+            crews: [{ rank: 1, crewId: "crew-1", name: "Brothers", points: 3, tieBreakTotal: 3, roundsCounted: 1, roundsRepresented: 1, gameScores: [] }] },
+        } }), { status: 200, headers: JSON_HEADERS })));
+    renderWithTheme(<SeasonPage eventId="event-1" seasonId="season-1" />);
+    // SeasonPage passes showPlayers={false}: Season Rank is the players' surface, so no tabs mount.
+    expect(await screen.findByText("Season standings")).toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+  });
 });
 
 describe("SeasonListPage conditional states", () => {
@@ -145,10 +160,12 @@ describe("LeaderboardTables conditional states", () => {
     expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
-  it("explains an empty player league", () => {
+  it("explains an empty player league and an empty Crew league on their tabs", () => {
     renderWithTheme(
       <LeaderboardTables data={data} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />,
     );
+    expect(screen.getByText("No completed competitive games in this scope.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
     expect(screen.getByText("No Crew standings are available for this scope.")).toBeInTheDocument();
   });
 });
