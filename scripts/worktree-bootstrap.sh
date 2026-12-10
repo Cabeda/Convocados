@@ -32,9 +32,16 @@ SOURCE=${SOURCE:-$MAIN_WT}
 
 echo "▶ bootstrapping worktree: $ROOT (source: $SOURCE)"
 
-# 0. Materialize the Mordecai submodule: scripts/factory, .opencode, and
-#    factory-kit are symlinks into it and dangle until initialized.
-git submodule update --init --recursive
+# 0. Materialize the Mordecai runtime at the pinned version: scripts/factory,
+#    .opencode, and factory-kit are symlinks into .factory-runtime and dangle
+#    until it exists. CI does the same via the factory-runtime@v1.0.0 action;
+#    bump MORDECAI_REF together with the @v1.0.0 refs in .github/workflows/.
+MORDECAI_REF=v1.0.0
+if [ ! -f .factory-runtime/scripts/factory/gate.sh ]; then
+  echo "▶ materializing Mordecai $MORDECAI_REF into .factory-runtime"
+  rm -rf .factory-runtime
+  git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime
+fi
 
 # 1. Install without running postinstall scripts (the native build is broken
 #    locally; the prebuilt binary is copied below instead).

@@ -211,7 +211,6 @@ describe("master-bot action references are immutable", () => {
     ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
     ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
     ".github/workflows/factory-decisions.yml",
-    ".github/actions/factory-token/action.yml",
   ];
   it.each(files)("%s requires full commit SHAs for every remote action", file => {
     const doc = parse(readFileSync(join(repoRoot, file), "utf8")) as Workflow & {
@@ -726,7 +725,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const step = doc.jobs?.reviewer?.steps?.find((s) => s.name === "Review the Change");
     // 12 was fitted to docs-only diffs and killed real code reviews mid-read;
     // 20 still halves the old 25. The Mordecai migration diff (a whole vendored
-    // factory tree deleted for the submodule) killed two reviews mid-read at
+    // factory tree deleted for the runtime extraction) killed two reviews mid-read at
     // 20 as well; 60 buys a verdict on migration-scale diffs, still bounded
     // by the reviewer job's 75-minute backstop.
     const cap = step?.["timeout-minutes"] ?? 0;
@@ -734,7 +733,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(cap).toBeLessThanOrEqual(65);
   });
 
-  it("every job invoking scripts/factory checks out submodules (symlinked Mordecai runtime)", () => {
+  it("every job invoking scripts/factory materializes Mordecai @v1.0.0 (factory-runtime action, no submodule)", () => {
     for (const file of workflowFiles) {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
@@ -743,26 +742,20 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           (s) => typeof s.run === "string" && /(scripts\/factory\/|pnpm test|vitest)/.test(s.run),
         );
         if (!invokesFactory) continue;
-        const hasSubmoduleCheckout = steps.some(
-          (s) =>
-            s.uses?.startsWith("actions/checkout@") &&
-            (s.with?.submodules === true || s.with?.submodules === "true" || s.with?.submodules === "recursive"),
-        );
-        expect(hasSubmoduleCheckout, `${file} job ${jobName} invokes scripts/factory without submodules: true`).toBe(true);
+        const hasRuntime = steps.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@"));
+        expect(hasRuntime, `${file} job ${jobName} invokes scripts/factory without the factory-runtime action`).toBe(true);
       }
     }
   });
 
-  it("every in-place branch switch re-materializes the Mordecai submodule", () => {
+  it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
     for (const file of workflowFiles) {
-      const lines = readFileSync(join(workflowsDir, file), "utf8").split("\n");
-      lines.forEach((line, index) => {
-        if (!/\bgit switch\b/.test(line)) return;
-        const window = lines.slice(index, index + 4).join("\n");
-        const ok = line.includes("--recurse-submodules") || window.includes("git submodule update");
-        expect(ok, `${file}:${index + 1} switches ref without re-materializing submodules: ${line.trim()}`).toBe(true);
-      });
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} still references git submodules`).not.toContain("submodules:");
+      expect(raw, `${file} still references git submodules`).not.toContain("git submodule");
+      expect(raw, `${file} still references git submodules`).not.toContain("--recurse-submodules");
     }
+    expect(existsSync(join(repoRoot, ".gitmodules")), ".gitmodules must not exist once Mordecai is consumed by ref").toBe(false);
   });
 
   it("the closing-keyword helper copies agree (runtime vs required check)", () => {
@@ -771,12 +764,14 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(runtime, "Mordecai copy diverged from scripts/check-pr-closing-keyword.mjs — sync them").toBe(consumer);
   });
 
-  it("worktree bootstrap initializes the Mordecai submodule before installing", () => {
+  it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("git submodule update --init --recursive");
-    expect(script.indexOf("git submodule update --init")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    expect(script).toContain("MORDECAI_REF=v1.0.0");
+    expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("git submodule update --init --recursive");
+    expect(hooks).toContain("MORDECAI_REF=v1.0.0");
+    expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
   });
 
   it("forbids rebuilding what the checks already produced", () => {

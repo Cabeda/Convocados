@@ -7,10 +7,14 @@
 HOOKS_DIR="$(git rev-parse --git-path hooks)"
 SCRIPTS_DIR="$(dirname "$0")"
 
-# Materialize the Mordecai submodule first: the hooks run factory scripts
-# through the symlinks, which dangle until initialized.
-if [ -f .gitmodules ]; then
-  git submodule update --init --recursive
+# Materialize the Mordecai runtime first (pinned version, same ref the
+# workflows' factory-runtime@v1.0.0 action uses): the hooks run factory
+# scripts through the symlinks, which dangle until .factory-runtime exists.
+MORDECAI_REF=v1.0.0
+if [ ! -f .factory-runtime/scripts/factory/gate.sh ]; then
+  echo "▶ materializing Mordecai $MORDECAI_REF into .factory-runtime"
+  rm -rf .factory-runtime
+  git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime
 fi
 
 echo "Installing git hooks..."

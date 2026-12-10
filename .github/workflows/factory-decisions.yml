@@ -39,9 +39,11 @@ jobs:
       # Privileged events always execute trusted default-branch code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          submodules: true
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+        with:
+          ref: v1.0.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -72,14 +74,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          submodules: true
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+        with:
+          ref: v1.0.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - id: app-token
-        uses: ./.github/actions/factory-token
+        uses: Cabeda/mordecai/.github/actions/factory-token@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -115,9 +119,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          submodules: true
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+        with:
+          ref: v1.0.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
