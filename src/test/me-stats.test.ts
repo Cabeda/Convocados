@@ -104,6 +104,40 @@ describe("GET /api/me/stats", () => {
     expect(body.events[0].rating).toBe(1500);
   });
 
+  it("includes the derived player progress block", async () => {
+    const user = await seedUser();
+    const event = await seedEvent("evt-stats-progress", "Progress Game");
+    await prisma.playerRating.create({
+      data: {
+        eventId: event.id,
+        userId: user.id,
+        name: user.name,
+        rating: 1200,
+        gamesPlayed: 49,
+        wins: 30,
+        draws: 5,
+        losses: 14,
+      },
+    });
+
+    vi.mocked(authenticateRequest).mockResolvedValue(null);
+    vi.mocked(getSession).mockResolvedValue({ user: { id: user.id, name: user.name } } as any);
+
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.progress.badges).toHaveLength(8);
+    expect(body.progress.badges.find((b: any) => b.id === "firstWin").earned).toBe(true);
+    expect(body.progress.badges.find((b: any) => b.id === "fiftyGames")).toMatchObject({
+      earned: false,
+      value: 49,
+      target: 50,
+    });
+    expect(body.progress.milestone).toMatchObject({ kind: "games50", remaining: 1 });
+    expect(body.progress.quest.play.target).toBe(3);
+    expect(body.progress.season).toBeNull();
+  });
+
   it("handles OAuth bearer token authentication", async () => {
     const user = await seedUser();
     vi.mocked(authenticateRequest).mockResolvedValue({ userId: user.id, clientId: "test", scopes: ["*"], authMethod: "oauth" as const });

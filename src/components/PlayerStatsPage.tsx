@@ -8,6 +8,7 @@ import SportsIcon from "@mui/icons-material/Sports";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { ThemeModeProvider } from "./ThemeModeProvider";
+import { PlayerProgressCard, type PlayerProgressData } from "./PlayerProgressCard";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
@@ -51,6 +52,7 @@ interface StatsData {
     totalAssists?: number;
   };
   events: EventStats[];
+  progress?: PlayerProgressData;
 }
 
 function StatCard({ label, value, color }: { label: string; value: string | number; color?: string }) {
@@ -107,6 +109,8 @@ export default function PlayerStatsPage() {
       .catch(() => { setError(true); setLoading(false); });
   }, [session?.user]);
 
+  const progress = data?.progress;
+
   if (sessionLoading) {
     return (
       <ThemeModeProvider>
@@ -161,6 +165,15 @@ export default function PlayerStatsPage() {
               </Paper>
             ) : (
               <>
+                {progress && (
+                  <PlayerProgressCard
+                    progress={progress}
+                    avgRating={data.summary.avgRating}
+                    totalGoals={data.summary.totalGoals ?? 0}
+                    userName={session.user.name}
+                  />
+                )}
+
                 {/* Summary cards */}
                 <Paper elevation={2} sx={{ borderRadius: 3, p: { xs: 2, sm: 3 } }}>
                   <Typography variant="subtitle1" fontWeight={600} gutterBottom>{t("statsOverview")}</Typography>
@@ -175,6 +188,8 @@ export default function PlayerStatsPage() {
                     <StatCard label={t("statsEventsPlayed")} value={data.summary.eventsPlayed} />
                     <StatCard label={t("statsGoals")} value={data.summary.totalGoals ?? 0} />
                     <StatCard label={t("statsAssists")} value={data.summary.totalAssists ?? 0} />
+                    {progress && <StatCard label={t("statsLongestStreak")} value={`${progress.longestStreak}`} color={theme.palette.warning.main} />}
+                    {progress && <StatCard label={t("statsBestMonthGoals")} value={progress.bestMonthGoals} />}
                   </Box>
                 </Paper>
 

@@ -28,6 +28,7 @@ import { detectLocale } from "~/lib/i18n";
 import { dateFormatTag } from "~/lib/timezones";
 import { PAYMENT_DETAILS_HASH } from "~/lib/paymentDetailsLink";
 import { GameCard, type GameSummary } from "./GameCard";
+import { PlayerProgressCard, type PlayerProgressData } from "./PlayerProgressCard";
 import { authClient } from "~/lib/auth.client";
 import { apiFetch, apiRequest, ApiError } from "~/lib/api/client";
 
@@ -82,6 +83,9 @@ interface StatsData {
     avgRating: number;
     bestRating: number;
     eventsPlayed: number;
+    totalGoals?: number;
+    totalAssists?: number;
+    totalMvpAwards?: number;
   };
   events: EventStats[];
 }
@@ -125,18 +129,33 @@ function RatingBar({ rating, maxRating }: { rating: number; maxRating: number })
   );
 }
 
-function StatsTabContent({ userId }: { userId: string }) {
+function StatsTabContent({ userId, isOwnProfile, userName }: { userId: string; isOwnProfile: boolean; userName: string }) {
   const t = useT();
   const theme = useTheme();
   const [data, setData] = useState<StatsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [progress, setProgress] = useState<PlayerProgressData | null>(null);
+  const [progressGoals, setProgressGoals] = useState<number | null>(null);
 
   useEffect(() => {
     apiRequest("GET /api/users/{id}/stats", { params: { id: userId } })
       .then((body) => { setData(body as StatsData); setLoading(false); })
       .catch(() => { setError(true); setLoading(false); });
   }, [userId]);
+
+  // Progress (badges/quest/milestone) is personal engagement data derived for
+  // the signed-in user — only fetch it on your own profile tab.
+  useEffect(() => {
+    if (!isOwnProfile) return;
+    apiRequest("GET /api/me/stats")
+      .then((body) => {
+        const me = body as { progress?: PlayerProgressData; summary?: { totalGoals?: number } };
+        setProgress(me.progress ?? null);
+        setProgressGoals(me.summary?.totalGoals ?? null);
+      })
+      .catch(() => setProgress(null));
+  }, [isOwnProfile]);
 
   if (loading) {
     return (
@@ -162,6 +181,14 @@ function StatsTabContent({ userId }: { userId: string }) {
 
   return (
     <Stack spacing={2}>
+      {progress && (
+        <PlayerProgressCard
+          progress={progress}
+          avgRating={data.summary.avgRating}
+          totalGoals={progressGoals ?? data.summary.totalGoals ?? 0}
+          userName={userName}
+        />
+      )}
       {/* Summary cards */}
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
         <StatCard label={t("statsTotalGames")} value={data.summary.totalGames} />
@@ -912,7 +939,7 @@ export default function UserProfilePage({ userId }: { userId: string }) {
               </Tabs>
               <Box sx={{ p: { xs: 2, sm: 3 } }}>
                 {tab === STATS_TAB && showStats ? (
-                  <StatsTabContent userId={userId} />
+                  <StatsTabContent userId={userId} isOwnProfile={isOwnProfile} userName={user.name} />
                 ) : (
                   allGames.length > 0 ? (
                     <Stack spacing={1.5}>

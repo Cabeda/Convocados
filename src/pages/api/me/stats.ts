@@ -4,6 +4,11 @@ import { getSession } from "../../../lib/auth.helpers.server";
 import { authenticateRequest } from "../../../lib/authenticate.server";
 import { calculateAttendance } from "../../../lib/attendance";
 import { occurrenceRosterNamesMap } from "../../../lib/gameRoster.server";
+import { derivePlayerProgress, type FormResult, type PlayerProgressSeason } from "../../../lib/playerProgress";
+import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
+import { activeSeasonWhere } from "../../../lib/stakesPreview.server";
+import { getSeasonRankPayload } from "../../../lib/seasonRank.server";
+import { tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
 
 export const GET: APIRoute = async ({ request }) => {
   // Support both OAuth bearer tokens and session cookies
@@ -32,7 +37,7 @@ export const GET: APIRoute = async ({ request }) => {
   // Also find ratings by name match for events where user is a player but userId wasn't set on rating
   const playerEvents = await prisma.player.findMany({
     where: { userId },
-    select: { eventId: true, name: true },
+    select: { id: true, eventId: true, name: true },
   });
 
   const ratingEventIds = new Set(ratings.map((r) => r.eventId));
@@ -78,6 +83,9 @@ export const GET: APIRoute = async ({ request }) => {
         select: {
           votedForPlayerId: true,
           votedForName: true,
+          voterPlayerId: true,
+          voterName: true,
+          createdAt: true,
           gameHistoryId: true,
           gameHistory: { select: { eventId: true } },
         },
@@ -117,7 +125,7 @@ export const GET: APIRoute = async ({ request }) => {
   const histories = eventIds.length > 0
     ? await prisma.gameHistory.findMany({
         where: { eventId: { in: eventIds } },
-        select: { eventId: true, status: true, dateTime: true, teamsSnapshot: true },
+        select: { id: true, eventId: true, status: true, dateTime: true, teamsSnapshot: true, scoreOne: true, scoreTwo: true },
         orderBy: { dateTime: "asc" },
       })
     : [];
@@ -145,7 +153,8 @@ export const GET: APIRoute = async ({ request }) => {
           count: true,
           scorerName: true,
           assistName: true,
-          gameHistory: { select: { eventId: true } },
+          gameHistoryId: true,
+          gameHistory: { select: { eventId: true, dateTime: true } },
         },
       })
     : [];
@@ -231,6 +240,147 @@ export const GET: APIRoute = async ({ request }) => {
       };
     });
 
+  // ── Player progress (engagement block) ──────────────────────────────────
+  // Derived from the rows already loaded above: enriched rosters give played
+  // games / co-players / quest / streaks, snapshots+scores give form.
+  const myNames = new Set([...playerNameByEvent.values()].map((n) => n.toLowerCase()));
+  const hasMe = (names: string[] | undefined, eventId: string) => {
+    const mine = (playerNameByEvent.get(eventId) ?? "").toLowerCase();
+    return !!names?.some((n) => n.toLowerCase() === mine);
+  };
+
+  const playedRows: {
+    eventId: string;
+    dateTime: Date;
+    result: FormResult | null;
+    playerNames: string[];
+  }[] = [];
+  for (const [eid, rows] of enrichedHistoryByEvent) {
+    for (const row of rows) {
+      if (row.status !== "played" || !hasMe(row.playerNames, eid)) continue;
+      let result: FormResult | null = null;
+      const teams = parseTeamsSnapshot(row.teamsSnapshot);
+      if (teams && row.scoreOne !== null && row.scoreTwo !== null) {
+        const mine = (playerNameByEvent.get(eid) ?? "").toLowerCase();
+        const idx = teams.findIndex((t) => t.players.some((n) => n.toLowerCase() === mine));
+        if (idx >= 0) {
+          const mineScore = idx === 0 ? row.scoreOne : row.scoreTwo;
+          const theirs = idx === 0 ? row.scoreTwo : row.scoreOne;
+          result = mineScore > theirs ? "W" : mineScore < theirs ? "L" : "D";
+        }
+      }
+      playedRows.push({ eventId: eid, dateTime: row.dateTime, result, playerNames: row.playerNames ?? [] });
+    }
+  }
+  playedRows.sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
+  const form = playedRows.flatMap((r) => (r.result ? [r.result] : [])).slice(-5);
+
+  const coPlayerSet = new Set<string>();
+  for (const r of playedRows) {
+    for (const n of r.playerNames) {
+      const lower = n.toLowerCase();
+      if (!myNames.has(lower)) coPlayerSet.add(lower);
+    }
+  }
+
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const questPlayedThisMonth = playedRows.filter((r) => r.dateTime >= monthStart).length;
+
+  let questScoredThisMonth = false;
+  const goalsPerGame = new Map<string, number>();
+  const goalsPerMonth = new Map<string, number>();
+  for (const e of myMatchEvents) {
+    const mine = (playerNameByEvent.get(e.gameHistory.eventId) ?? "").toLowerCase();
+    if (e.type !== "goal" || e.scorerName.toLowerCase() !== mine) continue;
+    const n = e.count ?? 1;
+    if (e.gameHistory.dateTime >= monthStart) questScoredThisMonth = true;
+    goalsPerGame.set(e.gameHistoryId, (goalsPerGame.get(e.gameHistoryId) ?? 0) + n);
+    const key = `${e.gameHistory.dateTime.getFullYear()}-${e.gameHistory.dateTime.getMonth()}`;
+    goalsPerMonth.set(key, (goalsPerMonth.get(key) ?? 0) + n);
+  }
+  const hatTrick = [...goalsPerGame.values()].some((n) => n >= 3);
+  const bestMonthGoals = goalsPerMonth.size ? Math.max(...goalsPerMonth.values()) : 0;
+
+  const myPlayerIds = new Set(playerEvents.map((p) => p.id));
+  const questVotedMvpThisMonth = mvpVotes.some((v) => {
+    if (v.createdAt < monthStart) return false;
+    if (myPlayerIds.has(v.voterPlayerId)) return true;
+    const mine = (playerNameByEvent.get(v.gameHistory.eventId) ?? "").toLowerCase();
+    return v.voterName.toLowerCase() === mine;
+  });
+
+  const eventsByGames = [...events].sort((a, b) => b.gamesPlayed - a.gamesPlayed);
+  const primary = eventsByGames[0] ?? null;
+
+  // Longest attendance run in the primary event (same roster rule as attendance).
+  let longestStreak = 0;
+  if (primary) {
+    let run = 0;
+    for (const row of enrichedHistoryByEvent.get(primary.eventId) ?? []) {
+      if (row.status !== "played" || !(row.playerNames?.length)) continue;
+      run = hasMe(row.playerNames, primary.eventId) ? run + 1 : 0;
+      longestStreak = Math.max(longestStreak, run);
+    }
+  }
+  const streak = primary?.attendance?.currentStreak ?? 0;
+
+  // Active-Season standing + chase target. Optional block: stats must never
+  // fail because a Season replay did.
+  let season: PlayerProgressSeason | null = null;
+  try {
+    for (const ev of eventsByGames) {
+      const active = await prisma.season.findFirst({
+        where: activeSeasonWhere(ev.eventId, now),
+        orderBy: { registrationOpensAt: "desc" },
+        select: { id: true },
+      });
+      if (!active) continue;
+      const payload = await getSeasonRankPayload(ev.eventId, active.id);
+      const mineName = (playerNameByEvent.get(ev.eventId) ?? "").toLowerCase();
+      const mine = payload?.players.find((p) => p.name.toLowerCase() === mineName);
+      if (!payload?.enabled || !mine) continue;
+      const tp = tierProgress(mine.display, mine.tier, payload.edges);
+      const above = payload.players
+        .filter((p) => p.display > mine.display)
+        .sort((a, b) => a.display - b.display)[0];
+      season = {
+        eventId: ev.eventId,
+        eventTitle: ev.eventTitle,
+        rp: mine.display,
+        tierName: mine.tierName ?? TIER_NAMES[mine.tier] ?? null,
+        nextTierName: tp.nextTier !== null ? (TIER_NAMES[tp.nextTier] ?? null) : null,
+        toNextRp: tp.toNext,
+        pct: tp.pct,
+        chaseName: above ? above.name : null,
+        chaseGap: above ? above.display - mine.display : null,
+      };
+      break;
+    }
+  } catch {
+    season = null;
+  }
+
+  const progress = derivePlayerProgress({
+    totalGames,
+    totalWins,
+    totalGoals,
+    totalMvps: totalMvpAwards,
+    form,
+    streak,
+    longestStreak,
+    coPlayers: coPlayerSet.size,
+    hatTrick,
+    everPresent: events.some(
+      (e) => (e.attendance?.attendanceRate ?? 0) >= 0.9 && (e.attendance?.gamesPlayed ?? 0) >= 10,
+    ),
+    questPlayedThisMonth,
+    questScoredThisMonth,
+    questVotedMvpThisMonth,
+    bestMonthGoals,
+    season,
+  });
+
   return Response.json({
     summary: {
       totalGames,
@@ -246,5 +396,6 @@ export const GET: APIRoute = async ({ request }) => {
       totalAssists,
     },
     events,
+    progress,
   });
 };
