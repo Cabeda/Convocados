@@ -6,7 +6,8 @@
 
 ## Context
 
-The repository carries a native iOS app (SwiftUI) and an open question about iOS push:
+At decision time the repository carried a native iOS app (SwiftUI) — unbuilt and unshipped,
+removed 2026-12-07 (see Consequences) — and an open question about iOS push:
 #1069 asked whether to fund the Apple Developer Program ($100/yr, the `aps-environment`
 entitlement, a physical device) and build an APNs sender (a p8 auth key, key/team IDs, an
 HTTP/2 sender), or to standardise on the PWA's web-push path. #1156 asked for the signed-in
@@ -55,8 +56,10 @@ and the product keeps one client per platform it ships.
   Android reaches iPhone users through the PWA without a second implementation.
 - The parity language in the issues changes: "iOS app parity" is no longer a backlog item,
   and a feature that reaches the PWA counts as reaching iOS.
-- The native iOS app's code is not deleted by this ADR. It stays where it is, unmaintained;
-  removing it is a separate decision with its own blast radius.
+- The native iOS app's code was removed on 2026-12-07 (the separate decision this ADR
+  deferred). It was 4,018 lines of SwiftUI that no pipeline built and no user ran, and it
+  had to be re-read on every platform-parity question. Removing it costs nothing the
+  product ships.
 - The $100/yr and the second transport do not exist, so the push stack stays one stack:
   FCM for the Android app, VAPID for the web and the PWA.
 - The token-deletion defect (#1482) is a real bug under this decision too: a client that
