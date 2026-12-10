@@ -415,7 +415,7 @@ Before submitting a PR:
 - [ ] Type checking passes (`pnpm typecheck`)
 - [ ] Coverage thresholds only raised, never lowered (see Core Principle 5, detail in [`CODING_STANDARDS.md`](CODING_STANDARDS.md))
 - [ ] No metric gamed to pass — thresholds, loads, budgets and assertions unchanged (see [`CODING_STANDARDS.md`](CODING_STANDARDS.md))
-- [ ] Within 400 changed lines and 20 files, or the issue was split
+- [ ] Within 400 changed lines and 20 files, or the issue was split — or the factory approved it as-is over the advisory cap (Gate 1 warns and proceeds; size is never escalated to the owner as a decision, owner 2026-12-10)
 - [ ] i18n strings added to all 6 locales
 - [ ] Platform parity considered (web ↔ Android apps)
 - [ ] PR body written with the `pr` skill when the session has it
