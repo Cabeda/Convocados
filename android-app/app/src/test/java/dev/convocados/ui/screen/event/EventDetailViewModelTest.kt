@@ -355,6 +355,43 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `a guest add reports itself in flight until the server answers`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        // The server has not answered yet: the submit must stay disabled in that window.
+        val answer = CompletableDeferred<Result<String?>>()
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers { answer.await() }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.addPlayer(eventId, "Ana", link = false)
+            advanceUntilIdle()
+
+            assertTrue("The add must be in flight while the server has not answered", expectMostRecentItem().addingPlayer)
+
+            answer.complete(Result.success("Ana"))
+            advanceUntilIdle()
+
+            assertFalse("The submit re-enables once the add settles", expectMostRecentItem().addingPlayer)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `the session, not the fetched profile, decides that a viewer is signed in`() = runTest {
+        every { tokenStore.isAuthenticated } returns kotlinx.coroutines.flow.MutableStateFlow(true)
+        coEvery { api.fetchUserInfo() } throws java.io.IOException("offline")
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        advanceUntilIdle()
+
+        // A failed profile call leaves `user` null; the guest entry must still stay away from this member.
+        assertNull(viewModel.user.value)
+        assertTrue(viewModel.hasSession.value)
+    }
+
+    @Test
     fun `addPlayer generates a fresh Idempotency-Key per call`() = runTest {
         coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
         coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())

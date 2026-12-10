@@ -98,7 +98,7 @@ import dev.convocados.ui.screen.event.story.EventMenuSheet
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.BenchList
 import dev.convocados.ui.screen.event.story.EventRecap
-import dev.convocados.ui.screen.event.story.GuestEntry
+import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.LineupHeader
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
@@ -152,6 +152,8 @@ import dev.convocados.ui.screen.event.story.NextGameUi
 import dev.convocados.ui.screen.event.story.isSetsScoringSport
 import dev.convocados.ui.screen.event.story.RsvpRow
 import dev.convocados.ui.screen.event.story.canViewPrice
+import dev.convocados.ui.screen.event.story.canEditEvent
+import dev.convocados.ui.screen.event.story.showsGuestEntry
 import dev.convocados.ui.screen.event.story.perPlayerShare
 import dev.convocados.ui.screen.event.story.rememberNextGameClock
 import dev.convocados.ui.screen.event.story.repeatLabelOf
@@ -272,6 +274,8 @@ data class EventScreenState(
     /** The price lookup has finished (it may have found nothing, or been refused): "Set price" waits for this. */
     val costLoaded: Boolean = false,
     val coPlayers: List<CoPlayer> = emptyList(),
+    /** An add-player request is in flight: the add panel's submit disables until the server answers. */
+    val addingPlayer: Boolean = false,
 )
 
 /** Result of a pending-invite resend, surfaced as a snackbar. */
@@ -465,6 +469,12 @@ class EventDetailViewModel @Inject constructor(
     /** Server origin, used to build the public Rank explainer URL. */
     fun serverUrl(): String = tokenStore.getServerUrl()
 
+    /**
+     * The session itself, not the fetched profile: a member whose profile call failed is still signed in, and must
+     * not be handed the guest path whose only write is an unlinked row (#2182).
+     */
+    val hasSession: StateFlow<Boolean> = tokenStore.isAuthenticated
+
     fun load(eventId: String) {
         _optimisticTeamResults.value = null
         _eventId.value = eventId
@@ -647,6 +657,7 @@ class EventDetailViewModel @Inject constructor(
         // if the same key + same body is sent twice (e.g. on a network retry).
         val idempotencyKey = java.util.UUID.randomUUID().toString()
         viewModelScope.launch {
+            _state.value = _state.value.copy(addingPlayer = true)
             repository.addPlayer(
                 eventId = eventId,
                 name = name,
@@ -683,6 +694,7 @@ class EventDetailViewModel @Inject constructor(
                         _state.value = _state.value.copy(error = e.message)
                     }
                 }
+            _state.value = _state.value.copy(addingPlayer = false)
         }
     }
 
@@ -1394,6 +1406,7 @@ fun EventDetailScreen(
     autoOpenShare: Boolean = false,
     onAutoOpenShareConsumed: () -> Unit = {},
     onBack: () -> Unit,
+    onSignIn: () -> Unit,
     onSettings: () -> Unit,
     onRankings: () -> Unit,
     onSeasons: () -> Unit = {},
@@ -1414,6 +1427,8 @@ fun EventDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val event by viewModel.event.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
+    // A session, not a fetched profile, decides "signed in" below.
+    val hasSession by viewModel.hasSession.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Configuration-aware resources for text looked up inside callbacks (lint: LocalContextGetResourceValueCall).
     val resources = androidx.compose.ui.platform.LocalResources.current
@@ -1609,8 +1624,11 @@ fun EventDetailScreen(
                 val demoState = remember { demoStateForHero() }
                 val ds = if (isDemo) demoState else state
                 val effectiveUser = if (isDemo) UserProfile(id = "u_demo", name = "João", email = "joao@example.com") else user
+                // Signed in means a session exists, not that the profile call answered: a failed `fetchUserInfo` must
+                // not hand a member the guest path, whose only write is an unlinked row under a typed name (#2182).
+                val signedIn = effectiveUser != null || hasSession
                 val pushRow = eventPushRowState(
-                    isAuthenticated = effectiveUser != null && !isDemo,
+                    isAuthenticated = signedIn && !isDemo,
                     notificationsEnabled = notificationsEnabled,
                     canRequestInApp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                     permissionGranted = notificationPermission?.status?.isGranted ?: notificationsEnabled,
@@ -1640,8 +1658,9 @@ fun EventDetailScreen(
                 val rosterOpen = gamePhase.rosterOpen()
                 val cancelled = gamePhase == NextGamePhase.Cancelled
                 val isOwnerless = ev.ownerId == null
-                // Owner, an event admin, or anyone on an open ownerless event (the same people the web lets edit).
-                val canEdit = isOwner || ds.isAdmin || isOwnerless
+                // Owner, an event admin, or anyone signed in on an ownerless unlisted event — the web's rule. A
+                // signed-out guest gets no organizer controls, because the server refuses those mutations (#2182).
+                val canEdit = canEditEvent(signedIn, isOwner, ds.isAdmin, isOwnerless, ev.isPublic)
                 var menuOpen by remember { mutableStateOf(false) }
                 var recapVisible by remember { mutableStateOf(false) }
                 var leaveOpen by remember { mutableStateOf(false) }
@@ -1653,19 +1672,19 @@ fun EventDetailScreen(
                 var playAgainError by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
                 val playAgain = playAgainShown(gamePhase)
-                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
+                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, signedIn, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
                     menuGroups(
                         MenuInput(
                             canEdit = canEdit,
                             isOwnerless = isOwnerless,
-                            isAuthenticated = effectiveUser != null,
+                            isAuthenticated = signedIn,
                             ratingsOn = ev.eloEnabled,
                             calendarOpen = gamePhase.rosterOpen(),
                             showAttendance = gamePhase != NextGamePhase.Open || ev.isRecurring,
                             canWatch = false,
                             isCancelled = cancelled,
-                            canFollow = effectiveUser != null && !cancelled,
-                            paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                            canFollow = signedIn && !cancelled,
+                            paymentsReachable = signedIn,
                             lineupOpen = rosterOpen,
                         ),
                     ).without(ANDROID_HIDDEN_MENU_ITEMS)
@@ -1695,7 +1714,7 @@ fun EventDetailScreen(
                                 location = ev.location,
                                 canEdit = canEdit,
                                 showShare = !cancelled,
-                                showFollow = effectiveUser != null && !cancelled,
+                                showFollow = signedIn && !cancelled,
                                 following = ds.isFollowing,
                             ),
                             onBack = onBack,
@@ -1760,7 +1779,14 @@ fun EventDetailScreen(
                             }
                             // The next game: its date and time said once, then the viewer's answer.
                             if (gamePhase != NextGamePhase.None) {
-                                val mayViewPrice = canViewPrice(canEdit, isParticipant = myPlayer != null || ds.isPlayer, isOwnerless = isOwnerless, isPublic = ev.isPublic)
+                                // Reading the price is the web's rule: a guest may on an ownerless unlisted event (the
+                                // server answers it — the link is the key), while editing it stays behind the session.
+                                val mayViewPrice = canViewPrice(
+                                    canEdit = isOwner || ds.isAdmin || (isOwnerless && !ev.isPublic),
+                                    isParticipant = myPlayer != null || ds.isPlayer,
+                                    isOwnerless = isOwnerless,
+                                    isPublic = ev.isPublic,
+                                )
                                 val cost = ds.cost?.takeIf { mayViewPrice && it.totalAmount > 0 }
                                 val share = cost?.let { perPlayerShare(it.totalAmount, ev.maxPlayers) }?.takeIf { it > 0 }
                                 val priceEach = if (cost != null && share != null) stringResource(R.string.story_price_each, formatMoney(share, cost.currency)) else null
@@ -1847,11 +1873,13 @@ fun EventDetailScreen(
                                     },
                                 )
                             }
-                            // Signed out, the page is still a real invitation: the guest adds just their name, and
-                            // the server's name/capacity/password rules decide the rest (#2182).
-                            if (effectiveUser == null && rosterOpen && !playAgain) {
-                                GuestEntry(
-                                    busy = state.loading,
+                            // Signed out, the page is still a real invitation: a way to sign in, and the quiet add
+                            // that posts just a name — the server's name/capacity/password rules decide the rest (#2182).
+                            if (showsGuestEntry(hasProfile = effectiveUser != null, hasSession = hasSession) && !playAgain) {
+                                SignedOutEntry(
+                                    rosterOpen = rosterOpen,
+                                    busy = state.addingPlayer,
+                                    onSignIn = onSignIn,
                                     onSubmit = { name -> viewModel.addPlayer(eventId, name, link = false) },
                                 )
                             }
@@ -1969,7 +1997,7 @@ fun EventDetailScreen(
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
                             // A signed-out viewer gets the quiet "add just your name" entry above instead.
-                            if (rosterOpen && ev.maxPlayers > 0 && effectiveUser != null) {
+                            if (rosterOpen && ev.maxPlayers > 0 && signedIn) {
                                 if (adding) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })

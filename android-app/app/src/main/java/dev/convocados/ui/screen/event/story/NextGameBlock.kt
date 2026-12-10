@@ -383,6 +383,33 @@ fun GuestEntry(
     }
 }
 
+/**
+ * What a signed-out viewer gets where a member gets their RSVP row: always a way to sign in, and — while the roster
+ * is open — the quiet "Or add just your name" entry. Sign-in stays available with a closed roster so an account
+ * holder who arrived on a guest link is never stranded on the anonymous path (#2182).
+ */
+@Composable
+fun SignedOutEntry(
+    rosterOpen: Boolean,
+    busy: Boolean,
+    onSignIn: () -> Unit,
+    onSubmit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(
+        onClick = onSignIn,
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("guest-sign-in"),
+    ) {
+        Text(
+            stringResource(R.string.sign_in),
+            style = StoryTextRole.Label.style(),
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center,
+        )
+    }
+    if (rosterOpen) GuestEntry(busy = busy, onSubmit = onSubmit)
+}
+
 @Composable
 fun LiveScore(
     teamOneName: String, teamTwoName: String, scoreOne: Int?, scoreTwo: Int?,

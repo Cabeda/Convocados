@@ -18,7 +18,7 @@ import dev.convocados.data.api.Player
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
-import dev.convocados.ui.screen.event.story.GuestEntry
+import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
 import dev.convocados.ui.screen.event.story.LiveScore
@@ -34,6 +34,8 @@ import dev.convocados.ui.theme.ConvocadosTheme
 import dev.convocados.ui.theme.ThemeMode
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -174,15 +176,21 @@ class EventStoryUiTest {
         composeRule.onNodeWithTag("full-helper").assertIsDisplayed()
     }
 
-    @Test fun `a signed-out viewer can add just their name from the event page`() {
+    @Test fun `a signed-out viewer keeps a way to sign in and can add just their name`() {
         var added: String? = null
+        var signedIn = false
         themed {
             NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
-            GuestEntry(busy = false, onSubmit = { added = it })
+            SignedOutEntry(rosterOpen = true, busy = false, onSignIn = { signedIn = true }, onSubmit = { added = it })
         }
         // The quiet entry exists, the panel does not open until it is asked for.
+        composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
         composeRule.onNodeWithTag("guest-add-just-name").assertIsDisplayed()
         composeRule.onNodeWithTag("guest-name-field").assertDoesNotExist()
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/story_guest_entry_before.png")
+
+        composeRule.onNodeWithTag("guest-sign-in").performClick()
+        assertTrue("The account holder must be able to leave the guest path for sign-in", signedIn)
 
         composeRule.onNodeWithTag("guest-add-just-name").performClick()
         composeRule.onNodeWithTag("guest-name-field").assertIsDisplayed()
@@ -191,6 +199,27 @@ class EventStoryUiTest {
         composeRule.onNodeWithTag("guest-add-me").performClick()
 
         assertEquals("Ana Lopes", added)
+    }
+
+    @Test fun `a closed roster still offers sign-in but not a guest add`() {
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(rosterOpen = false, busy = false, onSignIn = {}, onSubmit = {})
+        }
+        composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-add-just-name").assertDoesNotExist()
+    }
+
+    @Test fun `the guest add cannot be submitted twice while the first one is in flight`() {
+        var added: String? = null
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(rosterOpen = true, busy = true, onSignIn = {}, onSubmit = { added = it })
+        }
+        composeRule.onNodeWithTag("guest-add-just-name").performClick()
+        composeRule.onNodeWithTag("guest-name-field").performTextInput("Ana Lopes")
+        composeRule.onNodeWithTag("guest-add-me").assertIsNotEnabled().performClick()
+        assertNull("A tap while the add is in flight must not post a second name", added)
     }
 
     // ── roster ─────────────────────────────────────────────────────────

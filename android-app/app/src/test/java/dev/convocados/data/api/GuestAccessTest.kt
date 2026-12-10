@@ -8,7 +8,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -92,10 +91,23 @@ class GuestAccessTest {
     }
 
     @Test
-    fun `a locked event shell parses before the password is granted`() {
-        val locked = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-            .decodeFromString<EventDetail>("""{"locked":true,"id":"evt-1","title":"Private game","hasPassword":true}""")
+    fun `a locked event shell parses before the password is granted`() = runTest {
+        val store = FakeTokenStore()
+        var path: String? = null
+        val engine = MockEngine { request ->
+            path = request.url.encodedPath
+            // The server answers a password-protected, unverified read with only the shell.
+            respond(
+                """{"locked":true,"id":"evt-1","title":"Private game","hasPassword":true}""",
+                HttpStatusCode.OK,
+                jsonHeaders(),
+            )
+        }
 
+        val locked: EventDetail = client(engine, store).getAllowGuest("/api/events/evt-1")
+
+        // Decoded by the production client's configured Json, not a test-local copy: the path the app really uses.
+        assertEquals("/api/events/evt-1", path)
         assertTrue(locked.locked)
         assertTrue(locked.hasPassword)
         assertEquals("Private game", locked.title)
