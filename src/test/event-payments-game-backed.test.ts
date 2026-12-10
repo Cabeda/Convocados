@@ -17,6 +17,8 @@ import { getGateBalance } from "~/lib/balance.server";
 import { computeAvailableUnits, type WalletTx } from "~/lib/wallet";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 const DATE = new Date("2026-06-15T20:00:00Z");
+/** The seeded Game is still ahead of the clock, so its roll is the live one. */
+const GAME_DATE = new Date(Date.now() + 86_400_000);
 function ctx(eventId: string, method = "GET", body?: unknown) {
   return {
     request: new Request(`http://localhost/api/events/${eventId}/payments`, {
@@ -33,7 +35,7 @@ async function seed(cost = 50) {
   const event = await prisma.event.create({
     data: { title: "Game-backed payments", location: "Pitch", dateTime: DATE, maxPlayers: 10, isPublic: false },
   });
-  const game = await prisma.game.create({ data: { eventId: event.id, dateTime: DATE, status: "upcoming" } });
+  const game = await prisma.game.create({ data: { eventId: event.id, dateTime: GAME_DATE, status: "upcoming" } });
   await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
   const eventCost = await prisma.eventCost.create({
     data: { eventId: event.id, totalAmount: cost, currency: "EUR" },
@@ -283,6 +285,59 @@ it("DELETE /cost returns a Game Unit redeemed to cover the live Game's charge", 
   expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id, reason: "credit_redeemed" } })).toBe(1);
   // A human-recorded payment survives; only the automatic charge is reversed.
   expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id, reason: "payment_received", markedById: null } })).toBe(1);
+});
+it("DELETE /cost reverses the self-reported credit along with the charge it answered", async () => {
+  const { event, game } = await seed(50);
+  const user = await seedLinkedPlayer(event.id, game.id, 200);
+  // The player self-reports the 20.00 roll share, which clears the gate (ADR 0006).
+  await prisma.walletTransaction.create({
+    data: {
+      eventId: event.id, userId: user.id, amountCents: 2000, currency: "EUR",
+      direction: "credit", reason: "payment_self_reported", statusAfter: "sent",
+      eventInstanceId: game.id,
+      idempotencyKey: `selfreported:${event.id}:${user.id}:${game.id}`,
+    },
+  });
+  expect(await getGateBalance(event.id, "Alice")).toBe(0);
+
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+
+  // Re-setting the cost charges the roll again: a credit left behind by the
+  // delete would clear that new share without money arriving.
+  await setEventCost(event.id, { totalAmount: 200 });
+  expect(await getGateBalance(event.id, "Alice")).toBe(20);
+
+  // The claim goes with the roll it was made against.
+  expect(await prisma.walletTransaction.count({
+    where: { eventInstanceId: game.id, reason: "payment_self_reported" },
+  })).toBe(0);
+});
+it("DELETE /cost keeps a Game whose kickoff has passed even when its stored status is still upcoming", async () => {
+  const { event, game } = await seed();
+  // The Game finished, but nothing synced the stored status past `upcoming`.
+  await prisma.game.update({
+    where: { id: game.id },
+    data: { dateTime: new Date(Date.now() - 3 * 3_600_000), costTotalAmount: 80, costCurrency: "EUR" },
+  });
+  const frozen = await row(event.id, game.id, "Then", "paid", 5);
+  const user = await prisma.user.create({ data: { id: "past-user", name: "Payer", email: "payer-past@example.com" } });
+  const debit = await prisma.walletTransaction.create({
+    data: {
+      eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR",
+      direction: "debit", reason: "per_game_share", eventInstanceId: game.id,
+    },
+  });
+
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+
+  // A played Game's roll, charge and cost override are frozen history.
+  expect(await prisma.gamePayment.count({ where: { id: frozen.id } })).toBe(1);
+  expect(await prisma.walletTransaction.count({ where: { id: debit.id } })).toBe(1);
+  expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).costTotalAmount).toBe(80);
 });
 it("DELETE /cost after cancelling the current Game does not return its Game Unit a second time", async () => {
   const { event, game } = await seed();

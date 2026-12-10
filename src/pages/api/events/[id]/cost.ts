@@ -11,6 +11,7 @@ import { setEventCost } from "../../../../lib/eventCost.server";
 import { effectivePaymentMethodsRaw } from "../../../../lib/paymentMethods";
 import { resolvePaymentDetails } from "../../../../lib/paymentDetailsResolve.server";
 import { listCurrentGamePayments } from "../../../../lib/eventPayments.server";
+import { gamePhase } from "../../../../lib/gameStatus";
 import { postLedgerEntry } from "../../../../lib/ledger.server";
 
 /** PUT — set or update event cost. Creates/recalculates player payment records. */
@@ -153,11 +154,16 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   // played Game's rows and ledger are frozen history the history surface reads;
   // a cancelled Game was already reversed and archived at cancellation, so its
   // credit_restored and game_cancelled_credit must not be posted twice.
+  //
+  // The stored status lags the clock: a Game whose kickoff + duration has
+  // passed is played even when nothing synced `status`, and deleting it would
+  // erase settled history (gameStatus.ts is the one reader of this rule).
   const currentGame = event.currentGameId
-    ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true } })
+    ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true, dateTime: true } })
     : null;
+  const phase = currentGame ? gamePhase(currentGame, event.durationMinutes) : null;
   const liveGameId =
-    currentGame && (currentGame.status === "upcoming" || currentGame.status === "in_progress")
+    currentGame && (phase === "upcoming" || phase === "in_progress")
       ? currentGame.id
       : null;
 
@@ -166,13 +172,17 @@ export const DELETE: APIRoute = async ({ params, request }) => {
     if (!liveGameId) return;
 
     // syncGamePayments posted these against the roll; left behind, the
-    // join gate charges or credits money for a cost that no longer exists.
+    // join gate charges or credits money for a cost that no longer exists. A
+    // self-reported credit is a claim about this very share, so it goes with
+    // the roll row; a `payment_received` credit a human confirmed is cash that
+    // arrived and is deliberately kept (only the payer-auto one is reversed).
     await tx.walletTransaction.deleteMany({
       where: {
         eventId: event.id,
         eventInstanceId: liveGameId,
         OR: [
           { reason: "per_game_share", direction: "debit" },
+          { reason: "payment_self_reported", direction: "credit" },
           { reason: "payment_received", direction: "credit", markedById: "payer-auto" },
         ],
       },
