@@ -8,9 +8,9 @@ HOOKS_DIR="$(git rev-parse --git-path hooks)"
 SCRIPTS_DIR="$(dirname "$0")"
 
 # Materialize the Mordecai runtime first (pinned version, same ref the
-# workflows' factory-runtime@v1.0.0 action uses): the hooks run factory
+# workflows' factory-runtime@v1.1.0 action uses): the hooks run factory
 # scripts through the symlinks, which dangle until .factory-runtime exists.
-MORDECAI_REF=v1.0.0
+MORDECAI_REF=v1.1.0
 if [ ! -f .factory-runtime/scripts/factory/gate.sh ]; then
   echo "▶ materializing Mordecai $MORDECAI_REF into .factory-runtime"
   rm -rf .factory-runtime

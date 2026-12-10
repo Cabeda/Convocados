@@ -106,9 +106,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
-          ref: v1.0.0
+          ref: v1.1.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -202,9 +202,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
-          ref: v1.0.0
+          ref: v1.1.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -305,9 +305,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
-          ref: v1.0.0
+          ref: v1.1.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -333,7 +333,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -507,9 +507,9 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
-          ref: v1.0.0
+          ref: v1.1.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -518,7 +518,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@9a5581c369ba7afd25abc402793d665e35753350 # v1.0.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}

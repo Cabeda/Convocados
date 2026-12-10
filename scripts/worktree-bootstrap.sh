@@ -34,9 +34,9 @@ echo "▶ bootstrapping worktree: $ROOT (source: $SOURCE)"
 
 # 0. Materialize the Mordecai runtime at the pinned version: scripts/factory,
 #    .opencode, and factory-kit are symlinks into .factory-runtime and dangle
-#    until it exists. CI does the same via the factory-runtime@v1.0.0 action;
-#    bump MORDECAI_REF together with the @v1.0.0 refs in .github/workflows/.
-MORDECAI_REF=v1.0.0
+#    until it exists. CI does the same via the factory-runtime@v1.1.0 action;
+#    bump MORDECAI_REF together with the @v1.1.0 refs in .github/workflows/.
+MORDECAI_REF=v1.1.0
 if [ ! -f .factory-runtime/scripts/factory/gate.sh ]; then
   echo "▶ materializing Mordecai $MORDECAI_REF into .factory-runtime"
   rm -rf .factory-runtime
