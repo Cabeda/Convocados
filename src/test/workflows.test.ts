@@ -753,6 +753,18 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     }
   });
 
+  it("every in-place branch switch re-materializes the Mordecai submodule", () => {
+    for (const file of workflowFiles) {
+      const lines = readFileSync(join(workflowsDir, file), "utf8").split("\n");
+      lines.forEach((line, index) => {
+        if (!/\bgit switch\b/.test(line)) return;
+        const window = lines.slice(index, index + 4).join("\n");
+        const ok = line.includes("--recurse-submodules") || window.includes("git submodule update");
+        expect(ok, `${file}:${index + 1} switches ref without re-materializing submodules: ${line.trim()}`).toBe(true);
+      });
+    }
+  });
+
   it("the closing-keyword helper copies agree (runtime vs required check)", () => {
     const consumer = readFileSync(join(repoRoot, "scripts/check-pr-closing-keyword.mjs"), "utf8");
     const runtime = readFileSync(join(repoRoot, ".factory-runtime/scripts/check-pr-closing-keyword.mjs"), "utf8");

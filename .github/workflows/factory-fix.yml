@@ -140,9 +140,9 @@ jobs:
           # reproduction twice.
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
             git fetch --quiet origin "$branch"
-            git switch -C "$branch" "origin/$branch"
+            git switch --recurse-submodules -C "$branch" "origin/$branch"
           else
-            git switch -c "$branch"
+            git switch --recurse-submodules -c "$branch"
           fi
 
       - name: Run the Fixer
