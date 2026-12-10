@@ -9,11 +9,20 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 
+/** Exact host of a URL, so no branch matches a substring of a host. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
 const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-  if (typeof url === "string" && url.includes("oauth2.googleapis.com")) {
+  if (hostOf(url) === "oauth2.googleapis.com") {
     return { ok: true, json: async () => ({ access_token: "mock-fcm-token", expires_in: 3600 }) };
   }
-  if (typeof url === "string" && url.includes("fcm.googleapis.com")) {
+  if (hostOf(url) === "fcm.googleapis.com") {
     return { ok: true, json: async () => ({ name: "projects/test/messages/123" }) };
   }
   return { ok: true, json: async () => ({}) };
@@ -44,7 +53,7 @@ function digestTimeNow() {
 /** The FCM data payload of the single message sent to `token`. */
 function sentTo(token: string): { title: string; body: string } {
   const call = mockFetch.mock.calls.find((c: any[]) => {
-    if (typeof c[0] !== "string" || !c[0].includes("fcm.googleapis.com")) return false;
+    if (typeof c[0] !== "string" || hostOf(c[0]) !== "fcm.googleapis.com") return false;
     return JSON.parse(c[1].body).message?.token === token;
   });
   expect(call).toBeDefined();
