@@ -55,6 +55,7 @@ const en = {
   maxPlayers: "Max players",
   maxPlayersHelper: "Players beyond this limit go to the bench",
   maxPlayersError: "Max players must be between 2 and 100",
+  invalidCostAmount: "Enter a valid amount, for example 12.50 or 12,50.",
 
   // Bench
   activePlayers: "Playing ({n}/{max})",
