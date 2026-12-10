@@ -6,7 +6,20 @@ import { loadConfig, resolveRole } from "./config.mjs";
 import { blockNotice, latestBlockedBy, reportedBlockKind } from "./block-report.ts";
 
 interface Comment { body?: string; author?: { login?: string } }
-const UNBLOCK_PUBLISHERS = new Set(["convocarados-factory[bot]", "github-actions[bot]"]);
+// The decide job posts the unblock ack as its role identity (janitor → the
+// login factory.json names), never under a literal this file could drift
+// from. Derive the set from config, like the publishers list in main().
+let unblockPublishersCache: Set<string> | null = null;
+function unblockPublishers(): Set<string> {
+  if (!unblockPublishersCache) {
+    const config = loadConfig();
+    unblockPublishersCache = new Set([
+      "github-actions[bot]",
+      ...Object.keys(config.roles).map(role => resolveRole(config, role).login),
+    ]);
+  }
+  return unblockPublishersCache;
+}
 
 /**
  * An authenticated owner command explicitly renews the bounded repair budget.
@@ -17,7 +30,7 @@ const UNBLOCK_PUBLISHERS = new Set(["convocarados-factory[bot]", "github-actions
 export function activeAttempts<T extends Comment>(comments: T[], owner: string): T[] {
   const resumed = comments.findLastIndex((comment) =>
     (comment.author?.login === owner && comment.body?.trim() === "/factory resume") ||
-    (UNBLOCK_PUBLISHERS.has(comment.author?.login ?? "") && (comment.body ?? "").includes("<!-- factory:unblocked:")));
+    (unblockPublishers().has(comment.author?.login ?? "") && (comment.body ?? "").includes("<!-- factory:unblocked:")));
   return comments.slice(resumed + 1);
 }
 

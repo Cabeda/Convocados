@@ -67,7 +67,7 @@ if (args.includes('DELETE')) {
     fs.writeFileSync(process.env.STATE, JSON.stringify(state));
     throw new Error('Simulated acknowledgement API failure');
   }
-  state.comments[Number(args[2])].push({ body: args[args.indexOf('--body') + 1], user: { login: 'convocarados-factory[bot]' }, created_at: '2026-12-05T10:03:00Z' });
+  state.comments[Number(args[2])].push({ body: args[args.indexOf('--body') + 1], user: { login: '${roleLogin("janitor")}' }, created_at: '2026-12-05T10:03:00Z' });
 } else if (args[0] === 'label' && args[1] === 'create') {
 } else if (args[0] === 'issue' && args[1] === 'edit') {
   state.issues.find(issue => issue.number === Number(args[2])).labels.push({ name: args[args.indexOf('--add-label') + 1] });
@@ -242,9 +242,11 @@ describe("owner decision controller CLI", () => {
 
 describe("attempt budget after an automatic unblock", () => {
   const owner = loadConfig().owner;
-  const attempt = { body: "factory: attempt <review> (1/10)", author: { login: "convocarados-factory[bot]" } };
+  const attempt = { body: "factory: attempt <review> (1/10)", author: { login: roleLogin("janitor") } };
   it("renews the budget when a publisher posts the unblock ack", () => {
-    const comments = [attempt, { body: "<!-- factory:unblocked:44 -->\nBlocker closed.", author: { login: "convocarados-factory[bot]" } }];
+    // The decide job runs as the janitor role; its login comes from factory.json,
+    // not from a literal this file could drift from.
+    const comments = [attempt, { body: "<!-- factory:unblocked:44 -->\nBlocker closed.", author: { login: roleLogin("janitor") } }];
     expect(activeAttempts(comments, owner)).toEqual([]);
     expect(activeAttempts([...comments, attempt], owner)).toEqual([attempt]);
   });
