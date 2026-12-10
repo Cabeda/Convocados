@@ -35,6 +35,7 @@ import { movePlayerToEndOfList, rejoinPlayerToCurrentGame } from "./rosterChange
 import { finishRosterAdd } from "./teamFormation.server";
 import { isCurrentGameCancelled } from "./currentGame.server";
 import { isGameEnded } from "./gameStatus";
+import { notifyKnowPlayer } from "./playerSeeding.server";
 
 const log = createLogger("players-api");
 
@@ -158,6 +159,13 @@ async function enqueueJoinNotifications(input: {
       spotsLeft,
     }, senderClientId);
   }
+
+  // A newcomer with no games yet needs their first "know this player" reads;
+  // invite the group once (deduped inside) instead of making the organizer
+  // chase opinions player by player.
+  await notifyKnowPlayer(event, playerName, url).catch((err) => {
+    log.error({ eventId, playerName, err }, "Failed to enqueue know-player invite");
+  });
 
   if (spotsLeft === 0) {
     await enqueueNotification(eventId, "game_full", {

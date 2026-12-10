@@ -1756,6 +1756,24 @@ export const openApiSpec = {
         responses: { "200": { description: "Ratings recalculated" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/know-player": {
+      get: {
+        summary: "Next 'know this player' comparison for the signed-in participant (names only, no ratings)",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        responses: { "200": { description: "Next comparison or { done: true }" }, ...errorResponses },
+      },
+      post: {
+        summary: "Record one 'know this player' answer (candidate | anchor | tie | skip)",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" }, anchorName: { type: "string" }, choice: { type: "string", enum: ["candidate", "anchor", "tie", "skip"] } }, required: ["candidateName", "anchorName", "choice"] } } },
+        },
+        responses: { "200": { description: "Answer recorded; next comparison returned" }, ...errorResponses },
+      },
+    },
     "/api/events/{id}/purge-player": {
       delete: {
         summary: "Delete a player and their rating history",

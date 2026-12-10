@@ -14,7 +14,9 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import HowToRegIcon from "@mui/icons-material/HowToReg";
 import MergeIcon from "@mui/icons-material/MergeType";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
 import { ThemeModeProvider } from "./ThemeModeProvider";
+import { KnowPlayerCard } from "./KnowPlayerCard";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
@@ -85,6 +87,9 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
   // Claim player state
   const [claimTarget, setClaimTarget] = useState<{ id: string; name: string } | null>(null);
   const [claiming, setClaiming] = useState(false);
+
+  // Know-this-player seeding dialog state
+  const [knowOpen, setKnowOpen] = useState(false);
 
   // Merge player state
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -369,6 +374,16 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
                 <Button
                   variant="outlined"
                   size="small"
+                  startIcon={<SportsSoccerIcon />}
+                  onClick={() => setKnowOpen(true)}
+                >
+                  {t("knowPlayerRankButton")}
+                </Button>
+              )}
+              {canManage && (
+                <Button
+                  variant="outlined"
+                  size="small"
                   startIcon={<MergeIcon />}
                   onClick={() => setMergeOpen(true)}
                 >
@@ -585,6 +600,17 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
             >
               {saving ? t("loading") : t("saveProfile")}
             </Button>
+          </DialogActions>
+        </Dialog>
+
+        {/* Know this player — rapid pairwise seeding for admins */}
+        <Dialog open={knowOpen} onClose={() => setKnowOpen(false)} maxWidth="xs" fullWidth>
+          <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
+          <DialogContent>
+            <KnowPlayerCard eventId={eventId} showEmptyState onCompleted={() => load()} />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setKnowOpen(false)}>{t("done")}</Button>
           </DialogActions>
         </Dialog>
 

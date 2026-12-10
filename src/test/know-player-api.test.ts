@@ -1,0 +1,277 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { prisma } from "~/lib/db.server";
+import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+
+vi.mock("~/lib/auth.helpers.server", () => ({
+  getSession: vi.fn().mockResolvedValue(null),
+  checkOwnership: vi.fn(),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
+}));
+
+import { checkOwnership } from "~/lib/auth.helpers.server";
+const mockCheckOwnership = vi.mocked(checkOwnership);
+
+import { GET, POST } from "~/pages/api/events/[id]/know-player/index";
+import { notifyKnowPlayer } from "~/lib/playerSeeding.server";
+
+function ctx(params: Record<string, string>, body?: unknown) {
+  const request = new Request("http://localhost/api/test", {
+    method: body !== undefined ? "POST" : "GET",
+    headers: { "content-type": "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  return { request, params } as any;
+}
+
+function asUser(id: string, name: string, isAdmin = false) {
+  mockCheckOwnership.mockResolvedValue({
+    isOwner: false,
+    isAdmin,
+    session: { user: { id, name } },
+  } as any);
+}
+
+function asAnonymous() {
+  mockCheckOwnership.mockResolvedValue({ isOwner: false, isAdmin: false, session: null } as any);
+}
+
+async function seedUser(id: string, name: string) {
+  await prisma.user.upsert({
+    where: { id },
+    create: { id, name, email: `${id}@test.com`, emailVerified: true },
+    update: {},
+  });
+}
+
+/**
+ * One event, a 6-rung established ladder, a linked participant voter ("Vera"),
+ * and one unseeded newcomer ("Jay") with no games and no rating row.
+ */
+async function seedEvent(opts: { eloEnabled?: boolean; jayGames?: number } = {}) {
+  await seedUser("voter1", "Vera");
+  await seedUser("owner1", "Owner");
+  const event = await prisma.event.create({
+    data: {
+      title: "Thursday Kickabout",
+      location: "Pitch A",
+      dateTime: new Date(Date.now() + 86400_000),
+      ownerId: "owner1",
+      eloEnabled: opts.eloEnabled ?? true,
+    },
+  });
+
+  const ladder = [
+    { name: "A850", rating: 850 },
+    { name: "B925", rating: 925 },
+    { name: "C1000", rating: 1000 },
+    { name: "D1075", rating: 1075 },
+    { name: "E1150", rating: 1150 },
+    { name: "F1225", rating: 1225 },
+  ];
+  for (const rung of ladder) {
+    await prisma.playerRating.create({
+      data: { eventId: event.id, name: rung.name, rating: rung.rating, ratingMu: 25 + (rung.rating - 1000) / 22.07, ratingSigma: 3, gamesPlayed: 5 },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: rung.name } });
+  }
+  await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Vera", userId: "voter1" } });
+  await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Jay" } });
+  if (opts.jayGames) {
+    await prisma.playerRating.create({
+      data: { eventId: event.id, name: "Jay", rating: 1010, gamesPlayed: opts.jayGames },
+    });
+  }
+  return event;
+}
+
+describe("Know this player — seeding API", () => {
+  beforeEach(async () => {
+    await prisma.knowPlayerVote.deleteMany();
+    await prisma.notificationJob.deleteMany();
+    await prisma.playerRating.deleteMany();
+    await prisma.eventPlayer.deleteMany();
+    await prisma.player.deleteMany();
+    await prisma.eventAdmin.deleteMany();
+    await prisma.event.deleteMany();
+    await prisma.user.deleteMany();
+    await resetApiRateLimitStore();
+    vi.clearAllMocks();
+  });
+
+  it("offers a participant the next pair without exposing any rating number", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.candidateName).toBe("Jay");
+    expect(body.anchorName).toBeTruthy();
+    expect(body.anchorName).not.toBe("Jay");
+    expect(body.informativeVotes).toBe(0);
+    expect(body.votesNeeded).toBeGreaterThan(0);
+    // The ladder stays hidden from non-admins: names and progress only.
+    expect(JSON.stringify(body)).not.toContain("rating");
+  });
+
+  it("rejects anonymous callers", async () => {
+    const event = await seedEvent();
+    asAnonymous();
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects a signed-in user who is not a participant, owner or admin", async () => {
+    const event = await seedEvent();
+    await seedUser("stranger1", "Stranger");
+    asUser("stranger1", "Stranger");
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(403);
+  });
+
+  it("is disabled when the event turned ELO off", async () => {
+    const event = await seedEvent({ eloEnabled: false });
+    asUser("voter1", "Vera");
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(403);
+  });
+
+  it("five 'candidate stronger' answers seed Jay above the ladder midpoint and leave anchors untouched", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+
+    for (let i = 0; i < 5; i++) {
+      const next = await (await GET(ctx({ id: event.id }))).json();
+      expect(next.candidateName).toBe("Jay");
+      const res = await POST(ctx({ id: event.id }, {
+        candidateName: next.candidateName,
+        anchorName: next.anchorName,
+        choice: "candidate",
+      }));
+      expect(res.status).toBe(200);
+    }
+
+    const jay = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Jay" } },
+    });
+    expect(jay).not.toBeNull();
+    expect(jay!.gamesPlayed).toBe(0);
+    expect(jay!.initialRating).toBeGreaterThan(1050);
+    expect(jay!.initialRating).toBeLessThanOrEqual(1300);
+    expect(Math.round(jay!.rating)).toBe(jay!.initialRating);
+
+    const anchor = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "C1000" } },
+    });
+    expect(anchor!.rating).toBe(1000);
+
+    const done = await (await GET(ctx({ id: event.id }))).json();
+    expect(done.done).toBe(true);
+  });
+
+  it("records 'don't know' without moving the estimate, and stops asking that voter about Jay after two skips", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+
+    for (let i = 0; i < 2; i++) {
+      const next = await (await GET(ctx({ id: event.id }))).json();
+      expect(next.candidateName).toBe("Jay");
+      const res = await POST(ctx({ id: event.id }, {
+        candidateName: next.candidateName,
+        anchorName: next.anchorName,
+        choice: "skip",
+      }));
+      expect(res.status).toBe(200);
+    }
+
+    const votes = await prisma.knowPlayerVote.findMany({ where: { eventId: event.id } });
+    expect(votes).toHaveLength(2);
+    expect(votes.every((v) => v.choice === "skip")).toBe(true);
+
+    const jay = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Jay" } },
+    });
+    expect(jay).toBeNull();
+
+    // Vera has said "don't know Jay" twice — she is no longer asked about Jay,
+    // and with no other candidate the queue reports done for her.
+    const next = await (await GET(ctx({ id: event.id }))).json();
+    expect(next.done).toBe(true);
+  });
+
+  it("refuses the same pair twice from the same voter", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+
+    const first = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "C1000", choice: "candidate" }));
+    expect(first.status).toBe(200);
+    const second = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "C1000", choice: "anchor" }));
+    expect(second.status).toBe(409);
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(1);
+  });
+
+  it("forbids rating yourself", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+    const res = await POST(ctx({ id: event.id }, { candidateName: "Vera", anchorName: "C1000", choice: "candidate" }));
+    expect(res.status).toBe(403);
+  });
+
+  it("a tie against a stronger anchor pulls the seed up toward them", async () => {
+    const event = await seedEvent();
+    asUser("voter1", "Vera");
+    const res = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "F1225", choice: "tie" }));
+    expect(res.status).toBe(200);
+    const jay = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Jay" } },
+    });
+    expect(jay!.rating).toBeGreaterThan(1000);
+    expect(jay!.rating).toBeLessThan(1225);
+  });
+
+  it("never seeds a player who already has real games", async () => {
+    const event = await seedEvent({ jayGames: 2 });
+    asUser("voter1", "Vera");
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).done).toBe(true);
+  });
+
+  it("pings the group once when a newcomer joins, addressed to participants and the owner", async () => {
+    const event = await seedEvent();
+    const lite = { id: event.id, title: event.title, ownerId: "owner1", eloEnabled: true };
+    await notifyKnowPlayer(lite, "Jay", `http://localhost/events/${event.id}`);
+    await notifyKnowPlayer(lite, "Jay", `http://localhost/events/${event.id}`); // deduped
+
+    const jobs = await prisma.notificationJob.findMany({ where: { eventId: event.id, type: "know_player" } });
+    expect(jobs).toHaveLength(1);
+    const payload = JSON.parse(jobs[0].payload) as { key: string; params: { name: string }; recipientUserIds: string[] };
+    expect(payload.key).toBe("notifyKnowPlayer");
+    expect(payload.params.name).toBe("Jay");
+    expect(payload.recipientUserIds).toContain("voter1");
+    expect(payload.recipientUserIds).toContain("owner1");
+  });
+
+  it("does not ping for a player who already has real games", async () => {
+    const event = await seedEvent({ jayGames: 3 });
+    await notifyKnowPlayer(
+      { id: event.id, title: event.title, ownerId: "owner1", eloEnabled: true },
+      "Jay",
+      `http://localhost/events/${event.id}`,
+    );
+    expect(await prisma.notificationJob.count({ where: { eventId: event.id, type: "know_player" } })).toBe(0);
+  });
+
+  it("lets the owner seed even without a linked player row", async () => {
+    const event = await seedEvent();
+    asUser("owner1", "Owner");
+    mockCheckOwnership.mockResolvedValue({
+      isOwner: true,
+      isAdmin: false,
+      session: { user: { id: "owner1", name: "Owner" } },
+    } as any);
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).candidateName).toBe("Jay");
+  });
+});

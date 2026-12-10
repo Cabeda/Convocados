@@ -1,0 +1,78 @@
+import type { APIRoute } from "astro";
+import { prisma } from "../../../../../lib/db.server";
+import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
+import {
+  nextComparison,
+  recordVote,
+  resolveSeedingVoter,
+  type NextComparison,
+} from "../../../../../lib/playerSeeding.server";
+import { SEED_VOTES_NEEDED, type SeedingChoice } from "../../../../../lib/playerSeeding";
+
+const CHOICES: SeedingChoice[] = ["candidate", "anchor", "tie", "skip"];
+
+function serializeNext(next: NextComparison) {
+  return next.kind === "done"
+    ? { done: true as const }
+    : {
+        done: false as const,
+        candidateName: next.candidateName,
+        anchorName: next.anchorName,
+        informativeVotes: next.informativeVotes,
+        votesNeeded: next.votesNeeded ?? SEED_VOTES_NEEDED,
+      };
+}
+
+/**
+ * GET — the next "who's stronger?" pair for this voter, or `{ done: true }`.
+ * Names and progress only: no rating ever leaves this endpoint, so it is safe
+ * for participants while raw ratings stay owner/admin-only.
+ */
+export const GET: APIRoute = async ({ params, request }) => {
+  const event = await prisma.event.findUnique({ where: { id: params.id } });
+  if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  const resolved = await resolveSeedingVoter(request, event);
+  if ("error" in resolved) return Response.json({ error: resolved.error }, { status: resolved.status });
+
+  return Response.json(serializeNext(await nextComparison(event.id, resolved.voter)));
+};
+
+/**
+ * POST — record one answer: `{ candidateName, anchorName, choice }` where
+ * choice is "candidate" | "anchor" | "tie" | "skip" (don't know — recorded so
+ * the pair is never re-asked, but never moves the estimate).
+ */
+export const POST: APIRoute = async ({ params, request }) => {
+  const limited = await rateLimitResponse(request, "write");
+  if (limited) return limited;
+
+  const event = await prisma.event.findUnique({ where: { id: params.id } });
+  if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  const resolved = await resolveSeedingVoter(request, event);
+  if ("error" in resolved) return Response.json({ error: resolved.error }, { status: resolved.status });
+
+  let body: { candidateName?: unknown; anchorName?: unknown; choice?: unknown };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  const { candidateName, anchorName, choice } = body;
+  if (
+    typeof candidateName !== "string" || !candidateName.trim() ||
+    typeof anchorName !== "string" || !anchorName.trim() ||
+    typeof choice !== "string" || !(CHOICES as string[]).includes(choice)
+  ) {
+    return Response.json({ error: "candidateName, anchorName and a valid choice are required." }, { status: 400 });
+  }
+
+  const result = await recordVote(event.id, resolved.voter, {
+    candidateName,
+    anchorName,
+    choice: choice as SeedingChoice,
+  });
+  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  return Response.json({ ok: true, next: serializeNext(result.next) });
+};

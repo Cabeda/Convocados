@@ -1077,6 +1077,21 @@ export interface ApiOperations {
       id: string;
     };
   };
+  "GET /api/events/{id}/know-player": {
+    params: {
+      id: string;
+    };
+  };
+  "POST /api/events/{id}/know-player": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+      anchorName: string;
+      choice: "candidate" | "anchor" | "tie" | "skip";
+    };
+  };
   "DELETE /api/events/{id}/purge-player": {
     params: {
       id: string;

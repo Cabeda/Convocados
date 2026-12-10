@@ -146,6 +146,8 @@ rankings:
     elo-ratings: { web: true, android: true, wearos: false }
     recalculate-elo: { web: true, android: true, wearos: false }
     manual-rating: { web: true, android: true, wearos: false }
+    # Not on Android yet: the pairwise seeding game reuses the web API when it lands — https://github.com/Cabeda/Convocados/issues/2296
+    know-player-seeding: { web: true, android: false, wearos: false }
 
 attendance:
   web: true
