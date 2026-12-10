@@ -158,7 +158,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
 
   // ADR 0019: Write ledger row alongside PlayerPayment update
   if (isSelfReport && status === "sent" && session?.user) {
-    await recordSelfReported({ eventId, userId: session.user.id, playerName });
+    await recordSelfReported({ eventId, userId: session.user.id, playerName, amount: settledAmount });
   } else if (status === "paid" && !isSelfReport) {
     const markedById = session?.user?.id ?? event.ownerId ?? "unknown";
     await recordReceived({ eventId, playerName, markedById, amount: settledAmount });

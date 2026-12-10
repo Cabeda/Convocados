@@ -242,6 +242,9 @@ export interface RecordSelfReportedArgs {
   eventId: string;
   userId: string;
   playerName: string;
+  /** Optional exact share in euros (2dp). When set, overrides the maxPlayers-derived
+   *  share so the self-reported credit matches the actual GamePayment share. */
+  amount?: number;
 }
 
 export async function recordSelfReported(args: RecordSelfReportedArgs): Promise<void> {
@@ -249,7 +252,8 @@ export async function recordSelfReported(args: RecordSelfReportedArgs): Promise<
   const eventCost = await findEventCost(eventId);
   if (!eventCost) throw new Error(`No EventCost for event ${eventId}`);
 
-  const { gameId, shareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
+  const { gameId, shareCents: derivedShareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
+  const shareCents = args.amount !== undefined ? Math.round(args.amount * 100) : derivedShareCents;
 
   await postLedgerEntry({
     eventId,

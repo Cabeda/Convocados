@@ -57,6 +57,8 @@ beforeEach(async () => {
   await prisma.playerPayment.deleteMany();
   await prisma.eventCost.deleteMany();
   await prisma.player.deleteMany();
+  await prisma.oauthAccessToken.deleteMany();
+  await prisma.oauthClient.deleteMany();
   await prisma.event.deleteMany();
   await prisma.user.deleteMany();
 });
@@ -126,6 +128,50 @@ it("PUT /payments credits the Game roll's share when the game override differs f
 
   const credit = await prisma.walletTransaction.findFirstOrThrow({
     where: { eventId: event.id, userId: user.id, eventInstanceId: game.id, reason: "payment_received" },
+  });
+  expect(credit.amountCents).toBe(2000);
+  expect(await getGateBalance(event.id, "Alice")).toBe(0);
+});
+async function tokenFor(userId: string) {
+  const clientId = `client-${userId}-${Math.random().toString(36).slice(2, 7)}`;
+  await prisma.oauthClient.create({
+    data: { id: clientId, clientId, redirectUris: "https://example.com/callback" },
+  });
+  const token = `tok-${clientId}`;
+  await prisma.oauthAccessToken.create({
+    data: {
+      id: `at-${clientId}`,
+      token,
+      clientId,
+      userId,
+      scopes: "manage:payments",
+      expiresAt: new Date(Date.now() + 3_600_000),
+    },
+  });
+  return token;
+}
+function ctxAs(eventId: string, token: string, body: unknown) {
+  return {
+    request: new Request(`http://localhost/api/events/${eventId}/payments`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    }),
+    params: { id: eventId },
+    url: new URL(`http://localhost/api/events/${eventId}/payments`),
+  } as any;
+}
+it("PUT /payments self-report credits the Game roll's share when the game override differs from the template", async () => {
+  const { event, game } = await seed(50);
+  const user = await seedLinkedPlayer(event.id, game.id, 200);
+  await prisma.player.create({ data: { eventId: event.id, name: "Alice", userId: user.id, order: 0 } });
+  const token = await tokenFor(user.id);
+
+  const res = await updatePayment(ctxAs(event.id, token, { playerName: "Alice", status: "sent" }));
+  expect(res.status).toBe(200);
+
+  const credit = await prisma.walletTransaction.findFirstOrThrow({
+    where: { eventId: event.id, userId: user.id, eventInstanceId: game.id, reason: "payment_self_reported" },
   });
   expect(credit.amountCents).toBe(2000);
   expect(await getGateBalance(event.id, "Alice")).toBe(0);
