@@ -56,7 +56,7 @@ autonomy:
   mergeTwoWayDoors: true
   resolveConflicts: true
 limits:
-  concurrentChanges: 1
+  concurrentChanges: 3
   attemptsPerTask: 10
   issuesPerDay: 6
 experts:
