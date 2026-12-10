@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -36,9 +37,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
 import dev.convocados.data.api.StakesPreview
+import dev.convocados.data.api.StakesScenario
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.seasons.formatRpDelta
@@ -101,7 +104,7 @@ fun StakesSheet(
                             }
                         }
                     }
-                    CrewTable(data, scenario.crews.sortedBy { it.positionAfter }.map { c ->
+                    CrewTable(data, scenario, scenario.crews.sortedBy { it.positionAfter }.map { c ->
                         CrewChip(c.crewId, c.name, liveCrewScore[c.crewId] ?: c.roundScore.toDouble(), c.positionAfter, c.passed)
                     })
                 } else {
@@ -156,10 +159,13 @@ private fun yourResultLine(mine: PlayerStakeView): String {
     return parts.joinToString(" · ")
 }
 
-/** Where each Crew would sit in the table under the selected result: one line each, best place first. */
+/**
+ * Where each Crew would sit in the table under the selected result: one block each, best place first,
+ * with the people whose points make up that score named underneath.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CrewTable(data: StakesPreview, chips: List<CrewChip>) {
+private fun CrewTable(data: StakesPreview, scenario: StakesScenario, chips: List<CrewChip>) {
     if (chips.isEmpty()) return
     Column(Modifier.testTag("stakes-crews")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,7 +173,22 @@ private fun CrewTable(data: StakesPreview, chips: List<CrewChip>) {
             Text(data.seasonName, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            chips.forEach { c -> CrewChipView(c, withPlace = true) }
+            chips.forEach { c ->
+                Column {
+                    CrewChipView(c, withPlace = true)
+                    val members = countedMembers(scenario, c.crewId)
+                    if (members.isNotEmpty()) {
+                        Text(
+                            members.joinToString(", "),
+                            style = StoryTextRole.Fine.style(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 10.dp, top = 2.dp).widthIn(max = 180.dp).testTag("stakes-counted-${c.crewId}"),
+                        )
+                    }
+                }
+            }
         }
     }
 }

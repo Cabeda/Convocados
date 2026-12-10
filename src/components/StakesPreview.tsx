@@ -2,7 +2,7 @@ import { Box, Chip, Stack, Typography, alpha } from "@mui/material";
 import GroupsIcon from "@mui/icons-material/Groups";
 import { useT } from "~/lib/useT";
 import { crewColor } from "~/lib/crewColors";
-import type { StakesScenario } from "~/lib/stakesPreview";
+import { countedMembers, type StakesScenario } from "~/lib/stakesPreview";
 
 export interface StakesPreviewProps {
   seasonName: string;
@@ -48,32 +48,44 @@ export function StakesPreview({ seasonName, roundAvailable, roundsCounted, scena
           const score = liveRoundScore?.[c.crewId] ?? c.roundScore;
           const up = c.passed > 0;
           const down = c.passed < 0;
+          // Who counts toward this Crew's projected score — the same rows it was
+          // computed from, so the names and the number always agree.
+          const members = countedMembers(scenario, c.crewId);
           return (
-            <Chip
-              key={c.crewId}
-              size="small"
-              icon={<GroupsIcon />}
-              label={
-                <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
-                  {c.name}
-                  <Box component="span" sx={{ fontWeight: 800 }}>{t("stakesPreviewPts", { n: Math.round(score) })}</Box>
-                  <Box component="span" sx={{ color: "text.secondary" }}>
-                    {t("stakesPreviewCrewPlace", { place: c.positionAfter })}
-                  </Box>
-                  {(up || down) && (
-                    <Box component="span" sx={{ fontWeight: 800, color: up ? "success.main" : "error.main" }}>
-                      {up ? "▲" : "▼"}{Math.abs(c.passed)}
+            <Box key={c.crewId} data-testid={`stakes-crew-${c.crewId}`} sx={{ display: "flex", flexDirection: "column", gap: 0.25, maxWidth: 240 }}>
+              <Chip
+                size="small"
+                icon={<GroupsIcon />}
+                label={
+                  <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                    {c.name}
+                    <Box component="span" sx={{ fontWeight: 800 }}>{t("stakesPreviewPts", { n: Math.round(score) })}</Box>
+                    <Box component="span" sx={{ color: "text.secondary" }}>
+                      {t("stakesPreviewCrewPlace", { place: c.positionAfter })}
                     </Box>
-                  )}
-                </Box>
-              }
-              sx={{
-                height: 22,
-                color,
-                bgcolor: alpha(color, 0.12),
-                "& .MuiChip-icon": { color: "inherit", fontSize: 14 },
-              }}
-            />
+                    {(up || down) && (
+                      <Box component="span" sx={{ fontWeight: 800, color: up ? "success.main" : "error.main" }}>
+                        {up ? "▲" : "▼"}{Math.abs(c.passed)}
+                      </Box>
+                    )}
+                  </Box>
+                }
+                sx={{
+                  height: 22,
+                  color,
+                  bgcolor: alpha(color, 0.12),
+                  "& .MuiChip-icon": { color: "inherit", fontSize: 14 },
+                }}
+              />
+              {members.length > 0 && (
+                <Typography
+                  variant="caption" data-testid={`stakes-counted-${c.crewId}`}
+                  sx={{ color: "text.secondary", lineHeight: 1.1, px: 0.75 }}
+                >
+                  {members.join(", ")}
+                </Typography>
+              )}
+            </Box>
           );
         })}
       </Stack>

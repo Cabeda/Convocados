@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -88,6 +89,18 @@ class StakesUiTest {
         composeRule.onNode(hasText("Tigers win")).assertIsDisplayed()
         composeRule.onNode(hasText("Reds 3 pts #1 of the table ▲1")).assertIsDisplayed()
         composeRule.onNode(hasText("Blues 0 pts #2 of the table ▼1")).assertIsDisplayed()
+    }
+
+    @Test fun `the sheet names who counts toward each crew's score, and never a free agent`() {
+        val winner = scenario("teamOne", 3, 0)
+        val withFreeAgent = preview.copy(
+            scenarios = listOf(
+                winner.copy(players = winner.players + StakesPlayer("Zoe", "teamOne", null, null, contribution = 3, rpDelta = 3)),
+            ),
+        )
+        themed(sheet(withFreeAgent))
+        composeRule.onNodeWithTag("stakes-counted-c1").assertIsDisplayed().assertTextEquals("Ana")
+        composeRule.onNodeWithTag("stakes-counted-c2").assertTextEquals("Bruno")
     }
 
     @Test fun `choosing a result tells the page which one`() {

@@ -50,6 +50,14 @@ fun liveCrewRoundScore(roster: List<String>, crewByPlayer: Map<String, CrewRef?>
     return points.mapValues { (_, list) -> list.sum().toDouble() / list.size }
 }
 
+/**
+ * The lineup players whose points make up a Crew's projected round score, in lineup order. A guest,
+ * a withdrawn member and a free agent carry no Crew id in the scenario, so their name never appears
+ * here — and the projected score and place are exactly what the server computed from these rows.
+ */
+fun countedMembers(scenario: StakesScenario, crewId: String): List<String> =
+    scenario.players.filter { it.crewId == crewId }.map { it.name }
+
 /** A Crew's projected bottom line for one team's header chip. */
 data class CrewChip(val crewId: String, val name: String, val roundScore: Double, val positionAfter: Int, val passed: Int) {
     /** The chip's text: "Crew 3 pts ▲1 · #2". Whole points; the arrow only when the place changes. */

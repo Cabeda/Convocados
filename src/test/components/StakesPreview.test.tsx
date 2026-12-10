@@ -3,7 +3,15 @@ import { cleanup, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import { StakesPreview } from "~/components/StakesPreview";
-import type { StakesScenario } from "~/lib/stakesPreview";
+import type { PlayerProjection, StakesScenario } from "~/lib/stakesPreview";
+
+function stake(name: string, crewId: string | null, crewName: string | null, contribution: number): PlayerProjection {
+  return {
+    name, side: "teamOne", crewId, crewName, contribution, rpDelta: contribution,
+    rankBefore: 3, rankAfter: 3 + contribution, tierBefore: 1, tierAfter: 1, provisional: false,
+    positionBefore: 1, positionAfter: 1, placeBefore: 1, placeAfter: 1, passed: 0,
+  };
+}
 
 const scenario: StakesScenario = {
   outcome: "teamOne",
@@ -35,6 +43,25 @@ describe("StakesPreview (Crew race strip)", () => {
       <StakesPreview seasonName="Season 1" roundAvailable roundsCounted={3} scenario={scenario} liveRoundScore={{ c1: 3 }} />,
     );
     expect(screen.getByTestId("stakes-preview")).toHaveTextContent("3 pts");
+  });
+
+  it("names the members whose points count toward each Crew's projected result", () => {
+    renderWithTheme(
+      <StakesPreview
+        seasonName="Season 1" roundAvailable roundsCounted={3}
+        scenario={{
+          ...scenario,
+          players: [
+            stake("Ana", "c1", "Sharks", 3),
+            stake("Bia", "c1", "Sharks", 1),
+            // A free agent: their points never reach a Crew's mean.
+            stake("Caio", null, null, 3),
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("stakes-counted-c1")).toHaveTextContent("Ana, Bia");
+    expect(screen.getByTestId("stakes-counted-c1")).not.toHaveTextContent("Caio");
   });
 
   it("explains when the Season has no rounds left", () => {

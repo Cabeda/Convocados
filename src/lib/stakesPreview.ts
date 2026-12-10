@@ -158,6 +158,17 @@ export function liveContribution(
   return map;
 }
 
+/**
+ * The lineup players whose Season Contribution makes up a Crew's projected round
+ * score, in lineup order. A guest (not a participant), a withdrawn member or a
+ * free agent carries no Crew id in the scenario, so their name never appears
+ * here — and the projected score and place are exactly what `projectStakes`
+ * computed from these same rows.
+ */
+export function countedMembers(scenario: StakesScenario, crewId: string): string[] {
+  return scenario.players.filter((p) => p.crewId === crewId).map((p) => p.name);
+}
+
 /** A Crew's round score (mean of its lineup members) over the given roster. */
 export function liveCrewRoundScore(
   roster: ReadonlyArray<{ name: string; side: Side }>,
