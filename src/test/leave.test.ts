@@ -572,7 +572,7 @@ describe("archiveAndLeave — notification drain (#1736)", () => {
       { name: "Alice", userId: user.id },
       { name: "P1" }, { name: "P2" }, { name: "P3" }, { name: "P4" },
     ]);
-    const pending = new Promise<number>(() => {});
+    const pending = new Promise<never>(() => {});
     vi.mocked(drainNotificationQueue).mockImplementationOnce(() => pending);
     const previousVitest = process.env.VITEST;
     delete process.env.VITEST;

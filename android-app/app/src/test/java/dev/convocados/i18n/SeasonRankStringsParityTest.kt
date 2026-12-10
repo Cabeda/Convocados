@@ -81,6 +81,8 @@ class SeasonRankStringsParityTest {
         "season_rules_tiers",
         "season_rules_shared_place",
         "season_standings",
+        "season_standings_players",
+        "season_standings_crews",
         "story_stakes_you_rp",
     )
 
@@ -94,6 +96,8 @@ class SeasonRankStringsParityTest {
         "season_table_record",
         "season_table_team_gd",
         "season_col_name",
+        // The Player/Crew leagues are now tabs under one Season standings surface.
+        "crew_league",
         // ADR 0058 retired the decay / inactive-rank settings; the phone must not keep asking the organizer.
         "rank_decay",
         "inactive_rank_behavior",

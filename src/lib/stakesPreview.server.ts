@@ -8,6 +8,7 @@
  */
 import { prisma } from "./db.server";
 import { computeSeasonTable } from "./seasonRank.server";
+import { seasonCoveringDayWhere } from "./seasonSetup.server";
 import {
   projectStakes,
   type Side,
@@ -26,16 +27,13 @@ export interface StakesLineup {
 }
 
 /**
- * The active Season whose window contains `gameDateTime`, if any. Shared by the
- * endpoint's participant gate and the projection so the two never disagree.
+ * The active Season whose day-granular window contains `gameDateTime`'s
+ * calendar day, if any. Shared by the endpoint's participant gate and the
+ * projection so the two never disagree — and with the rank reveal via
+ * `seasonCoveringDayWhere`, so a closing-day Game gets a preview.
  */
 export function activeSeasonWhere(eventId: string, gameDateTime: Date) {
-  return {
-    eventId,
-    status: "active" as const,
-    registrationOpensAt: { lte: gameDateTime },
-    registrationClosesAt: { gte: gameDateTime },
-  };
+  return seasonCoveringDayWhere(eventId, gameDateTime, "active");
 }
 
 /**
@@ -130,6 +128,7 @@ export async function getStakesPreview(
         players,
         crews,
         edges: table.edges,
+        ruleVersion: season.ruleVersion,
       })
     : [];
 

@@ -218,6 +218,62 @@ describe("deliverReminder", () => {
     expect(await prisma.reminderLog.count({ where: { eventId: event.id } })).toBe(0);
   });
 
+  // #2223: a queued job can outlive the cancel (`cancelEventJobs` spares a job
+  // already due), so delivery re-checks the current Game rather than trusting
+  // the trigger that enqueued it.
+  it("delivers nothing for a cancelled current Game", async () => {
+    const { event } = await seedEvent(24);
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    await expect(deliverReminder(event.id, "24h")).resolves.toBe("cancelled");
+
+    expect(sendReminder).not.toHaveBeenCalled();
+    expect(enqueueNotification).not.toHaveBeenCalled();
+    expect(await prisma.reminderLog.count({ where: { eventId: event.id } })).toBe(0);
+  });
+
+  it("does not send the add-score push for a cancelled current Game", async () => {
+    const { event } = await seedEvent(-2);
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    await expect(deliverReminder(event.id, "post-game")).resolves.toBe("cancelled");
+
+    expect(enqueueNotification).not.toHaveBeenCalled();
+    expect(await prisma.reminderLog.count({ where: { eventId: event.id, type: "post-game" } })).toBe(0);
+  });
+
+  it("a scheduled reminder job for a cancelled Game delivers nothing", async () => {
+    const { event, dateTime } = await seedEvent(24);
+    await scheduleEventReminders(event.id, dateTime, 60);
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    const job = await prisma.scheduledJob.findFirstOrThrow({
+      where: { eventId: event.id, type: "reminder_24h" },
+    });
+    await processJob(job.id);
+
+    expect(sendReminder).not.toHaveBeenCalled();
+    expect(await prisma.reminderLog.count({ where: { eventId: event.id } })).toBe(0);
+  });
+
+  it("a scheduled post-game job for a cancelled Game delivers nothing", async () => {
+    const { event, dateTime } = await seedEvent(-2);
+    await scheduleEventReminders(event.id, dateTime, 60);
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+    await prisma.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    const job = await prisma.scheduledJob.findFirstOrThrow({
+      where: { eventId: event.id, type: "post_game" },
+    });
+    await processJob(job.id);
+
+    expect(enqueueNotification).not.toHaveBeenCalled();
+    expect(await prisma.reminderLog.count({ where: { eventId: event.id, type: "post-game" } })).toBe(0);
+  });
+
   it("keeps the stored row's auto-enabled email for a verified Google account", async () => {
     const { event } = await seedEvent(24);
     await prisma.account.create({

@@ -47,7 +47,7 @@ describe("grouped notification retry", () => {
   it("resets the whole collapsed batch and retries until dead-letter", async () => {
     await seedJoinedJobs();
 
-    await expect(drainNotificationQueue()).resolves.toBe(2);
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
 
     const afterFirst = await prisma.notificationJob.findMany({ where: { eventId: EVENT_ID } });
     expect(afterFirst).toHaveLength(2);
@@ -55,11 +55,23 @@ describe("grouped notification retry", () => {
     expect(afterFirst.every((job) => job.processedAt === null)).toBe(true);
     expect(afterFirst.every((job) => job.failedAt === null)).toBe(true);
 
-    await drainNotificationQueue();
-    await drainNotificationQueue();
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 2 });
 
     const dead = await prisma.notificationJob.findMany({ where: { eventId: EVENT_ID } });
     expect(dead.every((job) => job.failedAt !== null)).toBe(true);
     expect(dead.every((job) => job.processedAt === null)).toBe(true);
+  });
+
+  it("counts every job in a collapsed batch as delivered", async () => {
+    await seedJoinedJobs();
+    sendPushToEvent.mockResolvedValue(undefined);
+
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 2, deadLettered: 0 });
+
+    const delivered = await prisma.notificationJob.findMany({ where: { eventId: EVENT_ID } });
+    expect(delivered).toHaveLength(2);
+    expect(delivered.every((job) => job.processedAt !== null)).toBe(true);
+    expect(delivered.every((job) => job.failedAt === null)).toBe(true);
   });
 });

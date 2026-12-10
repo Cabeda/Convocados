@@ -175,7 +175,9 @@
     <string name="error_offline_message">Lo sentimos — no pudimos cargar este partido. Comprueba tu conexión a internet e inténtalo de nuevo.</string>
     <string name="retry">Reintentar</string>
     <string name="back_to_games">Volver a mis partidos</string>
-    <string name="offline_stale_banner">Estás sin conexión — mostrando los últimos datos guardados de este partido.</string>
+    <string name="offline_showing">Sin conexión — mostrando lo que teníamos a las %1$s</string>
+    <string name="event_push_row">Activa las notificaciones para recibir recordatorios de partidos y novedades de jugadores en este dispositivo.</string>
+    <string name="event_push_blocked">Las notificaciones están bloqueadas en este dispositivo. Actívalas en los ajustes del sistema para recibir recordatorios de partidos.</string>
     <string name="share">Compartir</string>
     <string name="randomize">Sortear</string>
     <string name="settings">Ajustes</string>
@@ -347,6 +349,7 @@
     <string name="competition_settings">Competición</string>
     <string name="competitive_rankings">Clasificaciones competitivas</string>
     <string name="competitive_rankings_desc">Un interruptor activa clasificaciones, equipos equilibrados, Clasificación de Temporada e impacto del MVP.</string>
+    <string name="competitive_settings_locked">Los ajustes competitivos están bloqueados mientras una temporada esté activa.</string>
     <string name="advanced_settings">Avanzado</string>
     <string name="mvp_voting">Votación MVP</string>
     <string name="mvp_elo">ELO del MVP</string>
@@ -372,6 +375,36 @@
     <string name="avg_rating">Clasificación media</string>
     <string name="games_rating">%1$d partidos · Clasificación: %2$d</string>
     <string name="attendance_streak">Asistencia: %1$d%% · Racha: %2$d</string>
+    <string name="progress_streak">Racha de %1$d partidos</string>
+    <string name="progress_form">Forma</string>
+    <string name="form_w">V</string>
+    <string name="form_d">E</string>
+    <string name="form_l">D</string>
+    <string name="progress_form_wins">%1$d de los últimos %2$d ganados</string>
+    <string name="next_up">Siguiente</string>
+    <string name="milestone_tier">Faltan %1$d RP para %2$s</string>
+    <string name="milestone_games50">Faltan %1$d — 50 partidos en tu carrera</string>
+    <string name="milestone_mvp5">Faltan %1$d — cinco premios MVP</string>
+    <string name="milestone_goals5">Faltan %1$d — %2$d goles en tu carrera</string>
+    <string name="quest_title">Misión de este mes</string>
+    <string name="quest_play">Juega %1$d este mes</string>
+    <string name="quest_score">Marca un gol este mes</string>
+    <string name="quest_vote">Vota MVP una vez este mes</string>
+    <string name="badges_title">Insignias</string>
+    <string name="badge_first_win">Primera victoria</string>
+    <string name="badge_ten_games">10 partidos</string>
+    <string name="badge_ever_present">Siempre presente</string>
+    <string name="badge_first_mvp">Primer MVP</string>
+    <string name="badge_hat_trick">Hat-trick</string>
+    <string name="badge_five_mvps">Cinco estrellas</string>
+    <string name="badge_fifty_games">Club de los 50</string>
+    <string name="badge_crew20">Creador de equipo</string>
+    <string name="badge_earned">Conseguida</string>
+    <string name="chase_rp">%1$d RP detrás de %2$s</string>
+    <string name="leading_crew">Lideras tu equipo — ahora te persiguen a ti</string>
+    <string name="longest_streak">Mayor racha</string>
+    <string name="best_month_goals">Mejor mes (goles)</string>
+    <string name="rank_points">Puntos de ranking</string>
 
     <string name="user_not_found">Usuario no encontrado</string>
     <string name="quick_actions">Acciones rápidas</string>
@@ -536,7 +569,6 @@
     <string name="season_complete">Completar temporada</string>
     <string name="season_cancel">Cancelar temporada</string>
     <string name="season_reopen">Reabrir temporada</string>
-    <string name="crew_league">Liga de crews</string>
     <string name="crew_captain">Capitán: %1$s</string>
     <string name="crews">Crews</string>
     <string name="season_enroll_recent">Inscribir jugadores recientes</string>
@@ -590,7 +622,9 @@
     <string name="season_rules_points">Victoria = 3 RP, empate = 1 RP, derrota = 0 RP, contados desde cero cada Temporada.</string>
     <string name="season_rules_tiers">Los niveles empiezan en: %1$s</string>
     <string name="season_rules_shared_place">Las filas iguales en todos estos criterios comparten puesto.</string>
-    <string name="season_standings">Clasificación de jugadores</string>
+    <string name="season_standings">Clasificación de la temporada</string>
+    <string name="season_standings_players">Jugadores</string>
+    <string name="season_standings_crews">Equipos</string>
     <string name="post_game_rank_place">Puesto %1$d</string>
     <string name="post_game_rank_place_move">Puesto %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>

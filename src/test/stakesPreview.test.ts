@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { crewPoints } from "~/lib/leaderboard";
 import {
   OUTCOMES,
-  bestSix,
   contributionFor,
+  countedMembers,
   crewMapFromLineup,
   liveContribution,
+  liveCrewMembers,
   liveCrewRoundScore,
   projectStakes,
   roundPoints,
@@ -53,10 +55,11 @@ describe("stakesPreview — scoring helpers", () => {
     expect(roundPoints(0)).toBe(0);
   });
 
-  it("sums the best six scores", () => {
-    expect(bestSix([3, 3, 3, 3, 3, 3, 0, 0])).toBe(18);
-    expect(bestSix([1, 2, 3])).toBe(6);
-    expect(bestSix([])).toBe(0);
+  it("sums the best six at full weight and the rest at half under season-v2", () => {
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 0, 0])).toBe(18);
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 1, 1], "season-v2")).toBe(19);
+    expect(crewPoints([1, 2, 3])).toBe(6);
+    expect(crewPoints([], "season-v2")).toBe(0);
   });
 
   it("maps Crews per participant and omits non-participants and free agents", () => {
@@ -79,6 +82,18 @@ describe("stakesPreview — scoring helpers", () => {
       points,
     );
     expect(roundScore).toEqual({ c1: 1.5 });
+  });
+
+  it("lists the live names behind each Crew's live score from the same roster", () => {
+    const members = liveCrewMembers(
+      [
+        { name: "Ana", side: "teamOne" },
+        { name: "Bia", side: "teamTwo" },
+        { name: "Guest", side: "teamOne" },
+      ],
+      { Ana: { crewId: "c1", crewName: "Sharks" }, Bia: { crewId: "c1", crewName: "Sharks" }, Guest: null },
+    );
+    expect(members).toEqual({ c1: ["Ana", "Bia"] });
   });
 });
 
@@ -131,6 +146,60 @@ describe("stakesPreview — scenarios", () => {
       }),
     );
     expect(scenarios[0].players.map((p) => p.name)).toEqual(["A"]);
+  });
+});
+
+describe("stakesPreview — counting members", () => {
+  /** A, B and Benched have the Crew; W has none; Benched is not drawn; Guest is not a participant. */
+  const lineupWithNoise = (withNoise: boolean) =>
+    input({
+      teamOne: { players: withNoise ? ["A", "Guest"] : ["A"] },
+      teamTwo: { players: withNoise ? ["B", "W"] : ["B"] },
+      players: [
+        player({ name: "A", crewId: "c1", crewName: "Sharks" }),
+        player({ name: "B", crewId: "c1", crewName: "Sharks" }),
+        ...(withNoise
+          ? [
+              // Withdrawn member: still a Season participant, but carries no Crew id.
+              player({ name: "W" }),
+              // A Crew member who is not in either lineup.
+              player({ name: "Benched", crewId: "c1", crewName: "Sharks" }),
+            ]
+          : []),
+      ],
+      crews: [{ crewId: "c1", name: "Sharks", scores: [] }],
+    });
+
+  it("lists only the lineup players whose points make up the Crew's projected result", () => {
+    const scenario = projectStakes(lineupWithNoise(true)).find((s) => s.outcome === "teamOne")!;
+    const crew = scenario.crews.find((c) => c.crewId === "c1")!;
+
+    expect(countedMembers(scenario, "c1")).toEqual(["A", "B"]);
+    expect(countedMembers(scenario, "c1")).toHaveLength(crew.membersInLineup);
+    // The non-counting names change neither the score nor the place.
+    expect(crew.roundScore).toBe(2);
+    expect(crew.positionAfter).toBe(1);
+  });
+
+  it("leaves the projected Crew result untouched when non-counting members appear", () => {
+    const base = projectStakes(lineupWithNoise(false));
+    const withNoise = projectStakes(lineupWithNoise(true));
+    expect(withNoise.map((s) => s.crews)).toEqual(base.map((s) => s.crews));
+  });
+
+  it("returns no names for a Crew that is fielding nobody", () => {
+    const scenario = projectStakes(
+      input({
+        teamOne: { players: ["A"] },
+        players: [player({ name: "A", crewId: "c1", crewName: "Sharks" })],
+        crews: [
+          { crewId: "c1", name: "Sharks", scores: [] },
+          { crewId: "c2", name: "Wolves", scores: [1] },
+        ],
+      }),
+    )[0];
+    expect(countedMembers(scenario, "c1")).toEqual(["A"]);
+    expect(countedMembers(scenario, "c2")).toEqual([]);
   });
 });
 
@@ -250,6 +319,30 @@ describe("stakesPreview — Rank movement", () => {
 });
 
 describe("stakesPreview — Crew standings movement", () => {
+  it("ranks by the half-credit total under season-v2", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 3] }, // 18
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19
+    ];
+    const position = (ruleVersion: string, crewId: string) =>
+      projectStakes(input({ crews, ruleVersion }))[0].crews.find((crew) => crew.crewId === crewId)!.positionBefore;
+
+    expect(position("season-v1", "a")).toBe(1);
+    expect(position("season-v1", "b")).toBe(2);
+    expect(position("season-v2", "a")).toBe(2);
+    expect(position("season-v2", "b")).toBe(1);
+  });
+
+  it("breaks an equal Season total on the all-games total", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 2, 2, 2] }, // 17 + 2 = 19, total 21
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 3, 2] }, // 18 + 1 = 19, total 20
+    ];
+    const [scenario] = projectStakes(input({ crews, ruleVersion: "season-v2" }));
+    expect(scenario.crews.find((crew) => crew.crewId === "a")!.positionBefore).toBe(1);
+    expect(scenario.crews.find((crew) => crew.crewId === "b")!.positionBefore).toBe(2);
+  });
+
   it("shows a Crew passing another when the projected round score lifts its best six", () => {
     const scenarios = projectStakes(
       input({

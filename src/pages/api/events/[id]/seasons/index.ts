@@ -5,6 +5,7 @@ import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { checkAccess } from "~/lib/eventAccess";
 import { parseSeasonCadence } from "~/lib/seasonCadence";
 import { isSeasonCurrent, seasonWindowsOverlapByDay } from "~/lib/seasonSetup.server";
+import { CURRENT_RULE_VERSION } from "~/lib/leaderboard";
 
 const TERMINAL_STATUSES = ["completed", "cancelled"];
 
@@ -179,6 +180,9 @@ export const POST: APIRoute = async ({ params, request }) => {
         registrationOpensAt: opensAt,
         registrationClosesAt: closesAt,
         createdByUserId: session.user.id,
+        // New Seasons score with half credit beyond the best six (#2238).
+        // Existing Seasons keep their stored version and frozen standings.
+        ruleVersion: CURRENT_RULE_VERSION,
       },
     });
     return Response.json({ season: seasonResponse(season, 0, null) }, { status: 201 });
