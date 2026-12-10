@@ -11,6 +11,9 @@ import { PUT as bulkUpdatePayments } from "~/pages/api/events/[id]/payments/bulk
 import { GET as getCost, DELETE as deleteCost } from "~/pages/api/events/[id]/cost";
 import { setEventCost } from "~/lib/eventCost.server";
 import { syncPaymentsForEvent } from "~/lib/payments.server";
+import { syncGamePayments } from "~/lib/settlement.server";
+import { cancelCurrentGame } from "~/lib/cancelEvent.server";
+import { getGateBalance } from "~/lib/balance.server";
 import { computeAvailableUnits, type WalletTx } from "~/lib/wallet";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 const DATE = new Date("2026-06-15T20:00:00Z");
@@ -90,6 +93,42 @@ it("PUT /payments/bulk settles the current Game's roll only", async () => {
   const rows = await prisma.gamePayment.findMany({ where: { gameId: game.id } });
   expect(rows.every((r) => r.status === "paid" && r.paidAt !== null)).toBe(true);
   expect((await prisma.playerPayment.findFirstOrThrow({ where: { eventCostId: eventCost.id } })).status).toBe("pending");
+});
+/** One linked player on the current Game, priced by a "this game only" override. */
+async function seedLinkedPlayer(eventId: string, gameId: string, cost: number) {
+  const user = await prisma.user.create({ data: { id: "gate-user", name: "Alice", email: "alice@example.com" } });
+  const alice = await prisma.eventPlayer.create({ data: { eventId, name: "Alice", userId: user.id } });
+  await prisma.gameParticipant.create({ data: { gameId, eventPlayerId: alice.id, order: 0 } });
+  // 200 for the ten slots is 20 each; the EventCost template still says 5.
+  await prisma.game.update({ where: { id: gameId }, data: { costTotalAmount: cost, costCurrency: "EUR" } });
+  await syncGamePayments(gameId, eventId);
+  return user;
+}
+it("PUT /payments/bulk credits the Game roll's share when the game override differs from the template", async () => {
+  const { event, game } = await seed(50);
+  const user = await seedLinkedPlayer(event.id, game.id, 200);
+  expect((await prisma.gamePayment.findFirstOrThrow({ where: { gameId: game.id, playerName: "Alice" } })).amount).toBe(20);
+
+  await bulkUpdatePayments(ctx(event.id, "PUT"));
+
+  const credit = await prisma.walletTransaction.findFirstOrThrow({
+    where: { eventId: event.id, userId: user.id, eventInstanceId: game.id, reason: "payment_received" },
+  });
+  expect(credit.amountCents).toBe(2000);
+  expect(await getGateBalance(event.id, "Alice")).toBe(0);
+});
+it("PUT /payments credits the Game roll's share when the game override differs from the template", async () => {
+  const { event, game } = await seed(50);
+  const user = await seedLinkedPlayer(event.id, game.id, 200);
+
+  const res = await updatePayment(ctx(event.id, "PUT", { playerName: "Alice", status: "paid" }));
+  expect(res.status).toBe(200);
+
+  const credit = await prisma.walletTransaction.findFirstOrThrow({
+    where: { eventId: event.id, userId: user.id, eventInstanceId: game.id, reason: "payment_received" },
+  });
+  expect(credit.amountCents).toBe(2000);
+  expect(await getGateBalance(event.id, "Alice")).toBe(0);
 });
 it("setEventCost writes no PlayerPayment rows and returns the Game roll", async () => {
   const { event, game } = await seed(1);
@@ -198,6 +237,41 @@ it("DELETE /cost returns a Game Unit redeemed to cover the live Game's charge", 
   expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id, reason: "credit_redeemed" } })).toBe(1);
   // A human-recorded payment survives; only the automatic charge is reversed.
   expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id, reason: "payment_received", markedById: null } })).toBe(1);
+});
+it("DELETE /cost after cancelling the current Game does not return its Game Unit a second time", async () => {
+  const { event, game } = await seed();
+  const startsAt = new Date(Date.now() + 86_400_000);
+  await prisma.event.update({ where: { id: event.id }, data: { dateTime: startsAt } });
+  await prisma.game.update({ where: { id: game.id }, data: { dateTime: startsAt } });
+  const user = await prisma.user.create({ data: { id: "unit-user", name: "Ana", email: "ana@example.com" } });
+  await row(event.id, game.id, "Ana");
+  // One earned unit, spent on the current Game's share.
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 0, currency: "EUR", direction: "credit", gameUnits: 1, reason: "missed_game_credit" },
+  });
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR", direction: "debit", reason: "per_game_share", eventInstanceId: game.id },
+  });
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 0, currency: "EUR", direction: "credit", gameUnits: -1, reason: "credit_redeemed", eventInstanceId: game.id },
+  });
+  const availableUnits = async () => {
+    const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id, userId: user.id } });
+    return computeAvailableUnits(txs as unknown as WalletTx[]);
+  };
+  expect(await availableUnits()).toBe(0);
+
+  // Cancelling already returned the unit under the cancel branch's own key.
+  await cancelCurrentGame(event.id, { id: null, name: null });
+  expect(await availableUnits()).toBe(1);
+
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+
+  // Removing the cost must not return the same unit again: one earned unit
+  // cannot cover two games.
+  expect(await availableUnits()).toBe(1);
 });
 it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment rows", async () => {
   const { event, game } = await seed();

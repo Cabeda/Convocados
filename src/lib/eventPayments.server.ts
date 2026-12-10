@@ -39,9 +39,15 @@ export async function findCurrentGamePayment(eventId: string, playerName: string
     : null;
 }
 
+export interface BulkPaidRow {
+  playerName: string;
+  /** The roll row's share in euros — the credit `recordReceived` must post for it. */
+  amount: number;
+}
+
 export interface BulkPaidResult {
   gameId: string;
-  playerNames: string[];
+  rows: BulkPaidRow[];
   updated: number;
 }
 
@@ -50,7 +56,7 @@ export async function bulkMarkCurrentGamePaymentsPaid(eventId: string): Promise<
   const gameId = await currentGameIdForEvent(eventId);
   if (!gameId) return null;
   const where = { gameId, archivedAt: null, status: { in: ["pending", "sent"] } };
-  const pending = await prisma.gamePayment.findMany({ where, select: { playerName: true } });
+  const pending = await prisma.gamePayment.findMany({ where, select: { playerName: true, amount: true } });
   const result = await prisma.gamePayment.updateMany({ where, data: { status: "paid", paidAt: new Date() } });
-  return { gameId, playerNames: pending.map((p) => p.playerName), updated: result.count };
+  return { gameId, rows: pending, updated: result.count };
 }

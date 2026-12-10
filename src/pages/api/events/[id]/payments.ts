@@ -120,6 +120,9 @@ export const PUT: APIRoute = async ({ params, request }) => {
     id: string; playerName: string; amount: number; status: string;
     method: string | null; paidAt: Date | null; createdAt: Date; updatedAt: Date;
   };
+  // The roll row's share is the amount a "paid" credit must match; a per-game
+  // override routinely differs from the EventCost template's derived share.
+  let settledAmount: number | undefined;
   if (event.currentGameId) {
     const live = await findCurrentGamePayment(eventId, playerName);
     if (!live) return Response.json({ error: "Player payment not found." }, { status: 404 });
@@ -134,6 +137,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
         ...(method !== undefined && { method }),
       },
     });
+    settledAmount = updated.amount;
   } else {
     const payment = await prisma.playerPayment.findUnique({
       where: { eventCostId_playerName: { eventCostId: eventCost.id, playerName } },
@@ -157,7 +161,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
     await recordSelfReported({ eventId, userId: session.user.id, playerName });
   } else if (status === "paid" && !isSelfReport) {
     const markedById = session?.user?.id ?? event.ownerId ?? "unknown";
-    await recordReceived({ eventId, playerName, markedById });
+    await recordReceived({ eventId, playerName, markedById, amount: settledAmount });
   }
 
   // ADR 0017: Notify the player when their payment is confirmed (via queue, addressed to the payer)

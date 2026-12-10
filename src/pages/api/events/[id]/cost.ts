@@ -150,11 +150,16 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   if (!existing) return Response.json({ error: "No cost set." }, { status: 404 });
 
   // #2173: only the live roll the deleted EventCost stood for goes with it. A
-  // played Game's rows and ledger are frozen history the history surface reads.
+  // played Game's rows and ledger are frozen history the history surface reads;
+  // a cancelled Game was already reversed and archived at cancellation, so its
+  // credit_restored and game_cancelled_credit must not be posted twice.
   const currentGame = event.currentGameId
     ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true } })
     : null;
-  const liveGameId = currentGame && currentGame.status !== "played" ? currentGame.id : null;
+  const liveGameId =
+    currentGame && (currentGame.status === "upcoming" || currentGame.status === "in_progress")
+      ? currentGame.id
+      : null;
 
   await prisma.$transaction(async (tx) => {
     await tx.eventCost.delete({ where: { id: existing.id } });

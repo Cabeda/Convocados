@@ -36,16 +36,19 @@ export const PUT: APIRoute = async ({ params, request }) => {
     where: { eventCostId: eventCost.id, status: { in: ["pending", "sent"] } },
     data: { status: "paid", paidAt: new Date() },
   });
-  const pendingPlayerNames = live ? live.playerNames : legacyPending.map((p) => p.playerName);
+  const pendingRows: Array<{ playerName: string; amount?: number }> = live ? live.rows : legacyPending;
+  const pendingPlayerNames = pendingRows.map((p) => p.playerName);
   const gameId = live ? live.gameId : event.currentGameId ?? undefined;
 
   // ADR 0019 §2: confirm each player through recordReceived — the single ledger
-  // write for a received payment — rather than hand-rolling the credit.
-  if (pendingPlayerNames.length > 0) {
+  // write for a received payment — rather than hand-rolling the credit. The
+  // roll row's amount is passed so the credit matches the share the organizer
+  // settled; a per-game override routinely differs from the template's share.
+  if (pendingRows.length > 0) {
     const session = await getSession(request);
     const markedById = session?.user?.id ?? event.ownerId ?? "unknown";
-    for (const playerName of pendingPlayerNames) {
-      await recordReceived({ eventId, playerName, markedById, gameId });
+    for (const row of pendingRows) {
+      await recordReceived({ eventId, playerName: row.playerName, markedById, gameId, amount: row.amount });
     }
   }
 
