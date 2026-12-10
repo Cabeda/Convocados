@@ -109,9 +109,6 @@ src/lib/__generated__/
 # AI review pipeline screenshots
 /screenshots/
 
-# iOS build artifacts
-/ios-app/build/
-
 # Factory Gate 1 logs (scripts/factory/gate.sh)
 .factory-gate/
 

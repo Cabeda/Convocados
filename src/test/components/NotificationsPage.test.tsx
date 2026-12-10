@@ -69,6 +69,32 @@ describe("NotificationsPage", () => {
     });
   });
 
+  it("offers rank / don't-know actions on a know-player ping, one tap each", async () => {
+    const knowRow = {
+      id: "n9", type: "know_player", title: "Friday Futsal",
+      body: 'notifyKnowPlayer:{"name":"Jay"}', url: "/events/e1?knowPlayer=1",
+      readAt: null, createdAt: "2026-10-27T11:00:00.000Z", eventId: "e1",
+    };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: [knowRow] })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: [], unreadCount: 0 })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+
+    const rank = await screen.findByRole("link", { name: "Rank Jay" });
+    expect(rank).toHaveAttribute("href", "/events/e1?knowPlayer=1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Don't know Jay" }));
+
+    await waitFor(() => {
+      const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("/know-player/dismiss"));
+      expect(call).toBeTruthy();
+      expect(String(call?.[0])).toContain("/api/events/e1/know-player/dismiss");
+      expect(JSON.parse(String(vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST")?.[1]?.body))).toEqual({ candidateName: "Jay" });
+    });
+  });
+
   it("says there is nothing to do rather than showing a blank page", async () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(JSON.stringify(feed({ rows: [], unreadCount: 0 })), { status: 200, headers: JSON_HEADERS }),

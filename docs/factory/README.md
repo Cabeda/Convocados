@@ -243,11 +243,19 @@ reads the truth from GitHub.
 
 | Label | Meaning |
 |---|---|
-| `ready-for-agent` | Queued by Cabeda or the validated expert publisher. |
+| `ready-for-agent` | Queued by Cabeda, owner issue intake, or the validated expert publisher. |
 | `factory:review` | Awaiting Cabeda. The Factory's only success state. |
 | `factory:blocked` | Budget spent or target unreachable. Waits for a human. |
 | `factory:explored` | Evidenced finding, awaiting triage or validated promotion; implementation requires `ready-for-agent`. |
 | `wayfinder:grilling` | Spec not yet implementable — needs a grilling session first. **Not** queued. |
+
+New owner-authored issues with an Acceptance Criteria, Testing Decisions, or
+Verification section containing a substantive line (10+ characters) are queued
+on opening. Public submissions, existing human
+holds, and expert findings do not get implementation rights from intake. An approved
+maintainer can still add `ready-for-agent` after triage. The label is the durable queue
+entry; only an admitted issue starts implementation, at the existing FIFO and capacity
+limits. Pause and merge authority are unchanged.
 
 Queue order: oldest first. The `dex:priority-1` → `-2` → `-3` labels still sitting on older
 Issues are legacy and ignored. A Claim is a comment

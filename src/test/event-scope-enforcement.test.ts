@@ -7,6 +7,8 @@ import { PUT as updatePayments } from "~/pages/api/events/[id]/payments";
 import { PUT as updateTitle } from "~/pages/api/events/[id]/title";
 import { PUT as updateDateTime } from "~/pages/api/events/[id]/datetime";
 import { DELETE as deleteHistory } from "~/pages/api/events/[id]/history/[historyId]";
+import { POST as knowVote } from "~/pages/api/events/[id]/know-player/index";
+import { POST as knowDismiss } from "~/pages/api/events/[id]/know-player/dismiss";
 
 vi.mock("~/lib/notificationQueue.server", () => ({
   enqueueNotification: vi.fn().mockResolvedValue(undefined),
@@ -318,5 +320,32 @@ describe("event mutation scope enforcement", () => {
         where: { eventCostId_playerName: { eventCostId: cost.id, playerName: "Ana" } },
       })).status,
     ).toBe("paid");
+  });
+
+  it("refuses a read:events participant token on both know-player write routes, but lets a write token vote", async () => {
+    const event = await seedEvent(ownerId);
+    await seedCost(event.id, participantId); // linked legacy Player "Ana" for the participant
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Boss" } });
+    await prisma.playerRating.create({
+      data: { eventId: event.id, name: "Boss", rating: 1100, gamesPlayed: 5 },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Jay" } });
+
+    const voteBody = { candidateName: "Jay", anchorName: "Boss", choice: "candidate" };
+    const denied = await knowVote(ctxFor("POST", event.id, participantReadToken, voteBody));
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).error).toBe("insufficient_scope");
+    expect(denied.headers.get("WWW-Authenticate")).toContain("insufficient_scope");
+
+    const deniedDismiss = await knowDismiss(ctxFor("POST", event.id, participantReadToken, { candidateName: "Jay" }));
+    expect(deniedDismiss.status).toBe(403);
+    expect((await deniedDismiss.json()).error).toBe("insufficient_scope");
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(0);
+
+    // The mobile app's token (write:events + manage:players) votes fine.
+    const mobileToken = await mintToken(participantId, "write:events manage:players");
+    const allowed = await knowVote(ctxFor("POST", event.id, mobileToken, voteBody));
+    expect(allowed.status).toBe(200);
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(1);
   });
 });

@@ -875,6 +875,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    body: {
+      targetUserId: string;
+    };
   };
   "GET /api/events/{id}/status": {
     params: {
@@ -1075,6 +1078,40 @@ export interface ApiOperations {
   "POST /api/events/{id}/ratings/recalculate": {
     params: {
       id: string;
+    };
+  };
+  "GET /api/events/{id}/know-player": {
+    params: {
+      id: string;
+    };
+    query: {
+      candidate?: string;
+    };
+  };
+  "POST /api/events/{id}/know-player": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+      anchorName: string;
+      choice: "candidate" | "anchor" | "tie" | "skip";
+    };
+  };
+  "POST /api/events/{id}/know-player/dismiss": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+    };
+  };
+  "POST /api/events/{id}/know-player/reset": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
     };
   };
   "DELETE /api/events/{id}/purge-player": {

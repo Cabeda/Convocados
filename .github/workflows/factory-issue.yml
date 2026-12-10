@@ -1,12 +1,12 @@
 # The Factory: one Change per ready-for-agent Issue.
 #
-# The owner or trusted expert publisher applies the validated ready label.
-# The implementer cannot label or admit its own work.
+# Owner issue intake or the trusted expert publisher applies the validated ready label.
+# The implementer cannot promote its own work.
 name: "factory: issue"
 
 on:
   issues:
-    types: [labeled]
+    types: [opened, labeled]
   workflow_dispatch:
     inputs:
       issue:
@@ -16,35 +16,73 @@ on:
 
 # One run per Issue. A second run must wait, not race the first.
 #
-# Only the offer takes the Issue's lock. Every label event on the Issue starts a
+# Only an eligible event takes the Issue's lock. Every label event on the Issue starts a
 # run, and triage labels arrive in bursts next to
 # `ready-for-agent`: their runs skip the work, but under a per-Issue key they
 # took the one pending slot and cancelled the run that carried the offer (run
-# 46119422461). The predicate is the one the `factory` and `deliver` jobs' `if:`
-# use, so a run that will work holds the lock and a run that will not cannot.
+# 46119422461). The label clause mirrors the `admit` job's offer clause (the
+# work jobs gate on admit's output). An `opened` event also takes the lock:
+# intake runs in that same run and may queue the Issue there, so a declined
+# intake is the only opened outcome that held a lock needlessly — a short,
+# skipped run, never a cancelled offer.
 concurrency:
   group: >-
     factory-issue-${{
-      (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent'))
+      (github.event_name == 'workflow_dispatch' || github.event.action == 'opened' || (github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')))
       && (github.event.issue.number || inputs.issue)
       || format('noise-{0}', github.run_id)
     }}
   cancel-in-progress: false
 
 jobs:
-  # Always runs, and is the fix for a silent loss: an offer labelled before the
-  # factory had an identity used to skip with no trace, and GitHub never
+  intake:
+    # Owner issues can enter at creation time; public issues never authorize
+    # a model run. The script rechecks the owner and live labels on main.
+    if: >-
+      github.event_name == 'issues' && github.event.action == 'opened' &&
+      github.event.sender.type == 'User' &&
+      vars.FACTORY_PAUSED != 'true' &&
+      vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    outputs:
+      queued: ${{ steps.intake.outputs.queued }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: intake
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+        run: node scripts/factory/intake.ts
+
+  # A live offer gets a notice if it would otherwise be silently lost. Before the
+  # factory had an identity, offers skipped with no trace and GitHub never
   # replayed it. The person who labelled saw nothing happen and had no way to
   # learn the offer was dropped.
   #
-  # Deliberately narrow scope: comment on Issues and nothing else. It cannot
+  # Deliberately narrow scope: read the default checkout and comment on Issues. It cannot
   # push, cannot merge, and the token never reaches a model — the Agent job
   # below keeps `permissions: {}` and mints its own App token (ADR 0046). Job
   # permissions are per-job, so this does not widen the Agent's blast radius.
   notice:
     runs-on: ubuntu-latest
-    if: always()
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent'))
     permissions:
+      contents: read
       issues: write
     timeout-minutes: 5
     steps:
@@ -85,9 +123,12 @@ jobs:
   admit:
     # Only the label that queues work: `dex` and the other labels would each
     # start a checkout to answer a question nobody asked.
+    needs: intake
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issues' && contains(github.event.label.name, 'ready-for-agent'))
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.action == 'labeled' && github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')) ||
+       (github.event.action == 'opened' && needs.intake.outputs.queued == 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -140,9 +181,7 @@ jobs:
       needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
-      vars.FACTORY_MODEL != '' &&
-      ((github.event_name == 'workflow_dispatch') ||
-       contains(github.event.label.name, 'ready-for-agent'))
+      vars.FACTORY_MODEL != ''
     runs-on: ubuntu-latest
     # Backstop only. The wall clock that matters is on the agent step below: a
     # *job* timeout kills the job and no continue-on-error can absorb that,
@@ -292,9 +331,7 @@ jobs:
       needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
-      vars.FACTORY_MODEL != '' &&
-      ((github.event_name == 'workflow_dispatch') ||
-       contains(github.event.label.name, 'ready-for-agent'))
+      vars.FACTORY_MODEL != ''
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 15

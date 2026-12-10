@@ -326,6 +326,18 @@
     <string name="claim_confirm">Möchtest du \"%1$s\" wirklich beanspruchen? Dieser Spieler wird mit deinem Konto verknüpft.</string>
     <string name="claim">Beanspruchen</string>
     <string name="ratings_hidden">Die Wertungen dieses Events wurden von den Organisatoren ausgeblendet.</string>
+    <string name="know_player_rank_button">Neue Spieler einordnen</string>
+    <string name="know_player_title">Kennst du %1$s? Lass uns ihn einordnen</string>
+    <string name="know_player_hint">Wische die Karte oder tippe auf einen Namen — fünf Stimmen legen ein faires Startrating für ausgewogene Teams fest.</string>
+    <string name="know_player_about_same">Etwa gleich</string>
+    <string name="know_player_dont_know">Weiß ich nicht</string>
+    <string name="know_player_progress">%1$s wird eingeordnet · %2$d/%3$d Stimmen</string>
+    <string name="know_player_done">Fertig — danke! Die Teams sind gerade fairer geworden.</string>
+    <string name="know_player_all_done">Alle hier haben bereits eine Rating-Einschätzung. Neue Spieler erscheinen hier, sobald sie beitreten.</string>
+    <string name="know_player_reset_seed">Ranking-Stimmen zurücksetzen</string>
+    <string name="know_player_reset_confirm">Die Stimmen zu %1$s löschen und von vorne anfangen? Das Rating geht auf 1000 zurück, bis die Gruppe ihn erneut einordnet.</string>
+    <string name="know_player_rerank_seed">Neu-Einordnung anfragen</string>
+    <string name="know_player_rerank_confirm">Spieler, die mit %1$s gespielt haben, um eine neue Einordnung bitten? Das aktuelle Rating bleibt der Startpunkt — ihre Stimmen können es bewegen.</string>
     <string name="set_initial_rating">Startwertung festlegen</string>
     <string name="set_initial_rating_confirm">Startwertung für %1$s festlegen</string>
     <string name="initial_rating">Initial</string>
@@ -361,6 +373,7 @@
     <string name="new_password_placeholder">Neues Passwort (leer zum Entfernen)</string>
     <string name="transfer_ownership">Eigentum übertragen</string>
     <string name="select_transfer_player">Wähle einen Spieler, dem du das Eigentum überträgst:</string>
+    <string name="transfer_ownership_confirm">Du wirst ein normaler Spieler.</string>
     <string name="unarchive_game">Spiel wiederherstellen</string>
     <string name="archive_game">Spiel archivieren</string>
     <string name="rankings_elo">Ranglisten / ELO</string>
@@ -831,6 +844,7 @@
     <string name="story_ng_manage_error">Die Änderung konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es noch einmal.</string>
     <string name="story_ng_manage_move_up">%1$s nach oben</string>
     <string name="story_ng_manage_move_down">%1$s nach unten</string>
+    <string name="story_ng_manage_drag">%1$s durch Ziehen verschieben</string>
     <string name="story_ng_youre_out">Du bist nicht dabei</string>
     <string name="story_ng_stay_out">Nicht mitspielen</string>
     <string name="story_ng_rsvp_error">Deine Antwort konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es noch einmal.</string>

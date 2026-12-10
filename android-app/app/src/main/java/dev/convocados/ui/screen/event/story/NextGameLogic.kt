@@ -178,6 +178,15 @@ fun removeRule(viewerId: String?, organizer: Boolean, playerUserId: String?, add
 /** The roster's active/bench rule: the first `maxPlayers` play, the rest wait in order. */
 data class RosterSplit(val active: List<Player>, val bench: List<Player>, val spotsLeft: Int)
 
+/**
+ * The order after dropping the player at [from] on the place [to], in the whole list (active and bench together).
+ * A place off the list, or the one the player already has, leaves the order alone.
+ */
+fun reorderedIds(ids: List<String>, from: Int, to: Int): List<String> {
+    if (from !in ids.indices || to !in ids.indices || from == to) return ids
+    return ids.toMutableList().apply { add(to, removeAt(from)) }
+}
+
 fun splitRoster(players: List<Player>, maxPlayers: Int): RosterSplit {
     val active = players.take(maxPlayers.coerceAtLeast(0))
     return RosterSplit(active, players.drop(active.size), (maxPlayers - active.size).coerceAtLeast(0))

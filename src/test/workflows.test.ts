@@ -1066,21 +1066,26 @@ describe("only the offer takes an Issue's lock", () => {
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
   it("keys the lock on the Issue for the offer and on the run for any other label", () => {
+    // The offer is dispatch, a ready-label event, or an owner issue opened
+    // and queued by intake. The label comparison is exact equality against
+    // the configured label, not a substring match.
     expect(squash(doc().concurrency?.group)).toBe(
-      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent')) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
+      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || github.event.action == 'opened' || (github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent'))) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
     );
     expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
   it("holds the lock under the predicate the work jobs run under", () => {
-    const predicate = "(github.event_name == 'workflow_dispatch') || contains(github.event.label.name, 'ready-for-agent')";
+    // Work jobs no longer repeat the event predicate: they run only when the
+    // admit job — the one place the offer predicate lives — says so.
     for (const job of ["factory", "deliver"]) {
-      // The jobs wrap the dispatch clause in its own parentheses; compare the
-      // meaning, not the bracketing.
-      expect(squash(doc().jobs?.[job]?.if).replace(/[()]/g, "")).toContain(
-        predicate.replace(/[()]/g, ""),
+      expect(squash(doc().jobs?.[job]?.if), `${job} must gate on admit`).toContain(
+        "needs.admit.outputs.run == 'true'",
       );
     }
+    const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
+    expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
+    expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
   });
 });
 

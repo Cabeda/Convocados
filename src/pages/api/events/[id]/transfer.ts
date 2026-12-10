@@ -10,7 +10,10 @@ export const POST: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    include: { players: true },
+    include: {
+      players: { select: { name: true, userId: true } },
+      eventPlayers: { select: { name: true, userId: true } },
+    },
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
@@ -25,9 +28,24 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "targetUserId is required." }, { status: 400 });
   }
 
-  // Verify the target user is an authenticated player in this event
-  const targetPlayer = event.players.find((p) => p.userId === targetUserId);
-  if (!targetPlayer) {
+  // Verify the target user is an authenticated player in this event. ADR 0016:
+  // the roster the organizer sees is EventPlayer-backed, and an account-linked
+  // player can have no legacy Player row at all (crew-proposal acceptance, or a
+  // re-join under a new display name). Accept either identity, with the same
+  // name fallback the event GET and leave route use, so the picker never offers
+  // a target this route rejects.
+  const legacyUserIdByName = new Map<string, string>();
+  for (const player of event.players) {
+    if (player.userId) legacyUserIdByName.set(player.name, player.userId);
+  }
+  const targetIsPlayer =
+    event.players.some((p) => p.userId === targetUserId) ||
+    event.eventPlayers.some(
+      (ep) =>
+        ep.userId === targetUserId ||
+        (ep.userId === null && legacyUserIdByName.get(ep.name) === targetUserId),
+    );
+  if (!targetIsPlayer) {
     return Response.json({ error: "Target user must be an authenticated player in this event." }, { status: 400 });
   }
 
