@@ -114,6 +114,15 @@ labels what it finds `factory:explored` like any Explorer. A stuck Change's reme
 that Change. Findings remain evidence-only until Cabeda queues them or the trusted expert
 publisher validates promotion under `factory.json`; the implementing model cannot promote itself.
 
+## Operator status
+
+Run `pnpm factory:status` from the checkout with a signed-in GitHub CLI. It
+lists open PRs by review state, ready issues that can enter admission, ready
+issues already held or linked to a Factory PR, and the oldest waiting item.
+It reads the configured reviewer's check on the current PR head; an approval
+in this view is not merge eligibility. The command does not start workflows,
+edit GitHub, or require a model or the Factory App signing key.
+
 ## Files
 
 ```
@@ -233,6 +242,10 @@ Each step is independently shippable and ends with something you can watch work.
    orphan worktrees and stale states.
 6. **Reviewer** — the step that turns green into ready: Mission and Core Principles as
    criteria, Hard Block categories that only report, findings marked for the Fixer rather than fixed.
+   The diff's changed paths deterministically pick at most two `daily/*` expert lenses
+   (`scripts/factory/pick-lenses.mjs`: UI → ux, auth/server → security, API → qa, …); the Reviewer
+   may consult exactly those, attributed by lens, and remains sole judge — the signed verdict
+   path is unchanged. A UI-heavy Change no longer gets only a generalist read.
 7. **Baselines** — commit k6 scenarios and thresholds, Lighthouse budgets. No agent touches
    a metric until this lands. ADR 0047.
 8. **Explorers** — Performance first (it is the only one with a Baseline), then Bugs,
