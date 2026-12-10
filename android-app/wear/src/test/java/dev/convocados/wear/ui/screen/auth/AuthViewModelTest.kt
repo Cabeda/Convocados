@@ -124,15 +124,45 @@ class AuthViewModelTest {
 
     @Test
     fun `loginWithEmail shows error on failure`() = runTest {
-        coEvery { apiClient.signInWithEmail(any(), any()) } throws Exception("Network error")
+        coEvery { apiClient.signInWithEmail(any(), any()) } throws java.io.IOException("Network error")
 
         viewModel.onEmailChanged("test@example.com")
         viewModel.onPasswordChanged("password123")
         viewModel.loginWithEmail()
         advanceUntilIdle()
 
-        assertTrue(viewModel.uiState.value.error?.contains("Login failed") == true)
+        assertEquals(
+            "No network. Check the watch's connection.",
+            viewModel.uiState.value.error,
+        )
         assertFalse(viewModel.uiState.value.isSigningIn)
+    }
+
+    // #2270: the server's text belongs in logcat, never on the watch face.
+    @Test
+    fun `loginWithEmail never shows the server's raw text`() = runTest {
+        coEvery { apiClient.signInWithEmail(any(), any()) } throws
+            dev.convocados.wear.data.api.ApiException(500, "Internal server error")
+
+        viewModel.onEmailChanged("test@example.com")
+        viewModel.onPasswordChanged("password123")
+        viewModel.loginWithEmail()
+        advanceUntilIdle()
+
+        assertEquals("Convocados is having trouble. Try again.", viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `loginWithEmail rejects a wrong password with its own copy`() = runTest {
+        coEvery { apiClient.signInWithEmail(any(), any()) } throws
+            dev.convocados.wear.data.api.ApiException(401, "{\"code\":\"INVALID_EMAIL_OR_PASSWORD\"}")
+
+        viewModel.onEmailChanged("test@example.com")
+        viewModel.onPasswordChanged("wrong")
+        viewModel.loginWithEmail()
+        advanceUntilIdle()
+
+        assertEquals("Wrong email or password.", viewModel.uiState.value.error)
     }
 
     @Test
@@ -194,13 +224,30 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun `signInWithGoogle failure surfaces an error`() = runTest {
-        coEvery { googleSignIn.signIn(activity) } returns WearGoogleSignInResult.Error("boom")
+    fun `signInWithGoogle failure without a reason stays generic`() = runTest {
+        coEvery { googleSignIn.signIn(activity) } returns WearGoogleSignInResult.Error(null)
 
         viewModel.signInWithGoogle(activity)
         advanceUntilIdle()
 
         assertEquals("Sign-in failed. Try again.", viewModel.uiState.value.error)
+    }
+
+    // #2270: the wearer gets mapped copy from WearGoogleSignIn, not the
+    // exception's own text.
+    @Test
+    fun `signInWithGoogle surfaces the mapped reason`() = runTest {
+        coEvery { googleSignIn.signIn(activity) } returns
+            WearGoogleSignInResult.Error("Google rejected the sign-in. Try again.")
+
+        viewModel.signInWithGoogle(activity)
+        advanceUntilIdle()
+
+        assertEquals(
+            "Google rejected the sign-in. Try again.",
+            viewModel.uiState.value.error,
+        )
+        assertFalse(viewModel.uiState.value.isSigningIn)
     }
 
     @Test

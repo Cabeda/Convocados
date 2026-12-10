@@ -219,6 +219,24 @@ describe("POST /api/events/[id]/transfer (authenticated)", () => {
     expect(body.ownerId).toBe(target.id);
   });
 
+  it("transfers ownership to an EventPlayer-only account with no legacy Player row", async () => {
+    const owner = await seedUser();
+    const target = await seedUser({ name: "Target", email: "target@test.com" });
+    mockAuth(owner.id);
+    const id = await seedEvent({ ownerId: owner.id });
+    // ADR 0016: the roster the picker lists can be EventPlayer-only — e.g. a
+    // crew-proposal acceptance links an account without creating a Player row.
+    await testPrisma.eventPlayer.create({ data: { name: target.name, eventId: id, userId: target.id } });
+
+    const res = await transferOwnership(ctx({ id }, { targetUserId: target.id }));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ownerId).toBe(target.id);
+    const event = await testPrisma.event.findUnique({ where: { id } });
+    expect(event?.ownerId).toBe(target.id);
+  });
+
   it("returns 400 when targetUserId is missing", async () => {
     const owner = await seedUser();
     mockAuth(owner.id);

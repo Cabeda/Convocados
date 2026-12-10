@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
+import { findCompetitionLock } from "../../../../lib/seasonSetup.server";
 
 /**
  * Competition settings (ADR 0031 / dex onz6p0b0).
@@ -29,11 +30,8 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Invalid JSON." }, { status: 400 });
   }
 
-  const activeSeason = await prisma.season.findFirst({
-    where: { eventId: params.id, status: { in: ["active", "review"] } },
-    select: { id: true },
-  });
-  if (activeSeason) {
+  const lock = await findCompetitionLock(event.id);
+  if (lock) {
     return Response.json({ error: "Competitive settings are locked while a Season is active." }, { status: 409 });
   }
 

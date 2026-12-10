@@ -204,7 +204,9 @@
     <string name="error_offline_message">We\'re sorry — we couldn\'t load this game. Check your internet connection and try again.</string>
     <string name="retry">Try again</string>
     <string name="back_to_games">Back to my games</string>
-    <string name="offline_stale_banner">You\'re offline — showing the last saved data for this game.</string>
+    <string name="offline_showing">Offline — showing what we had at %1$s</string>
+    <string name="event_push_row">Enable notifications for game reminders and player updates on this device.</string>
+    <string name="event_push_blocked">Notifications are blocked on this device. Enable them in system settings to get game reminders.</string>
     <string name="share">Share</string>
     <string name="randomize">Randomize</string>
     <string name="settings">Settings</string>
@@ -364,6 +366,18 @@
     <string name="claim_confirm">Are you sure you want to claim \"%1$s\"? This player will be linked to your account.</string>
     <string name="claim">Claim</string>
     <string name="ratings_hidden">Ratings for this event are hidden by the organizers.</string>
+    <string name="know_player_rank_button">Rank new players</string>
+    <string name="know_player_title">Know %1$s? Let\'s rank them</string>
+    <string name="know_player_hint">Swipe the card or tap a name — five reads set a fair starting rating for balanced teams.</string>
+    <string name="know_player_about_same">About the same</string>
+    <string name="know_player_dont_know">Don\'t know</string>
+    <string name="know_player_progress">Ranking %1$s · %2$d/%3$d reads</string>
+    <string name="know_player_done">Done — thanks! Teams just got fairer.</string>
+    <string name="know_player_all_done">Everyone here already has a rating read. New players will show up here as they join.</string>
+    <string name="know_player_reset_seed">Reset ranking reads</string>
+    <string name="know_player_reset_confirm">Clear %1$s\'s ranking reads and start again? Their rating returns to 1000 until the group ranks them again.</string>
+    <string name="know_player_rerank_seed">Request re-rank</string>
+    <string name="know_player_rerank_confirm">Ask players who played with %1$s to re-rank them? Their rating stays the starting point — co-players\' votes can move it.</string>
     <string name="set_initial_rating">Set initial rating</string>
     <string name="set_initial_rating_confirm">Set initial rating for %1$s</string>
     <string name="initial_rating">Initial</string>
@@ -388,6 +402,7 @@
     <string name="competition_settings">Competition</string>
     <string name="competitive_rankings">Competitive rankings</string>
     <string name="competitive_rankings_desc">One switch turns on skill ratings, balanced teams, Season Rank, and MVP impact.</string>
+    <string name="competitive_settings_locked">Competitive settings are locked while a Season is active.</string>
     <string name="advanced_settings">Advanced</string>
     <string name="mvp_voting">MVP voting</string>
     <string name="mvp_elo">MVP ELO</string>
@@ -399,6 +414,7 @@
     <string name="new_password_placeholder">New password (empty to remove)</string>
     <string name="transfer_ownership">Transfer Ownership</string>
     <string name="select_transfer_player">Select a player to transfer ownership to:</string>
+    <string name="transfer_ownership_confirm">You’ll become a regular player.</string>
     <string name="unarchive_game">Unarchive game</string>
     <string name="archive_game">Archive game</string>
     <string name="rankings_elo">Rankings / ELO</string>
@@ -414,6 +430,36 @@
     <string name="avg_rating">Avg Rating</string>
     <string name="games_rating">%1$d games · Rating: %2$d</string>
     <string name="attendance_streak">Attendance: %1$d%% · Streak: %2$d</string>
+    <string name="progress_streak">%1$d-game streak</string>
+    <string name="progress_form">Form</string>
+    <string name="form_w">W</string>
+    <string name="form_d">D</string>
+    <string name="form_l">L</string>
+    <string name="progress_form_wins">%1$d of last %2$d won</string>
+    <string name="next_up">Next up</string>
+    <string name="milestone_tier">%1$d RP to %2$s</string>
+    <string name="milestone_games50">%1$d to go — 50 career games</string>
+    <string name="milestone_mvp5">%1$d to go — five MVP awards</string>
+    <string name="milestone_goals5">%1$d to go — %2$d career goals</string>
+    <string name="quest_title">This month’s quest</string>
+    <string name="quest_play">Play %1$d this month</string>
+    <string name="quest_score">Score a goal this month</string>
+    <string name="quest_vote">Vote for MVP once this month</string>
+    <string name="badges_title">Badges</string>
+    <string name="badge_first_win">First Win</string>
+    <string name="badge_ten_games">10 Games</string>
+    <string name="badge_ever_present">Ever-Present</string>
+    <string name="badge_first_mvp">First MVP</string>
+    <string name="badge_hat_trick">Hat-Trick</string>
+    <string name="badge_five_mvps">Five-Star</string>
+    <string name="badge_fifty_games">50 Club</string>
+    <string name="badge_crew20">Crew Builder</string>
+    <string name="badge_earned">Earned</string>
+    <string name="chase_rp">%1$d RP behind %2$s</string>
+    <string name="leading_crew">Top of your crew — you’re the one being chased</string>
+    <string name="longest_streak">Longest streak</string>
+    <string name="best_month_goals">Best month (goals)</string>
+    <string name="rank_points">Rank Points</string>
 
     <!-- User profile -->
     <string name="user_not_found">User not found</string>
@@ -497,7 +543,6 @@
     <string name="season_complete">Complete Season</string>
     <string name="season_cancel">Cancel Season</string>
     <string name="season_reopen">Reopen Season</string>
-    <string name="crew_league">Crew league</string>
     <string name="crew_captain">Captain: %1$s</string>
     <string name="crews">Crews</string>
     <string name="season_enroll_recent">Enroll recent players</string>
@@ -551,7 +596,9 @@
     <string name="season_rules_points">Win = 3 RP, draw = 1 RP, loss = 0 RP, counted from zero each Season.</string>
     <string name="season_rules_tiers">Tiers start at: %1$s</string>
     <string name="season_rules_shared_place">Rows level on all of these share a Place.</string>
-    <string name="season_standings">Player standings</string>
+    <string name="season_standings">Season standings</string>
+    <string name="season_standings_players">Players</string>
+    <string name="season_standings_crews">Crews</string>
     <string name="post_game_rank_place">Place %1$d</string>
     <string name="post_game_rank_place_move">Place %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
@@ -817,6 +864,7 @@
     <string name="story_ng_manage_error">Couldn\'t save the change. Check your connection and try again.</string>
     <string name="story_ng_manage_move_up">Move %1$s up</string>
     <string name="story_ng_manage_move_down">Move %1$s down</string>
+    <string name="story_ng_manage_drag">Move %1$s by dragging</string>
     <string name="story_ng_youre_out">You\'re out</string>
     <string name="story_ng_stay_out">Stay out</string>
     <string name="story_ng_rsvp_error">Couldn\'t save your answer. Check your connection and try again.</string>

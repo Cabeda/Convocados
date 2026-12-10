@@ -4,7 +4,7 @@ import { advanceDueRecurringEvent } from "../../../../lib/advanceOccurrence.serv
 import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
 import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
-import { findActiveSeason } from "../../../../lib/seasonSetup.server";
+import { findActiveSeason, findCompetitionLock } from "../../../../lib/seasonSetup.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
@@ -310,6 +310,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamBalance = teamBalanceView(filteredTeamResults, new Map(rows.map((r) => [r.name, r.rating])));
   }
 
+  // Games played per roster name, so organizer-only affordances (the re-rank
+  // entry) can gate on the window the server enforces. Counts only — never
+  // ratings — and only where competitive data or management already shows.
+  if (event.eloEnabled && (event.showCompetitiveData || viewerManages)) {
+    const gpRows = await prisma.playerRating.findMany({
+      where: { eventId: event.id, name: { in: playersPayload.map((p) => p.name) } },
+      select: { name: true, gamesPlayed: true },
+    });
+    const gpByName = new Map(gpRows.map((r) => [r.name, r.gamesPlayed]));
+    playersPayload = playersPayload.map((p) => ({ ...p, gamesPlayed: gpByName.get(p.name) ?? 0 }));
+  }
+
   // Post-game wrap-up status rides the initial payload so the UI can decide
   // whether to render the post-game banner without flashing it and hiding it
   // after a client-side fetch resolves. Only computed for authenticated
@@ -323,6 +335,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   // recap's Ranking tile opens it instead of the Skill Rating page.
   const activeSeason = await findActiveSeason(event.id);
 
+  // The Season that locks competition settings (active or under review) — surfaced so the
+  // settings screens disable the switch instead of letting the organizer find the 409.
+  const competitionLock = await findCompetitionLock(event.id);
+
   // Whether a last game exists to recap, for everyone (signed out too): the page reserves the recap's
   // place only when there is one, so a brand-new weekly game does not jump when it turns out to have none.
   const latestHistory = await prisma.gameHistory.findFirst({
@@ -335,6 +351,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     hasLastGame: hasRecappableGame(latestHistory),
     postGameStatus,
     activeSeason,
+    competitionLocked: !!competitionLock,
     teamResults: filteredTeamResults,
     teamBalance,
     gameId: event.currentGameId ?? null,

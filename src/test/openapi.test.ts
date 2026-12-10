@@ -73,6 +73,9 @@ describe("OpenAPI spec", () => {
       ["/api/admin/check", "get"],
       ["/api/push/vapid-public-key", "get"],
       ["/api/push/test", "post"],
+      ["/api/me/notifications", "get"],
+      ["/api/me/notification-preferences", "get"],
+      ["/api/events/{id}/notification-defaults", "get"],
     ];
 
     for (const [path, method] of typed) {

@@ -371,7 +371,7 @@ describe("Teams — what is at stake", () => {
     const ana = () => within(dialog).getByText("Ana Costa").closest("li") as HTMLElement;
     await waitFor(() => expect(ana()).toHaveTextContent("3 pts"));
     expect(ana()).not.toHaveTextContent(/RP|Place/);
-    expect(within(dialog).getByText("Jose Silva").closest("li")).toHaveTextContent("+3 RP · Place 1");
+    expect(within(dialog).getByText("+3 RP · Place 1").closest("li")).toHaveTextContent("Jose Silva");
     await user.click(within(dialog).getByRole("button", { name: "Draw" }));
     expect(ana()).toHaveTextContent("1 pts");
   });

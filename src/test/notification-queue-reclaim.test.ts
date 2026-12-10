@@ -94,12 +94,12 @@ describe("notification claim lease (#1735)", () => {
     expect(stalled.failedAt).toBeNull();
 
     // The dead worker's claim is still inside its lease: no duplicate send.
-    await expect(drainNotificationQueue()).resolves.toBe(0);
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
     expect(sendPushToEvent).not.toHaveBeenCalled();
 
     // Once the lease lapses, the next pass reclaims and delivers it.
     vi.setSystemTime(new Date(Date.now() + LEASE_ADVANCE_MS));
-    await expect(drainNotificationQueue()).resolves.toBe(1);
+    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
     expect(sendPushToEvent).toHaveBeenCalledTimes(1);
 
     const delivered = await prisma.notificationJob.findUniqueOrThrow({ where: { id: JOB_ID } });
@@ -129,7 +129,7 @@ describe("notification claim lease (#1735)", () => {
     vi.setSystemTime(new Date(Date.now() + LEASE_ADVANCE_MS));
     vi.resetModules();
     const { drainNotificationQueue: drainWorkerB } = await import("~/lib/notificationQueue.server");
-    await expect(drainWorkerB()).resolves.toBe(1);
+    await expect(drainWorkerB()).resolves.toEqual({ delivered: 1, deadLettered: 0 });
     // Delivery is at-least-once: B cannot know A's in-flight send still lives,
     // so it redelivers the reclaimed job. The token guard is what must hold.
     expect(sendPushToEvent).toHaveBeenCalledTimes(2);
@@ -139,7 +139,7 @@ describe("notification claim lease (#1735)", () => {
 
     // A finally fails. Its failure path must no-op: B already delivered.
     rejectFirstSend(new Error("stale send failed after the reclaim"));
-    await expect(workerA).resolves.toBe(1);
+    await expect(workerA).resolves.toEqual({ delivered: 0, deadLettered: 0 });
 
     const after = await prisma.notificationJob.findUniqueOrThrow({ where: { id: JOB_ID } });
     expect(after.processedAt).not.toBeNull();

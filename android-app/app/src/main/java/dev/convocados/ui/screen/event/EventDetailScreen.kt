@@ -2,6 +2,8 @@ package dev.convocados.ui.screen.event
 
 import android.content.Context
 import android.content.Intent
+import android.Manifest
+import android.os.Build
 import android.provider.CalendarContract
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -63,15 +65,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.core.app.NotificationManagerCompat
 import coil3.compose.SubcomposeAsyncImage
+import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.PermissionStatus
+import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberPermissionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.R
 import dev.convocados.util.formatMoney
 import dev.convocados.data.api.*
 import dev.convocados.data.auth.TokenStore
 import dev.convocados.data.datastore.SettingsStore
+import dev.convocados.data.push.openNotificationSettings
+import dev.convocados.data.push.shouldRequestNotificationPermission
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.ui.components.InitialAvatar
 import dev.convocados.ui.components.MatchEventItem
@@ -101,6 +111,7 @@ import dev.convocados.ui.screen.event.story.StakesSheet
 import dev.convocados.ui.screen.event.story.crewChips
 import dev.convocados.ui.screen.event.story.crewMapFromLineup
 import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewMembers
 import dev.convocados.ui.screen.event.story.liveCrewRoundScore
 import dev.convocados.ui.screen.event.story.scenarioAt
 import dev.convocados.ui.screen.event.story.stakeMap
@@ -152,6 +163,7 @@ import dev.convocados.ui.screen.event.story.mapsUri
 import dev.convocados.ui.screen.event.story.menuGroups
 import dev.convocados.ui.screen.event.story.without
 import dev.convocados.ui.screen.event.story.nextGamePhaseOf
+import dev.convocados.ui.screen.event.story.reorderedIds
 import dev.convocados.ui.screen.event.story.rosterOpen
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
@@ -202,6 +214,9 @@ data class EventScreenState(
     // Offline-first: refresh failed but cached data is on screen — content
     // may be outdated. Drives the "offline" banner.
     val isStale: Boolean = false,
+    // Epoch millis of the last successful refresh. The quiet offline line names
+    // this time, and a failed refresh never moves it.
+    val lastSyncedAt: Long? = null,
     // The refresh failed AND nothing was ever cached — full error page.
     val loadFailed: Boolean = false,
     val locked: Boolean = false,
@@ -386,6 +401,22 @@ class EventDetailViewModel @Inject constructor(
     val autoPayOnJoin: StateFlow<Boolean> = settingsStore.autoPayOnJoin
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    /** Whether the runtime notification dialog was attempted; distinguishes OFF from a permanent block. */
+    val notificationPermissionRequested: StateFlow<Boolean> = settingsStore.notificationPermissionRequested
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** When the event page's push row was last dismissed; 0 means never. */
+    val eventPushDismissedAt: StateFlow<Long> = settingsStore.eventPushDismissedAt
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    fun markNotificationPermissionRequested() {
+        viewModelScope.launch { settingsStore.markNotificationPermissionRequested() }
+    }
+
+    fun dismissEventPushRow() {
+        viewModelScope.launch { settingsStore.dismissEventPushRow(System.currentTimeMillis()) }
+    }
+
     fun setAutoPayOnJoin(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setAutoPayOnJoin(enabled) }
     }
@@ -439,6 +470,7 @@ class EventDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = event.value == null)
             val refreshed = repository.refreshEventDetail(eventId)
+            val lastSyncedAt = if (refreshed) System.currentTimeMillis() else _state.value.lastSyncedAt
             val postGame = runCatching { api.fetchPostGameStatus(eventId) }.getOrNull()
             val myRsvp = runCatching { api.fetchMyRsvp(eventId) }.getOrNull()?.status
             val known = runCatching { api.fetchKnownPlayers(eventId) }.getOrNull()?.players ?: emptyList()
@@ -470,6 +502,7 @@ class EventDetailViewModel @Inject constructor(
             _state.value = _state.value.copy(
                 loading = false, refreshing = false, postGame = postGame, myRsvp = myRsvp, knownPlayers = known,
                 refreshFailed = !refreshed,
+                lastSyncedAt = lastSyncedAt,
                 postGamePayments = seededPayments,
                 isFollowing = following?.following ?: false,
                 isPlayer = following?.isPlayer ?: false,
@@ -812,8 +845,10 @@ class EventDetailViewModel @Inject constructor(
                     // so the follow toggle reappears without a manual refresh.
                     refreshFollowState(eventId)
                     refreshMyRsvp(eventId)
-                    delay(60_000)
-                    _state.value = _state.value.copy(undoData = null)
+                    delay(UNDO_WINDOW_MS)
+                    // Only the removal that owns the timer takes its own undo back: a second removal
+                    // inside the first's minute keeps the sheet's Undo for its own full window.
+                    if (_state.value.undoData === undo) _state.value = _state.value.copy(undoData = null)
                 }
                 .onFailure { _state.value = _state.value.copy(error = it.message) }
         }
@@ -1022,6 +1057,15 @@ class EventDetailViewModel @Inject constructor(
         ids.removeAt(idx)
         ids.add(idx + 1, playerId)
         reorderPlayers(eventId, ids)
+    }
+
+    /** The organizer dragged a player to a place in the list: send the whole order, with that player moved there. */
+    fun movePlayerTo(eventId: String, playerId: String, index: Int) {
+        val ids = state.value.event?.players?.map { it.id } ?: return
+        val from = ids.indexOf(playerId)
+        if (from < 0) return
+        val next = reorderedIds(ids, from, index)
+        if (next != ids) reorderPlayers(eventId, next)
     }
 
     fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
@@ -1340,7 +1384,7 @@ internal fun spotsLabelOf(e: EventDetail): String {
 
 // ── HERO Event Detail Screen ────────────────────────────────────────────
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class, ExperimentalPermissionsApi::class)
 @Composable
 fun EventDetailScreen(
     eventId: String,
@@ -1373,6 +1417,20 @@ fun EventDetailScreen(
     // Configuration-aware resources for text looked up inside callbacks (lint: LocalContextGetResourceValueCall).
     val resources = androidx.compose.ui.platform.LocalResources.current
     val isOnline = rememberNetworkAvailable()
+    // Device notification state, refreshed on return from system settings so the
+    // quiet event-page row never claims a permission the OS no longer grants.
+    var notificationsEnabled by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    LifecycleResumeEffect(Unit) {
+        notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        onPauseOrDispose { }
+    }
+    val notificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        null
+    }
+    val pushPermissionRequested by viewModel.notificationPermissionRequested.collectAsStateWithLifecycle()
+    val pushDismissedAt by viewModel.eventPushDismissedAt.collectAsStateWithLifecycle()
     var newPlayer by remember { mutableStateOf("") }
     var editingScoreId by remember { mutableStateOf<String?>(null) }
     var scoreOne by remember { mutableStateOf("") }
@@ -1550,6 +1608,16 @@ fun EventDetailScreen(
                 val demoState = remember { demoStateForHero() }
                 val ds = if (isDemo) demoState else state
                 val effectiveUser = if (isDemo) UserProfile(id = "u_demo", name = "João", email = "joao@example.com") else user
+                val pushRow = eventPushRowState(
+                    isAuthenticated = effectiveUser != null && !isDemo,
+                    notificationsEnabled = notificationsEnabled,
+                    canRequestInApp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                    permissionGranted = notificationPermission?.status?.isGranted ?: notificationsEnabled,
+                    shouldShowRationale = (notificationPermission?.status as? PermissionStatus.Denied)?.shouldShowRationale == true,
+                    hasRequested = pushPermissionRequested,
+                    dismissedAt = pushDismissedAt.takeIf { it > 0L },
+                    nowMs = System.currentTimeMillis(),
+                )
                 val ev = ds.event ?: return@Scaffold
                 val active = activePlayersOf(ev)
                 val bench = benchPlayersOf(ev)
@@ -1611,7 +1679,14 @@ fun EventDetailScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp),
                     ) {
-                        if (shouldShowOfflineStaleBanner(state.refreshFailed, event != null, isOnline)) OfflineStaleBanner()
+                        val offline = offlineLineState(
+                            refreshFailed = state.refreshFailed,
+                            hasCachedEvent = event != null,
+                            isOnline = isOnline,
+                            lastSyncedAt = state.lastSyncedAt,
+                            eventUpdatedAt = ev.updatedAt,
+                        )
+                        if (offline.visible && offline.since != null) OfflineLine(offline.since)
                         // ── Header: the title, its actions and the place. When/how long/how much is the Next game block's.
                         EventHeaderBar(
                             ui = EventHeaderUi(
@@ -1831,6 +1906,7 @@ fun EventDetailScreen(
                             val stakesCrews = remember(stakesData) { stakesData?.let { crewMapFromLineup(it.lineup) }.orEmpty() }
                             val livePoints = stakesScenario?.let { liveContribution(teamOneNames, teamTwoNames, it.outcome) }.orEmpty()
                             val liveCrewScore = liveCrewRoundScore(teamOneNames + teamTwoNames, stakesCrews, livePoints)
+                            val liveMembersByCrew = liveCrewMembers(teamOneNames + teamTwoNames, stakesCrews)
                             val crewNames = stakesCrews.mapNotNull { (name, crew) -> crew?.let { name to it.crewName } }.toMap()
                             var stakesOpen by rememberSaveable { mutableStateOf(false) }
                             if (teamsDrawn) {
@@ -1878,6 +1954,7 @@ fun EventDetailScreen(
                                     crewOf = { crewNames[it] },
                                     stakes = stakesScenario?.let { stakeMap(it, livePoints) }.orEmpty(),
                                     liveCrewScore = liveCrewScore,
+                                    liveCrewMembers = liveMembersByCrew,
                                     onDismiss = { stakesOpen = false },
                                 )
                             }
@@ -1981,6 +2058,27 @@ fun EventDetailScreen(
                                 }
                                 if (ds.history.size > 2) TextButton(onClick = onAllHistory, modifier = Modifier.fillMaxWidth()) { Text("See all games", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
                             }
+                            // The quietest thing on the page: one notification row, only while there is something to ask.
+                            EventPushQuietRow(
+                                state = pushRow,
+                                onEnable = {
+                                    if (shouldRequestNotificationPermission(
+                                            sdkInt = Build.VERSION.SDK_INT,
+                                            isAuthenticated = true,
+                                            isReady = true,
+                                            isGranted = notificationPermission?.status?.isGranted == true,
+                                            userInitiated = true,
+                                        )
+                                    ) {
+                                        viewModel.markNotificationPermissionRequested()
+                                        notificationPermission?.launchPermissionRequest()
+                                    } else {
+                                        openNotificationSettings(context)
+                                    }
+                                },
+                                onDismiss = { viewModel.dismissEventPushRow() },
+                                onOpenSettings = { openNotificationSettings(context) },
+                            )
                             Spacer(Modifier.height(40.dp))
                         }
                     }
@@ -2023,6 +2121,9 @@ fun EventDetailScreen(
                             }
                         },
                         onUndoReset = { viewModel.undoResetOrder(eventId) },
+                        onMoveTo = { p, index -> viewModel.movePlayerTo(eventId, p.id, index) },
+                        removedName = state.undoData?.name,
+                        onUndoRemove = { viewModel.undoRemove(eventId) },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -2598,25 +2699,8 @@ private fun ConnectivityManager.hasValidatedNetwork(): Boolean =
     activeNetwork?.let { getNetworkCapabilities(it) }
         ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
-/** Slim banner over stale (cached) content shown when a refresh fails offline. */
-@Composable
-private fun OfflineStaleBanner() {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.offline_stale_banner), style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
 @Composable fun PlayerAvatar(name:String,image:String?,isMe:Boolean,onClick:()->Unit,modifier:Modifier=Modifier){ val bg=if(isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant; val fg=if(isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant; Box(modifier.size(24.dp).clip(CircleShape).background(bg).clickable(onClick=onClick), Alignment.Center){ if(image!=null) SubcomposeAsyncImage(model=image, contentDescription=name, modifier=Modifier.fillMaxSize(), loading={ InitialAvatar(name, fg) }, error={ InitialAvatar(name, fg) }) else InitialAvatar(name, fg) } }
-@Composable fun PlayerRow(player: Player, isMe:Boolean=false, isBench:Boolean=false, canRemove:Boolean=false, onRemove:()->Unit={}, onUserClick:()->Unit={}, canEditPosition:Boolean=false, onPositionChange:(String?)->Unit={}, canReorder:Boolean=false, onMoveUp:()->Unit={}, onMoveDown:()->Unit={}){ ListItem(headlineContent={ Text("${player.name}${if(isMe) stringResource(R.string.you_suffix) else ""}", color=if(isBench) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface, fontWeight=if(isMe) FontWeight.SemiBold else FontWeight.Normal, style=MaterialTheme.typography.bodyMedium)}, leadingContent={ if(player.userId!=null) PlayerAvatar(player.name, player.image, isMe, onUserClick) else Icon(Icons.Outlined.Person, stringResource(R.string.anonymous_player), tint=MaterialTheme.colorScheme.outline, modifier=Modifier.size(20.dp))}, trailingContent={
+@Composable fun PlayerRow(player: Player, isMe:Boolean=false, isBench:Boolean=false, canRemove:Boolean=false, onRemove:()->Unit={}, onUserClick:()->Unit={}, canEditPosition:Boolean=false, onPositionChange:(String?)->Unit={}, canReorder:Boolean=false, onMoveUp:()->Unit={}, onMoveDown:()->Unit={}, dimmed:Boolean=false, dragHandle:(@Composable ()->Unit)?=null){ ListItem(headlineContent={ Text("${player.name}${if(isMe) stringResource(R.string.you_suffix) else ""}", color=if(isBench) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface, fontWeight=if(isMe) FontWeight.SemiBold else FontWeight.Normal, style=MaterialTheme.typography.bodyMedium)}, leadingContent={ if(player.userId!=null) PlayerAvatar(player.name, player.image, isMe, onUserClick) else Icon(Icons.Outlined.Person, stringResource(R.string.anonymous_player), tint=MaterialTheme.colorScheme.outline, modifier=Modifier.size(20.dp))}, trailingContent={
     Row(verticalAlignment = Alignment.CenterVertically) {
         // A row with no position renders exactly as before: no chip, no gap.
         player.position?.let { set ->
@@ -2641,9 +2725,10 @@ private fun OfflineStaleBanner() {
             IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.story_ng_manage_move_up, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
             IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
+        dragHandle?.invoke()
         if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }
-}, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp)) }
+}, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp).alpha(if (dimmed) 0.4f else 1f)) }
 
 /** GK/DEF/MID/FWD label, or the "none" dash. */
 @Composable private fun positionLabel(position: String?): String = when (position) {

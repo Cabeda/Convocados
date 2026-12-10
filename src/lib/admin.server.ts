@@ -1,5 +1,5 @@
 import { prisma } from "./db.server";
-import { getRecentJobFailures } from "./scheduler.server";
+import { getRecentJobFailures, getRecentNotificationDeadLetters } from "./scheduler.server";
 import { countReclaimedDeliveredNotifications } from "./notificationQueue.server";
 import { getPushTimeoutCount } from "./push.server";
 
@@ -82,10 +82,14 @@ export async function getAdminStats() {
     sportDistribution[s.sport] = s._count.sport;
   }
 
-  // Scheduler jobs that have recorded a failure reason — retrying and
-  // dead-lettered. Admin-only (the public /api/health shows the count only, and
-  // never echoes internal error text).
-  const jobFailures = await getRecentJobFailures();
+  // Scheduler failures plus notification dead-letters — both mean the app stopped telling people.
+  const [scheduledFailures, notificationDeadLetters] = await Promise.all([
+    getRecentJobFailures(),
+    getRecentNotificationDeadLetters(),
+  ]);
+  const jobFailures = [...scheduledFailures, ...notificationDeadLetters].sort(
+    (a, b) => (b.failedAt?.getTime() ?? 0) - (a.failedAt?.getTime() ?? 0),
+  );
   const reclaimedNotifications = await countReclaimedDeliveredNotifications(now);
 
   return {

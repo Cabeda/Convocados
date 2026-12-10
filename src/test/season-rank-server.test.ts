@@ -43,6 +43,16 @@ function history(day: number, one: string[], two: string[], s1: number, s2: numb
   };
 }
 
+async function mirrorGame(eventId: string, row: ReturnType<typeof history>) {
+  const teams = JSON.parse(row.teamsSnapshot) as Array<{ team: string; players: { name: string }[] }>;
+  const game = await prisma.game.create({ data: { eventId, dateTime: row.dateTime, status: row.status, isFriendly: row.isFriendly, scoreOne: row.scoreOne, scoreTwo: row.scoreTwo, teamOneName: row.teamOneName, teamTwoName: row.teamTwoName } });
+  for (const team of teams) for (const [slot, p] of team.players.entries()) {
+    const ep = await prisma.eventPlayer.upsert({ where: { eventId_name: { eventId, name: p.name } }, create: { eventId, name: p.name }, update: {} });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: slot, slot, team: team.team } });
+  }
+  return game;
+}
+
 async function seed(eventExtra: Record<string, unknown> = {}, seasonExtra: Record<string, unknown> = {}) {
   const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "owner@test" } });
   const event = await prisma.event.create({
@@ -63,6 +73,8 @@ async function seed(eventExtra: Record<string, unknown> = {}, seasonExtra: Recor
   }
   await prisma.gameHistory.create({ data: { eventId: event.id, ...history(2, ["A"], ["B"], 1, 0) } });
   await prisma.gameHistory.create({ data: { eventId: event.id, ...history(3, ["A"], ["C"], 1, 0) } });
+  await mirrorGame(event.id, history(2, ["A"], ["B"], 1, 0));
+  await mirrorGame(event.id, history(3, ["A"], ["C"], 1, 0));
   return { event, season };
 }
 
@@ -294,7 +306,14 @@ describe("getViewerGameRank", () => {
     expect(await getViewerGameRank(event.id, { ...finalGame, isFriendly: true }, "A")).toBeNull();
     expect(await getViewerGameRank(event.id, { ...finalGame, status: "scheduled" }, "A")).toBeNull();
     expect(await getViewerGameRank(event.id, { ...finalGame, scoreOne: null }, "A")).toBeNull();
-    expect(await getViewerGameRank(event.id, { ...finalGame, teamsSnapshot: null }, "A")).toBeNull();
+  });
+
+  it("returns null when the occurrence has no resolvable lineup", async () => {
+    const { event } = await seed();
+    const dateTime = new Date("2026-01-05T00:00:00Z");
+    await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played" } });
+    expect(await getViewerGameRank(event.id, { ...finalGame, dateTime }, "A")).toBeNull();
+    expect(await getViewerRankStanding(event.id, { dateTime, isFriendly: false }, "A")).toBeNull();
   });
 
   it("returns null when no Season covers the game or the game is not in the Season's table", async () => {
@@ -302,6 +321,36 @@ describe("getViewerGameRank", () => {
     expect(await getViewerGameRank(event.id, { ...finalGame, dateTime: new Date("2027-06-01T00:00:00Z") }, "A")).toBeNull();
     // Inside the window but never stored as a qualifying game for this Season.
     expect(await getViewerGameRank(event.id, { ...finalGame, dateTime: new Date("2026-01-20T00:00:00Z") }, "A")).toBeNull();
+  });
+
+  it("counts a Game on the closing calendar day and rejects the next day", async () => {
+    // Season closes at midnight on the 31st: the whole closing day still counts
+    // for the table, so the reveal must find that Season too (ADR 0037).
+    const { event } = await seed({}, { registrationClosesAt: new Date("2026-01-31T00:00:00Z") });
+    const closing = {
+      dateTime: new Date("2026-01-31T18:00:00Z"),
+      status: "played",
+      isFriendly: false,
+      scoreOne: 1,
+      scoreTwo: 0,
+      teamOneName: "T1",
+      teamTwoName: "T2",
+      teamsSnapshot: JSON.stringify([
+        { team: "T1", players: [{ name: "A", order: 0 }] },
+        { team: "T2", players: [{ name: "B", order: 0 }] },
+      ]),
+    };
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...closing } });
+    const closingGame = await mirrorGame(event.id, closing);
+
+    const rank = await getViewerGameRank(event.id, { ...closing, id: closingGame.id }, "A");
+    expect(rank).toMatchObject({ counted: true, delta: 3, before: 6, after: 9 });
+    expect(await getViewerRankStanding(event.id, { id: closingGame.id, dateTime: closing.dateTime, isFriendly: false }, "A")).not.toBeNull();
+
+    const nextDay = { ...closing, dateTime: new Date("2026-02-01T00:00:00Z"), scoreOne: 5, scoreTwo: 0 };
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...nextDay } });
+    const nextGame = await mirrorGame(event.id, nextDay);
+    expect(await getViewerGameRank(event.id, { ...nextDay, id: nextGame.id }, "A")).toBeNull();
   });
 });
 
@@ -335,7 +384,6 @@ describe("getViewerRankStanding", () => {
     const { event, season } = await seed();
     expect(await getViewerRankStanding(event.id, { ...game(["A", "C"]), isFriendly: true }, "A")).toBeNull();
     expect(await getViewerRankStanding(event.id, game(["A", "C"]), "D")).toBeNull();
-    expect(await getViewerRankStanding(event.id, { ...game(["A", "C"]), teamsSnapshot: null }, "A")).toBeNull();
     expect(await getViewerRankStanding(event.id, game(["Guest", "C"]), "Guest")).toBeNull();
     await prisma.season.update({ where: { id: season.id }, data: { status: "completed" } });
     expect(await getViewerRankStanding(event.id, game(["A", "C"]), "A")).toBeNull();
@@ -372,6 +420,7 @@ describe("Crew standing on the viewer's cards", () => {
   it("reports no payout while the game is not in the Season's games", async () => {
     const { event, season } = await seed();
     await putInCrews(season.id);
+    await mirrorGame(event.id, history(20, ["A"], ["C"], 1, 0));
     const unscored = { ...aVsC, dateTime: new Date("2026-01-20T00:00:00Z") };
     const standing = await getViewerRankStanding(event.id, unscored, "A");
     expect(standing!.crew).toMatchObject({ name: "Red", pointsDelta: null });
@@ -380,7 +429,8 @@ describe("Crew standing on the viewer's cards", () => {
   it("keeps a Crew at 0 points when its members have not scored", async () => {
     const { event, season } = await seed();
     await putInCrews(season.id);
-    const standing = await getViewerRankStanding(event.id, { ...aVsC, teamsSnapshot: JSON.stringify([{ team: "T1", players: [{ name: "D", order: 0 }] }, { team: "T2", players: [{ name: "Z", order: 0 }] }]) }, "D");
+    await mirrorGame(event.id, history(20, ["D"], ["Z"], 1, 0));
+    const standing = await getViewerRankStanding(event.id, { ...aVsC, dateTime: new Date("2026-01-20T00:00:00Z") }, "D");
     expect(standing!.crew).toMatchObject({ name: "Blue", points: 0 });
   });
 });

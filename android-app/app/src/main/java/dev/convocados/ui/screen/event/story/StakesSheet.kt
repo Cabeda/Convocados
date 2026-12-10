@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -36,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
 import dev.convocados.data.api.StakesPreview
@@ -61,6 +63,8 @@ fun StakesSheet(
     stakes: Map<String, PlayerStakeView>,
     /** Live round score per Crew while a move is still being confirmed by the server. */
     liveCrewScore: Map<String, Double>,
+    /** The lineup names behind [liveCrewScore], from the same current lineup. */
+    liveCrewMembers: Map<String, List<String>>,
     onDismiss: () -> Unit,
 ) {
     val scenario = data.scenarioAt(scenarioIndex)
@@ -101,9 +105,13 @@ fun StakesSheet(
                             }
                         }
                     }
-                    CrewTable(data, scenario.crews.sortedBy { it.positionAfter }.map { c ->
+                    val crews = scenario.crews.sortedBy { it.positionAfter }
+                    val membersByCrew = crews.associate { c ->
+                        c.crewId to if (liveCrewScore.containsKey(c.crewId)) liveCrewMembers[c.crewId].orEmpty() else countedMembers(scenario, c.crewId)
+                    }
+                    CrewTable(data, crews.map { c ->
                         CrewChip(c.crewId, c.name, liveCrewScore[c.crewId] ?: c.roundScore.toDouble(), c.positionAfter, c.passed)
-                    })
+                    }, membersByCrew)
                 } else {
                     Text(
                         stringResource(R.string.story_stakes_no_round, data.roundsCounted),
@@ -156,10 +164,13 @@ private fun yourResultLine(mine: PlayerStakeView): String {
     return parts.joinToString(" · ")
 }
 
-/** Where each Crew would sit in the table under the selected result: one line each, best place first. */
+/**
+ * Where each Crew would sit in the table under the selected result: one block each, best place first,
+ * with the people whose points make up that score named underneath.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CrewTable(data: StakesPreview, chips: List<CrewChip>) {
+private fun CrewTable(data: StakesPreview, chips: List<CrewChip>, membersByCrew: Map<String, List<String>>) {
     if (chips.isEmpty()) return
     Column(Modifier.testTag("stakes-crews")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,7 +178,22 @@ private fun CrewTable(data: StakesPreview, chips: List<CrewChip>) {
             Text(data.seasonName, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            chips.forEach { c -> CrewChipView(c, withPlace = true) }
+            chips.forEach { c ->
+                Column {
+                    CrewChipView(c, withPlace = true)
+                    val members = membersByCrew[c.crewId].orEmpty()
+                    if (members.isNotEmpty()) {
+                        Text(
+                            members.joinToString(", "),
+                            style = StoryTextRole.Fine.style(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 10.dp, top = 2.dp).widthIn(max = 180.dp).testTag("stakes-counted-${c.crewId}"),
+                        )
+                    }
+                }
+            }
         }
     }
 }

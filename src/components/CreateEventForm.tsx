@@ -21,6 +21,7 @@ import { inferCity } from "~/lib/city";
 import { getRandomTitle, type TitleLocale } from "~/lib/randomTitles";
 import { COMMON_TIMEZONES, detectTimezone, fromDateTimeLocalValue, dateFormatTag } from "~/lib/timezones";
 import { apiRequest, ApiError } from "~/lib/api/client";
+import { parseMoneyAmount } from "~/lib/money";
 
 const DAY_CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
 const DAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
@@ -83,6 +84,12 @@ export default function CreateEventForm({ bare, quick = false }: { bare?: boolea
   const [dateTime, setDateTime] = useState(nextHour);
   const [timezone, setTimezone] = useState(() => detectTimezone());
 
+  // The cost field is text, not type=number: a number input sanitizes "1,50"
+  // to "1"+"5"+"0" (150) and "1 234,50" to 123450 in the browser before React
+  // sees them. Parse the raw string with the same strict contract Android uses.
+  const parsedCost = parseMoneyAmount(costTotal);
+  const costInvalid = quick && costTotal.trim() !== "" && parsedCost === null;
+
   const handleSportChange = (newSport: string) => {
     setSport(newSport);
     setMaxPlayers(String(getDefaultMaxPlayers(newSport)));
@@ -100,6 +107,14 @@ export default function CreateEventForm({ bare, quick = false }: { bare?: boolea
     const parsedMaxPlayers = parseInt(maxPlayers, 10);
     if (isNaN(parsedMaxPlayers) || parsedMaxPlayers < 2 || parsedMaxPlayers > 100) {
       setError(t("maxPlayersError"));
+      setSubmitting(false);
+      return;
+    }
+
+    // A non-empty cost that does not parse must block creation: silently
+    // dropping it creates the event, but not with the total the user meant.
+    if (costInvalid) {
+      setError(t("invalidCostAmount"));
       setSubmitting(false);
       return;
     }
@@ -160,8 +175,7 @@ export default function CreateEventForm({ bare, quick = false }: { bare?: boolea
     // #1166 quick-add cost: the creator is the owner, so seed the event cost
     // now. Fire-and-forget — creation already succeeded.
     if (quick) {
-      const parsedCost = parseFloat(costTotal);
-      if (!isNaN(parsedCost) && parsedCost > 0) {
+      if (parsedCost !== null && parsedCost > 0) {
         try {
           await apiRequest("PUT /api/events/{id}/cost", {
             params: { id: json.id },
@@ -309,11 +323,12 @@ export default function CreateEventForm({ bare, quick = false }: { bare?: boolea
         <Grid size={{ xs: 12, sm: 6 }}>
           <TextField
             label={t("totalCost")}
-            type="number"
             value={costTotal}
             onChange={(e) => setCostTotal(e.target.value)}
             fullWidth
-            slotProps={{ htmlInput: { min: 0, step: "any" } }}
+            error={costInvalid}
+            helperText={costInvalid ? t("invalidCostAmount") : undefined}
+            slotProps={{ htmlInput: { inputMode: "decimal", autoComplete: "off" } }}
           />
         </Grid>
         <Grid size={{ xs: 12, sm: 6 }}>

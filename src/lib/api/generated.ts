@@ -601,6 +601,12 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    response: {
+      mutePlayerActivity?: boolean;
+      muteReminders?: boolean;
+      mutePostGame?: boolean;
+      muteEventDetails?: boolean;
+    };
   };
   "PUT /api/events/{id}/notification-defaults": {
     params: {
@@ -611,6 +617,12 @@ export interface ApiOperations {
       muteReminders?: boolean | null;
       mutePostGame?: boolean | null;
       muteEventDetails?: boolean | null;
+    };
+    response: {
+      mutePlayerActivity?: boolean;
+      muteReminders?: boolean;
+      mutePostGame?: boolean;
+      muteEventDetails?: boolean;
     };
   };
   "GET /api/events/{id}/attendance": {
@@ -863,6 +875,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    body: {
+      targetUserId: string;
+    };
   };
   "GET /api/events/{id}/status": {
     params: {
@@ -1065,6 +1080,40 @@ export interface ApiOperations {
       id: string;
     };
   };
+  "GET /api/events/{id}/know-player": {
+    params: {
+      id: string;
+    };
+    query: {
+      candidate?: string;
+    };
+  };
+  "POST /api/events/{id}/know-player": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+      anchorName: string;
+      choice: "candidate" | "anchor" | "tie" | "skip";
+    };
+  };
+  "POST /api/events/{id}/know-player/dismiss": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+    };
+  };
+  "POST /api/events/{id}/know-player/reset": {
+    params: {
+      id: string;
+    };
+    body: {
+      candidateName: string;
+    };
+  };
   "DELETE /api/events/{id}/purge-player": {
     params: {
       id: string;
@@ -1230,13 +1279,47 @@ export interface ApiOperations {
       limit?: number;
       cursor?: string;
     };
+    response: {
+      notifications: { id: string; type: string; title: string; body: string; url: string | null; eventId: string | null; readAt: string | null; createdAt: string }[];
+      unreadCount: number;
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
   };
   "POST /api/me/notifications": {
     body: {
       ids?: string[];
     };
+    response: {
+      ok: boolean;
+    };
   };
-  "GET /api/me/notification-preferences": Record<string, never>;
+  "GET /api/me/notification-preferences": {
+    response: {
+      id?: string;
+      userId: string;
+      emailEnabled: boolean;
+      pushEnabled: boolean;
+      gameInviteEmail: boolean;
+      gameInvitePush: boolean;
+      gameReminderEmail: boolean;
+      gameReminderPush: boolean;
+      playerActivityPush: boolean;
+      eventDetailsPush: boolean;
+      postGamePush: boolean;
+      weeklySummaryEmail: boolean;
+      paymentReminderEmail: boolean;
+      paymentReminderPush: boolean;
+      invitesEnabled: boolean;
+      reminder24h: boolean;
+      reminder2h: boolean;
+      reminder1h: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
+      createdAt?: string;
+      updatedAt?: string;
+    };
+  };
   "PUT /api/me/notification-preferences": {
     body: {
       emailEnabled?: boolean;
@@ -1255,6 +1338,30 @@ export interface ApiOperations {
       reminder24h?: boolean;
       reminder2h?: boolean;
       reminder1h?: boolean;
+    };
+    response: {
+      id?: string;
+      userId: string;
+      emailEnabled: boolean;
+      pushEnabled: boolean;
+      gameInviteEmail: boolean;
+      gameInvitePush: boolean;
+      gameReminderEmail: boolean;
+      gameReminderPush: boolean;
+      playerActivityPush: boolean;
+      eventDetailsPush: boolean;
+      postGamePush: boolean;
+      weeklySummaryEmail: boolean;
+      paymentReminderEmail: boolean;
+      paymentReminderPush: boolean;
+      invitesEnabled: boolean;
+      reminder24h: boolean;
+      reminder2h: boolean;
+      reminder1h: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
+      createdAt?: string;
+      updatedAt?: string;
     };
   };
   "GET /api/me/payment-details": Record<string, never>;

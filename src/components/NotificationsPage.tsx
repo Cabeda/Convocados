@@ -9,25 +9,12 @@ import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { detectLocale } from "~/lib/i18n";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
+import type { ApiResponse } from "~/lib/api/client";
 import { formatDateInTz } from "~/lib/timezones";
 import { NOTIFICATIONS_CHANGED } from "~/lib/notificationEvents";
 
-interface NotificationRow {
-  id: string;
-  type: string;
-  title: string;
-  body: string;
-  url: string | null;
-  readAt: string | null;
-  createdAt: string;
-}
-
-interface Feed {
-  notifications: NotificationRow[];
-  unreadCount: number;
-  nextCursor: string | null;
-  hasMore: boolean;
-}
+/** The feed's transport shape comes from the API description, not a local copy. */
+type Feed = ApiResponse<"GET /api/me/notifications">;
 
 /**
  * The in-app feed, on the web (#1560). Rows are the same ones Android shows:
@@ -45,7 +32,7 @@ export default function NotificationsPage() {
 
   const load = async () => {
     try {
-      setFeed((await apiRequest("GET /api/me/notifications")) as unknown as Feed);
+      setFeed(await apiRequest("GET /api/me/notifications"));
     } catch (loadError) {
       // A failed load must not render an error object as a feed.
       if (loadError instanceof ApiError && loadError.status === 401) { setNeedsSignIn(true); return; }
@@ -91,6 +78,39 @@ export default function NotificationsPage() {
   // so UTC is the honest zone to render it in.
   const when = (iso: string) =>
     formatDateInTz(new Date(iso), locale, "UTC", { dateStyle: "medium", timeStyle: "short" });
+
+  /**
+   * The "don't know him" tap on a know-player ping: retire that candidate for
+   * this voter (server marks the ping read too), then refresh the feed.
+   */
+  const dismissKnowPlayer = async (eventId: string, candidateName: string) => {
+    setBusy(true);
+    try {
+      await apiRequest("POST /api/events/{id}/know-player/dismiss", {
+        params: { id: eventId },
+        body: { candidateName },
+      });
+      await load();
+      announceRead();
+    } catch (writeError) {
+      setError(apiErrorMessage(writeError, t("somethingWentWrong")));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** The newcomer a know-player ping is about, from its stored params. */
+  const knowPlayerName = (row: Feed["notifications"][number]): string | null => {
+    if (row.type !== "know_player") return null;
+    const idx = row.body.indexOf(":");
+    if (idx <= 0) return null;
+    try {
+      const params = JSON.parse(row.body.slice(idx + 1)) as { name?: unknown };
+      return typeof params.name === "string" && params.name ? params.name : null;
+    } catch {
+      return null;
+    }
+  };
 
   // In-app rows are stored as "translationKey:{json params}" so they can be
   // rendered in the viewer's own locale instead of a server-picked one.
@@ -155,6 +175,27 @@ export default function NotificationsPage() {
                         </Stack>
                         <Typography variant="body2" color="text.secondary">{readableBody(row.body)}</Typography>
                         <Typography variant="caption" color="text.disabled">{when(row.createdAt)}</Typography>
+                        {knowPlayerName(row) && row.eventId && (
+                          <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              href={row.url ?? `/events/${row.eventId}`}
+                              onClick={() => { if (unread) markReadAndLeave(row.id); }}
+                            >
+                              {t("knowPlayerActionRank", { name: knowPlayerName(row) ?? "" })}
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="inherit"
+                              disabled={busy}
+                              onClick={() => void dismissKnowPlayer(row.eventId ?? "", knowPlayerName(row) ?? "")}
+                            >
+                              {t("knowPlayerActionDontKnow", { name: knowPlayerName(row) ?? "" })}
+                            </Button>
+                          </Stack>
+                        )}
                       </Box>
                       {row.url && (
                         <Button
