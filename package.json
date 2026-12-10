@@ -1,6 +1,6 @@
 {
   "name": "convocados",
-  "version": "3.308.6",
+  "version": "3.309.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -42,7 +42,8 @@
     "check:api-client": "tsx scripts/generate-api-client.ts --check",
     "db:seed:settlement": "sh scripts/with-env.sh tsx prisma/seed-settlement-demo.ts",
     "db:backfill:merged-identity": "sh scripts/with-env.sh tsx scripts/backfill-merged-player-identity.ts",
-    "db:repair:participant-order": "sh scripts/with-env.sh tsx scripts/repair-game-participant-order.ts"
+    "db:repair:participant-order": "sh scripts/with-env.sh tsx scripts/repair-game-participant-order.ts",
+    "factory:status": "node scripts/factory/status.ts"
   },
   "dependencies": {
     "@astrojs/node": "^11.1.15",

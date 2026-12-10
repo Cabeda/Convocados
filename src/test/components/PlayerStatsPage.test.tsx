@@ -70,6 +70,42 @@ describe("PlayerStatsPage goals & assists (GH #1087)", () => {
     expect(assistCard.textContent).toContain("4");
   });
 
+  it("renders the progress card when the payload carries one", async () => {
+    const withProgress = {
+      ...statsPayload,
+      progress: {
+        form: ["W", "D"],
+        formWins: 1,
+        streak: 2,
+        longestStreak: 5,
+        bestMonthGoals: 3,
+        badges: [
+          { id: "firstWin", earned: true, value: 1, target: 1 },
+          { id: "fiftyGames", earned: false, value: 10, target: 50 },
+        ],
+        quest: {
+          play: { value: 2, target: 3 },
+          score: { value: 0, target: 1 },
+          vote: { value: 1, target: 1 },
+        },
+        milestone: { kind: "games50", remaining: 40, pct: 20, toNextRp: null, nextTierName: null },
+        season: null,
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify(withProgress), { headers: { "Content-Type": "application/json" } }),
+    )));
+
+    render(<PlayerStatsPage />);
+
+    await waitFor(() => expect(screen.getByText("Monday Futsal")).toBeTruthy());
+    expect(screen.getByText(/Next up/)).toBeTruthy();
+    expect(screen.getByText(/40 to go/)).toBeTruthy();
+    expect(screen.getByText("Play 3 this month")).toBeTruthy();
+    expect(screen.getByText("10/50")).toBeTruthy();
+    expect(screen.getByText("2-game streak")).toBeTruthy();
+  });
+
   it("lists per-event goals and assists", async () => {
     render(<PlayerStatsPage />);
 
