@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import EventPage from "~/components/EventPage";
@@ -111,5 +112,47 @@ describe("EventPage — the header slice", () => {
     renderWithTheme(<EventPage eventId="evt-1" />);
     expect(await screen.findByRole("button", { name: "I'm in" })).toBeInTheDocument();
     expect(screen.queryByText("This game was cancelled")).not.toBeInTheDocument();
+  });
+
+  it("hands the game over through the page, re-reads the event, and drops the owner-only row", async () => {
+    const user = userEvent.setup();
+    overrides = {
+      ownerId: "u-1", ownerName: "Jose Silva",
+      players: [{ id: "p-me", name: "Jose Silva", userId: "u-1" }, { id: "p-ana", name: "Ana", userId: "ana-1" }, { id: "p-guest", name: "Guest", userId: null }],
+    };
+    let reads = 0;
+    let transferred = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
+      const u = String(url);
+      if (u.endsWith("/api/events/evt-1/transfer")) {
+        expect(JSON.parse(String(init?.body))).toEqual({ targetUserId: "ana-1" });
+        transferred = true;
+        return json({});
+      }
+      if (u.endsWith("/api/events/evt-1") || u.includes("/api/events/evt-1?")) {
+        reads += 1;
+        return json({ ...makeEvent(), ...(transferred ? { ownerId: "ana-1", ownerName: "Ana" } : {}) });
+      }
+      if (u.includes("/known-players") || u.includes("/co-players")) return json({ players: [] });
+      if (u.includes("/suggestions")) return json({ suggestions: [] });
+      if (u.endsWith("/cost")) return json(null);
+      return json({});
+    }) as unknown as typeof fetch);
+    renderWithTheme(<EventPage eventId="evt-1" />);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    const sheet = await screen.findByRole("dialog", { name: "More" });
+    await user.click(within(sheet).getByRole("button", { name: "Transfer ownership" }));
+    const dialog = await screen.findByRole("dialog", { name: "Transfer ownership" });
+    expect(within(dialog).queryByText("Guest")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Jose Silva")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Ana" }));
+    expect(within(dialog).getByText("Ana")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Transfer ownership" }));
+    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Transfer ownership" })).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "More" }));
+    const reopened = await screen.findByRole("dialog", { name: "More" });
+    expect(within(reopened).queryByRole("button", { name: "Transfer ownership" })).not.toBeInTheDocument();
   });
 });

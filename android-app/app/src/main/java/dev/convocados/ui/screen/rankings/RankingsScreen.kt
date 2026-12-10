@@ -17,6 +17,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -45,6 +47,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.KnowPlayerNext
 import dev.convocados.data.api.LeaderboardPayload
 import dev.convocados.data.api.Player
 import dev.convocados.data.api.PlayerRating
@@ -98,6 +101,11 @@ class RankingsViewModel @Inject constructor(
     val canEdit: StateFlow<Boolean> = _canEdit
     private val _canManage = MutableStateFlow(false)
     val canManage: StateFlow<Boolean> = _canManage
+    /** The swipe deck's next pair; null until loaded, `done` when nothing is pending. */
+    private val _knowNext = MutableStateFlow<KnowPlayerNext?>(null)
+    val knowNext: StateFlow<KnowPlayerNext?> = _knowNext
+    private val _knowBusy = MutableStateFlow(false)
+    val knowBusy: StateFlow<Boolean> = _knowBusy
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
     private val _seasonRank = MutableStateFlow<SeasonRankPayload?>(null)
@@ -149,6 +157,41 @@ class RankingsViewModel @Inject constructor(
                     fetchSeasonTable(id, active.id)
                 }
             }
+        }
+    }
+
+    fun loadKnowPlayer(eventId: String) {
+        viewModelScope.launch {
+            runCatching { api.fetchKnowPlayerNext(eventId) }
+                .onSuccess { _knowNext.value = it }
+                .onFailure { _knowNext.value = KnowPlayerNext() }
+        }
+    }
+
+    /** One swipe/tap answer; the server's reply already carries the next pair. */
+    fun answerKnowPlayer(eventId: String, choice: String) {
+        val current = _knowNext.value ?: return
+        val candidate = current.candidateName ?: return
+        val anchor = current.anchorName ?: return
+        if (_knowBusy.value) return
+        viewModelScope.launch {
+            _knowBusy.value = true
+            runCatching { api.postKnowPlayerVote(eventId, candidate, anchor, choice) }
+                .onSuccess { res ->
+                    _knowNext.value = res.next
+                    if (res.next.done) load(eventId) // a seed landed — refresh the ladder
+                }
+                .onFailure { loadKnowPlayer(eventId) }
+            _knowBusy.value = false
+        }
+    }
+
+    /** Admin seed reset (pre-debut only, enforced server-side); reloads the ladder on success. */
+    fun resetKnowPlayer(eventId: String, candidateName: String) {
+        viewModelScope.launch {
+            runCatching { api.postKnowPlayerReset(eventId, candidateName) }
+                .onSuccess { load(eventId) }
+                .onFailure { _message.value = it.message }
         }
     }
 
@@ -292,6 +335,8 @@ fun RankingsScreen(
     val seasonRank by viewModel.seasonRank.collectAsStateWithLifecycle()
     val seasonRankName by viewModel.seasonRankName.collectAsStateWithLifecycle()
     val seasonLeaderboard by viewModel.seasonLeaderboard.collectAsStateWithLifecycle()
+    val knowNext by viewModel.knowNext.collectAsStateWithLifecycle()
+    val knowBusy by viewModel.knowBusy.collectAsStateWithLifecycle()
 
     // The Season table follows the games: refetch it every ~15 s while this screen is resumed.
     PollWhileResumed(enabled = seasonRank != null) { viewModel.refreshSeasonTable(eventId) }
@@ -325,6 +370,8 @@ fun RankingsScreen(
     var editTarget by remember { mutableStateOf<RankingRow?>(null) }
     var editValue by remember { mutableStateOf("") }
     var purgeTarget by remember { mutableStateOf<RankingRow?>(null) }
+    var knowOpen by remember { mutableStateOf(false) }
+    var resetTarget by remember { mutableStateOf<RankingRow?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -363,6 +410,12 @@ fun RankingsScreen(
                                         viewModel.recalculate(eventId)
                                         scope.launch { snackbarHostState.showSnackbar(recalculatingMsg) }
                                     }) { Icon(Icons.Default.Refresh, stringResource(R.string.recalculate), tint = accent) }
+                                }
+                                if (canManage) {
+                                    IconButton(onClick = {
+                                        knowOpen = true
+                                        viewModel.loadKnowPlayer(eventId)
+                                    }) { Icon(Icons.Default.SportsSoccer, stringResource(R.string.know_player_rank_button), tint = accent) }
                                 }
                             }
                             Text(event?.title ?: stringResource(R.string.rankings), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
@@ -434,6 +487,7 @@ fun RankingsScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (canClaim) IconButton(onClick = { claimTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.HowToReg, stringResource(R.string.claim_as_me), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
                                     if (canEdit && r.rating != null) IconButton(onClick = { editTarget = r; editValue = (r.initialRating ?: r.rating).toString() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Edit, stringResource(R.string.set_initial_rating), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
+                                    if (canManage && ((r.gamesPlayed == 0 && r.initialRating != null) || r.gamesPlayed in 1..3)) IconButton(onClick = { resetTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.RestartAlt, stringResource(if (r.gamesPlayed > 0) R.string.know_player_rerank_seed else R.string.know_player_reset_seed), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
                                     if (canManage) IconButton(onClick = { purgeTarget = r }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Delete, stringResource(R.string.purge_player), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
                                 }
                             }
@@ -491,6 +545,40 @@ fun RankingsScreen(
             text = { Text(stringResource(R.string.purge_player_confirm, target.name), color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = { TextButton(onClick = { viewModel.purgePlayer(eventId, target.name); purgeTarget = null }) { Text(stringResource(R.string.remove), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) } },
             dismissButton = { TextButton(onClick = { purgeTarget = null }) { Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.outline) } },
+        )
+    }
+
+    // Reset a pre-debut seed so the group ranks the player again
+    resetTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { resetTarget = null },
+            title = { Text(stringResource(if (target.gamesPlayed > 0) R.string.know_player_rerank_seed else R.string.know_player_reset_seed)) },
+            text = { Text(stringResource(if (target.gamesPlayed > 0) R.string.know_player_rerank_confirm else R.string.know_player_reset_confirm, target.name), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            confirmButton = { TextButton(onClick = { viewModel.resetKnowPlayer(eventId, target.name); resetTarget = null }) { Text(stringResource(if (target.gamesPlayed > 0) R.string.know_player_rerank_seed else R.string.know_player_reset_seed), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { resetTarget = null }) { Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.outline) } },
+        )
+    }
+
+    // Know-this-player swipe deck (rapid pairwise seeding for admins)
+    if (knowOpen) {
+        AlertDialog(
+            onDismissRequest = { knowOpen = false },
+            title = { Text(stringResource(R.string.know_player_rank_button)) },
+            text = {
+                val next = knowNext
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (next == null) {
+                        CircularProgressIndicator()
+                    } else if (next.done || next.candidateName == null) {
+                        Text(stringResource(R.string.know_player_all_done), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text(stringResource(R.string.know_player_title, next.candidateName), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.know_player_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        KnowPlayerDeck(next, knowBusy) { choice -> viewModel.answerKnowPlayer(eventId, choice) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { knowOpen = false }) { Text(stringResource(R.string.continue_action), color = MaterialTheme.colorScheme.primary) } },
         )
     }
 

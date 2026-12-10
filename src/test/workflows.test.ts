@@ -32,7 +32,7 @@ interface Workflow {
 interface WorkflowJob {
   uses?: string;
   permissions?: Record<string, unknown> | string;
-  steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
+  steps?: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }>;
 }
 
 const workflowFiles = readdirSync(workflowsDir)
@@ -211,7 +211,6 @@ describe("master-bot action references are immutable", () => {
     ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
     ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
     ".github/workflows/factory-decisions.yml",
-    ".github/actions/factory-token/action.yml",
   ];
   it.each(files)("%s requires full commit SHAs for every remote action", file => {
     const doc = parse(readFileSync(join(repoRoot, file), "utf8")) as Workflow & {
@@ -725,10 +724,77 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     });
     const step = doc.jobs?.reviewer?.steps?.find((s) => s.name === "Review the Change");
     // 12 was fitted to docs-only diffs and killed real code reviews mid-read;
-    // 20 still halves the old 25.
+    // 20 still halves the old 25. The Mordecai migration diff (a whole vendored
+    // factory tree deleted for the runtime extraction) killed two reviews mid-read at
+    // 20 as well; 60 buys a verdict on migration-scale diffs, still bounded
+    // by the reviewer job's 75-minute backstop.
     const cap = step?.["timeout-minutes"] ?? 0;
     expect(cap).toBeGreaterThanOrEqual(15);
-    expect(cap).toBeLessThanOrEqual(20);
+    expect(cap).toBeLessThanOrEqual(65);
+  });
+
+  it("every job invoking scripts/factory materializes Mordecai @v1.1.0 (factory-runtime action, no submodule)", () => {
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const steps = job.steps ?? [];
+        const invokesFactory = steps.some(
+          (s) => typeof s.run === "string" && /(scripts\/factory\/|pnpm test|vitest)/.test(s.run),
+        );
+        if (!invokesFactory) continue;
+        const hasRuntime = steps.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@"));
+        expect(hasRuntime, `${file} job ${jobName} invokes scripts/factory without the factory-runtime action`).toBe(true);
+      }
+    }
+  });
+
+  it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} still references git submodules`).not.toContain("submodules:");
+      expect(raw, `${file} still references git submodules`).not.toContain("git submodule");
+      expect(raw, `${file} still references git submodules`).not.toContain("--recurse-submodules");
+    }
+    expect(existsSync(join(repoRoot, ".gitmodules")), ".gitmodules must not exist once Mordecai is consumed by ref").toBe(false);
+  });
+
+  it("no step carries an empty `with:` mapping (GitHub rejects the file at load time)", () => {
+    // A `with:` left childless by scripted edits parses as null in YAML — and
+    // GitHub refuses the whole workflow file, so no `CI` check is ever
+    // created for the head. The yaml package cannot see this; assert shape.
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
+      const steps = Object.values(doc.jobs ?? {}).flatMap((job) => job.steps ?? []);
+      for (const [index, step] of steps.entries()) {
+        if (!("with" in step)) continue;
+        const withValue = (step as { with?: unknown }).with;
+        expect(
+          withValue !== null && typeof withValue === "object" && Object.keys(withValue).length > 0,
+          `${file} step ${index} (${String(step.uses ?? step.run ?? "?")}) has an empty with: mapping`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("the closing-keyword helper copies agree (runtime vs required check)", () => {
+    const consumer = readFileSync(join(repoRoot, "scripts/check-pr-closing-keyword.mjs"), "utf8");
+    const runtime = readFileSync(join(repoRoot, ".factory-runtime/scripts/check-pr-closing-keyword.mjs"), "utf8");
+    expect(runtime, "Mordecai copy diverged from scripts/check-pr-closing-keyword.mjs — sync them").toBe(consumer);
+  });
+
+  it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
+    const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
+    expect(script).toContain("MORDECAI_REF=v1.1.0");
+    expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
+    expect(hooks).toContain("MORDECAI_REF=v1.1.0");
+    expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    // Presence is not version: both scripts record the materialized ref and
+    // re-clone when it differs, so a pin bump cannot leave a stale runtime
+    // silently serving the pre-push gate.
+    expect(script).toContain(".factory-runtime/.mordecai-ref");
+    expect(hooks).toContain(".factory-runtime/.mordecai-ref");
   });
 
   it("forbids rebuilding what the checks already produced", () => {
@@ -1023,21 +1089,26 @@ describe("only the offer takes an Issue's lock", () => {
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
   it("keys the lock on the Issue for the offer and on the run for any other label", () => {
+    // The offer is dispatch, a ready-label event, or an owner issue opened
+    // and queued by intake. The label comparison is exact equality against
+    // the configured label, not a substring match.
     expect(squash(doc().concurrency?.group)).toBe(
-      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent')) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
+      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || github.event.action == 'opened' || (github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent'))) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
     );
     expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
   it("holds the lock under the predicate the work jobs run under", () => {
-    const predicate = "(github.event_name == 'workflow_dispatch') || contains(github.event.label.name, 'ready-for-agent')";
+    // Work jobs no longer repeat the event predicate: they run only when the
+    // admit job — the one place the offer predicate lives — says so.
     for (const job of ["factory", "deliver"]) {
-      // The jobs wrap the dispatch clause in its own parentheses; compare the
-      // meaning, not the bracketing.
-      expect(squash(doc().jobs?.[job]?.if).replace(/[()]/g, "")).toContain(
-        predicate.replace(/[()]/g, ""),
+      expect(squash(doc().jobs?.[job]?.if), `${job} must gate on admit`).toContain(
+        "needs.admit.outputs.run == 'true'",
       );
     }
+    const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
+    expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
+    expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
   });
 });
 

@@ -144,6 +144,7 @@ model Event {
   teamResults    TeamResult[]
   history        GameHistory[]
   playerRatings  PlayerRating[]
+  knowPlayerVotes KnowPlayerVote[]
   webhookSubs    WebhookSubscription[]
   reminderLogs   ReminderLog[]
   eventCost      EventCost?
@@ -344,6 +345,12 @@ model PlayerRating {
   ratingMu      Float?
   ratingSigma   Float?
   initialRating Float?
+  // Re-rank window: an organizer opened this player (≤3 games played) for
+  // co-players to vote again. Prior is the rating at request time; cleared
+  // when the re-rank seeds. See src/lib/playerSeeding.server.ts.
+  needsRerank      Boolean @default(false)
+  rerankPriorMu    Float?
+  rerankPriorSigma Float?
   gamesPlayed   Int      @default(0)
   wins          Int      @default(0)
   draws         Int      @default(0)
@@ -353,6 +360,30 @@ model PlayerRating {
 
   @@unique([eventId, name])
   @@index([userId])
+}
+
+/// One "who's stronger?" answer seeding a newcomer's starting rating
+/// (see src/lib/playerSeeding.ts). Names are denormalized like MvpVote so a
+/// vote survives its players being removed; `anchorMu`/`anchorSigma` snapshot
+/// the anchor's posterior at cast time so the candidate's estimate can be
+/// replayed deterministically. Choice: "candidate" | "anchor" | "tie" |
+/// "skip" (don't know — recorded so the pair is never re-asked, but it never
+/// moves the estimate).
+model KnowPlayerVote {
+  id            String   @id @default(cuid())
+  eventId       String
+  event         Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  candidateName String
+  anchorName    String
+  anchorMu      Float
+  anchorSigma   Float
+  voterUserId   String
+  voterName     String
+  choice        String
+  createdAt     DateTime @default(now())
+
+  @@unique([eventId, candidateName, anchorName, voterUserId])
+  @@index([eventId, candidateName])
 }
 
 // ── ADR 0016: Occurrence-based recurrence ─────────────────────────────────────

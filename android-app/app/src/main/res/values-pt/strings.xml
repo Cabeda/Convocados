@@ -326,6 +326,18 @@
     <string name="claim_confirm">Tens a certeza de que queres reivindicar \"%1$s\"? Este jogador será associado à tua conta.</string>
     <string name="claim">Reivindicar</string>
     <string name="ratings_hidden">As classificações deste evento estão ocultas pelos organizadores.</string>
+    <string name="know_player_rank_button">Classificar novos jogadores</string>
+    <string name="know_player_title">Conheces %1$s? Vamos classificá-lo</string>
+    <string name="know_player_hint">Desliza o cartão ou toca num nome — cinco leituras definem um rating inicial justo para equipas equilibradas.</string>
+    <string name="know_player_about_same">Mais ou menos iguais</string>
+    <string name="know_player_dont_know">Não sei</string>
+    <string name="know_player_progress">A classificar %1$s · %2$d/%3$d leituras</string>
+    <string name="know_player_done">Feito — obrigado! As equipas acabaram de ficar mais equilibradas.</string>
+    <string name="know_player_all_done">Todos aqui já têm uma leitura de rating. Novos jogadores aparecem aqui quando entram.</string>
+    <string name="know_player_reset_seed">Repor leituras de ranking</string>
+    <string name="know_player_reset_confirm">Limpar as leituras de %1$s e começar de novo? O rating volta a 1000 até o grupo o classificar outra vez.</string>
+    <string name="know_player_rerank_seed">Pedir reclassificação</string>
+    <string name="know_player_rerank_confirm">Pedir aos jogadores que jogaram com %1$s para o reclassificarem? O rating atual é o ponto de partida — os votos de quem jogou com ele podem movê-lo.</string>
     <string name="set_initial_rating">Definir rating inicial</string>
     <string name="set_initial_rating_confirm">Definir rating inicial para %1$s</string>
     <string name="initial_rating">Inicial</string>
@@ -361,6 +373,7 @@
     <string name="new_password_placeholder">Nova palavra-passe (vazio para remover)</string>
     <string name="transfer_ownership">Transferir propriedade</string>
     <string name="select_transfer_player">Seleciona um jogador para transferir a propriedade:</string>
+    <string name="transfer_ownership_confirm">Passarás a ser um jogador como os outros.</string>
     <string name="unarchive_game">Desarquivar jogo</string>
     <string name="archive_game">Arquivar jogo</string>
     <string name="rankings_elo">Rankings / ELO</string>

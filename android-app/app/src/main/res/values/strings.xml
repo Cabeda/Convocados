@@ -366,6 +366,18 @@
     <string name="claim_confirm">Are you sure you want to claim \"%1$s\"? This player will be linked to your account.</string>
     <string name="claim">Claim</string>
     <string name="ratings_hidden">Ratings for this event are hidden by the organizers.</string>
+    <string name="know_player_rank_button">Rank new players</string>
+    <string name="know_player_title">Know %1$s? Let\'s rank them</string>
+    <string name="know_player_hint">Swipe the card or tap a name — five reads set a fair starting rating for balanced teams.</string>
+    <string name="know_player_about_same">About the same</string>
+    <string name="know_player_dont_know">Don\'t know</string>
+    <string name="know_player_progress">Ranking %1$s · %2$d/%3$d reads</string>
+    <string name="know_player_done">Done — thanks! Teams just got fairer.</string>
+    <string name="know_player_all_done">Everyone here already has a rating read. New players will show up here as they join.</string>
+    <string name="know_player_reset_seed">Reset ranking reads</string>
+    <string name="know_player_reset_confirm">Clear %1$s\'s ranking reads and start again? Their rating returns to 1000 until the group ranks them again.</string>
+    <string name="know_player_rerank_seed">Request re-rank</string>
+    <string name="know_player_rerank_confirm">Ask players who played with %1$s to re-rank them? Their rating stays the starting point — co-players\' votes can move it.</string>
     <string name="set_initial_rating">Set initial rating</string>
     <string name="set_initial_rating_confirm">Set initial rating for %1$s</string>
     <string name="initial_rating">Initial</string>
@@ -402,6 +414,7 @@
     <string name="new_password_placeholder">New password (empty to remove)</string>
     <string name="transfer_ownership">Transfer Ownership</string>
     <string name="select_transfer_player">Select a player to transfer ownership to:</string>
+    <string name="transfer_ownership_confirm">You’ll become a regular player.</string>
     <string name="unarchive_game">Unarchive game</string>
     <string name="archive_game">Archive game</string>
     <string name="rankings_elo">Rankings / ELO</string>

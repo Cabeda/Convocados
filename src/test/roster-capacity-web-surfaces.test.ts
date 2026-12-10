@@ -106,8 +106,14 @@ describe("syncPaymentsForEvent — the payments surface", () => {
 
     await syncPaymentsForEvent(event.id);
 
-    const rows = await prisma.playerPayment.findMany({ orderBy: { playerName: "asc" } });
+    // #2173: a current-Game Event writes the Game roll, not the legacy
+    // event-scoped PlayerPayment ledger.
+    const rows = await prisma.gamePayment.findMany({
+      where: { gameId: event.currentGameId!, archivedAt: null },
+      orderBy: { playerName: "asc" },
+    });
     expect(rows.map((r) => r.playerName)).toEqual(ROSTER);
+    expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
   });
 });
 
