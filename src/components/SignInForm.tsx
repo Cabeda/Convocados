@@ -78,8 +78,15 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
     try {
       const result = await signIn.passkey();
       if (result.error) {
-        // User dismissed the OS sheet — not an error worth a banner.
-        if (!("code" in result.error) || (result.error.code ?? "").toUpperCase() !== "AUTH_CANCELLED") {
+        // User dismissed the OS sheet — not an error worth a banner. The
+        // plugin client forwards SimpleWebAuthn's WebAuthnError code
+        // verbatim, so match the real cancel codes, not just AUTH_CANCELLED.
+        const code = "code" in result.error ? (result.error.code ?? "").toUpperCase() : "";
+        const cancelled =
+          code === "AUTH_CANCELLED" ||
+          code === "ERROR_CEREMONY_ABORTED" ||
+          code === "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY";
+        if (!cancelled) {
           setError(t("authError"));
         }
       } else {

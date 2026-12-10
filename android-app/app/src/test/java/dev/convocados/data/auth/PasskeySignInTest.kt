@@ -1,8 +1,11 @@
 package dev.convocados.data.auth
 
+import androidx.credentials.GetCredentialResponse
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -47,6 +50,29 @@ class PasskeySignInTest {
         assertTrue(body.contains("\"action\":\"passkey-signin\""))
         assertTrue(body.contains("\"id\":\"cred-1\""))
         assertTrue(body.contains("better-auth-passkey=tok.sig"))
+    }
+
+    @Test
+    fun `a non-passkey credential yields the localized failure string`() = runTest {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tokenStore = mockk<TokenStore>(relaxed = true)
+        io.mockk.every { tokenStore.getServerUrl() } returns "https://convocados.cabeda.dev"
+        val manager = AuthManager(
+            context = context,
+            tokenStore = tokenStore,
+            wearAuthSync = mockk(relaxed = true),
+            restoreCredentialCoordinator = mockk(relaxed = true),
+        )
+        val response = mockk<GetCredentialResponse> {
+            every { credential } returns mockk<androidx.credentials.Credential>(relaxed = true)
+        }
+        val result = manager.handlePasskeyCredential(response, "cookie")
+        assertTrue(result is AuthResult.Error)
+        // Resolved from resources (English default under Robolectric), never raw text.
+        assertEquals(
+            context.getString(dev.convocados.R.string.passkey_signin_failed),
+            (result as AuthResult.Error).message,
+        )
     }
 
     @Test

@@ -553,6 +553,9 @@
     <string name="sign_up">Registrarse</string>
     <string name="sign_in_with_google">Iniciar sesión con Google</string>
     <string name="sign_in_with_passkey">Iniciar sesión con una llave de acceso</string>
+    <string name="sign_in_with_passkey_unavailable">El inicio con llave de acceso no está disponible ahora.</string>
+    <string name="no_passkey_on_device">No hay ninguna llave de acceso en este dispositivo</string>
+    <string name="passkey_signin_failed">Error al iniciar con llave de acceso</string>
     <string name="magic_link">Enlace mágico</string>
     <string name="send_magic_link">Enviar enlace mágico</string>
     <string name="email">Correo electrónico</string>

@@ -91,18 +91,18 @@ class LoginViewModel @Inject constructor(
                 // mobile-native, carrying the single-use challenge cookie.
                 val options = authManager.fetchPasskeySignInOptions()
                 if (options == null) {
-                    handleResult(AuthResult.Error("Passkey sign-in unavailable"))
+                    handleResult(AuthResult.Error(activity.getString(R.string.sign_in_with_passkey_unavailable)))
                     return@launch
                 }
                 val request = dev.convocados.data.auth.buildPasskeySignInRequest(options.requestJson)
                 val response = credentialManager.getCredential(activity, request)
                 handleResult(authManager.handlePasskeyCredential(response, options.challengeCookie))
             } catch (e: NoCredentialException) {
-                handleResult(AuthResult.Error("No passkey available on this device"))
+                handleResult(AuthResult.Error(activity.getString(R.string.no_passkey_on_device)))
             } catch (e: GetCredentialException) {
                 handleResult(authManager.handleCredentialError(e))
             } catch (e: Exception) {
-                handleResult(AuthResult.Error(e.message ?: "Passkey sign-in failed"))
+                handleResult(AuthResult.Error(activity.getString(R.string.passkey_signin_failed)))
             }
         }
     }

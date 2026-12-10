@@ -39,6 +39,22 @@ function providerLabel(t: ReturnType<typeof useT>, providerId: string): string {
   return providerId;
 }
 
+// Real SimpleWebAuthn dismissal codes (the plugin client forwards them
+// verbatim) plus the plugin's own cancel codes — a dismissed OS sheet is
+// not an error worth an alert.
+function isPasskeyCancel(error: unknown): boolean {
+  const code =
+    error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+      ? ((error as { code: string }).code ?? "").toUpperCase()
+      : "";
+  return (
+    code === "AUTH_CANCELLED" ||
+    code === "REGISTRATION_CANCELLED" ||
+    code === "ERROR_CEREMONY_ABORTED" ||
+    code === "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY"
+  );
+}
+
 function providerIcon(providerId: string) {
   if (providerId === "credential") return <KeyIcon fontSize="small" color="action" />;
   if (providerId === "google") return <GoogleIcon fontSize="small" color="action" />;
@@ -141,8 +157,9 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
     setError(null);
     try {
       const result = await authClient.passkey.addPasskey();
-      if (result.error) setError(t("passkeyAddError"));
-      else setSnackbar(t("passkeyAdded"));
+      if (result.error) {
+        if (!isPasskeyCancel(result.error)) setError(t("passkeyAddError"));
+      } else setSnackbar(t("passkeyAdded"));
     } catch {
       setError(t("passkeyAddError"));
     }
@@ -167,13 +184,13 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
     try {
       const result = await authClient.passkey.updatePasskey({ id, name: passkeyDraftName.trim() });
       if (result.error) {
-        setError(t("passkeyDeleteError"));
+        setError(t("passkeyRenameError"));
       } else {
         setSnackbar(t("passkeyRenamed"));
         setEditingPasskeyId(null);
       }
     } catch {
-      setError(t("passkeyDeleteError"));
+      setError(t("passkeyRenameError"));
     }
   };
 
@@ -336,6 +353,9 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
                       onClick={() => handleRenamePasskey(pk.id)}
                     >
                       {t("renamePasskeyBtn")}
+                    </Button>
+                    <Button size="small" color="inherit" onClick={() => setEditingPasskeyId(null)}>
+                      {t("mergeCancelBtn")}
                     </Button>
                   </Stack>
                 )}

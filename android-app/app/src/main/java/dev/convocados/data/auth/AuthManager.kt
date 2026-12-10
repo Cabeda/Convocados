@@ -185,25 +185,27 @@ class AuthManager @Inject constructor(
         challengeCookie: String,
     ): AuthResult {
         return try {
+            val failed = context.getString(dev.convocados.R.string.passkey_signin_failed)
             val credential = response.credential as? PublicKeyCredential
-                ?: return AuthResult.Error("Passkey sign-in failed")
+                ?: return AuthResult.Error(failed)
             val assertionJson = credential.authenticationResponseJson
-                ?: return AuthResult.Error("Passkey sign-in failed")
+                ?: return AuthResult.Error(failed)
 
             val tokenResponse = httpClient.post("$baseUrl/api/auth/mobile-native") {
                 contentType(ContentType.Application.Json)
                 setBody(TextContent(buildPasskeySignInBody(assertionJson, challengeCookie), ContentType.Application.Json))
             }
             if (!tokenResponse.status.isSuccess()) {
-                val err = runCatching { tokenResponse.body<MobileAuthMessage>() }.getOrNull()
-                return AuthResult.Error(err?.error ?: err?.message ?: "Passkey sign-in failed")
+                // Never surface the raw server/Credential Manager text — the
+                // login screen is localized, so failures map to resources.
+                return AuthResult.Error(failed)
             }
             val tokens: OAuthTokenResponse = tokenResponse.body()
             storeTokens(tokens)
             AuthResult.Success(tokenStore.getTokens()!!)
         } catch (e: Exception) {
             Log.e(TAG, "Passkey credential handling failed", e)
-            AuthResult.Error(e.message ?: "Passkey sign-in failed")
+            AuthResult.Error(context.getString(dev.convocados.R.string.passkey_signin_failed))
         }
     }
 

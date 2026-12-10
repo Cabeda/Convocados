@@ -59,6 +59,7 @@ vi.mock("~/lib/useT", () => ({
         passkeyDeleteError: "Could not remove passkey.",
         passkeyDeleted: "Passkey removed.",
         passkeyRenamed: "Passkey renamed.",
+        passkeyRenameError: "Could not rename passkey.",
       };
       let s = dict[key] ?? key;
       if (params) {
@@ -271,6 +272,59 @@ describe("LinkedCredentialsSection — passkeys (#2311)", () => {
     await waitFor(() => expect(screen.getByText("Only key")).toBeInTheDocument());
     expect(screen.queryByText("Remove passkey")).toBeNull();
     expect(screen.getByText("This is your only sign-in method.")).toBeInTheDocument();
+  });
+
+  it("a failed rename reports the rename error, not the delete error", async () => {
+    mockCredentialsFetch([
+      { id: "a1", providerId: "credential", accountId: "u1", issuer: "local:credential", createdAt: "2026-01-01T00:00:00Z" },
+    ]);
+    mockListPasskeys.mockReturnValue({
+      data: [{ id: "pk1", name: "Old name", aaguid: null }],
+      isPending: false,
+    });
+    mockUpdatePasskey.mockResolvedValue({ data: null, error: { code: "FAILED_TO_UPDATE_PASSKEY", message: "nope", status: 400 } });
+    const user = userEvent.setup();
+    render(<LinkedCredentialsSection profilePath="/users/u1" />);
+    await waitFor(() => expect(screen.getByText("Old name")).toBeInTheDocument());
+    await user.click(screen.getByText("Rename"));
+    const input = await screen.findByLabelText("New name");
+    await user.clear(input);
+    await user.type(input, "New name");
+    await user.click(screen.getByText("Rename"));
+    await waitFor(() => expect(screen.getByText("Could not rename passkey.")).toBeInTheDocument());
+  });
+
+  it("Cancel exits rename edit mode without calling updatePasskey", async () => {
+    mockCredentialsFetch([
+      { id: "a1", providerId: "credential", accountId: "u1", issuer: "local:credential", createdAt: "2026-01-01T00:00:00Z" },
+    ]);
+    mockListPasskeys.mockReturnValue({
+      data: [{ id: "pk1", name: "Old name", aaguid: null }],
+      isPending: false,
+    });
+    const user = userEvent.setup();
+    render(<LinkedCredentialsSection profilePath="/users/u1" />);
+    await waitFor(() => expect(screen.getByText("Old name")).toBeInTheDocument());
+    await user.click(screen.getByText("Rename"));
+    expect(await screen.findByLabelText("New name")).toBeInTheDocument();
+    await user.click(screen.getByText("Cancel"));
+    await waitFor(() => expect(screen.queryByLabelText("New name")).toBeNull());
+    expect(mockUpdatePasskey).not.toHaveBeenCalled();
+  });
+
+  it("a cancelled add-passkey sheet is silent (real cancel code)", async () => {
+    mockCredentialsFetch([
+      { id: "a1", providerId: "credential", accountId: "u1", issuer: "local:credential", createdAt: "2026-01-01T00:00:00Z" },
+    ]);
+    mockAddPasskey.mockResolvedValue({
+      data: null,
+      error: { code: "ERROR_CEREMONY_ABORTED", message: "cancelled", status: 400 },
+    });
+    const user = userEvent.setup();
+    render(<LinkedCredentialsSection profilePath="/users/u1" />);
+    await user.click(await screen.findByText("Add a passkey"));
+    await waitFor(() => expect(mockAddPasskey).toHaveBeenCalled());
+    expect(screen.queryByText("Could not add a passkey. Try again.")).toBeNull();
   });
 
   it("credential + passkey = two methods: credential Remove is shown (not sole)", async () => {

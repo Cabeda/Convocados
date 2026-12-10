@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../lib/db.server";
-import { auth } from "../../../lib/auth.server";
+import { auth, passkeySiteOrigin } from "../../../lib/auth.server";
 import { rateLimitResponse } from "../../../lib/apiRateLimit.server";
 import { verifyGoogleIdToken } from "../../../lib/googleToken.server";
 import { captureDuring, noteAccountLookup } from "../../../lib/mergeCapture.server";
@@ -315,10 +315,27 @@ async function handleMagicLink(body: Record<string, unknown>) {
  * steps bridge through here: this action returns the options JSON plus
  * the challenge cookie pair for the app to echo back verbatim.
  */
-async function handlePasskeySignInOptions() {
+/**
+ * Headers for internal better-auth bridge requests. Origin is load-bearing:
+ * originCheckMiddleware 403s cookie-bearing non-GET requests with no Origin
+ * in production (the test env skips the check, which hid this). The client
+ * IP is forwarded so better-auth's per-IP rate limits bucket per device,
+ * not into one shared bucket behind Fly's proxy (see #1692 in auth.server).
+ */
+function bridgeHeaders(request: Request, extra: Record<string, string> = {}): Record<string, string> {
+  const ip = request.headers.get("fly-client-ip");
+  return {
+    "Content-Type": "application/json",
+    Origin: passkeySiteOrigin,
+    ...(ip ? { "fly-client-ip": ip } : {}),
+    ...extra,
+  };
+}
+
+async function handlePasskeySignInOptions(request: Request) {
   const internalReq = new Request("http://localhost/api/auth/passkey/generate-authenticate-options", {
     method: "GET",
-    headers: { "Content-Type": "application/json" },
+    headers: bridgeHeaders(request),
   });
 
   const res = await auth.handler(internalReq);
@@ -343,7 +360,7 @@ async function handlePasskeySignInOptions() {
  * on the verified user, issues the same OAuth tokens as every other action.
  * A garbage assertion gets 401 and no tokens are minted.
  */
-async function handlePasskeySignIn(body: Record<string, unknown>) {
+async function handlePasskeySignIn(body: Record<string, unknown>, request: Request) {
   const assertion = body.assertion;
   if (!assertion || typeof assertion !== "object") {
     return Response.json({ error: "assertion is required" }, { status: 400 });
@@ -355,7 +372,7 @@ async function handlePasskeySignIn(body: Record<string, unknown>) {
 
   const internalReq = new Request("http://localhost/api/auth/passkey/verify-authentication", {
     method: "POST",
-    headers: { "Content-Type": "application/json", cookie: challengeCookie },
+    headers: bridgeHeaders(request, { cookie: challengeCookie }),
     body: JSON.stringify({ response: assertion }),
   });
 
@@ -419,9 +436,9 @@ export const POST: APIRoute = async ({ request }) => {
       case "google-link":
         return handleGoogleLink(body, request);
       case "passkey-signin-options":
-        return handlePasskeySignInOptions();
+        return handlePasskeySignInOptions(request);
       case "passkey-signin":
-        return handlePasskeySignIn(body);
+        return handlePasskeySignIn(body, request);
       default:
         return Response.json(
           {

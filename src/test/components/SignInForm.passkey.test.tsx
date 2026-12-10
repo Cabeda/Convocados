@@ -71,10 +71,12 @@ describe("SignInForm passkey (#2311)", () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalled());
   });
 
-  it("swallows AUTH_CANCELLED from the button without an error alert", async () => {
+  it.each(["AUTH_CANCELLED", "ERROR_CEREMONY_ABORTED", "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY"])(
+    "swallows %s (real SimpleWebAuthn cancel codes) without an error alert",
+    async (code) => {
     mockSignInPasskey.mockResolvedValue({
       data: null,
-      error: { code: "AUTH_CANCELLED", message: "cancelled", status: 400 },
+      error: { code, message: "cancelled", status: 400 },
     });
     const onSuccess = vi.fn();
     const user = userEvent.setup();

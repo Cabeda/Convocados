@@ -553,6 +553,9 @@
     <string name="sign_up">Registrieren</string>
     <string name="sign_in_with_google">Mit Google anmelden</string>
     <string name="sign_in_with_passkey">Mit Passkey anmelden</string>
+    <string name="sign_in_with_passkey_unavailable">Die Passkey-Anmeldung ist gerade nicht verfügbar.</string>
+    <string name="no_passkey_on_device">Kein Passkey auf diesem Gerät verfügbar</string>
+    <string name="passkey_signin_failed">Passkey-Anmeldung fehlgeschlagen</string>
     <string name="magic_link">Magic-Link</string>
     <string name="send_magic_link">Magic-Link senden</string>
     <string name="email">E-Mail</string>

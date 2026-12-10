@@ -9,6 +9,7 @@ const mockAuthHandler = vi.fn();
 vi.mock("~/lib/auth.server", () => ({
   auth: { handler: (...args: any[]) => mockAuthHandler(...args) },
   ensureTrustedClientInDB: vi.fn(),
+  passkeySiteOrigin: "http://localhost:4321",
 }));
 
 // Mock Google ID token verification — the real crypto verification is covered
@@ -21,10 +22,10 @@ vi.mock("~/lib/googleToken.server", () => ({
 // Import the handler
 import { POST } from "~/pages/api/auth/mobile-native";
 
-function ctx(body: unknown) {
+function ctx(body: unknown, headers: Record<string, string> = {}) {
   const request = new Request("http://localhost/api/auth/mobile-native", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   return { request, params: {} } as any;
@@ -153,6 +154,28 @@ describe("POST /api/auth/mobile-native — passkey sign-in (#2311 PR-2)", () => 
     const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
     expect(forwarded.url).toContain("/passkey/verify-authentication");
     expect(forwarded.headers.get("cookie")).toContain("better-auth-passkey=tok123.sig456");
+    // P1 (factory review): better-auth's origin check rejects cookie-bearing
+    // non-GET requests with no Origin in production (skipped under test env).
+    expect(forwarded.headers.get("origin")).toBe("http://localhost:4321");
+  });
+
+  it("passkey bridge forwards the client IP so buckets stay per-device (P2)", async () => {
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ challenge: "chal-123" }),
+      {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "__Secure-better-auth-passkey=tok123.sig456; Path=/; HttpOnly; Secure",
+        },
+      },
+    ));
+
+    const res = await POST(ctx({ action: "passkey-signin-options" }, { "fly-client-ip": "203.0.113.7" }));
+    expect(res.status).toBe(200);
+    const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
+    expect(forwarded.headers.get("fly-client-ip")).toBe("203.0.113.7");
+    expect(forwarded.headers.get("origin")).toBe("http://localhost:4321");
   });
 
   it("passkey-signin with a garbage assertion → 401 and no tokens stored", async () => {

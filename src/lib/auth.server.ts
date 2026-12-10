@@ -43,6 +43,9 @@ export const passkeyOrigins: string[] = [
   ...ANDROID_CERT_FINGERPRINTS.map(androidApkKeyHashOrigin),
 ];
 
+/** Canonical web origin — the Origin sent on internal bridge requests. */
+export const passkeySiteOrigin: string = passkeyOrigin(baseUrl);
+
 // Ensure the trusted client DB row exists on first request (lazy init)
 let _trustedClientInitialized = false;
 export async function ensureTrustedClientInDB() {
