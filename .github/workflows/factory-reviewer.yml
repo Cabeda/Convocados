@@ -234,6 +234,21 @@ jobs:
             echo "current=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Reviewer::superseded — a newer push ($latest) owns this review"
           fi
+      # Deterministic expert selection from the diff's changed paths, computed
+      # from trusted main (this checkout) — never from the Change's own tree,
+      # so a Change cannot pick (or dodge) its own lenses. At most two lenses;
+      # the Reviewer's prompt names them and its task allowlist admits only
+      # daily/* subagents. Experts advise; the signed verdict path is unchanged.
+      - name: Pick expert lenses for this diff
+        id: lenses
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ needs.pick.outputs.pr }}
+        run: |
+          set -euo pipefail
+          lenses="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json files --jq '.files[].path' | node scripts/factory/pick-lenses.mjs)"
+          echo "lenses=$lenses" >> "$GITHUB_OUTPUT"
+          echo "Expert lenses for #${PR}: ${lenses:-none}"
       - name: Review the Change
         if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
         timeout-minutes: 20
@@ -260,6 +275,13 @@ jobs:
             owner-controlled merge decision. Refuse concrete defects or unresolved owner decisions;
             a one-way classification alone is not a defect. The merge controller enforces that boundary.
             Read the PR body and owner-authored decision comments with their author metadata.
+
+            Expert lenses selected by this diff's changed paths (`scripts/factory/pick-lenses.mjs`,
+            at most two): ${{ steps.lenses.outputs.lenses || 'none' }}. When lenses are named,
+            consult each at most once via the task tool (`daily/<lens>`) before you judge, per
+            `.opencode/agents/reviewer.md` → Expert lenses: pass the PR number, its changed paths
+            and the evidence already on the Change; attribute what survives your own re-read by
+            lens (`[ux] …`). When none are named, do not delegate.
 
             Read candidate files with `git show ${{ steps.current.outputs.expected }}:<path>`.
             This checkout holds trusted main instructions. The fetched commit is the review target.
