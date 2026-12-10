@@ -114,6 +114,15 @@ labels what it finds `factory:explored` like any Explorer. A stuck Change's reme
 that Change. Findings remain evidence-only until Cabeda queues them or the trusted expert
 publisher validates promotion under `factory.json`; the implementing model cannot promote itself.
 
+## Operator status
+
+Run `pnpm factory:status` from the checkout with a signed-in GitHub CLI. It
+lists open PRs by review state, ready issues that can enter admission, ready
+issues already held or linked to a Factory PR, and the oldest waiting item.
+It reads the configured reviewer's check on the current PR head; an approval
+in this view is not merge eligibility. The command does not start workflows,
+edit GitHub, or require a model or the Factory App signing key.
+
 ## Files
 
 ```
