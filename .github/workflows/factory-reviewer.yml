@@ -246,7 +246,16 @@ jobs:
           PR: ${{ needs.pick.outputs.pr }}
         run: |
           set -euo pipefail
-          lenses="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json files --jq '.files[].path' | node scripts/factory/pick-lenses.mjs)"
+          # Bootstrap: until the picker lands on the default branch, this
+          # checkout (trusted main) has no script to run. That must degrade to
+          # "no lenses", never fail the review — the Change that adds the
+          # picker is itself reviewed by the pre-picker constitution.
+          if [ -f scripts/factory/pick-lenses.mjs ]; then
+            lenses="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json files --jq '.files[].path' | node scripts/factory/pick-lenses.mjs)"
+          else
+            lenses=""
+            echo "::warning title=Expert lenses::picker not on the default branch yet — reviewing without lenses"
+          fi
           echo "lenses=$lenses" >> "$GITHUB_OUTPUT"
           echo "Expert lenses for #${PR}: ${lenses:-none}"
       - name: Review the Change
@@ -281,7 +290,10 @@ jobs:
             consult each at most once via the task tool (`daily/<lens>`) before you judge, per
             `.opencode/agents/reviewer.md` → Expert lenses: pass the PR number, its changed paths
             and the evidence already on the Change; attribute what survives your own re-read by
-            lens (`[ux] …`). When none are named, do not delegate.
+            lens (`[ux] …`). If your agent definition does not admit `daily/*` subagents (the
+            pre-picker constitution, e.g. while this very Change is unmerged), proceed without
+            delegation and say so in one line — never retry a refused delegation. When none are
+            named, do not delegate.
 
             Read candidate files with `git show ${{ steps.current.outputs.expected }}:<path>`.
             This checkout holds trusted main instructions. The fetched commit is the review target.
