@@ -62,8 +62,11 @@ one meaning. The slow gates stay out of the hook: run `pnpm test:e2e` and the Gr
 `:app`/`:wear` builds yourself before handing a Change back. GATE 2 is GitHub CI, which
 repeats GATE 1 and adds Playwright, the Android builds and Lighthouse.
 
-A Change over **400 changed lines or 20 files** fails GATE 1 and must **split and hand back**
-— never silently truncate. The one exception a Change may claim without being split: a
+A Change over **400 changed lines or 20 files** is **approved as-is over the advisory cap**
+(GATE 1 warns and proceeds; owner, 2026-12-10). The factory splits when splitting is coherent
+and approves as-is otherwise — size is never an owner decision, not least because the cap
+counts the repair fixes and tests a review demanded on top of the original slice. Never
+silently truncate. The one exception a Change may claim without being split: a
 change and the test harness that re-encodes its invariant are one unit, because neither half
 is correct alone. Claim it in the PR body rather than silently exceeding. The cap governs a
 **factory Change** (one ticket); a human-driven integration wave PR may exceed it only when

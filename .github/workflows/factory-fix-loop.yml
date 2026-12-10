@@ -367,6 +367,12 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # The workflow's repo-local git identity does not reach commits the
+          # agent runtime makes itself; env does, whichever path commits.
+          GIT_AUTHOR_NAME: "convocarados-factory[bot]"
+          GIT_AUTHOR_EMAIL: "convocarados-factory[bot]@users.noreply.github.com"
+          GIT_COMMITTER_NAME: "convocarados-factory[bot]"
+          GIT_COMMITTER_EMAIL: "convocarados-factory[bot]@users.noreply.github.com"
           REPAIR_PROMPT: |
             Repair pull request #${{ needs.ledger.outputs.pr }} as the Fixer, in repair mode.
 
@@ -399,6 +405,11 @@ jobs:
             question and recommendation strings (at most 2000 characters each) only for that
             concrete unresolved owner choice. For technical blockers, omit this file.
             Never guess the owner's decision.
+            If a failure unrelated to this Change blocks you — a missing environment file,
+            another open Change or Issue, a provider outage — do not ask the owner. Write
+            `.factory-handoff/blocker.md`: first line the blocker title, the rest the evidence
+            (failing command, run URL, what unblocks it). The trusted writer files one Issue
+            from it, parks this Change, and the factory resumes on its own when that Issue closes.
         run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
       - name: Verify the completed integration
@@ -522,6 +533,30 @@ jobs:
           case "$current" in 0) ;; 10) exit 0 ;; *) exit "$current" ;; esac
           if [ "$ROUND_RESULT" != "success" ]; then
             mkdir -p "$HANDOFF_DIR"
+            # Parked on an unrelated blocker: file (or reuse) one Issue for it,
+            # hold this Change under factory:blocked, and let the decisions
+            # sweep resume it when the blocker closes. The owner is never the
+            # resume mechanism for a failure the Change did not cause.
+            if [ -s "$HANDOFF_DIR/blocker.md" ]; then
+              title="$(head -n 1 "$HANDOFF_DIR/blocker.md" | cut -c1-200)"
+              slug="$(printf '%s' "$title" | sha256sum | cut -c1-12)"
+              blocker="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""')"
+              if [ -z "$blocker" ]; then
+                { head -c 10000 "$HANDOFF_DIR/blocker.md"; echo; echo "<!-- factory:blocker:$slug -->"; } > "$HANDOFF_DIR/blocker-issue.md"
+                url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
+                blocker="$(printf '%s' "$url" | grep -o '[0-9]*$')"
+              fi
+              {
+                echo "<!-- factory:blocked-by:#$blocker -->"
+                echo "**Parked on an unrelated blocker.** This round cannot proceed until #$blocker is resolved; the work is retained, not lost. The factory resumes this Change on its own when #$blocker closes — no owner action needed."
+                echo
+                echo "Blocked by #$blocker. Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              } > "$HANDOFF_DIR/decision.md"
+              if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
+              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked
+              exit 0
+            fi
             # What failed decides who answers it. A round that died mechanically
             # is not a disagreement for the owner, and holding it cost nothing
             # but made a transient fault permanent while the Attempt budget was
@@ -548,14 +583,15 @@ jobs:
               exit 0
             fi
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
-            node --input-type=module -e '
+            BLOCK_FACTS="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,mergeable --jq '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable' 2>/dev/null || true)"
+            BLOCK_FACTS="$BLOCK_FACTS" node --input-type=module -e '
               import {readFileSync, writeFileSync} from "node:fs";
               import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";
               import {loadConfig} from "./scripts/factory/config.mjs";
               const dir = process.env.HANDOFF_DIR;
               const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
               const question = read("owner-question.json");
-              const report = blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question);
+              const report = blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question, process.env.BLOCK_FACTS);
               writeFileSync(`${dir}/decision.md`, `${report}\n\nRun and retained artifacts: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}\n\n`);
             '
             if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi

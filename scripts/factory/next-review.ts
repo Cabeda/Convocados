@@ -63,6 +63,27 @@ function gh<T>(args: string[]): T {
 
 function main(): number {
   const repo = process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados";
+  // `--only <n>`: the dispatch/event pickers used to take their number on
+  // faith, so a push, its relay dispatch, and the schedule could each review
+  // the same head and post the same verdict two or three times (#2275 got
+  // four). Asked about one Change, answer with the same predicate.
+  const onlyAt = process.argv.indexOf("--only");
+  if (onlyAt >= 0) {
+    const only = Number(process.argv[onlyAt + 1]);
+    if (!Number.isSafeInteger(only) || only < 1) throw new Error("--only needs a positive PR number");
+    const pr = gh<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[]; isDraft: boolean; isCrossRepository: boolean }>([
+      "pr", "view", String(only), "--repo", repo,
+      "--json", "number,headRefName,headRefOid,comments,reviews,isDraft,isCrossRepository",
+    ]);
+    const next = pickReview([{
+      number: pr.number, isDraft: pr.isDraft, isCrossRepository: pr.isCrossRepository,
+      headRefName: pr.headRefName, headRefOid: pr.headRefOid, entries: reviewEntries(pr as never),
+    }]);
+    const file = process.env.GITHUB_OUTPUT;
+    if (file) appendFileSync(file, `pr=${next?.number ?? ""}\n`);
+    else console.log(next?.number ?? "");
+    return 0;
+  }
   const raw = gh<
     Array<{ number: number; headRefName: string; headRefOid: string; comments: unknown[]; reviews: unknown[]; isDraft: boolean; isCrossRepository: boolean }>
   >([

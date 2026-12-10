@@ -3,13 +3,21 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig, resolveRole } from "./config.mjs";
-import { blockNotice, reportedBlockKind } from "./block-report.ts";
+import { blockNotice, latestBlockedBy, reportedBlockKind } from "./block-report.ts";
 
 interface Comment { body?: string; author?: { login?: string } }
-/** An authenticated owner command explicitly renews the bounded repair budget. */
+const UNBLOCK_PUBLISHERS = new Set(["convocarados-factory[bot]", "github-actions[bot]"]);
+
+/**
+ * An authenticated owner command explicitly renews the bounded repair budget.
+ * So does a publisher's unblock ack: when the Issue a Change was parked on
+ * closes, the decisions sweep resumes it without the owner, and the rounds
+ * spent before parking must not count against the resumed work.
+ */
 export function activeAttempts<T extends Comment>(comments: T[], owner: string): T[] {
   const resumed = comments.findLastIndex((comment) =>
-    comment.author?.login === owner && comment.body?.trim() === "/factory resume");
+    (comment.author?.login === owner && comment.body?.trim() === "/factory resume") ||
+    (UNBLOCK_PUBLISHERS.has(comment.author?.login ?? "") && (comment.body ?? "").includes("<!-- factory:unblocked:")));
   return comments.slice(resumed + 1);
 }
 
@@ -60,6 +68,25 @@ function main(): void {
     const since = lastBlock?.created_at ?? "";
     const decision = comments.findLast((comment: { body: string; created_at: string; user: { login: string } }) =>
       comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at > since);
+    // Parked on an unrelated blocker: the factory resumes it on its own once
+    // the blocker Issue closes. No owner command, no decision block.
+    if (held && !pending) {
+      const blocker = latestBlockedBy(comments.map((comment: { body: string }) => comment.body));
+      if (blocker) {
+        const [blockerIssue] = get(`issues/${blocker}`);
+        if (blockerIssue?.state === "closed") {
+          const ack = `<!-- factory:unblocked:${blocker} -->`;
+          if (!comments.some((comment: { body: string }) => comment.body.includes(ack))) {
+            gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${ack}\nBlocker #${blocker} is closed. Resuming this work with a renewed attempt budget.`);
+          }
+          for (const label of heldLabels) {
+            if (issue.labels.some((current) => current.name === label)) removeLabel(label);
+          }
+          resumed = true;
+          continue;
+        }
+      }
+    }
     const marker = `<!-- factory:decision:${lastBlock?.id ?? issue.number} -->`;
     let notified = comments.some((comment: { body: string }) => comment.body.includes(marker));
     if (!notified && issue.pull_request && lastBlock?.label?.name === "needs-human") {
@@ -99,7 +126,16 @@ function main(): void {
     if (held && !notified) {
       const kind = reportedBlockKind(comments.map((comment: { body: string; created_at: string; user: { login: string } }) =>
         ({ body: comment.body, author: comment.user.login, createdAt: comment.created_at })), since, publishers);
-      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n${blockNotice(kind, owner)}`);
+      // A block that does not say which head it is about goes stale silently:
+      // bases move dozens of commits a day here. Name the head when we can.
+      let facts = "";
+      if (issue.pull_request) {
+        try {
+          const [pr] = get(`pulls/${issue.number}`);
+          facts = `head ${String(pr.head?.sha ?? "?").slice(0, 7)} into ${pr.base?.ref ?? "?"}, mergeable=${pr.mergeable ?? "unknown"}`;
+        } catch { facts = ""; }
+      }
+      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n${blockNotice(kind, owner, undefined, facts)}`);
     }
   }
   const output = pick ? `targets=${JSON.stringify(targets.sort((a, b) => a - b))}` : `resumed=${resumed}`;

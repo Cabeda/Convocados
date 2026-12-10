@@ -74,12 +74,14 @@ jobs:
           DISPATCH_PR: ${{ inputs.pr }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            echo "pr=$EVENT_PR" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -n "${DISPATCH_PR:-}" ]; then
-            echo "pr=$DISPATCH_PR" >> "$GITHUB_OUTPUT"
+          # Event and dispatch picks answer the same predicate as the schedule
+          # (`--only`): a head that already carries a signed verdict is not
+          # reviewed again. Taking the number on faith let a push, its relay
+          # dispatch, and the next cron each post the same verdict (#2275: four).
+          target="${DISPATCH_PR:-}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then target="$EVENT_PR"; fi
+          if [ -n "$target" ]; then
+            node scripts/factory/next-review.ts --only "$target"
             exit 0
           fi
           node scripts/factory/next-review.ts
@@ -242,6 +244,11 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Env reaches commits the runtime makes itself, not just git config.
+          GIT_AUTHOR_NAME: "convocarados-factory[bot]"
+          GIT_AUTHOR_EMAIL: "convocarados-factory[bot]@users.noreply.github.com"
+          GIT_COMMITTER_NAME: "convocarados-factory[bot]"
+          GIT_COMMITTER_EMAIL: "convocarados-factory[bot]@users.noreply.github.com"
           REVIEW_PROMPT: |
             Review pull request #${{ needs.pick.outputs.pr }} as the Delivery Factory's
             Reviewer, following `.opencode/agents/reviewer.md`.
@@ -343,18 +350,22 @@ jobs:
           fi
           body=.factory-review/review.md
           verdict="$(cat .factory-review/verdict 2>/dev/null || echo "")"
+          # A review always leaves a verdict (owner, 2026-12-10). A run killed
+          # by its step limit wrote no body — and sometimes no verdict file.
+          # Posting nothing made the head look unreviewed, so every later
+          # trigger re-ran the review and re-posted it. Synthesize the honest
+          # body instead: no review finished, so this head is refused until a
+          # review of it completes. The publisher signs it like any verdict.
           if [ ! -s "$body" ] || ! LC_ALL=C grep -q '[^[:space:]]' "$body"; then
-            # Nothing to post. This is not a merge decision: the gate reads the
-            # signed verdict marker, and a review that wrote none is `no review
-            # has named its head` — a refusal it reaches on its own. Failing the
-            # step instead reddened `reviewer` on every open Change, which read
-            # as "all PRs are broken" while telling the gate nothing new.
-            echo "::warning title=Review did not finish::The Reviewer wrote no body and no verdict. The merge gate treats a missing verdict as a refusal."
-            exit 0
+            # Even a verdict file that says approve proves nothing without the
+            # review it was verdict on: unfinished is refused, always.
+            verdict="refuse"
+            printf '%s\n' "Verdict: $verdict" "" "The Reviewer did not finish writing its review for this head, so no findings were produced. A missing review is never an approval: this Change needs a completed review of this head before it can merge." > "$body"
+            echo "::warning title=Review did not finish::The Reviewer wrote no body; posting a synthesized $verdict verdict so this head has one."
           fi
           case "$verdict" in
             approve|refuse) ;;
-            *) echo "No verdict; posting the body without a marker." >&2 ;;
+            *) verdict="refuse" ;;
           esac
           head="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
           # The agent spends 3-20 minutes; a push can land while it reads. Signing
@@ -365,6 +376,13 @@ jobs:
             mkdir -p .factory-review
             echo "superseded" > .factory-review/superseded
             echo "::notice title=Reviewer::superseded — a newer push ($head) owns this review"
+            exit 0
+          fi
+          # One signed verdict per head. Pickers already skip a signed head;
+          # this is the belt: a queued run that started before that verdict
+          # landed must not post it a second time.
+          if gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[].body' | grep -q "factory:reviewed:$head:"; then
+            echo "::notice title=Reviewer::head $head already carries a signed verdict; not posting again"
             exit 0
           fi
           # Sign head **and** verdict: a refusal's signature replayed with an

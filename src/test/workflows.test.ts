@@ -656,6 +656,21 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
   });
 
+  it("always leaves a signed verdict and never posts the same head twice", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
+    // A step-limit kill wrote no body: the publisher synthesizes the honest
+    // one instead of posting nothing and looking unreviewed to every trigger.
+    expect(sign).toContain("did not finish writing its review");
+    expect(sign).toContain('verdict="refuse"');
+    // One signed verdict per head, whatever raced to post it first.
+    expect(sign).toContain("already carries a signed verdict");
+    expect(sign).toContain("factory:reviewed:");
+    // Event and dispatch picks run the same predicate as the schedule.
+    expect(raw).toContain("next-review.ts --only");
+  });
+
   it("caps the step and serialises rather than cancelling", () => {
     const doc = reviewer();
     // Serialised, not cancelled: the janitor dispatches review twice per tick,

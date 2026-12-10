@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
 import { blockNotice } from "../../scripts/factory/block-report.ts";
+import { activeAttempts } from "../../scripts/factory/decisions.ts";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
@@ -189,6 +190,20 @@ describe("owner decision controller CLI", () => {
       expect(() => f.run("7/comments")).toThrow();
       expect(f.calls()).toHaveLength(1);
     } finally { f.cleanup(); }
+  });
+});
+
+describe("attempt budget after an automatic unblock", () => {
+  const owner = loadConfig().owner;
+  const attempt = { body: "factory: attempt <review> (1/10)", author: { login: "convocarados-factory[bot]" } };
+  it("renews the budget when a publisher posts the unblock ack", () => {
+    const comments = [attempt, { body: "<!-- factory:unblocked:44 -->\nBlocker closed.", author: { login: "convocarados-factory[bot]" } }];
+    expect(activeAttempts(comments, owner)).toEqual([]);
+    expect(activeAttempts([...comments, attempt], owner)).toEqual([attempt]);
+  });
+  it("does not let a stranger forge a budget renewal with the same words", () => {
+    const comments = [{ body: "<!-- factory:unblocked:44 -->", author: { login: "anyone" } }, attempt];
+    expect(activeAttempts(comments, owner)).toHaveLength(2);
   });
 });
 

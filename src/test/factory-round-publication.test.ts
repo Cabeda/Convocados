@@ -94,6 +94,27 @@ describe("repair publication follows validated work", () => {
       expect(() => repairBody(dir, target, run, true)).toThrow(); expect(run).toHaveBeenCalledTimes(1);
     }
   });
+  it("publishes a body that closes nothing and applies the no-issue label itself", () => {
+    const bare = "## Summary\nSlice of a larger Issue\n## Evidence\nRegression output\n## Merge Danger\nTwo-way\n";
+    writeFileSync(path.join(dir, "pr-body.md"), bare);
+    const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: bare, headRefOid: target.head }));
+    repairBody(dir, target, run, false); expect(run).toHaveBeenCalledTimes(1);
+    run.mockClear(); repairBody(dir, target, run, true);
+    expect(run.mock.calls[1][1]).toContain("--body-file");
+    expect(run.mock.calls[2][1]).toEqual(["pr", "edit", "11", "--repo", target.repository, "--add-label", "no-issue"]);
+    // Dropping an existing closing reference still fails: nothing may be hidden.
+    const run2 = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
+    expect(() => repairBody(dir, target, run2, true)).toThrow();
+  });
+  it("parks an unrelated blocker before it can spend the round budget or ask the owner", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
+    const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("kind="));
+    expect(failure).toContain("blocker.md");
+    expect(failure).toContain("factory:blocked-by:#");
+    expect(failure).toContain("--add-label factory:blocked");
+    expect(failure).not.toContain("--add-label needs-human");
+  });
   it("accepts the section headings in the casing the Change already uses", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
     const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
