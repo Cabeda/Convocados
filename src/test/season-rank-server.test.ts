@@ -322,6 +322,36 @@ describe("getViewerGameRank", () => {
     // Inside the window but never stored as a qualifying game for this Season.
     expect(await getViewerGameRank(event.id, { ...finalGame, dateTime: new Date("2026-01-20T00:00:00Z") }, "A")).toBeNull();
   });
+
+  it("counts a Game on the closing calendar day and rejects the next day", async () => {
+    // Season closes at midnight on the 31st: the whole closing day still counts
+    // for the table, so the reveal must find that Season too (ADR 0037).
+    const { event } = await seed({}, { registrationClosesAt: new Date("2026-01-31T00:00:00Z") });
+    const closing = {
+      dateTime: new Date("2026-01-31T18:00:00Z"),
+      status: "played",
+      isFriendly: false,
+      scoreOne: 1,
+      scoreTwo: 0,
+      teamOneName: "T1",
+      teamTwoName: "T2",
+      teamsSnapshot: JSON.stringify([
+        { team: "T1", players: [{ name: "A", order: 0 }] },
+        { team: "T2", players: [{ name: "B", order: 0 }] },
+      ]),
+    };
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...closing } });
+    const closingGame = await mirrorGame(event.id, closing);
+
+    const rank = await getViewerGameRank(event.id, { ...closing, id: closingGame.id }, "A");
+    expect(rank).toMatchObject({ counted: true, delta: 3, before: 6, after: 9 });
+    expect(await getViewerRankStanding(event.id, { id: closingGame.id, dateTime: closing.dateTime, isFriendly: false }, "A")).not.toBeNull();
+
+    const nextDay = { ...closing, dateTime: new Date("2026-02-01T00:00:00Z"), scoreOne: 5, scoreTwo: 0 };
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...nextDay } });
+    const nextGame = await mirrorGame(event.id, nextDay);
+    expect(await getViewerGameRank(event.id, { ...nextDay, id: nextGame.id }, "A")).toBeNull();
+  });
 });
 
 describe("getViewerRankStanding", () => {
