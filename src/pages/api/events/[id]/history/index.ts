@@ -120,7 +120,15 @@ export const GET: APIRoute = async ({ params, request }) => {
     orderBy: { dateTime: "asc" },
     select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true },
   });
-  const eloMap = computeHistoryDeltas(allHistory);
+  // The replay deltas are derived from the same durable lineups the card
+  // serves, so a purged/merged name cannot survive in eloUpdates.
+  const servedTeamsByHistoryId = await servedTeamsSnapshots(
+    event.id,
+    allHistory.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+  );
+  const eloMap = computeHistoryDeltas(
+    allHistory.map((h) => ({ ...h, teamsSnapshot: servedTeamsByHistoryId.get(h.id) ?? null })),
+  );
 
   // Merge legacy GameHistory + new Game rows into a unified response
   // ADR 0016 / 5rhgs71k: when the occurrence's Game exists, its GamePayment
@@ -155,10 +163,6 @@ export const GET: APIRoute = async ({ params, request }) => {
   // Game; the frozen GameHistory snapshot is residue and is returned only for a
   // pre-Game (pre-backfill) row. Without this, a purge/merge that stopped
   // scrubbing the blob would still render the removed name on the card.
-  const servedTeamsByHistoryId = await servedTeamsSnapshots(
-    event.id,
-    history.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-  );
 
   const legacyMapped = history.map((h) => ({
     id: h.id,

@@ -96,6 +96,24 @@ describe("backfillUnifiedModel — historical GameHistory", () => {
     expect(await prisma.gameHistory.count({ where: { id: history.id } })).toBe(1);
   });
 
+  it("serialises two concurrent expands so one occurrence gets exactly one Game", async () => {
+    const event = await seedEvent();
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 6, scoreTwo: 3,
+        teamsSnapshot,
+      },
+    });
+
+    await Promise.all([
+      backfillUnifiedModel({ eventId: event.id }),
+      backfillUnifiedModel({ eventId: event.id }),
+    ]);
+
+    expect(await prisma.game.count({ where: { eventId: event.id } })).toBe(1);
+  });
+
   it("is idempotent — a second run creates nothing and duplicates nothing", async () => {
     const event = await seedEvent();
     await prisma.gameHistory.create({

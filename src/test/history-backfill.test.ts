@@ -15,6 +15,7 @@ const mockGetSession = vi.mocked(getSession);
 
 import { POST } from "~/pages/api/events/[id]/history/index";
 import { POST as POST_APPROVE } from "~/pages/api/events/[id]/history/[historyId]/approve-elo";
+import { DELETE as DELETE_PURGE } from "~/pages/api/events/[id]/purge-player";
 
 function ctx(params: Record<string, string>, body?: unknown, method = "POST") {
   const request = new Request("http://localhost/api/test", {
@@ -225,6 +226,42 @@ describe("Approve ELO for Historical Game API", () => {
     const ratings = await prisma.playerRating.findMany({ where: { eventId: event.id } });
     expect(ratings).toHaveLength(4);
     expect(ratings.some((r) => r.name === "Player1")).toBe(true);
+  });
+
+  it("approves from the durable lineup after a purge, not the frozen snapshot", async () => {
+    const event = await seedEvent("owner1");
+    const snapshot = JSON.stringify([
+      { team: "Team A", players: [{ name: "Alice", order: 0 }] },
+      { team: "Team B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date("2024-02-15T10:00:00Z"),
+        teamOneName: "Team A",
+        teamTwoName: "Team B",
+        scoreOne: 1,
+        scoreTwo: 0,
+        teamsSnapshot: snapshot,
+        source: "historical",
+        eloProcessed: false,
+      },
+    });
+
+    // Purge Bob. The occurrence now has one team's worth of durable players,
+    // so the purge's own recalculation skips it and leaves the row unapproved.
+    const purge = await DELETE_PURGE(ctx({ id: event.id }, { name: "Bob" }, "DELETE"));
+    expect(purge.status).toBe(200);
+    const afterPurge = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(afterPurge!.eloProcessed).toBe(false);
+
+    // Approve ELO: the removed name lives only in the frozen snapshot.
+    const res = await POST_APPROVE(ctx({ id: event.id, historyId: history.id }, {}));
+    expect(res.status).toBe(400);
+
+    expect(
+      await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Bob" } } }),
+    ).toBeNull();
   });
 
   it("returns 404 for non-existent game", async () => {

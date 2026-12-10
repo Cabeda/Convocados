@@ -291,7 +291,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const history = await prisma.gameHistory.create({
       data: {
         eventId: "e-purge", dateTime, status: "played",
-        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0, teamsSnapshot: snapshot,
       },
     });
 
@@ -307,11 +307,15 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
     expect(listEntry).toBeTruthy();
     expect(snapshotNames(listEntry.teamsSnapshot)).not.toContain("Alice");
+    // eloUpdates are replayed from the same durable lineup, so the removed
+    // name cannot survive in the rest of the response either.
+    expect(JSON.stringify(list)).not.toContain("Alice");
 
     const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
     expect(detailRes.status).toBe(200);
     const detail = await detailRes.json();
     expect(snapshotNames(detail.teamsSnapshot)).not.toContain("Alice");
+    expect(JSON.stringify(detail)).not.toContain("Alice");
   });
 
   it("does not re-add a purged name to the Game after the identity returns", async () => {

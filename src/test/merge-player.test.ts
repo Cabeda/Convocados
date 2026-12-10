@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { POST } from "~/pages/api/events/[id]/merge-player";
-import { checkOwnership } from "~/lib/auth.helpers.server";
+import { POST as POST_APPROVE } from "~/pages/api/events/[id]/history/[historyId]/approve-elo";
+import { checkOwnership, getSession } from "~/lib/auth.helpers.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { occurrenceRoster } from "~/lib/gameRoster.server";
@@ -11,6 +12,7 @@ import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[history
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   checkOwnership: vi.fn(),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
   getSession: vi.fn(),
 }));
 
@@ -34,6 +36,18 @@ function ctx(eventId: string, body: any, ownership: { isOwner: boolean; isAdmin:
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+    }),
+  } as any;
+}
+
+function approveCtx(eventId: string, historyId: string) {
+  vi.mocked(getSession).mockResolvedValue({ user: { id: "owner", name: "Owner" } } as any);
+  return {
+    params: { id: eventId, historyId },
+    request: new Request(`http://localhost/api/events/${eventId}/history/${historyId}/approve-elo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
     }),
   } as any;
 }
@@ -168,6 +182,50 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(frozen!.teamsSnapshot).toBe(snapshot);
   });
 
+  it("approves ELO from the durable lineup after a merge, not the frozen snapshot", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1050, gamesPlayed: 1 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1020 } });
+
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }, { name: "Other", order: 1 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date("2026-02-10"),
+        status: "played",
+        teamOneName: "A",
+        teamTwoName: "B",
+        scoreOne: 3,
+        scoreTwo: 1,
+        teamsSnapshot: snapshot,
+        source: "historical",
+        eloProcessed: false,
+      },
+    });
+
+    const merge = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(merge.status).toBe(200);
+    expect((await prisma.gameHistory.findUnique({ where: { id: history.id } }))!.eloProcessed).toBe(false);
+
+    const res = await POST_APPROVE(approveCtx(event.id, history.id));
+    expect(res.status).toBe(200);
+
+    // The target owns the game; the merged-away name is credited nothing.
+    expect(
+      await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Gonçalo" } } }),
+    ).toBeNull();
+    const target = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Gonçalo Silva" } },
+    });
+    expect(target?.userId).toBe(user.id);
+    expect(target?.gamesPlayed).toBe(1);
+  });
+
   it("does not serve the merged-away name from the snapshot when the occurrence's roll is empty", async () => {
     const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
     const event = await seedEvent({ eloEnabled: false });
@@ -221,7 +279,7 @@ describe("POST /api/events/[id]/merge-player", () => {
     const history = await prisma.gameHistory.create({
       data: {
         eventId: event.id, dateTime, status: "played",
-        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0, teamsSnapshot: snapshot,
       },
     });
 
@@ -236,11 +294,14 @@ describe("POST /api/events/[id]/merge-player", () => {
     const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
     expect(listEntry).toBeTruthy();
     expect(snapshotNames(listEntry.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+    // eloUpdates replay the durable lineup too, never the merged-away name.
+    expect((listEntry.eloUpdates ?? []).map((u: any) => u.name)).not.toContain("Gonçalo");
 
     const detailRes = await getHistoryEntry(getCtx(event.id, history.id));
     expect(detailRes.status).toBe(200);
     const detail = await detailRes.json();
     expect(snapshotNames(detail.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+    expect((detail.eloUpdates ?? []).map((u: any) => u.name)).not.toContain("Gonçalo");
   });
 
   it("inherits userId from source when target has none", async () => {

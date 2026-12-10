@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../../../lib/db.server";
 import { processGame } from "../../../../../../lib/elo.server";
+import { loadReplayLineup } from "../../../../../../lib/gameRoster.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { authorizeEventMutation } from "../../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
@@ -45,19 +46,36 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "ELO has already been processed for this game." }, { status: 400 });
   }
 
-  if (!historyEntry.teamsSnapshot || historyEntry.scoreOne === null || historyEntry.scoreTwo === null) {
+  if (historyEntry.scoreOne === null || historyEntry.scoreTwo === null) {
     return Response.json(
       { error: "Cannot process ELO: missing teams or scores." },
       { status: 400 },
     );
   }
 
+  // Who played comes from the durable Game lineup (the same read the replay
+  // uses); the frozen snapshot is residue and only serves a pre-backfill row.
+  // Approving from the snapshot after a purge/merge credits the removed name.
+  const lineup = await loadReplayLineup(params.id ?? "", {
+    id: historyEntry.id,
+    dateTime: historyEntry.dateTime,
+  });
+  if (!lineup) {
+    return Response.json(
+      { error: "Cannot process ELO: missing teams or scores." },
+      { status: 400 },
+    );
+  }
+  const teams = lineup.map(({ name: team, players }) => ({
+    team,
+    players: players.map((player, order) => ({ name: player, order })),
+  }));
+
   // Process the ELO update
-  const teamsSnapshot = JSON.parse(historyEntry.teamsSnapshot);
   await processGame(
     (params.id ?? ""),
     historyEntry.id,
-    teamsSnapshot,
+    teams,
     historyEntry.scoreOne,
     historyEntry.scoreTwo,
   );

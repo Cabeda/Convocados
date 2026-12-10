@@ -25,7 +25,7 @@ import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
-import { servedTeamsSnapshot } from "../../../../../lib/gameRoster.server";
+import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
 import { resolveMirrorGame, applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
 const log = createLogger("history-patch");
@@ -84,6 +84,20 @@ async function buildSnapshotForGame(eventId: string, game: { id: string; dateTim
   };
 }
 
+/**
+ * The lineups ELO processing must credit: the durable Game roll when the
+ * occurrence has a Game, the frozen snapshot only for a pre-backfill row.
+ * Reading the snapshot after a purge/merge credits the removed identity.
+ */
+async function processLineups(eventId: string, entry: { id: string; dateTime: Date }) {
+  const lineup = await loadReplayLineup(eventId, { id: entry.id, dateTime: entry.dateTime });
+  if (!lineup) return null;
+  return lineup.map(({ name: team, players }) => ({
+    team,
+    players: players.map((player, order) => ({ name: player, order })),
+  }));
+}
+
 // GET /api/events/[id]/history/[historyId] — single history entry
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -122,7 +136,19 @@ export const GET: APIRoute = async ({ params, request }) => {
   // a 404, not a read granted by an unrelated Event's finances grant.
   const gh = await prisma.gameHistory.findFirst({ where: { id: params.historyId, eventId } });
   if (gh) {
-    const eloUpdates = hideCompetitive ? null : (computeHistoryDeltas(await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } })).get(gh.id) ?? null);
+    // The replay deltas are derived from the same durable lineups the roster
+    // read serves, so a purged/merged name cannot survive in eloUpdates.
+    let eloUpdates = null;
+    if (!hideCompetitive) {
+      const historyRows = await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } });
+      const served = await servedTeamsSnapshots(
+        eventId,
+        historyRows.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+      );
+      eloUpdates = computeHistoryDeltas(
+        historyRows.map((h) => ({ ...h, teamsSnapshot: served.get(h.id) ?? null })),
+      ).get(gh.id) ?? null;
+    }
     // Resolve the source Game (same occurrence) so payments read from the
     // durable GamePayment rows instead of the stale legacy snapshot.
     const sourceGame = await prisma.game.findFirst({
@@ -393,10 +419,11 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     if (entry.eloProcessed && body.isFriendly) {
       // Was competitive + processed → now friendly: recalculate to exclude this game
       await recalculateAllRatings(params.id!);
-    } else if (!body.isFriendly && !entry.eloProcessed && entry.scoreOne !== null && entry.scoreTwo !== null && entry.teamsSnapshot) {
-      // Was friendly → now competitive with score: process ELO
-      const teams = JSON.parse(entry.teamsSnapshot);
-      await processGame(params.id!, entry.id, teams, entry.scoreOne, entry.scoreTwo);
+    } else if (!body.isFriendly && !entry.eloProcessed && entry.scoreOne !== null && entry.scoreTwo !== null) {
+      // Was friendly → now competitive with score: process ELO from the
+      // durable lineup, never the frozen snapshot a purge/merge left behind.
+      const teams = await processLineups(params.id!, entry);
+      if (teams) await processGame(params.id!, entry.id, teams, entry.scoreOne, entry.scoreTwo);
     }
 
     return Response.json({
@@ -729,11 +756,13 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     updated.status === "played" &&
     finalScoreOne !== null &&
     finalScoreTwo !== null &&
-    updated.teamsSnapshot &&
     !updated.eloProcessed
   ) {
     try {
-      await processGame((params.id ?? ""), updated.id, JSON.parse(updated.teamsSnapshot), finalScoreOne, finalScoreTwo);
+      // The durable Game lineup is the authority; the frozen snapshot is only
+      // the fallback for an occurrence that has no Game yet.
+      const teams = await processLineups(params.id ?? "", updated);
+      if (teams) await processGame((params.id ?? ""), updated.id, teams, finalScoreOne, finalScoreTwo);
     } catch { /* ELO processing is best-effort */ }
   }
 
@@ -752,11 +781,11 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   if (
     updated.status === "played" &&
     finalScoreOne !== null &&
-    finalScoreTwo !== null &&
-    updated.teamsSnapshot
+    finalScoreTwo !== null
   ) {
     try {
-      const snapshot = JSON.parse(updated.teamsSnapshot);
+      const snapshot = await processLineups(params.id ?? "", updated);
+      if (!snapshot) throw new Error("no lineup");
       const ratings = await prisma.playerRating.findMany({ where: { eventId: params.id } });
       const playerInfos = ratings.map((r) => ({
         name: r.name,

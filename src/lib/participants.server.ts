@@ -85,17 +85,19 @@ async function settledGameEventPlayer(
   const game = await settledGame(event, occurrenceDt, hasReset);
 
   if (game) {
-    const onTeams = await prisma.gameParticipant.findFirst({
-      where: { ...activeParticipantsWhere(game.id), eventPlayer: { userId } },
-      select: { eventPlayer: { select: { id: true, name: true } } },
+    const roster = await prisma.gameParticipant.findMany({
+      where: activeParticipantsWhere(game.id),
+      select: { team: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
     });
+    const onTeams = roster.find((p) => p.eventPlayer.userId === userId)?.eventPlayer;
     // Once the game has a settled lineup, the drawn teams are the authority:
-    // being on the roster is not the same as having played this game.
-    const playedNames = new Set(
-      namesFromTeamsSnapshot(latestHistory?.teamsSnapshot).map(normalizeName),
-    );
-    if (onTeams && (playedNames.size === 0 || playedNames.has(normalizeName(onTeams.eventPlayer.name)))) {
-      return onTeams.eventPlayer;
+    // being on the roster is not the same as having played this game. A Game's
+    // durable roll — including one renamed by a claim/merge — is that lineup;
+    // when the durable rows carry no team assignment, the frozen names still
+    // distinguish a drawn player from a bench row.
+    const playedNames = playedNamesFromDurableRoster(roster, latestHistory?.teamsSnapshot);
+    if (onTeams && (playedNames.size === 0 || playedNames.has(normalizeName(onTeams.name)))) {
+      return onTeams;
     }
 
     if (includePayments) {
@@ -217,6 +219,31 @@ async function resolveOccurrenceGames(
 }
 
 /**
+ * The players a settled Game drew: its durable team assignments when present.
+ * A Game whose rows carry no team (a live roster that was never drawn) falls
+ * back to the frozen names to separate the drawn players from the bench.
+ */
+function playedNamesFromDurableRoster<T extends { team: string | null; eventPlayer: { name: string } }>(
+  roster: T[],
+  teamsSnapshot: string | null | undefined,
+): Set<string> {
+  const drawn = roster.filter((p) => p.team !== null);
+  if (drawn.length > 0) return new Set(drawn.map((p) => normalizeName(p.eventPlayer.name)));
+  const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
+  if (names.size > 0) return names;
+  return new Set(roster.map((p) => normalizeName(p.eventPlayer.name)));
+}
+
+function drawnFromDurableRoster<T extends { team: string | null; eventPlayer: { name: string } }>(
+  roster: T[],
+  teamsSnapshot: string | null | undefined,
+): T[] {
+  const names = playedNamesFromDurableRoster(roster, teamsSnapshot);
+  if (names.size === 0) return roster;
+  return roster.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+}
+
+/**
  * The participants actually drawn into the settled teams. Being on the roster
  * is not the same as having played: a settled lineup is the authority, and the
  * single and batched lookups must apply that rule identically.
@@ -225,6 +252,12 @@ function drawnParticipants(
   roster: SettledOccurrenceRoster,
   teamsSnapshot: string | null | undefined,
 ): SettledOccurrenceRoster["participants"] {
+  // A Game's durable roll is the lineup, including a roll renamed by a claim
+  // or merge; the frozen snapshot is residue and only bridges a pre-durable
+  // occurrence that has no roster rows at all.
+  if (roster.gameId && roster.durable) {
+    return drawnFromDurableRoster(roster.participants, teamsSnapshot);
+  }
   const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
   if (names.size === 0) return roster.participants;
   return roster.participants.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
@@ -252,7 +285,10 @@ function legacyEligibleVoterCount(
 interface SettledOccurrenceRoster {
   gameId: string | null;
   durable: boolean;
-  participants: Array<{ eventPlayer: { id: string; name: string; userId: string | null } }>;
+  participants: Array<{
+    team: string | null;
+    eventPlayer: { id: string; name: string; userId: string | null };
+  }>;
   linked: Array<{ id: string; name: string; userId: string | null }>;
   /** Accounts linked to a row on this Game's payment roll (`includePayments`). */
   paymentUserIds: Set<string>;
@@ -279,9 +315,9 @@ async function settledOccurrenceRosters(
     gameIds.length
       ? prisma.gameParticipant.findMany({
           where: { gameId: { in: gameIds }, archivedAt: null, status: { not: "pending" } },
-          select: { gameId: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
+          select: { gameId: true, team: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
         })
-      : Promise.resolve([] as Array<{ gameId: string; eventPlayer: { id: string; name: string; userId: string | null } }>),
+      : Promise.resolve([] as Array<{ gameId: string; team: string | null; eventPlayer: { id: string; name: string; userId: string | null } }>),
     gameIds.length
       ? prisma.gamePayment.findMany({
           where: { gameId: { in: gameIds }, archivedAt: null },
@@ -312,7 +348,7 @@ async function settledOccurrenceRosters(
   const participantsByGame = new Map<string, SettledOccurrenceRoster["participants"]>();
   for (const row of participants) {
     const list = participantsByGame.get(row.gameId) ?? [];
-    list.push({ eventPlayer: row.eventPlayer });
+    list.push({ team: row.team, eventPlayer: row.eventPlayer });
     participantsByGame.set(row.gameId, list);
   }
   const linkedByEvent = new Map<string, SettledOccurrenceRoster["linked"]>();

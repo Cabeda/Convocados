@@ -14,6 +14,8 @@ const mockGetSession = vi.mocked(getSession);
 
 import { POST as castMvpVote } from "~/pages/api/events/[id]/history/[historyId]/mvp-vote";
 import { GET as getMvp } from "~/pages/api/events/[id]/history/[historyId]/mvp";
+import { claimPlayer } from "~/lib/claimPlayer.server";
+import { mergePlayerIdentity } from "~/lib/mergePlayer.server";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -97,7 +99,11 @@ beforeEach(async () => {
   await prisma.pushSubscription.deleteMany();
   await prisma.webhookSubscription.deleteMany();
   await prisma.playerRating.deleteMany();
+  await prisma.gamePayment.deleteMany();
+  await prisma.gameParticipant.deleteMany();
+  await prisma.game.deleteMany();
   await prisma.gameHistory.deleteMany();
+  await prisma.eventPlayer.deleteMany();
   await prisma.teamResult.deleteMany();
   await prisma.player.deleteMany();
   await prisma.session.deleteMany();
@@ -125,6 +131,79 @@ describe("POST mvp-vote", () => {
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(body.vote.votedForName).toBe("Bob");
+  });
+
+  it("allows a claimed player to vote on the settled game they inherited", async () => {
+    const user = await seedUser("Guest");
+    const event = await seedEvent();
+    const dateTime = new Date(Date.now() - 3600_000);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime, status: "played", teamOneName: "Ninjas", teamTwoName: "Gunas", scoreOne: 1, scoreTwo: 0 },
+    });
+    const guest = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Anon" } });
+    const bob = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: guest.id, order: 0, team: "Ninjas" },
+        { gameId: game.id, eventPlayerId: bob.id, order: 0, team: "Gunas" },
+      ],
+    });
+    const history = await seedHistory(event.id, {
+      dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Anon", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
+      ]),
+    });
+
+    // Claim renames the durable identity; the frozen snapshot keeps "Anon".
+    await claimPlayer(event.id, { playerId: guest.id, userId: user.id, userName: "Guest" });
+    mockAuth(user.id, "Guest");
+
+    const res = await castMvpVote(postCtx(
+      { id: event.id, historyId: history.id },
+      { votedForPlayerId: bob.id },
+    ));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.vote.votedForName).toBe("Bob");
+  });
+
+  it("allows a merged player to vote on the settled game they inherited", async () => {
+    const user = await seedUser("Gonçalo Silva");
+    const event = await seedEvent();
+    const dateTime = new Date(Date.now() - 3600_000);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime, status: "played", teamOneName: "Ninjas", teamTwoName: "Gunas", scoreOne: 1, scoreTwo: 0 },
+    });
+    const source = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo" } });
+    const target = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id } });
+    const rival = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Rival" } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: source.id, order: 0, team: "Ninjas" },
+        { gameId: game.id, eventPlayerId: target.id, order: 0, team: "Gunas" },
+        { gameId: game.id, eventPlayerId: rival.id, order: 1, team: "Gunas" },
+      ],
+    });
+    const history = await seedHistory(event.id, {
+      dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Gonçalo", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Rival", order: 0 }] },
+      ]),
+    });
+
+    await mergePlayerIdentity(prisma, event.id, "Gonçalo", "Gonçalo Silva", user.id);
+    mockAuth(user.id, "Gonçalo Silva");
+
+    const res = await castMvpVote(postCtx(
+      { id: event.id, historyId: history.id },
+      { votedForPlayerId: rival.id },
+    ));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.vote.votedForName).toBe("Rival");
   });
 
   it("rejects unauthenticated request", async () => {

@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "./db.server";
+import { withKeyedLock } from "./keyedLock";
 
 /**
  * A Prisma client or an interactive-transaction handle. The expand step runs
@@ -264,6 +265,16 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
 export async function backfillUnifiedModel(
   opts: { eventId?: string; onProgress?: (done: number, total: number) => void } = {},
   db: BackfillDb = prisma,
+): Promise<BackfillUnifiedResult> {
+  // The expand is now on request paths (claim/merge/purge), not only the
+  // scheduled cron. Its find-then-create needs to be serialised per Event, or
+  // two callers can each create a Game for one occurrence.
+  return withKeyedLock(`backfill:${opts.eventId ?? "all"}`, () => runBackfill(opts, db));
+}
+
+async function runBackfill(
+  opts: { eventId?: string; onProgress?: (done: number, total: number) => void },
+  db: BackfillDb,
 ): Promise<BackfillUnifiedResult> {
   const result = emptyResult();
 
