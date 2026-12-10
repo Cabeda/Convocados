@@ -11,6 +11,11 @@ describe("V2 permission contract", () => {
   it("checks core token and editing boundaries, including ignored V1 guards", () => {
     for (const agent of ["factory", "fixer", "reviewer"]) {
       const rules = [{ action: "*", resource: "*", effect: "deny" }, { action: "edit", resource: "src/*", effect: agent === "reviewer" ? "deny" : "allow" }];
+      // The Reviewer may consult exactly the daily expert lenses (picker-gated in the workflow).
+      if (agent === "reviewer") {
+        rules.push(...["daily/ux", "daily/architecture", "daily/qa", "daily/security", "daily/sre", "daily/product"]
+          .map((lens) => ({ action: "subagent", resource: lens, effect: "allow" })));
+      }
       expect(verifyCore(agent, rules)).toMatchObject({ agent, status: "passed" });
       expect(() => verifyCore(agent, [...rules, { action: "webfetch", resource: "*", effect: "allow" }])).toThrow("webfetch");
     }
