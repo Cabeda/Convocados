@@ -20,6 +20,15 @@ describe("pickLenses (factory PR expert selection)", () => {
     expect(pickLenses(["src/lib/auth.server.ts", "src/pages/api/auth/callback.ts"])).toContain("security");
   });
 
+  it("ranks qa above architecture/sre when tests and workflows change together", () => {
+    // The shape of the picker Change itself: src/test/** triggers qa, which
+    // outranks architecture and sre in priority order.
+    expect(pickLenses([
+      "src/test/factory-pick-lenses.test.ts",
+      ".github/workflows/factory-reviewer.yml",
+    ])).toEqual(["qa", "architecture"]);
+  });
+
   it("picks product for docs-only changes", () => {
     expect(pickLenses(["docs/some-guide.md"])).toEqual(["product"]);
   });
