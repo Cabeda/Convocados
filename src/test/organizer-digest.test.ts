@@ -74,6 +74,22 @@ describe("processOrganizerDigests", () => {
     expect(url).toBe("/dashboard");
   });
 
+  it("never sends to a user who muted push, even with digest mode on", async () => {
+    const user = await seedUser();
+    const now = new Date();
+    const digestTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, pushEnabled: false, digestTime },
+    });
+    await seedEvent(user.id);
+
+    const result = await processOrganizerDigests();
+
+    expect(result.sent).toHaveLength(0);
+    expect(mockSendPush).not.toHaveBeenCalled();
+  });
+
   it("sends at most one digest per day when several cron ticks land in the window", async () => {
     const user = await seedUser();
     const now = new Date();

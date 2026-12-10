@@ -34,7 +34,9 @@ export async function processOrganizerDigests(): Promise<DigestResult> {
   const result: DigestResult = { sent: [] };
 
   const digestUsers = await prisma.notificationPreferences.findMany({
-    where: { digestMode: true },
+    // A stale digestMode row set while push was off must not bring the summary
+    // back: the global mute wins over the digest switch.
+    where: { digestMode: true, pushEnabled: true },
     select: { userId: true, digestTime: true },
   });
 

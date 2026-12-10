@@ -49,6 +49,21 @@ describe("NotificationSettingsSection — organizer digest", () => {
     expect(screen.getByText(/applies only to games you organize/i)).toBeInTheDocument();
   });
 
+  it("disables the daily summary controls while push is off", async () => {
+    stubPushBrowser({ hasSubscription: false, permission: "default" });
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ pushEnabled: false, digestMode: true, digestTime: "09:00" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })));
+
+    renderWithTheme(<NotificationSettingsSection />);
+
+    const toggle = await screen.findByRole("switch", { name: /for games I organize/i });
+    expect(toggle).toBeDisabled();
+    expect(screen.getByLabelText("Summary time")).toBeDisabled();
+  });
+
   it("persists a changed summary time on blur", async () => {
     stubPushBrowser({ hasSubscription: false, permission: "default" });
     const puts: unknown[] = [];

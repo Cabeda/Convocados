@@ -93,7 +93,8 @@ export async function applyAutoConfirm(eventId: string): Promise<string[]> {
       });
       if (!ep) continue;
       // ADR 0018: an existing answer is the player's, never rewritten by the
-      // streak. A decline stays a decline, and keeps its T-48h ping.
+      // streak. A decline stays a decline and stays out of the T-48h ping
+      // recipients (getPingSuppressedUserIds drops a "no").
       const existing = await prisma.rsvp.findUnique({
         where: { eventPlayerId_gameId: { eventPlayerId: ep.id, gameId: event.currentGameId } },
         select: { status: true },

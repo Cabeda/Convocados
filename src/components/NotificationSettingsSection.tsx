@@ -202,7 +202,7 @@ export function NotificationSettingsSection() {
 
           {/* Organizer digest (ADR 0018) */}
           <FormControlLabel
-            control={<Switch checked={prefs.digestMode} onChange={() => toggle("digestMode")} disabled={saving} size="small" />}
+            control={<Switch checked={prefs.digestMode} onChange={() => toggle("digestMode")} disabled={saving || !prefs.pushEnabled} size="small" />}
             label={t("digestMode")}
           />
           <Typography variant="body2" color="text.secondary" sx={{ pl: 1, mt: -1 }}>
@@ -213,7 +213,7 @@ export function NotificationSettingsSection() {
               type="time" size="small" label={t("digestTime")} value={digestTime}
               onChange={(e) => setDigestTime(e.target.value)}
               onBlur={(e) => saveDigestTime(e.target.value)}
-              disabled={savingDigestTime} sx={{ maxWidth: 180 }} slotProps={{ inputLabel: { shrink: true } }}
+              disabled={savingDigestTime || !prefs.pushEnabled} sx={{ maxWidth: 180 }} slotProps={{ inputLabel: { shrink: true } }}
             />
           )}
         </Stack>
