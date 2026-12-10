@@ -37,6 +37,18 @@ describe("NotificationSettingsSection — device state", () => {
 });
 
 describe("NotificationSettingsSection — organizer digest", () => {
+  it("scopes the daily summary copy to the games a user organizes", async () => {
+    // A player organizes nothing, so the switch is inert for them; the copy has
+    // to say so instead of promising a delivery it cannot make.
+    stubPushBrowser({ hasSubscription: false, permission: "default" });
+    vi.stubGlobal("fetch", stubPrefsFetch());
+
+    renderWithTheme(<NotificationSettingsSection />);
+
+    expect(await screen.findByText(/for games I organize/i)).toBeInTheDocument();
+    expect(screen.getByText(/applies only to games you organize/i)).toBeInTheDocument();
+  });
+
   it("persists a changed summary time on blur", async () => {
     stubPushBrowser({ hasSubscription: false, permission: "default" });
     const puts: unknown[] = [];

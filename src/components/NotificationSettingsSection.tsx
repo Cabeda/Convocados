@@ -205,6 +205,9 @@ export function NotificationSettingsSection() {
             control={<Switch checked={prefs.digestMode} onChange={() => toggle("digestMode")} disabled={saving} size="small" />}
             label={t("digestMode")}
           />
+          <Typography variant="body2" color="text.secondary" sx={{ pl: 1, mt: -1 }}>
+            {t("digestModeHint")}
+          </Typography>
           {prefs.digestMode && (
             <TextField
               type="time" size="small" label={t("digestTime")} value={digestTime}

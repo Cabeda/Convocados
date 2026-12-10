@@ -92,11 +92,19 @@ export async function applyAutoConfirm(eventId: string): Promise<string[]> {
         select: { id: true },
       });
       if (!ep) continue;
-      // Create or update RSVP as "yes" (auto-confirmed) on the new game
+      // ADR 0018: an existing answer is the player's, never rewritten by the
+      // streak. A decline stays a decline, and keeps its T-48h ping.
+      const existing = await prisma.rsvp.findUnique({
+        where: { eventPlayerId_gameId: { eventPlayerId: ep.id, gameId: event.currentGameId } },
+        select: { status: true },
+      });
+      if (existing?.status) continue;
+      // Create or update RSVP as "yes" (auto-confirmed) on the new game. The
+      // row carries no responder, so it stays distinguishable from an explicit yes.
       await prisma.rsvp.upsert({
         where: { eventPlayerId_gameId: { eventPlayerId: ep.id, gameId: event.currentGameId } },
         create: { eventPlayerId: ep.id, gameId: event.currentGameId, status: "yes" },
-        update: { status: "yes" },
+        update: { status: "yes", respondedAt: null, respondedByUserId: null },
       });
       applied.push(userId);
     } catch (err) {
