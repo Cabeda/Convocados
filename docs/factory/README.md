@@ -103,6 +103,22 @@ fallback stays selected for that session; the next run starts at the head
 again. A model missing from the catalog fails before any request and cannot
 be rescued by the chain — entries must be models `/models` actually lists.
 
+Configuration precedence, highest first (see `scripts/factory/config.mjs`):
+
+1. **`FACTORY_*` env vars** — includes GitHub repository variables, which
+   workflows bind into the job env (`vars.FACTORY_MODEL` → `FACTORY_MODEL`).
+   Empty values count as unset. Mapped keys: `FACTORY_MODEL_CHAIN` (whole
+   chain, comma-separated), `FACTORY_MODEL` (replaces only the chain head,
+   keeping committed fallbacks), `FACTORY_CONCURRENT_CHANGES`,
+   `FACTORY_ATTEMPTS_PER_TASK`, `FACTORY_ISSUES_PER_DAY`, `FACTORY_OWNER`.
+   Admission knobs (`FACTORY_MAX_IN_FLIGHT`, `FACTORY_ACTIVE_HOURS`, label
+   overrides) and the `FACTORY_PAUSED` kill switch are env-only by design.
+2. **`factory.yaml`** at the project root — the canonical committed policy,
+   parsed by a dependency-free subset parser (`scripts/factory/factory-yaml.mjs`)
+   because several jobs run with no install step.
+3. **`factory.json`** — legacy fallback when no yaml exists, and for
+   `FACTORY_CONFIG` targets that still speak JSON.
+
 ## Roles
 
 Each role is a **primary agent** in `.opencode/agents/` — primary, because the action's

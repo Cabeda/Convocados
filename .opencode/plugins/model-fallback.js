@@ -1,14 +1,12 @@
-// Enforces factory.json's runtime.modelChain (see
+// Enforces the factory config's runtime.modelChain (see
 // scripts/factory/model-chain.mjs for the rules). Project plugins under
 // .opencode/plugins/ load automatically in every session started from this
 // checkout — including the factory's unattended runs — so no workflow needs
 // to pass this chain explicitly. Workflows pass --model "$FACTORY_MODEL";
 // that variable must name the chain head, and this plugin takes over from
 // there when a model is unavailable.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
+import { loadConfig } from "../../scripts/factory/config.mjs";
 import {
   isUnavailableError,
   parseModelChain,
@@ -19,26 +17,15 @@ import {
 const COOLDOWN_MS = 5 * 60_000;
 const keyOf = (model) => `${model.providerID}/${model.id}`;
 
-function loadChain(ctx) {
-  // Deterministic first: this file lives two levels below the repo root, so
-  // factory.json sits at ../../factory.json relative to the plugin itself —
-  // independent of cwd or location reporting. Location/cwd are fallbacks for
-  // copies of the plugin staged elsewhere.
-  const candidates = [
-    fileURLToPath(new URL("../../factory.json", import.meta.url)),
-    ctx.location?.directory ? join(ctx.location.directory, "factory.json") : undefined,
-    join(process.cwd(), "factory.json"),
-  ];
-  for (const file of candidates) {
-    if (!file) continue;
-    try {
-      const config = JSON.parse(readFileSync(file, "utf8"));
-      return parseModelChain(config.runtime?.modelChain);
-    } catch {
-      // Not this checkout's factory.json (or malformed): try the next root.
-    }
+function loadChain() {
+  // The shared loader resolves this checkout's factory.yaml (or legacy
+  // factory.json) relative to scripts/factory/ and applies FACTORY_* env
+  // overrides on top — the same view every factory script gets.
+  try {
+    return parseModelChain(loadConfig().runtime?.modelChain);
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 export default Plugin.define({

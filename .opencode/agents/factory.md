@@ -29,6 +29,7 @@ permission:
     ".github/CODEOWNERS": deny
     "AGENTS.md": deny
     "factory.json": deny
+    "factory.yaml": deny
     "scripts/factory/**": deny
     ".opencode/**": deny
   bash:
