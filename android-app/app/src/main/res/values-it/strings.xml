@@ -336,6 +336,8 @@
     <string name="know_player_all_done">Tutti qui hanno già una lettura del rating. I nuovi giocatori appariranno qui quando si uniranno.</string>
     <string name="know_player_reset_seed">Azzera i voti di classifica</string>
     <string name="know_player_reset_confirm">Cancellare i voti su %1$s e ricominciare? Il rating torna a 1000 finché il gruppo non lo classifica di nuovo.</string>
+    <string name="know_player_rerank_seed">Richiedi una nuova classifica</string>
+    <string name="know_player_rerank_confirm">Chiedere ai giocatori che hanno giocato con %1$s di riclassificarlo? Il rating attuale resta il punto di partenza: i loro voti possono muoverlo.</string>
     <string name="set_initial_rating">Imposta valutazione iniziale</string>
     <string name="set_initial_rating_confirm">Imposta la valutazione iniziale per %1$s</string>
     <string name="initial_rating">Iniziale</string>

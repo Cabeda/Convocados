@@ -336,6 +336,8 @@
     <string name="know_player_all_done">Tout le monde ici a déjà une lecture de rating. Les nouveaux joueurs apparaîtront ici dès leur arrivée.</string>
     <string name="know_player_reset_seed">Réinitialiser les avis de classement</string>
     <string name="know_player_reset_confirm">Effacer les avis sur %1$s et recommencer ? Son rating revient à 1000 jusqu\'à ce que le groupe le classe à nouveau.</string>
+    <string name="know_player_rerank_seed">Demander un nouveau classement</string>
+    <string name="know_player_rerank_confirm">Demander aux joueurs qui ont joué avec %1$s de le reclasser ? Son rating actuel reste le point de départ — leurs votes peuvent le faire bouger.</string>
     <string name="set_initial_rating">Définir le classement initial</string>
     <string name="set_initial_rating_confirm">Définir le classement initial pour %1$s</string>
     <string name="initial_rating">Initial</string>

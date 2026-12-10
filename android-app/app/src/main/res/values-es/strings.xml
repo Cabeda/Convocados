@@ -336,6 +336,8 @@
     <string name="know_player_all_done">Todos aquí ya tienen una lectura de rating. Los nuevos jugadores aparecerán aquí al unirse.</string>
     <string name="know_player_reset_seed">Reiniciar lecturas de rating</string>
     <string name="know_player_reset_confirm">¿Borrar las lecturas de %1$s y empezar de nuevo? Su rating vuelve a 1000 hasta que el grupo lo valore otra vez.</string>
+    <string name="know_player_rerank_seed">Solicitar revaloración</string>
+    <string name="know_player_rerank_confirm">¿Pedir a quienes jugaron con %1$s que lo revaloren? Su rating actual es el punto de partida: los votos de sus compañeros pueden moverlo.</string>
     <string name="set_initial_rating">Establecer valoración inicial</string>
     <string name="set_initial_rating_confirm">Establecer valoración inicial para %1$s</string>
     <string name="initial_rating">Inicial</string>
