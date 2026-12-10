@@ -927,6 +927,8 @@ model NotificationPreferences {
   // ADR 0018: Organizer daily digest mode
   digestMode           Boolean  @default(false)
   digestTime           String   @default("09:00") // HH:MM in user's timezone
+  // When the daily digest last went out; the cron's once-a-day claim.
+  digestLastSentAt     DateTime?
 
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt

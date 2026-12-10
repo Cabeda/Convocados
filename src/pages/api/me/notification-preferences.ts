@@ -12,6 +12,12 @@ const BOOLEAN_FIELDS = Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[];
 /** ADR 0018: the organizer digest fires at a wall-clock time, not a boolean. */
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** The digest's once-a-day claim is server bookkeeping, not a preference the client sets. */
+function preferencesPayload<T extends { digestLastSentAt?: unknown }>(row: T): Omit<T, "digestLastSentAt"> {
+  const { digestLastSentAt: _claim, ...payload } = row;
+  return payload;
+}
+
 /** GET /api/me/notification-preferences — get current user's notification preferences */
 export const GET: APIRoute = async ({ request }) => {
   const session = await getSession(request);
@@ -23,7 +29,7 @@ export const GET: APIRoute = async ({ request }) => {
     where: { userId: session.user.id },
   });
 
-  return Response.json(prefs ?? { ...DEFAULTS, digestTime: "09:00", userId: session.user.id });
+  return Response.json(prefs ? preferencesPayload(prefs) : { ...DEFAULTS, digestTime: "09:00", userId: session.user.id });
 };
 
 /** PUT /api/me/notification-preferences — update notification preferences */
@@ -66,5 +72,5 @@ export const PUT: APIRoute = async ({ request }) => {
   });
 
   log.info({ userId: session.user.id, fields: [...Object.keys(data), ...(digestTime ? ["digestTime"] : [])] }, "Notification preferences updated");
-  return Response.json(prefs);
+  return Response.json(preferencesPayload(prefs));
 };

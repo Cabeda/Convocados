@@ -4,8 +4,9 @@
  * For owners/admins with digestMode=true, sends a single daily summary
  * instead of individual Tier 2 notifications. Critical events still break through.
  *
- * ponytail: runs once per cron cycle (~hourly). Checks if current time matches
- * the user's digestTime (±30min window). If so, generates and sends the summary.
+ * ponytail: runs once per cron cycle (5-minute maintenance tick). Checks if the
+ * current time matches the user's digestTime (±30min window) and claims the day
+ * with digestLastSentAt before sending, so at most one digest goes out per day.
  * Upgrade path: per-event digest vs global; timezone-aware scheduling.
  */
 import { prisma } from "./db.server";
@@ -26,7 +27,10 @@ export interface DigestResult {
 export async function processOrganizerDigests(): Promise<DigestResult> {
   const now = new Date();
   const currentMM = now.getMinutes();
-  // Match if current time is within 30min of configured digestTime
+  // The cron ticks every 5 minutes, so the ±30-min window matches thirteen
+  // times. A digest already sent since the start of today is not sent again.
+  const startOfDay = new Date(now);
+  startOfDay.setHours(0, 0, 0, 0);
   const result: DigestResult = { sent: [] };
 
   const digestUsers = await prisma.notificationPreferences.findMany({
@@ -111,10 +115,26 @@ export async function processOrganizerDigests(): Promise<DigestResult> {
     const body = lines.join("\n");
     const title = `📋 Daily summary (${events.length} game${events.length > 1 ? "s" : ""})`;
 
+    // Claim today's digest with a compare-and-swap: the first tick inside the
+    // window wins, the rest find digestLastSentAt already today and skip.
+    const claimed = await prisma.notificationPreferences.updateMany({
+      where: {
+        userId: du.userId,
+        OR: [{ digestLastSentAt: null }, { digestLastSentAt: { lt: startOfDay } }],
+      },
+      data: { digestLastSentAt: now },
+    });
+    if (claimed.count === 0) continue;
+
     try {
       await sendPushToUser(du.userId, title, body, "/dashboard");
       result.sent.push(du.userId);
     } catch (err) {
+      // Release the claim so the next tick in the window can retry rather than
+      // losing the day's only summary to a transient push failure.
+      await prisma.notificationPreferences
+        .updateMany({ where: { userId: du.userId, digestLastSentAt: { gte: startOfDay } }, data: { digestLastSentAt: null } })
+        .catch(() => {});
       log.error({ userId: du.userId, err }, "Failed to send organizer digest");
     }
   }
