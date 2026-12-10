@@ -18,7 +18,7 @@ object FixtureData {
     )
 
     val stats = PlayerStats(
-        summary = StatsSummary(totalGames = 42, totalWins = 25, totalDraws = 5, totalLosses = 12, winRate = 0.595, avgRating = 1284, bestRating = 1392),
+        summary = StatsSummary(totalGames = 42, totalWins = 25, totalDraws = 5, totalLosses = 12, winRate = 0.595, avgRating = 1284, bestRating = 1392, totalGoals = 34, totalAssists = 21, totalMvpAwards = 6),
         events = listOf(
             EventStats("fixture-tuesday", "Tuesday Football", "football", 1320, 18, 12, 2, 4, 0.67),
             EventStats("fixture-padel", "Friday Padel", "padel", 1248, 14, 8, 2, 4, 0.57),
