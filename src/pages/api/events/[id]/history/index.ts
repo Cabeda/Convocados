@@ -7,7 +7,7 @@ import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
-import { chargedParticipants, projectGameSettlement, resolveGameLineups } from "../../../../../lib/settlement.server";
+import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
 import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
@@ -126,20 +126,31 @@ export const GET: APIRoute = async ({ params, request }) => {
   // ADR 0016 / 5rhgs71k: when the occurrence's Game exists, its GamePayment
   // roll is served as paymentsSnapshot — the frozen JSON stays only as
   // residue for pre-Game rows.
-  const paymentsByDate = new Map<string, Array<{ playerName: string; amount: number; status: string; method?: string | null }>>();
+  //
+  // Per-game payment config (mode + payer + participant rows) so the history
+  // page can re-open the "who paid this game?" dialog on a past game, and so
+  // its snapshot is the same projection /history/{id} serves. Only the page's
+  // Game rows are loaded, which is enough: a GameHistory entry and its source
+  // Game share a dateTime, so the Game is in the page window whenever the
+  // GameHistory is.
+  const totalFor = (g: (typeof playedGames)[number]) => g.costTotalAmount ?? eventCost?.totalAmount ?? 0;
+  // Only players who played owe; same rule as the roll.
+  const lineups = await resolveGameLineups(prisma, event, playedGames.map((g) => ({ id: g.id, dateTime: g.dateTime })));
+  const paymentConfigByDate = new Map<string, CurrentGameSettlement>();
+  const paymentsSnapshotByDate = new Map<string, string | null>();
   for (const g of canReadFinances ? playedGames : []) {
-    if (g.payments.length) {
-      paymentsByDate.set(
-        g.dateTime.toISOString(),
-        g.payments.map((p) => ({
-          playerName: p.eventPlayer?.name ?? p.playerName,
-          amount: p.amount,
-          status: p.status,
-          method: p.method,
-        })),
-      );
-    }
+    const participants = chargedParticipants(g.participants, lineups.get(g.id), event.maxPlayers);
+    const config = projectGameSettlement(g, participants, totalFor(g), event.maxPlayers);
+    paymentConfigByDate.set(g.dateTime.toISOString(), config);
+    const projected = settlementPaymentsSnapshot(config);
+    // A Game whose roster is gone (legacy/backfilled rows) has no projected
+    // rows; its durable roll is still the truth, through the same vacancy rule.
+    const durable = projected === null && config.mode === "tracked" && g.payments.length > 0
+      ? JSON.stringify(effectivePaymentRows(g, g.payments).map((p) => ({ playerName: p.eventPlayer?.name ?? p.playerName, amount: p.amount, status: p.status })))
+      : null;
+    paymentsSnapshotByDate.set(g.dateTime.toISOString(), projected ?? durable);
   }
+
   const legacyMapped = history.map((h) => ({
     id: h.id,
     dateTime: h.dateTime.toISOString(),
@@ -153,8 +164,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamsSnapshot: h.teamsSnapshot,
     paymentsSnapshot: !canReadFinances
       ? null
-      : paymentsByDate.get(h.dateTime.toISOString())
-        ? JSON.stringify(paymentsByDate.get(h.dateTime.toISOString()))
+      : paymentsSnapshotByDate.has(h.dateTime.toISOString())
+        ? (paymentsSnapshotByDate.get(h.dateTime.toISOString()) ?? null)
         : h.paymentsSnapshot,
     createdAt: h.createdAt.toISOString(),
     source: h.source,
@@ -173,8 +184,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamOneName: g.teamOneName,
     teamTwoName: g.teamTwoName,
     teamsSnapshot: teamsSnapshotForGame, // reconstructed from event teamResults
-    paymentsSnapshot: canReadFinances && g.payments.length
-      ? JSON.stringify(g.payments.map((p) => ({ playerName: p.eventPlayer?.name ?? "?", amount: p.amount, status: p.status })))
+    paymentsSnapshot: canReadFinances
+      ? (paymentsSnapshotByDate.get(g.dateTime.toISOString()) ?? null)
       : null,
     createdAt: g.createdAt.toISOString(),
     source: "live" as const,
@@ -216,22 +227,6 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   const page = merged.slice(0, limit + 1);
 
-  // Per-game payment config (mode + payer + participant rows) so the history
-  // page can re-open the "who paid this game?" dialog on a past game. Only the
-  // page's Game rows are loaded, which is enough: a GameHistory entry and its
-  // source Game share a dateTime, so the Game is in the page window whenever
-  // the GameHistory is.
-  const totalFor = (g: (typeof playedGames)[number]) => g.costTotalAmount ?? eventCost?.totalAmount ?? 0;
-  // Only players who played owe; same rule as the roll.
-  const lineups = await resolveGameLineups(prisma, event, playedGames.map((g) => ({ id: g.id, dateTime: g.dateTime })));
-  const paymentConfigByDate = new Map<string, unknown>();
-  for (const g of canReadFinances ? playedGames : []) {
-    const participants = chargedParticipants(g.participants, lineups.get(g.id), event.maxPlayers);
-    paymentConfigByDate.set(
-      g.dateTime.toISOString(),
-      projectGameSettlement(g, participants, totalFor(g), event.maxPlayers),
-    );
-  }
   const pageWithConfig = page.map((entry) => ({
     ...entry,
     paymentConfig: canReadFinances ? (paymentConfigByDate.get(entry.dateTime) ?? null) : null,

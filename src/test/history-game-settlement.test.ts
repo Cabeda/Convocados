@@ -15,7 +15,14 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 
 import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
 import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
-import { getGameSettlement, syncGamePayments, setPaymentConfig } from "~/lib/settlement.server";
+import {
+  getGameSettlement,
+  getSettlementSummary,
+  getWrapUpGameSettlement,
+  setPaymentConfig,
+  syncGamePayments,
+} from "~/lib/settlement.server";
+import { summarizePayments } from "~/lib/paymentSummary";
 import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 
 function ctx(params: Record<string, string>) {
@@ -230,6 +237,88 @@ describe("a stood-down payer reads Vacant on both history surfaces", () => {
         status: "pending",
       });
     }
+  });
+});
+
+/** A stood-down payer whose only other share was settled by hand. */
+async function seedStoodDownGame() {
+  const { event, game } = await seedEventWithGame({ players: ["Ana", "Carla"], withPayer: true });
+  const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { eventId: event.id, name: "Ana" } });
+  const carla = await prisma.eventPlayer.findFirstOrThrow({ where: { eventId: event.id, name: "Carla" } });
+  // Money the group already handed over by hand keeps its status through the
+  // stand-down; only the auto-settled payer share reverts to pending.
+  await prisma.gamePayment.update({
+    where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: carla.id } },
+    data: { status: "paid", paidAt: new Date(), markedBy: "owner" },
+  });
+  await prisma.game.update({ where: { id: game.id }, data: { payerStoodDownAt: new Date() } });
+  return { event, game, ana, carla };
+}
+
+describe("a stood-down payer is not money in on any money surface", () => {
+  it("serves the same paymentsSnapshot from the list and the detail", async () => {
+    const { event, game } = await seedStoodDownGame();
+    const gh = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        source: "live",
+      },
+    });
+
+    const listBody = await (await getHistoryList(listCtx(event.id))).json();
+    const entry = listBody.data.find((e: { id: string }) => e.id === gh.id);
+    const detailBody = await (await getHistoryEntry(singleCtx(event.id, gh.id))).json();
+
+    expect(entry.paymentsSnapshot).toBe(detailBody.paymentsSnapshot);
+    const snapshot = JSON.parse(entry.paymentsSnapshot) as Array<{ playerName: string; status: string }>;
+    expect(snapshot.find((r) => r.playerName === "Ana")).toMatchObject({ status: "pending" });
+    expect(snapshot.find((r) => r.playerName === "Carla")).toMatchObject({ status: "paid" });
+  });
+
+  it("keeps the stood-down share owed on the payments page roll", async () => {
+    const { event, game, ana, carla } = await seedStoodDownGame();
+
+    const summary = await getSettlementSummary(event.id, { role: "owner" });
+    const gameView = summary.games.find((g) => g.gameId === game.id);
+    // Before the rule, the auto-settled share made the game look settled and it
+    // dropped off the page while the history card still showed money owed.
+    expect(gameView).toBeTruthy();
+    expect(gameView!.payerName).toBeNull();
+    expect(gameView!.paidCount).toBe(1);
+    expect(gameView!.rows.find((r) => r.eventPlayerId === ana.id)).toMatchObject({ status: "pending", isPayer: false });
+    expect(gameView!.rows.find((r) => r.eventPlayerId === carla.id)).toMatchObject({ status: "paid" });
+  });
+
+  it("does not announce the post-game wrap-up as settled", async () => {
+    const { event, game, ana } = await seedStoodDownGame();
+
+    const wrapUp = await getWrapUpGameSettlement(event.id);
+    expect(wrapUp?.gameId).toBe(game.id);
+    expect(wrapUp!.payerName).toBeNull();
+    expect(wrapUp!.rows.find((r) => r.eventPlayerId === ana.id)).toMatchObject({ status: "pending", isPayer: false });
+    // The only share left is the withdrawn payer's, so the banner must ask.
+    expect(summarizePayments(wrapUp!.rows).allPaid).toBe(false);
+  });
+
+  it("keeps the retained payer on an empty save from the Vacant dialog", async () => {
+    const { event, game, ana } = await seedStoodDownGame();
+
+    // The list's dialog opens with no payer selected and re-saves `tracked` with
+    // no payer (ADR 0055: the id stays so the Owner knows who to ask back).
+    await setPaymentConfig(event.id, game.id, { mode: "tracked" });
+
+    const after = await prisma.game.findUniqueOrThrow({ where: { id: game.id } });
+    expect(after.payerEventPlayerId).toBe(ana.id);
+    expect(after.payerStoodDownAt).toBeInstanceOf(Date);
+    const anaRow = await prisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: ana.id } },
+    });
+    expect(anaRow.status).toBe("pending");
+    expect(anaRow.method).toBeNull();
   });
 });
 
