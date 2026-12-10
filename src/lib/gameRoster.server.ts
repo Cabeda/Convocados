@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
 import { namesFromTeamsSnapshot } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
@@ -86,6 +87,109 @@ export async function withRosterNames<T extends { id: string; dateTime: Date; te
 }
 
 type LineupDb = Pick<typeof prisma, "game" | "gameHistory" | "gameParticipant">;
+
+interface DurableParticipant {
+  team: string | null;
+  slot: number | null;
+  order: number;
+  eventPlayer: { name: string };
+}
+
+const SERVED_SNAPSHOT_SELECT = {
+  id: true,
+  dateTime: true,
+  createdAt: true,
+  teamOneName: true,
+  participants: {
+    where: { archivedAt: null, status: { not: "pending" } },
+    orderBy: [{ team: "asc" as const }, { slot: "asc" as const }, { order: "asc" as const }],
+    select: { team: true, slot: true, order: true, eventPlayer: { select: { name: true } } },
+  },
+};
+
+/**
+ * The teams snapshot the history UI/PATCH contract expects, built from a Game's
+ * durable roll. Names come only from `GameParticipant`, so a purged or
+ * merged-away identity can never be served back from the frozen GameHistory
+ * copy. Null means "no recorded lineup" (e.g. the occurrence's last player was
+ * purged); the card renders that as an empty lineup.
+ */
+export function teamsSnapshotFromGame(game: {
+  teamOneName: string | null;
+  participants: DurableParticipant[];
+}): string | null {
+  const groups = new Map<string, Array<{ name: string; order: number; slot: number | null }>>();
+  for (const p of game.participants) {
+    const name = p.eventPlayer.name?.trim();
+    if (!name) continue;
+    const team = p.team?.trim() || game.teamOneName?.trim() || "Team 1";
+    const rows = groups.get(team) ?? [];
+    rows.push({ name, order: p.order, slot: p.slot });
+    groups.set(team, rows);
+  }
+  if (groups.size === 0) return null;
+  return JSON.stringify([...groups.entries()].map(([team, players]) => ({ team, players })));
+}
+
+/**
+ * The teams snapshot the history API serves per occurrence. A `Game` is the
+ * durable occurrence, so its roll is authoritative — including an empty one;
+ * the frozen snapshot is returned only for an occurrence with no `Game` yet.
+ * Same rule as `occurrenceRoster` and `loadReplayGames`.
+ */
+export async function servedTeamsSnapshots<K extends string>(
+  eventId: string,
+  occurrences: Array<{
+    key: K;
+    gameId?: string | null;
+    dateTime?: Date | null;
+    teamsSnapshot?: string | null;
+  }>,
+  db: LineupDb = prisma,
+): Promise<Map<K, string | null>> {
+  const out = new Map<K, string | null>();
+  if (occurrences.length === 0) return out;
+
+  const ids = occurrences.map((o) => o.gameId).filter((id): id is string => !!id);
+  const times = occurrences.map((o) => o.dateTime).filter((d): d is Date => !!d);
+  if (ids.length === 0 && times.length === 0) {
+    for (const o of occurrences) out.set(o.key, o.teamsSnapshot ?? null);
+    return out;
+  }
+
+  const filters: Prisma.GameWhereInput[] = [];
+  if (ids.length) filters.push({ id: { in: ids } });
+  if (times.length) filters.push({ dateTime: { in: times } });
+  const games = await db.game.findMany({
+    where: { eventId, OR: filters },
+    orderBy: { createdAt: "desc" },
+    select: SERVED_SNAPSHOT_SELECT,
+  });
+
+  const byId = new Map(games.map((game) => [game.id, game]));
+  const byTime = new Map<number, (typeof games)[number]>();
+  for (const game of games) {
+    if (!byTime.has(game.dateTime.getTime())) byTime.set(game.dateTime.getTime(), game);
+  }
+
+  for (const o of occurrences) {
+    const game =
+      (o.gameId ? byId.get(o.gameId) : undefined) ??
+      (o.dateTime ? byTime.get(o.dateTime.getTime()) : undefined);
+    out.set(o.key, game ? teamsSnapshotFromGame(game) : (o.teamsSnapshot ?? null));
+  }
+  return out;
+}
+
+/** Single-occurrence form of `servedTeamsSnapshots`. */
+export async function servedTeamsSnapshot(
+  eventId: string,
+  occurrence: { gameId?: string | null; dateTime?: Date | null; teamsSnapshot?: string | null },
+  db: LineupDb = prisma,
+): Promise<string | null> {
+  const map = await servedTeamsSnapshots(eventId, [{ key: "occurrence", ...occurrence }], db);
+  return map.get("occurrence") ?? null;
+}
 
 /** The two sides from durable participants; null when teams were not drawn. */
 function lineupFromGame(row: {

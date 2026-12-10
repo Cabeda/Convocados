@@ -5,6 +5,8 @@ import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { occurrenceRoster } from "~/lib/gameRoster.server";
 import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
 import { DELETE } from "~/pages/api/events/[id]/purge-player";
+import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
+import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
 
 vi.mock("~/lib/auth.helpers.server", async () => {
   const actual = await vi.importActual<typeof AuthHelpersServer>("~/lib/auth.helpers.server");
@@ -24,6 +26,16 @@ function deleteCtx(eventId: string, body: unknown) {
     body: JSON.stringify(body),
   });
   return { request, params: { id: eventId } } as any;
+}
+
+function getCtx(eventId: string, historyId?: string) {
+  const request = new Request("http://localhost/api/test", { method: "GET" });
+  return { request, params: historyId ? { id: eventId, historyId } : { id: eventId } } as any;
+}
+
+function snapshotNames(raw: string | null): string[] {
+  return (JSON.parse(raw ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+    .flatMap((team) => team.players.map((player) => player.name));
 }
 
 async function seedOwnerAndEvent() {
@@ -260,6 +272,81 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     // The frozen trace is still residue: it is never rewritten.
     const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
     expect(frozen!.teamsSnapshot).toBe(snapshot);
+  });
+
+  it("serves the past lineup from the durable roll after purging the only active participant", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-06");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: alice.id, order: 0, team: "A" } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+      },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    const res = await DELETE(deleteCtx("e-purge", { name: "Alice" }));
+    expect(res.status).toBe(200);
+
+    // The card's actual render input: the list and detail must project the
+    // durable roll, not the unscrubbed frozen snapshot.
+    const listRes = await getHistoryList(getCtx("e-purge"));
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json();
+    const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
+    expect(listEntry).toBeTruthy();
+    expect(snapshotNames(listEntry.teamsSnapshot)).not.toContain("Alice");
+
+    const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(snapshotNames(detail.teamsSnapshot)).not.toContain("Alice");
+  });
+
+  it("does not re-add a purged name to the Game after the identity returns", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-07");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: alice.id, order: 0, team: "A" } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+        paymentsSnapshot: JSON.stringify([{ playerName: "Alice", amount: 5, status: "pending" }]),
+      },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    expect((await DELETE(deleteCtx("e-purge", { name: "Alice" }))).status).toBe(200);
+
+    // Alice RSVPs again: the same display name gets a fresh EventPlayer row.
+    await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    await backfillUnifiedModel({ eventId: "e-purge" });
+
+    // The emptied Game's roll stays authoritative: the returning name must not
+    // be re-seated on the past game, nor charged again from the snapshot.
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Alice" } } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Alice" } })).toBe(0);
   });
 
   it("deletes the purged player's durable GamePayment and leaves the frozen payments snapshot alone", async () => {

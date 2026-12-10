@@ -10,7 +10,7 @@ import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
+import { occurrenceRosterNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
@@ -151,6 +151,15 @@ export const GET: APIRoute = async ({ params, request }) => {
     paymentsSnapshotByDate.set(g.dateTime.toISOString(), projected ?? durable);
   }
 
+  // Past lineups are served from the durable roll whenever the occurrence has a
+  // Game; the frozen GameHistory snapshot is residue and is returned only for a
+  // pre-Game (pre-backfill) row. Without this, a purge/merge that stopped
+  // scrubbing the blob would still render the removed name on the card.
+  const servedTeamsByHistoryId = await servedTeamsSnapshots(
+    event.id,
+    history.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+  );
+
   const legacyMapped = history.map((h) => ({
     id: h.id,
     dateTime: h.dateTime.toISOString(),
@@ -284,10 +293,17 @@ export const GET: APIRoute = async ({ params, request }) => {
         viewer.id ?? "",
       )
     : null;
-  const data = paginated.data.map((entry) => ({
-    ...entry,
-    viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
-  }));
+  const data = paginated.data.map((entry) => {
+    // Only GameHistory-backed entries are overridden: a bare live Game's
+    // teamsSnapshot already comes from the current draw (teamResults), not the
+    // frozen row this rule governs.
+    const served = gameHistoryIds.has(entry.id) ? servedTeamsByHistoryId.get(entry.id) : undefined;
+    return {
+      ...entry,
+      ...(served !== undefined ? { teamsSnapshot: served } : {}),
+      viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
+    };
+  });
 
   return Response.json({ ...paginated, data });
 };

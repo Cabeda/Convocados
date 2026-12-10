@@ -169,12 +169,12 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
     }
   }
 
-  // A Game that already owns a durable roster is authoritative. Its snapshot is
-  // residue, so never add a participant/payment from it: that is how a merged or
-  // purged name would come back on the next expand.
-  const hasDurableRoster = gameExisted
-    ? (await db.gameParticipant.count({ where: { gameId: game.id } })) > 0
-    : false;
+  // An existing Game is the durable occurrence, so its roll is authoritative
+  // even when empty — the state a purge/merge of the last player leaves. Never
+  // add a participant/payment from the snapshot to a Game that already exists:
+  // that is how a purged or merged-away name would come back on the next expand
+  // (including when the same display name returns as a fresh RSVP/claim).
+  const hasDurableRoster = gameExisted;
 
   // 2. Roster: teamsSnapshot → GameParticipant(team, slot, order).
   if (teams.length > 0) {

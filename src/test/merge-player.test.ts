@@ -6,6 +6,8 @@ import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { occurrenceRoster } from "~/lib/gameRoster.server";
 import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
+import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
+import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   checkOwnership: vi.fn(),
@@ -13,6 +15,16 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 }));
 
 const mockCheckOwnership = vi.mocked(checkOwnership);
+
+function getCtx(eventId: string, historyId?: string) {
+  const request = new Request("http://localhost/api/test", { method: "GET" });
+  return { request, params: historyId ? { id: eventId, historyId } : { id: eventId } } as any;
+}
+
+function snapshotNames(raw: string | null): string[] {
+  return (JSON.parse(raw ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+    .flatMap((team) => team.players.map((player) => player.name));
+}
 
 function ctx(eventId: string, body: any, ownership: { isOwner: boolean; isAdmin: boolean }) {
   mockCheckOwnership.mockResolvedValue({ ...ownership, session: { user: { id: "owner", name: "Owner" } } } as any);
@@ -188,6 +200,47 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(roster.fromGame).toBe(true);
     expect(roster.names).not.toContain("Gonçalo");
     expect(await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Gonçalo" } })).toBeNull();
+  });
+
+  it("serves only the target name in the past lineup after merging the only participant", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
+
+    const dateTime = new Date("2026-03-04");
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    const sourceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: sourceEp.id, order: 0, team: "A" } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The card renders the served snapshot: it must be the durable roll (now
+    // renamed to the target), never the unscrubbed frozen copy.
+    const listRes = await getHistoryList(getCtx(event.id));
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json();
+    const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
+    expect(listEntry).toBeTruthy();
+    expect(snapshotNames(listEntry.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+
+    const detailRes = await getHistoryEntry(getCtx(event.id, history.id));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(snapshotNames(detail.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
   });
 
   it("inherits userId from source when target has none", async () => {

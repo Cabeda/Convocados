@@ -501,6 +501,15 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
     const game = await prisma.game.create({
       data: { eventId: event.id, dateTime: dt, status: "played" },
     });
+    // A Game owns the durable roll, so the players it served must live there.
+    const alice = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice" } });
+    const bob = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: alice.id, order: 0, team: "A" },
+        { gameId: game.id, eventPlayerId: bob.id, order: 1, team: "B" },
+      ],
+    });
     await prisma.gameHistory.create({
       data: {
         eventId: event.id,

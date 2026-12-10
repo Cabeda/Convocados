@@ -205,6 +205,29 @@ describe("backfillUnifiedModel — an existing Game owns the durable roll", () =
     expect(await prisma.gameParticipant.count({ where: { gameId: game.id } })).toBe(0);
     expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(0);
   });
+
+  it("does not re-seat an emptied Game when the same display name returns", async () => {
+    const event = await seedEvent();
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: DATE, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    // A returning RSVP/claim recreates the identity under the same name.
+    const alice = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice" } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot, paymentsSnapshot,
+      },
+    });
+
+    const result = await backfillUnifiedModel({ eventId: event.id });
+
+    // An existing Game's empty roll is authoritative: the snapshot is residue
+    // and must not re-add the participant or charge that a purge removed.
+    expect(result.gamesReused).toBe(1);
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayerId: alice.id } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Alice" } })).toBe(0);
+  });
 });
 
 describe("backfillUnifiedModel — edge cases", () => {
