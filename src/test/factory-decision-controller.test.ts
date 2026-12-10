@@ -24,12 +24,24 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
       ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: [] }] : []),
     ],
     comments: Object.fromEntries([7, 8].map(number => [number, [
-      ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:00:00Z" : "2026-12-05T10:01:00Z" }] : []),
+      ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:01:00Z" : "2026-12-05T09:59:58Z" }] : []),
       ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: "bot" }, created_at: "2026-12-05T10:01:00Z" }]),
       ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
     ]])),
   }));
+  // Production order for a park: marker comment first, factory:blocked label
+  // second (factory-fix-loop.yml). A stale marker sits inside an earlier
+  // park that ended with a label removal before the current hold began.
+  const events = options.parked === "stale"
+    ? [
+        { id: 500, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 502, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:30:00Z" },
+        { id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" },
+      ]
+    : options.parked
+      ? [{ id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:00Z" }]
+      : [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }];
   writeFileSync(path.join(dir, "bin/gh"), `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2), state = JSON.parse(fs.readFileSync(process.env.STATE, 'utf8'));
@@ -47,7 +59,7 @@ if (args.includes('DELETE')) {
     const label = decodeURIComponent(endpoint.match(/labels=([^&]+)/)[1]);
     result = state.issues.filter(issue => issue.labels.some(item => item.name === label));
   } else if (endpoint.includes('/comments?')) result = state.comments[number];
-  else if (endpoint.includes('/events?')) result = [{ id: 501, event: 'labeled', label: { name: 'needs-human' }, created_at: '2026-12-05T10:00:00Z' }];
+  else if (endpoint.includes('/events?')) result = ${JSON.stringify(events)};
   else result = state.issues.find(issue => issue.number === number);
 } else if (args[0] === 'issue' && args[1] === 'comment') {
   if (state.failAck) {

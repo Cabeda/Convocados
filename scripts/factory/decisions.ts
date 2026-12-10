@@ -69,16 +69,20 @@ function main(): void {
     const decision = comments.findLast((comment: { body: string; created_at: string; user: { login: string } }) =>
       comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at > since);
     // Parked on an unrelated blocker: the factory resumes it on its own once
-    // the blocker Issue closes. No owner command, no decision block. Only a
-    // marker posted during THIS hold counts — a marker from an earlier park
-    // must never clear a later, unrelated hold. And `--pick`/`--pending` are
-    // read-only modes: pick only targets the Change; the write-capable decide
-    // run posts the ack and clears the hold, wake reads the ack back.
+    // the blocker Issue closes. No owner command, no decision block. A marker
+    // belongs to the current hold iff no hold has ended after it: the park job
+    // comments BEFORE it labels, so the current label event postdates its own
+    // marker, while a stale marker predates the removal that ended its park.
+    // And `--pick`/`--pending` are read-only modes: pick only targets the
+    // Change; the write-capable decide run posts the ack and clears the hold,
+    // wake reads the ack back.
     const unblocked = comments.some((comment: { body: string; created_at: string; user: { login: string } }) =>
       publishers.includes(comment.user.login) && comment.body.includes("<!-- factory:unblocked:") && comment.created_at > since);
+    const lastRemoval = events.filter((event: { event: string; label?: { name: string } }) =>
+      event.event === "unlabeled" && heldLabels.includes(event.label?.name ?? "")).at(-1)?.created_at ?? "";
     if (held && !pending) {
       const blocker = latestBlockedBy(comments
-        .filter((comment: { created_at: string }) => !since || comment.created_at > since)
+        .filter((comment: { created_at: string }) => !lastRemoval || comment.created_at > lastRemoval)
         .map((comment: { body: string }) => comment.body));
       if (blocker) {
         const [blockerIssue] = get(`issues/${blocker}`);
