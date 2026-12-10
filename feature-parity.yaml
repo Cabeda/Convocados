@@ -147,6 +147,7 @@ rankings:
     elo-ratings: { web: true, android: true, wearos: false }
     recalculate-elo: { web: true, android: true, wearos: false }
     manual-rating: { web: true, android: true, wearos: false }
+    # Same gesture vocabulary on both decks: horizontal swipe + buttons; vertical drags never vote.
     know-player-seeding: { web: true, android: true, wearos: false }
     # Participant card on the event page; Android admins seed from the Rankings deck today — https://github.com/Cabeda/Convocados/issues/2296
     know-player-event-card: { web: true, android: false, wearos: false }

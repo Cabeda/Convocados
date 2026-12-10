@@ -126,8 +126,9 @@ private fun SwipeBadge(label: String, alphaFraction: Float, modifier: Modifier =
 
 /**
  * The swipe deck: the newcomer's card on top of the anchor's. Drag right/left
- * to call the winner, up for "don't know", down for "about the same" — the
- * name buttons below always stay as the non-gesture path (mirrors web).
+ * to call the winner — the same vocabulary as the web deck; vertical drags
+ * never vote (they are scrolls on web, springs-back here). The name buttons
+ * below always stay as the non-gesture path.
  */
 @Composable
 fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Unit) {
@@ -185,12 +186,10 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
                             },
                             onDragEnd = {
                                 val dx = x.value
-                                val dy = y.value
+                                // Horizontal only, like web: a vertical release springs back.
                                 val choice = when {
                                     dx > thresholdPx -> "candidate"
                                     dx < -thresholdPx -> "anchor"
-                                    dy < -thresholdPx -> "skip"
-                                    dy > thresholdPx -> "tie"
                                     else -> null
                                 }
                                 if (choice != null && !busy) onAnswer(choice)
@@ -216,14 +215,6 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
                 SwipeBadge(
                     anchor, -x.value / thresholdPx,
                     Modifier.align(Alignment.TopEnd).padding(12.dp),
-                )
-                SwipeBadge(
-                    stringResource(R.string.know_player_dont_know), -y.value / thresholdPx,
-                    Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
-                )
-                SwipeBadge(
-                    stringResource(R.string.know_player_about_same), y.value / thresholdPx,
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
                 )
             }
         }
