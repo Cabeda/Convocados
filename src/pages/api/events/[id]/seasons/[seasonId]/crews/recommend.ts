@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "~/lib/db.server";
 import { getSession } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
-import { recommendCrews } from "~/lib/crewRecommendation";
+import { recommendCrews, keptTogetherByCrew } from "~/lib/crewRecommendation";
 import { getSeasonForEvent, requireSeasonAdmin, seasonAttendanceWindow } from "~/lib/seasonSetup.server";
 
 export const POST: APIRoute = async ({ params, request }) => {
@@ -96,9 +96,12 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   const membersById = new Map(memberships.map((membership) => [membership.id, membership]));
+  const eventPlayerIdByMembership = new Map(memberships.map((membership) => [membership.id, membership.eventPlayer.id]));
   return Response.json({
     crews: recommendation.crews.map((crew) => ({
       ...crew,
+      // Display hint only: how many of this Crew already played together last Season.
+      keptFromPreviousSeason: keptTogetherByCrew(crew.membershipIds, eventPlayerIdByMembership, previousCrewByEventPlayer),
       members: crew.membershipIds.flatMap((membershipId) => {
         const membership = membersById.get(membershipId);
         return membership ? [{

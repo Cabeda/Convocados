@@ -172,7 +172,7 @@ class ConvocadosFcmService : FirebaseMessagingService() {
             "event_details" -> CHANNEL_EVENT_UPDATES
             "recruitment", "few_spots_left" -> CHANNEL_EVENT_UPDATES
             "payer_vacant", "crew_captain_nominated",
-            "crew_captain_accepted" -> CHANNEL_EVENT_UPDATES
+            "crew_captain_accepted", "season_prep" -> CHANNEL_EVENT_UPDATES
             // Legacy / fallback
             "game_reminder" -> CHANNEL_GAME_REMINDERS
             "player_activity" -> CHANNEL_PLAYER_ACTIVITY

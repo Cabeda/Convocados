@@ -175,7 +175,9 @@
     <string name="error_offline_message">Nous sommes désolés — nous n\'avons pas pu charger ce match. Vérifiez votre connexion internet et réessayez.</string>
     <string name="retry">Réessayer</string>
     <string name="back_to_games">Retour à mes matchs</string>
-    <string name="offline_stale_banner">Vous êtes hors ligne — affichage des dernières données enregistrées pour ce match.</string>
+    <string name="offline_showing">Hors ligne — voici ce que nous avions à %1$s</string>
+    <string name="event_push_row">Activez les notifications pour recevoir des rappels de match et des nouvelles des joueurs sur cet appareil.</string>
+    <string name="event_push_blocked">Les notifications sont bloquées sur cet appareil. Activez-les dans les paramètres système pour recevoir les rappels de match.</string>
     <string name="share">Partager</string>
     <string name="randomize">Tirer au sort</string>
     <string name="settings">Paramètres</string>
@@ -347,11 +349,8 @@
     <string name="competition_settings">Compétition</string>
     <string name="competitive_rankings">Classements compétitifs</string>
     <string name="competitive_rankings_desc">Un interrupteur active les classements, les équipes équilibrées, le Classement de la Saison et l\'impact du MVP.</string>
+    <string name="competitive_settings_locked">Les réglages compétitifs sont verrouillés tant qu\'une Saison est active.</string>
     <string name="advanced_settings">Avancé</string>
-    <string name="rank_decay">Réduire le Classement des joueurs inactifs</string>
-    <string name="inactive_rank_behavior">Quand un joueur est inactif ou se retire</string>
-    <string name="inactive_rank_freeze">Figer</string>
-    <string name="inactive_rank_reset">Réinitialiser</string>
     <string name="mvp_voting">Vote MVP</string>
     <string name="mvp_elo">ELO du MVP</string>
     <string name="elo_ratings">Classements ELO</string>
@@ -532,7 +531,6 @@
     <string name="season_complete">Terminer la saison</string>
     <string name="season_cancel">Annuler la saison</string>
     <string name="season_reopen">Rouvrir la saison</string>
-    <string name="crew_league">Ligue des crews</string>
     <string name="crew_captain">Capitaine : %1$s</string>
     <string name="captain_nomination">Proposition de capitaine — %1$s</string>
     <string name="accept_captaincy">Accepter le capitanat</string>
@@ -551,7 +549,6 @@
     <string name="season_table_caption_ranked">Classé par RP, puis moins de matchs, différence de buts, buts pour, victoires</string>
     <string name="season_table_caption_sorted">Trié par %1$s (ordre officiel : RP)</string>
     <string name="season_table_reset">Réinitialiser</string>
-    <string name="season_col_name">Nom</string>
     <string name="season_col_rp">RP</string>
     <string name="season_col_played">Matchs</string>
     <string name="season_col_wins">Victoires</string>
@@ -563,8 +560,18 @@
     <string name="season_col_goals">Buts</string>
     <string name="season_col_assists">Passes décisifs</string>
     <string name="season_col_mvp">MVP</string>
-    <string name="season_table_record">J %1$d · %2$d-%3$d-%4$d</string>
-    <string name="season_table_team_gd">DB équipe %1$s</string>
+    <string name="season_col_player">Joueur</string>
+    <string name="season_col_place">Place</string>
+    <string name="season_table_sort_by">Trier par %1$s</string>
+    <string name="season_abbr_played">J</string>
+    <string name="season_abbr_wins">V</string>
+    <string name="season_abbr_draws">N</string>
+    <string name="season_abbr_losses">D</string>
+    <string name="season_abbr_goals_for">BP</string>
+    <string name="season_abbr_goals_against">BC</string>
+    <string name="season_abbr_goal_difference">Diff.</string>
+    <string name="season_abbr_goals">B</string>
+    <string name="season_abbr_assists">PD</string>
     <string name="season_table_team_goals_note">Les buts de l\'équipe comptent toute l\'équipe pendant que le joueur était sur le terrain, pas ses propres buts.</string>
     <string name="season_table_games_title">Matchs</string>
     <string name="season_table_no_games">Pas encore de match.</string>
@@ -585,7 +592,9 @@
     <string name="season_rules_points">Victoire = 3 RP, nul = 1 RP, défaite = 0 RP, comptés depuis zéro à chaque Saison.</string>
     <string name="season_rules_tiers">Les paliers commencent à : %1$s</string>
     <string name="season_rules_shared_place">Les lignes à égalité sur tous ces critères partagent une place.</string>
-    <string name="season_standings">Classement des joueurs</string>
+    <string name="season_standings">Classement de la saison</string>
+    <string name="season_standings_players">Joueurs</string>
+    <string name="season_standings_crews">Équipes</string>
     <string name="post_game_rank_place">Place %1$d</string>
     <string name="post_game_rank_place_move">Place %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>

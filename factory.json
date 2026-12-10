@@ -78,7 +78,7 @@
   },
   "limits": {
     "concurrentChanges": 1,
-    "attemptsPerTask": 3,
+    "attemptsPerTask": 10,
     "issuesPerDay": 6
   },
   "experts": {

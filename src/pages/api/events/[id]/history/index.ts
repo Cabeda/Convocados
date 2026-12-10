@@ -3,7 +3,7 @@ import { prisma } from "../../../../../lib/db.server";
 import { parsePaginationParams, buildPaginatedResponse } from "../../../../../lib/pagination";
 import { getSession } from "../../../../../lib/auth.helpers.server";
 import { authorizeEventMutation, hasEventPasswordAccess } from "../../../../../lib/eventAuthz.server";
-import { canReadEventFinances } from "../../../../../lib/eventReadAccess.server";
+import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../../lib/eventReadAccess.server";
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
@@ -23,7 +23,8 @@ export const GET: APIRoute = async ({ params, request }) => {
   // The paid roll (payer, shares, paid/pending) is the Event's ledger. On a
   // password-locked Event it needs the same grant as /payments and /cost; the
   // link alone is not a licence to read who paid what. Scores, rosters and
-  // match events stay readable, so only the money fields below are gated.
+  // match events answer to the competitive-data gate, not the password, so only
+  // the money fields below are gated here.
   // Resolve the caller the way /cost and /payments do, so API-key and OAuth
   // callers are judged by the same identity as the session.
   const authCtx = await authenticateRequest(request);
@@ -36,15 +37,15 @@ export const GET: APIRoute = async ({ params, request }) => {
   // viewerCanEdit is exactly the write's answer. The PATCH requires a session
   // first, so an anonymous caller never gets the controls here either.
   const authz = session?.user ? await authorizeEventMutation(request, event, session) : null;
-  const { isOwner, isAdmin } = authz ?? { isOwner: false, isAdmin: false };
   const passwordHeld = !!session?.user && event.accessPassword
     ? await hasEventPasswordAccess(request, event, session)
     : false;
 
-  // Determine if caller can see competitive data
-  const hideCompetitive = !event.showCompetitiveData && event.ownerId
-    ? !isOwner && !isAdmin
-    : false;
+  // One verdict for competitive data, shared with /history/[historyId],
+  // /match-stats and /match-events: the goal timeline lives behind it too, not
+  // only the scores (the timeline would otherwise re-derive the score).
+  const competitive = await resolveCompetitiveDataAccess(event, session?.user?.id ?? null);
+  const hideCompetitive = !competitive.visible;
 
   const url = new URL(request.url);
   const { limit, cursor } = parsePaginationParams(url);
@@ -266,9 +267,11 @@ export const GET: APIRoute = async ({ params, request }) => {
   }));
 
   // Ship each page entry's goal timeline with the list response, same reason as
-  // MVP above: one batched query instead of a fetch per card. Set-based sports
-  // have no goals, so skip the query entirely for them.
-  const withMatchEvents = getScoringType(event.sport) === "tennis"
+  // MVP above: one batched query instead of a fetch per card. The timeline
+  // carries enough to re-derive the score, so it follows the same competitive
+  // visibility verdict as the scores and ELO deltas. Set-based sports have no
+  // goals, so skip the query entirely for them.
+  const withMatchEvents = hideCompetitive || getScoringType(event.sport) === "tennis"
     ? withMvp.map((entry) => ({ ...entry, matchEvents: [] }))
     : await attachMatchEvents(withMvp);
 

@@ -130,6 +130,7 @@ export async function getStakesPreview(
         players,
         crews,
         edges: table.edges,
+        ruleVersion: season.ruleVersion,
       })
     : [];
 

@@ -2,7 +2,7 @@
 #
 # Two machines arguing forever is not convergence, so the loop is bounded: the
 # Reviewer states findings, the Fixer answers them on the same branch, and after
-# three rounds the disagreement is Cabeda's. The round count lives on GitHub
+# ten rounds the disagreement is Cabeda's. The round count lives on GitHub
 # (`scripts/factory/attempt.ts` reads it from the PR's own comments), so a run
 # that dies does not get a free round. That ledger also bounds a nastier loop: a
 # failing run of *this* workflow completes a check suite on the branch, which
@@ -370,7 +370,7 @@ jobs:
           REPAIR_PROMPT: |
             Repair pull request #${{ needs.ledger.outputs.pr }} as the Fixer, in repair mode.
 
-            Follow `.opencode/agents/fixer.md`. This is one of three rounds; the round is already
+            Follow `.opencode/agents/fixer.md`. This is one of ten rounds; the round is already
             recorded on the Change. The workspace is already checked out on the Change's branch,
             and your token is read-only: commit, do not push, and do not comment.
 
@@ -522,6 +522,31 @@ jobs:
           case "$current" in 0) ;; 10) exit 0 ;; *) exit "$current" ;; esac
           if [ "$ROUND_RESULT" != "success" ]; then
             mkdir -p "$HANDOFF_DIR"
+            # What failed decides who answers it. A round that died mechanically
+            # is not a disagreement for the owner, and holding it cost nothing
+            # but made a transient fault permanent while the Attempt budget was
+            # almost untouched (#2247: a lower-case `## Merge danger`; #2233: the
+            # model provider's balance). With a round left, leave the Change
+            # pickable so the next scheduled round retries it — the budget, not
+            # this branch, is what ends the loop.
+            kind="$(HANDOFF_DIR="$HANDOFF_DIR" node --input-type=module -e '
+              import {readFileSync} from "node:fs";
+              import {blockKind} from "./scripts/factory/block-report.ts";
+              const dir = process.env.HANDOFF_DIR;
+              const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
+              console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")));
+            ')"
+            if [ "$kind" = "technical" ] && node scripts/factory/attempt.ts "$PR" review > /dev/null; then
+              {
+                echo "<!-- factory:retry -->"
+                echo "**Round failed mechanically; retrying.** It did not finish, so nothing was published and the review is unanswered. The Attempt it spent is recorded; the next scheduled round picks the Change up again."
+                echo
+                echo "Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              } > "$HANDOFF_DIR/decision.md"
+              if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
+              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              exit 0
+            fi
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
             node --input-type=module -e '
               import {readFileSync, writeFileSync} from "node:fs";

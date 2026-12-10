@@ -33,7 +33,10 @@ export function repairBody(dir: string, target: RepairTarget, run: Command = exe
   const references = (text: string) => [...new Set([...text.matchAll(new RegExp(CLOSING_KEYWORD.source, "gi"))].map(match => match[0].match(/#\d+\b/)![0]))].sort();
   const before = references(previous.body ?? ""), after = references(body);
   if (!hasClosingKeyword(body) || !before.length || JSON.stringify(before) !== JSON.stringify(after) ||
-    ["Summary", "Evidence", "Merge Danger"].some(section => !new RegExp(`^## ${section}\\s*$`, "m").test(body))) {
+    // Case-insensitive: the section headings are the check, not their casing.
+    // Every factory body in the wild says `## Merge danger`, so an exact-case
+    // guard threw away complete rounds and parked the Change (#2247).
+    ["Summary", "Evidence", "Merge Danger"].some(section => !new RegExp(`^## ${section}\\s*$`, "mi").test(body))) {
     throw new Error("Repair body must keep Summary/Evidence/Merge Danger and existing closing references");
   }
   if (publish) run("gh", ["pr", "edit", String(target.pr), "--repo", target.repository, "--body-file", file]);

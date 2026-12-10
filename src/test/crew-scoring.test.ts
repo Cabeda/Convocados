@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateLeaderboard, type LeaderboardGame, type SeasonMember } from "~/lib/leaderboard";
+import { projectStakes } from "~/lib/stakesPreview";
 
 /**
  * Spec: docs/friendly-competition-pilot.md
@@ -177,5 +178,86 @@ describe("crew scoring (season-v1 mean-of-members)", () => {
     );
     expect(result.players.find((p) => p.name === "Alice")?.crewName).toBe("Red");
     expect(result.players.find((p) => p.name === "Bob")?.crewName).toBeNull();
+  });
+});
+
+/**
+ * Spec: docs/friendly-competition-pilot.md
+ *
+ * Crew scoring (season-v2) keeps season-v1's mean-of-members round score and
+ * best-six protection, but the Games beyond the best six are no longer worth
+ * nothing: they count at half weight. Playing all eight Games can therefore
+ * always beat stopping at six, and missing a Game costs at most half a win.
+ */
+describe("crew scoring (season-v2 half credit)", () => {
+  it("counts the Games beyond the best six at half weight", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 8 }, (_, index) =>
+      game(`g${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice"], ["X"]));
+    const red = crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2" }), "Red");
+    // Six wins at full weight (18) + two at half (3) = 21.
+    expect(red.points).toBeCloseTo(21, 5);
+    expect(red.roundsCounted).toBe(6);
+    expect(red.tieBreakTotal).toBeCloseTo(24, 5);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(2);
+  });
+
+  it("keeps the season-v1 total when no rule version is given", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 8 }, (_, index) =>
+      game(`g${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice"], ["X"]));
+    expect(crewByName(calculateLeaderboard(games, members), "Red").points).toBeCloseTo(18, 5);
+  });
+
+  it("ranks a Crew that played all eight above one that stopped at six", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    // Six shared wins, then two more wins for Red only.
+    const games = [
+      ...Array.from({ length: 6 }, (_, index) =>
+        game(`shared${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice", "Bob"], ["X"])),
+      game("extra1", "2026-01-07", 1, 0, ["Alice"], ["X"]),
+      game("extra2", "2026-01-08", 1, 0, ["Alice"], ["X"]),
+    ];
+    const result = calculateLeaderboard(games, members, { ruleVersion: "season-v2" });
+    expect(result.crews.map((crew) => crew.name)).toEqual(["Red", "Blue"]);
+    expect(result.crews[0].points).toBeCloseTo(21, 5);
+    expect(result.crews[1].points).toBeCloseTo(18, 5);
+  });
+
+  it("caps the half credit at the pilot's eight Games", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 10 }, (_, index) =>
+      game(`g${index + 1}`, `2026-01-${String(index + 1).padStart(2, "0")}`, 1, 0, ["Alice"], ["X"]));
+    // Top eight: six at 3 plus two at 1.5 = 21. The ninth and tenth add nothing.
+    const red = crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2" }), "Red");
+    expect(red.points).toBeCloseTo(21, 5);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(2);
+    expect(red.gameScores.filter((entry) => entry.credit === 0)).toHaveLength(2);
+  });
+
+  it("ranks the Stakes Preview the same way as the standings", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    const games = [
+      game("g1", "2026-01-01", 3, 0, ["Alice"], ["Bob"]),
+      game("g2", "2026-01-02", 1, 1, ["Alice"], ["Bob"]),
+      game("g3", "2026-01-03", 0, 2, ["Alice"], ["Bob"]),
+    ];
+    const standings = calculateLeaderboard(games, members, { ruleVersion: "season-v2" }).crews;
+    const [scenario] = projectStakes({
+      teamOne: { players: [] },
+      teamTwo: { players: [] },
+      players: [],
+      edges: [],
+      crews: standings.map((crew) => ({ crewId: crew.crewId, name: crew.name, scores: crew.gameScores.map((entry) => entry.score) })),
+      ruleVersion: "season-v2",
+    });
+    const projected = new Map(scenario.crews.map((crew) => [crew.crewId, crew.positionBefore]));
+    for (const crew of standings) expect(projected.get(crew.crewId)).toBe(crew.rank);
   });
 });

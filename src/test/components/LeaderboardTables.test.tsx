@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, screen, fireEvent } from "@testing-library/react";
+import { cleanup, screen, fireEvent, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import { LeaderboardTables, type LeaderboardPayload } from "~/components/LeaderboardTables";
@@ -21,30 +21,57 @@ const data: LeaderboardPayload = {
     roundsRepresented: 4,
     roundsCounted: 4,
     gameScores: [
-      { gameId: "g1", score: 3, counted: true },
-      { gameId: "g2", score: 3, counted: true },
-      { gameId: "g3", score: 3, counted: true },
-      { gameId: "g4", score: 1, counted: true },
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 3, counted: true, credit: 1 },
+      { gameId: "g3", score: 3, counted: true, credit: 1 },
+      { gameId: "g4", score: 1, counted: true, credit: 1 },
     ],
   }],
 };
 
 describe("LeaderboardTables", () => {
-  it("renders player and Crew leagues with their statistics", () => {
+  it("renders one Season standings surface with Player and Crew tabs", () => {
     renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[{ id: "season-1", name: "Spring League", status: "completed" }]} onScopeChange={vi.fn()} />);
 
-    expect(screen.getByText("Standings")).toBeInTheDocument();
-    expect(screen.getByText("Player league")).toBeInTheDocument();
-    expect(screen.getByText("Crew league")).toBeInTheDocument();
+    expect(screen.getByText("Season standings")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Players" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Crews" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("table", { name: "Player" })).toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
-    // Player league keeps football points; Crew league shows its best-six total as whole points.
-    expect(screen.getAllByText("10").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
+    // Player standings keep their football statistics unchanged.
+    expect(screen.getByText("10")).toBeInTheDocument();
     expect(screen.getByText("+8")).toBeInTheDocument();
-    expect(screen.getByText("4/4")).toBeInTheDocument();
-    // Player league shows each player's Crew next to the name; "Red" also
-    // appears as the Crew league row, so expect at least two occurrences.
-    expect(screen.getAllByText("Red").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Red")).toBeInTheDocument();
+  });
+
+  it("switches to the Crew standings and back without changing the data or its order", () => {
+    const ordered: LeaderboardPayload = {
+      ...data,
+      players: [
+        data.players[0],
+        { ...data.players[0], rank: 2, name: "Bob", points: 7, goalDifference: 1 },
+        { ...data.players[0], rank: 3, name: "Cara", points: 4, goalDifference: -2 },
+      ],
+      crews: [data.crews[0], { ...data.crews[0], rank: 2, crewId: "crew-2", name: "Blue", points: 8 }],
+    };
+    renderWithTheme(<LeaderboardTables data={ordered} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+
+    const playerNames = () => within(screen.getByRole("table", { name: "Player" }))
+      .getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[1]?.textContent);
+    expect(playerNames()).toEqual(["AliceRed", "BobRed", "CaraRed"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+
+    expect(screen.getByRole("tab", { name: "Players" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Crews" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.getAllByText("4/4")).toHaveLength(2);
+    expect(within(screen.getByRole("table", { name: "Crew" })).getAllByRole("row").slice(1)
+      .map((row) => row.querySelectorAll("td")[1]?.textContent)).toEqual(["Red", "Blue"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Players" }));
+    expect(playerNames()).toEqual(["AliceRed", "BobRed", "CaraRed"]);
   });
 
   it("labels the goal columns as TEAM goals while the player was on the pitch", () => {
@@ -56,13 +83,33 @@ describe("LeaderboardTables", () => {
 
   it("links crew game-score chips to the single game page when eventId is provided", () => {
     renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} eventId="evt-1" />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
     const chip = screen.getByLabelText(/Game scores 1: 3/);
     expect(chip).toHaveAttribute("href", "/events/evt-1/games/g1");
   });
 
+  it("labels rounds beyond the best six as half weight under season-v2", () => {
+    const gameScores = [
+      ...Array.from({ length: 6 }, (_, index) => ({ gameId: `g${index + 1}`, score: 3, counted: true, credit: 1 })),
+      { gameId: "g7", score: 1, counted: false, credit: 0.5 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v2", crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
+  });
+
   it("explains when no Crew standings exist", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, crews: [] }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
     expect(screen.getByText("No Crew standings are available for this scope.")).toBeInTheDocument();
+  });
+
+  it("renders the crew-only surface without tabs when Player standings are replaced", () => {
+    renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} showPlayers={false} />);
+    expect(screen.getByText("Season standings")).toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
   it("explains when competitive data is hidden", () => {
@@ -106,13 +153,18 @@ describe("LeaderboardTables — mobile crew standings", () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  it("renders the crew standings as cards while the player league stays a table", () => {
+  it("shows the crew standings as cards on the Crew tab and the player table on the Player tab", () => {
     renderWithTheme(<LeaderboardTables data={data} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
 
-    expect(screen.getByTestId("crew-standings-mobile")).toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
-    // The player league keeps the scrollable table.
+    // The player league keeps the scrollable table and is the first tab.
     expect(screen.getByRole("table", { name: "Player" })).toBeInTheDocument();
+    expect(screen.queryByTestId("crew-standings-mobile")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+
+    expect(screen.getByTestId("crew-standings-mobile")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
     expect(screen.getAllByText("Red").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("10").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/4\/4/)).toBeInTheDocument();

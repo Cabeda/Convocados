@@ -9,7 +9,7 @@ import { syncGamePayments } from "./settlement.server";
 import type { Prisma } from "./db.server";
 import { getRosterCapacity } from "./roster.server";
 import { stableBalance } from "./teamBalance";
-import { parseTeamsSnapshot } from "./gameSnapshot";
+import { loadReplayGames } from "./gameRoster.server";
 import { Randomize } from "./random";
 import type { Imatch } from "./random";
 import { applyFormationLayout } from "./teams";
@@ -178,12 +178,17 @@ async function rebalanceTeams(eventId: string, teams: { id: string; name: string
  * last week's teams are the starting point, not a blank sheet.
  */
 async function lastLineupSides(eventId: string, teamNames: [string, string]): Promise<Map<string, 0 | 1>> {
-  const last = await prisma.gameHistory.findFirst({
-    where: { eventId, status: "played", teamsSnapshot: { not: null } },
+  // Walk back to the latest played occurrence that resolves a lineup.
+  const played = await prisma.gameHistory.findMany({
+    where: { eventId, status: "played" },
     orderBy: { dateTime: "desc" },
-    select: { teamsSnapshot: true },
+    select: { id: true, dateTime: true },
   });
-  const teams = parseTeamsSnapshot(last?.teamsSnapshot ?? null);
+  const [game] = await loadReplayGames(
+    eventId,
+    played.map((row) => ({ ...row, status: "played", isFriendly: false, scoreOne: null, scoreTwo: null })),
+  );
+  const teams = game?.teams;
   return teams ? sidesOf(teams.map((t) => ({ name: t.name, members: t.players.map((name) => ({ name })) })), teamNames) : new Map();
 }
 

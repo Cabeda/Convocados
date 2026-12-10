@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
 const val SEASON_POLL_MS = 15_000L
 
 /** The columns the table can be re-sorted by. The Place column is always the official one, whatever is picked. */
-enum class SeasonSortKey { Name, Rp, Played, Wins, GoalDifference, Goals, Assists, Mvp }
+enum class SeasonSortKey { Name, Rp, Played, Wins, Draws, Losses, GoalsFor, GoalsAgainst, GoalDifference, Goals, Assists, Mvp }
 
 /** A viewer's sort: null (no [SeasonSort] at all) is the official order. */
 data class SeasonSort(val key: SeasonSortKey, val descending: Boolean)
@@ -136,10 +136,14 @@ fun tierFor(rp: Int, edges: List<Double>): Int {
     return tier
 }
 
-/** The sort a chip starts with: names A-Z, every number biggest first. */
-fun defaultSort(key: SeasonSortKey): SeasonSort = SeasonSort(key, descending = key != SeasonSortKey.Name)
+/**
+ * The sort a header starts with: names A-Z, every number biggest first, except the two where fewer is better
+ * (losses and team goals against), which start fewest first.
+ */
+fun defaultSort(key: SeasonSortKey): SeasonSort =
+    SeasonSort(key, descending = key != SeasonSortKey.Name && key != SeasonSortKey.Losses && key != SeasonSortKey.GoalsAgainst)
 
-/** Tapping the active chip reverses it; tapping another starts that column at its natural direction. */
+/** Tapping the active header reverses it; tapping another starts that column at its natural direction. */
 fun toggleSort(current: SeasonSort?, key: SeasonSortKey): SeasonSort =
     if (current?.key == key) current.copy(descending = !current.descending) else defaultSort(key)
 
@@ -151,6 +155,10 @@ fun sortRows(official: List<SeasonTableRow>, sort: SeasonSort?): List<SeasonTabl
         SeasonSortKey.Rp -> compareBy { it.rp }
         SeasonSortKey.Played -> compareBy { it.played }
         SeasonSortKey.Wins -> compareBy { it.wins }
+        SeasonSortKey.Draws -> compareBy { it.draws }
+        SeasonSortKey.Losses -> compareBy { it.losses }
+        SeasonSortKey.GoalsFor -> compareBy { it.goalsFor }
+        SeasonSortKey.GoalsAgainst -> compareBy { it.goalsAgainst }
         SeasonSortKey.GoalDifference -> compareBy { it.goalDifference }
         SeasonSortKey.Goals -> compareBy { it.goals }
         SeasonSortKey.Assists -> compareBy { it.assists }
@@ -159,6 +167,9 @@ fun sortRows(official: List<SeasonTableRow>, sort: SeasonSort?): List<SeasonTabl
     // sortedWith is stable, so a tie falls back to the official order the list came in.
     return official.sortedWith(if (sort.descending) base.reversed() else base)
 }
+
+/** The own goals / assists / MVP columns are worth a column only once somebody has one recorded (they are optional). */
+fun hasReadingStats(rows: List<SeasonTableRow>): Boolean = rows.any { it.goals > 0 || it.assists > 0 || it.mvp > 0 }
 
 /** How far a player is through their Tier and what is left to the next one; null at the top Tier. */
 data class TierProgress(val fraction: Float, val toNext: Int, val nextTier: Int)

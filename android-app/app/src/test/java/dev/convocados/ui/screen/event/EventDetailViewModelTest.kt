@@ -793,6 +793,33 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `a failed refresh keeps the last successful sync time, so the offline line never lies`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.refreshEventDetail(eventId) } returnsMany listOf(true, false)
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            val first = expectMostRecentItem()
+            assertNotNull(first.lastSyncedAt)
+
+            // A failed refresh keeps the cached page and reuses the last good time.
+            viewModel.refresh(eventId)
+            advanceUntilIdle()
+            val offline = expectMostRecentItem()
+            assertEquals(first.lastSyncedAt, offline.lastSyncedAt)
+            assertEquals(mockEvent, offline.event)
+            assertTrue(offline.refreshFailed)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `retry clears loadFailed and reloads`() = runTest {
         coEvery { repository.getEventDetail(eventId) } returns flowOf(null)
         coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())

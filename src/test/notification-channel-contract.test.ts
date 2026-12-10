@@ -53,6 +53,7 @@ const EXPECTED_CHANNEL: Record<NotificationJobType, AndroidChannel> = {
   payer_vacant: "CHANNEL_EVENT_UPDATES",
   crew_captain_nominated: "CHANNEL_EVENT_UPDATES",
   crew_captain_accepted: "CHANNEL_EVENT_UPDATES",
+  season_prep: "CHANNEL_EVENT_UPDATES",
   game_cancelled: "CHANNEL_EVENT_UPDATES",
   game_invite: "CHANNEL_EVENT_UPDATES",
   player_invited: "CHANNEL_EVENT_UPDATES",

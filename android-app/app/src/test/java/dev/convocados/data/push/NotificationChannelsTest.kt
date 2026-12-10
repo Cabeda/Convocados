@@ -59,6 +59,7 @@ class NotificationChannelsTest {
             "game_cancelled", "game_invite", "event_details",
             "recruitment", "few_spots_left",
             "payer_vacant", "crew_captain_nominated", "crew_captain_accepted",
+            "season_prep",
         )) {
             assertEquals(type, ConvocadosFcmService.CHANNEL_EVENT_UPDATES, ConvocadosFcmService.channelIdFor(type))
         }

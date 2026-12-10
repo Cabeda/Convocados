@@ -348,9 +348,32 @@ describe("Crew recommendations edge cases", () => {
 
     expect(response.status).toBe(200);
     expect(body.crews).toHaveLength(2);
+    expect(body.crews.every((crew: { keptFromPreviousSeason: number }) => typeof crew.keptFromPreviousSeason === "number")).toBe(true);
     const allMembers = body.crews.flatMap((crew: { members: Array<{ rating: number }> }) => crew.members);
     expect(allMembers).toHaveLength(memberships.length);
     expect(allMembers.map((entry: { rating: number }) => entry.rating)).toEqual(expect.arrayContaining([1400, 1300]));
+  });
+
+  it("reports members kept together from the previous Season", async () => {
+    const event = await seedEvent();
+    const { season } = await seedSeason(event.id);
+    // Equal ratings keep the optimizer from splitting the seeded group.
+    await prisma.eventPlayer.updateMany({ where: { eventId: event.id }, data: { rating: 1000 } });
+    const previous = await prisma.season.create({
+      data: { eventId: event.id, name: "Previous", status: "completed", registrationOpensAt: new Date(Date.now() - 30 * 86400_000), registrationClosesAt: new Date(Date.now() - 20 * 86400_000) },
+    });
+    const oldCrew = await prisma.crew.create({ data: { seasonId: previous.id, name: "Old Crew" } });
+    const players = await prisma.eventPlayer.findMany({ where: { eventId: event.id }, orderBy: { name: "asc" }, take: 3 });
+    const game = await prisma.game.create({ data: { eventId: event.id, dateTime: new Date(), status: "played" } });
+    for (const player of players) {
+      await prisma.seasonMembership.create({ data: { seasonId: previous.id, eventPlayerId: player.id, userId: player.userId as string, crewId: oldCrew.id } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: player.id } });
+    }
+    mockGetSession.mockResolvedValue({ user: { id: "crew-user-0" } });
+
+    const body = await (await recommend(context({ id: event.id, seasonId: season.id }, "POST", { crewCount: 2 }))).json();
+
+    expect(body.crews.map((crew: { keptFromPreviousSeason: number }) => crew.keptFromPreviousSeason).sort()).toEqual([0, 3]);
   });
 
   it("returns 422 when the roster cannot fill the requested Crews", async () => {
@@ -422,6 +445,26 @@ describe("Crew proposal listing and creation edge cases", () => {
     expect(response.status).toBe(200);
     expect(names).toContain("Player 6");
     expect(names).toContain("Player 7");
+  });
+
+  it("sends candidate ratings only to an admin", async () => {
+    const event = await seedEvent();
+    const { season } = await seedSeason(event.id);
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Rated", userId: "crew-user-6", rating: 1234 } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Cached", userId: "crew-user-7", rating: 900 } });
+    // The canonical PlayerRating wins over the EventPlayer cache.
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Rated", userId: "crew-user-6", rating: 1500 } });
+
+    // The owner is an admin and sees the Skill Rating.
+    mockGetSession.mockResolvedValue({ user: { id: "crew-user-0" } });
+    const asAdmin = await (await listProposals(context({ id: event.id, seasonId: season.id }, "GET"))).json();
+    expect(asAdmin.candidates.find((candidate: { name: string }) => candidate.name === "Rated")?.rating).toBe(1500);
+    expect(asAdmin.candidates.find((candidate: { name: string }) => candidate.name === "Cached")?.rating).toBe(900);
+
+    // Another Season participant does not: raw Skill Rating is admin-only.
+    mockGetSession.mockResolvedValue({ user: { id: "crew-user-1" } });
+    const asPlayer = await (await listProposals(context({ id: event.id, seasonId: season.id }, "GET"))).json();
+    expect(asPlayer.candidates.find((candidate: { name: string }) => candidate.name === "Rated")?.rating).toBeUndefined();
   });
 
   it("rejects malformed bodies when creating a proposal", async () => {

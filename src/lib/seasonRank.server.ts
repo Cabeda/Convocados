@@ -16,7 +16,7 @@ import {
   type TieBreakKey,
 } from "./leaderboard";
 import { seasonCompetitiveWindow, seasonWindowByDay } from "./seasonSetup.server";
-import { parseTeamsSnapshot, toLeaderboardGame } from "./gameSnapshot";
+import { loadReplayGames, loadReplayLineup } from "./gameRoster.server";
 import { parseRecurrenceRule } from "./recurrence";
 import {
   expectedSeasonGames,
@@ -168,7 +168,7 @@ export async function computeSeasonTable(eventId: string, seasonId: string): Pro
   ]);
 
   const window = seasonCompetitiveWindow(season);
-  const allGames = history.map(toLeaderboardGame).filter((g): g is LeaderboardGame => g !== null);
+  const allGames = await loadReplayGames(eventId, history);
   const members = toSeasonMembers(season);
   return {
     season,
@@ -178,7 +178,7 @@ export async function computeSeasonTable(eventId: string, seasonId: string): Pro
     window,
     allGames,
     members,
-    standings: calculateLeaderboard(allGames, members, window),
+    standings: calculateLeaderboard(allGames, members, { ...window, ruleVersion: season.ruleVersion }),
     enabled: event?.rankEnabled ?? true,
   };
 }
@@ -345,12 +345,12 @@ export interface ViewerRankStanding {
 
 export async function getViewerRankStanding(
   eventId: string,
-  game: { dateTime: Date; isFriendly: boolean; teamsSnapshot: string | null },
+  game: { id?: string | null; dateTime: Date; isFriendly: boolean },
   playerName: string,
 ): Promise<ViewerRankStanding | null> {
   if (game.isFriendly) return null;
 
-  const teams = parseTeamsSnapshot(game.teamsSnapshot);
+  const teams = await loadReplayLineup(eventId, { id: game.id ?? null, dateTime: game.dateTime });
   if (!teams || !teams.some((team) => team.players.includes(playerName))) return null;
 
   const found = await prisma.season.findFirst({
@@ -405,13 +405,13 @@ export interface ViewerCrewStandingServer {
  * card reports points.
  */
 function viewerCrewStanding(
-  table: Pick<SeasonTable, "allGames" | "members" | "window" | "standings">,
+  table: Pick<SeasonTable, "allGames" | "members" | "window" | "standings" | "season">,
   crewId: string | null,
   gameDateTime: Date,
 ): ViewerCrewStandingServer | null {
   if (!crewId) return null;
 
-  const { allGames, members, window } = table;
+  const { allGames, members, window, season } = table;
   const crews = table.standings.crews;
   const mine = crews.find((c) => c.crewId === crewId);
   if (!mine) return null;
@@ -424,7 +424,7 @@ function viewerCrewStanding(
     const before = calculateLeaderboard(
       allGames.filter((g) => !(g.dateTime instanceof Date && g.dateTime.getTime() === gameDateTime.getTime())),
       members,
-      window,
+      { ...window, ruleVersion: season.ruleVersion },
     ).crews.find((c) => c.crewId === crewId);
     pointsDelta = Math.round((mine.points - (before?.points ?? 0)) * 100) / 100;
   }
@@ -470,13 +470,13 @@ export interface ViewerGameRank {
 
 export async function getViewerGameRank(
   eventId: string,
-  game: { dateTime: Date; status: string; isFriendly: boolean; scoreOne: number | null; scoreTwo: number | null; teamsSnapshot: string | null },
+  game: { id?: string | null; dateTime: Date; status: string; isFriendly: boolean; scoreOne: number | null; scoreTwo: number | null },
   playerName: string,
 ): Promise<ViewerGameRank | null> {
   if (game.status !== "played" || game.isFriendly) return null;
   if (game.scoreOne === null || game.scoreTwo === null) return null;
 
-  const teams = parseTeamsSnapshot(game.teamsSnapshot);
+  const teams = await loadReplayLineup(eventId, { id: game.id ?? null, dateTime: game.dateTime });
   if (!teams) return null;
   const played = teams.some((team) => team.players.includes(playerName));
   if (!played) return null;
@@ -505,7 +505,7 @@ export async function getViewerGameRank(
   const withoutGame = calculateLeaderboard(
     table.allGames.filter((g) => g.id !== result.gameId),
     table.members,
-    table.window,
+    { ...table.window, ruleVersion: table.season.ruleVersion },
   );
   return {
     seasonId: table.season.id,

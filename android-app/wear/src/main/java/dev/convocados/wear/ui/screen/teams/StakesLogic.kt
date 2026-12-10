@@ -15,6 +15,10 @@ fun viewerStake(data: StakesPreview, scenario: StakesScenario?): StakesPlayer? =
 /** " ▲2", " ▼1", or empty when the place holds (the leading space is the web's). */
 fun crewMove(passed: Int): String = if (passed > 0) " ▲$passed" else if (passed < 0) " ▼${-passed}" else ""
 
+/** The lineup players whose points make up a Crew's projected round score, in lineup order. */
+fun countedMembers(scenario: StakesScenario, crewName: String): List<String> =
+    scenario.players.filter { it.crewName == crewName }.map { it.name }
+
 /** The crew colours, in the order of `src/lib/crewColors.ts`. */
 private val CREW_COLORS = longArrayOf(
     0xFF5B8DEF, 0xFFE0629B, 0xFF3FA8A0, 0xFFC9A227,

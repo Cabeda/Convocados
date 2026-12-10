@@ -295,9 +295,10 @@ obeys without reaching for anything:
   predicate rather than a sentence someone remembers.
 - **Only the validated ready queue is automatically implemented.** Discovery files evidence
   first. The dispatcher admits `ready-for-agent` Issues within the configured concurrency cap.
-- **The Fixer answers the Reviewer, and stops after three rounds.** A review that carries
-  findings restarts the Fixer on the same branch; past the third round it hands the remaining
-  disagreement to Cabeda. Two machines arguing is not convergence.
+- **The Fixer answers the Reviewer, and stops after ten rounds.** A review that carries
+  findings restarts the Fixer on the same branch; past the tenth round it hands the remaining
+  disagreement to Cabeda. Two machines arguing is not convergence. The number is
+  `limits.attemptsPerTask` in `factory.json`.
 - **`wayfinder:grilling` marks an Issue whose spec is not yet implementable** — it needs a
   grilling session first. Both the Fixer and the Factory ignore it; promotion to
   `ready-for-agent` is Cabeda's call.

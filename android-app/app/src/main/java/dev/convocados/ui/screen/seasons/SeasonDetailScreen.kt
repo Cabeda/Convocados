@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -237,6 +238,7 @@ fun SeasonDetailScreen(
     val showProposals = canPropose || canReview || proposals.isNotEmpty()
     var rejectingId by remember { mutableStateOf<String?>(null) }
     var rejectionReason by remember { mutableStateOf("") }
+    var standingsTab by rememberSaveable { mutableIntStateOf(0) }
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
@@ -401,25 +403,20 @@ fun SeasonDetailScreen(
                     }
                 }
 
-                // Player table (ADR 0058): shared Places, Tier, RP, stats and per-game results.
+                // Season standings (ADR 0058): Player and Crew tabs over the same tables.
                 val playerTable = buildSeasonTable(seasonRank, s.leaderboard)
-                if (playerTable.rows.isNotEmpty() && s.status != "registration") {
-                    item { Text(stringResource(R.string.season_standings), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-                    item { Card(Modifier.fillMaxWidth()) { SeasonPlayerTable(table = playerTable, youName = seasonRank?.youName, modifier = Modifier.padding(12.dp)) } }
-                }
-
-                // Crew league
                 val crews = s.leaderboard?.crews ?: emptyList()
-                if (crews.isNotEmpty()) {
-                    item { Text(stringResource(R.string.crew_league), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-                    items(crews, key = { it.crewId }) { crew ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("${crew.rank}", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
-                                Text(crew.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                Text(String.format("%.2f", crew.points), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                val showPlayers = playerTable.rows.isNotEmpty() && s.status != "registration"
+                if (showPlayers || crews.isNotEmpty()) {
+                    item {
+                        SeasonStandingsSection(
+                            playerTable = playerTable,
+                            showPlayers = showPlayers,
+                            crews = crews,
+                            youName = seasonRank?.youName,
+                            selectedTab = standingsTab,
+                            onTabSelected = { standingsTab = it },
+                        )
                     }
                 }
 

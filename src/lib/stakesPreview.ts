@@ -9,7 +9,7 @@
  * pays exactly 3, 1 or 0 RP, so every scenario is exact.
  */
 
-import { rankPlayers } from "./leaderboard";
+import { crewPoints, rankPlayers } from "./leaderboard";
 import { tierOf } from "./seasonRank";
 
 export type MatchOutcome = "teamOne" | "draw" | "teamTwo";
@@ -51,6 +51,8 @@ export interface StakesInput {
   crews: StakesCrewInput[];
   /** The Season's Tier cut-offs (frozen with its expected games). */
   edges: number[];
+  /** Season rule version; decides how the Games beyond a Crew's best six count. */
+  ruleVersion?: string;
 }
 
 export interface PlayerProjection {
@@ -156,23 +158,41 @@ export function liveContribution(
   return map;
 }
 
+/**
+ * The lineup players whose Season Contribution makes up a Crew's projected round
+ * score, in lineup order. A guest (not a participant), a withdrawn member or a
+ * free agent carries no Crew id in the scenario, so their name never appears
+ * here — and the projected score and place are exactly what `projectStakes`
+ * computed from these same rows.
+ */
+export function countedMembers(scenario: StakesScenario, crewId: string): string[] {
+  return scenario.players.filter((p) => p.crewId === crewId).map((p) => p.name);
+}
+
+/** The roster names behind each Crew's live score, from the same roster and Crew map. */
+export function liveCrewMembers(
+  roster: ReadonlyArray<{ name: string; side: Side }>,
+  crewByPlayer: Record<string, { crewId: string; crewName: string } | null>,
+): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const { name } of roster) {
+    const crew = crewByPlayer[name];
+    if (!crew) continue;
+    (map[crew.crewId] ??= []).push(name);
+  }
+  return map;
+}
+
 /** A Crew's round score (mean of its lineup members) over the given roster. */
 export function liveCrewRoundScore(
   roster: ReadonlyArray<{ name: string; side: Side }>,
   crewByPlayer: Record<string, { crewId: string; crewName: string } | null>,
   contributionByPlayer: Record<string, number>,
 ): Record<string, number> {
-  const points = new Map<string, number[]>();
-  for (const { name } of roster) {
-    const crew = crewByPlayer[name];
-    if (!crew) continue;
-    const list = points.get(crew.crewId) ?? [];
-    list.push(contributionByPlayer[name] ?? 0);
-    points.set(crew.crewId, list);
-  }
   const map: Record<string, number> = {};
-  for (const [crewId, list] of points) {
-    map[crewId] = list.reduce((sum, value) => sum + value, 0) / list.length;
+  for (const [crewId, names] of Object.entries(liveCrewMembers(roster, crewByPlayer))) {
+    const points = names.map((name) => contributionByPlayer[name] ?? 0);
+    map[crewId] = points.reduce((sum, value) => sum + value, 0) / points.length;
   }
   return map;
 }
@@ -186,14 +206,6 @@ export function roundPoints(value: number): number {
 export function contributionFor(side: Side, outcome: MatchOutcome): number {
   if (outcome === "draw") return 1;
   return outcome === side ? 3 : 0;
-}
-
-/** Sum of a Crew's best six round scores (raw). */
-export function bestSix(scores: readonly number[]): number {
-  return [...scores]
-    .sort((a, b) => b - a)
-    .slice(0, 6)
-    .reduce((sum, value) => sum + value, 0);
 }
 
 function total(scores: readonly number[]): number {
@@ -220,13 +232,14 @@ function playerPlaces(rows: StakesPlayerInput[]): Map<string, number> {
   return new Map(rankPlayers(rankable).map(({ row, place }) => [row.name, place]));
 }
 
-/** 1-based standings positions, best-six first, then all-games total, then name. */
+/** 1-based standings positions, Season total first, then all-games total, then name. */
 function crewPositions(
   rows: Array<{ crewId: string; name: string; scores: number[] }>,
+  ruleVersion?: string,
 ): Map<string, number> {
   const sorted = [...rows].sort(
     (a, b) =>
-      bestSix(b.scores) - bestSix(a.scores) ||
+      crewPoints(b.scores, ruleVersion) - crewPoints(a.scores, ruleVersion) ||
       total(b.scores) - total(a.scores) ||
       a.name.localeCompare(b.name),
   );
@@ -240,6 +253,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
   const placeBefore = playerPlaces(input.players);
   const crewPositionBefore = crewPositions(
     input.crews.map((c) => ({ crewId: c.crewId, name: c.name, scores: c.scores })),
+    input.ruleVersion,
   );
 
   const lineup: Array<[Side, string[]]> = [
@@ -284,15 +298,15 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
       };
     });
 
-    const crewPoints = new Map<string, number[]>();
+    const crewRoundContributions = new Map<string, number[]>();
     for (const r of rows) {
       if (!r.p.crewId) continue;
-      const list = crewPoints.get(r.p.crewId) ?? [];
+      const list = crewRoundContributions.get(r.p.crewId) ?? [];
       list.push(r.contribution);
-      crewPoints.set(r.p.crewId, list);
+      crewRoundContributions.set(r.p.crewId, list);
     }
     const roundScoreOf = (crewId: string): number => {
-      const list = crewPoints.get(crewId) ?? [];
+      const list = crewRoundContributions.get(crewId) ?? [];
       return list.length ? total(list) / list.length : 0;
     };
 
@@ -302,6 +316,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
         name: c.name,
         scores: [...c.scores, roundScoreOf(c.crewId)],
       })),
+      input.ruleVersion,
     );
 
     const crews: CrewProjection[] = input.crews.map((c) => {
@@ -311,7 +326,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
         crewId: c.crewId,
         name: c.name,
         roundScore: roundPoints(roundScoreOf(c.crewId)),
-        membersInLineup: (crewPoints.get(c.crewId) ?? []).length,
+        membersInLineup: (crewRoundContributions.get(c.crewId) ?? []).length,
         positionBefore: before,
         positionAfter: after,
         passed: before - after,
