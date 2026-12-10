@@ -530,7 +530,6 @@
     <string name="season_complete">Concludi stagione</string>
     <string name="season_cancel">Annulla stagione</string>
     <string name="season_reopen">Riapri stagione</string>
-    <string name="crew_league">Lega crew</string>
     <string name="crew_captain">Capitano: %1$s</string>
     <string name="captain_nomination">Nomina di capitano — %1$s</string>
     <string name="accept_captaincy">Accetta il ruolo di capitano</string>
@@ -592,7 +591,9 @@
     <string name="season_rules_points">Vittoria = 3 RP, pareggio = 1 RP, sconfitta = 0 RP, contati da zero a ogni Stagione.</string>
     <string name="season_rules_tiers">I livelli iniziano a: %1$s</string>
     <string name="season_rules_shared_place">Le righe pari su tutti questi criteri condividono un posto.</string>
-    <string name="season_standings">Classifica giocatori</string>
+    <string name="season_standings">Classifica della stagione</string>
+    <string name="season_standings_players">Giocatori</string>
+    <string name="season_standings_crews">Squadre</string>
     <string name="post_game_rank_place">Posto %1$d</string>
     <string name="post_game_rank_place_move">Posto %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
