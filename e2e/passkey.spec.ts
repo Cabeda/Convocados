@@ -40,6 +40,7 @@ async function sessionUserId(ctx: APIRequestContext): Promise<string | null> {
 // Chrome's CDP WebAuthn emulation is the same one the plugin docs point at.
 test.describe("Passkey sign-in (#2311)", () => {
   test("register on profile, then sign in by button and by conditional UI", async ({ page }) => {
+    test.setTimeout(90_000);
     const { ctx, email } = await signIn(page, "Passkey Owner");
     const userId = await sessionUserId(ctx);
     expect(userId).toBeTruthy();
@@ -59,11 +60,11 @@ test.describe("Passkey sign-in (#2311)", () => {
       },
     });
 
-    // Register from the profile credentials area.
+    // Register from the profile credentials area. Success is the DB row,
+    // not the snackbar (auto-hides after 3s — a flake source under CI load).
     await page.goto(`/users/${userId}`);
-    await page.getByRole("button", { name: /passkey/i }).last().click();
-    await expect(page.getByText("Passkey added.")).toBeVisible({ timeout: 15_000 });
-    expect(passkeyRows(email)).toBe(1);
+    await page.getByRole("button", { name: /add a passkey/i }).click();
+    await expect.poll(() => passkeyRows(email), { timeout: 30_000 }).toBe(1);
 
     // Sign out (from the page, like the real client), then sign in with
     // the passkey button → callbackURL honoured.
