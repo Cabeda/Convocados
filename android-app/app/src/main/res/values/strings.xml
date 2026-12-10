@@ -417,6 +417,36 @@
     <string name="avg_rating">Avg Rating</string>
     <string name="games_rating">%1$d games · Rating: %2$d</string>
     <string name="attendance_streak">Attendance: %1$d%% · Streak: %2$d</string>
+    <string name="progress_streak">%1$d-game streak</string>
+    <string name="progress_form">Form</string>
+    <string name="form_w">W</string>
+    <string name="form_d">D</string>
+    <string name="form_l">L</string>
+    <string name="progress_form_wins">%1$d of last %2$d won</string>
+    <string name="next_up">Next up</string>
+    <string name="milestone_tier">%1$d RP to %2$s</string>
+    <string name="milestone_games50">%1$d to go — 50 career games</string>
+    <string name="milestone_mvp5">%1$d to go — five MVP awards</string>
+    <string name="milestone_goals5">%1$d to go — %2$d career goals</string>
+    <string name="quest_title">This month’s quest</string>
+    <string name="quest_play">Play %1$d this month</string>
+    <string name="quest_score">Score a goal this month</string>
+    <string name="quest_vote">Vote for MVP once this month</string>
+    <string name="badges_title">Badges</string>
+    <string name="badge_first_win">First Win</string>
+    <string name="badge_ten_games">10 Games</string>
+    <string name="badge_ever_present">Ever-Present</string>
+    <string name="badge_first_mvp">First MVP</string>
+    <string name="badge_hat_trick">Hat-Trick</string>
+    <string name="badge_five_mvps">Five-Star</string>
+    <string name="badge_fifty_games">50 Club</string>
+    <string name="badge_crew20">Crew Builder</string>
+    <string name="badge_earned">Earned</string>
+    <string name="chase_rp">%1$d RP behind %2$s</string>
+    <string name="leading_crew">Top of your crew — you’re the one being chased</string>
+    <string name="longest_streak">Longest streak</string>
+    <string name="best_month_goals">Best month (goals)</string>
+    <string name="rank_points">Rank Points</string>
 
     <!-- User profile -->
     <string name="user_not_found">User not found</string>
@@ -821,6 +851,7 @@
     <string name="story_ng_manage_error">Couldn\'t save the change. Check your connection and try again.</string>
     <string name="story_ng_manage_move_up">Move %1$s up</string>
     <string name="story_ng_manage_move_down">Move %1$s down</string>
+    <string name="story_ng_manage_drag">Move %1$s by dragging</string>
     <string name="story_ng_youre_out">You\'re out</string>
     <string name="story_ng_stay_out">Stay out</string>
     <string name="story_ng_rsvp_error">Couldn\'t save your answer. Check your connection and try again.</string>

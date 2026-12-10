@@ -1,4 +1,5 @@
 import { prisma } from "~/lib/db.server";
+import type { Prisma } from "~/lib/db.server";
 import { checkEventAdmin } from "~/lib/auth.helpers.server";
 import type { getSession } from "~/lib/auth.helpers.server";
 import { checkAccess } from "~/lib/eventAccess";
@@ -53,6 +54,29 @@ export function seasonWindowByDay(season: SeasonWindow): { startsAt: Date; endsA
   return {
     startsAt: seasonDayStart(season.registrationOpensAt),
     endsAt: new Date(seasonDayEndExclusive(season.registrationClosesAt).getTime() - 1),
+  };
+}
+
+/**
+ * Prisma filter for Seasons whose day-granular window covers the UTC calendar
+ * day containing `dateTime`. Both boundary days count in full
+ * (`seasonWindowByDay`), so the rank reveal, the viewer's leaderboard card and
+ * the Stakes Preview resolve the same Season the table replayed.
+ *
+ * Each caller passes its own status filter. The caller keeps the
+ * `registrationOpensAt` desc tie-break, because two Seasons can share a
+ * boundary day (ADR 0033 treats that as adjacency).
+ */
+export function seasonCoveringDayWhere(
+  eventId: string,
+  dateTime: Date,
+  status: Prisma.SeasonWhereInput["status"],
+): Prisma.SeasonWhereInput {
+  return {
+    eventId,
+    status,
+    registrationOpensAt: { lt: seasonDayEndExclusive(dateTime) },
+    registrationClosesAt: { gte: seasonDayStart(dateTime) },
   };
 }
 

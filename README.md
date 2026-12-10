@@ -119,7 +119,7 @@ Good first issues are labeled [`good first issue`](https://github.com/Cabeda/Con
 
 ## Support the project
 
-Convocados is free and open source. If it saves you time, consider donating — donations cover the [Apple Developer Program](https://developer.apple.com/support/compare-memberships/) fee needed to publish the iOS app on the App Store:
+Convocados is free and open source. If it saves you time, consider donating — donations cover hosting, backups, and the Play Store listing:
 
 - 💖 **GitHub Sponsors** — [sponsor on GitHub](https://github.com/sponsors/Cabeda)
 - ☕ **Ko-fi** — [buy us a coffee](https://ko-fi.com/cabeda)

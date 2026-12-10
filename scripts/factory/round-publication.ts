@@ -32,14 +32,23 @@ export function repairBody(dir: string, target: RepairTarget, run: Command = exe
   if (previous.headRefOid !== target.head) throw new Error("Repair head changed before body publication");
   const references = (text: string) => [...new Set([...text.matchAll(new RegExp(CLOSING_KEYWORD.source, "gi"))].map(match => match[0].match(/#\d+\b/)![0]))].sort();
   const before = references(previous.body ?? ""), after = references(body);
-  if (!hasClosingKeyword(body) || !before.length || JSON.stringify(before) !== JSON.stringify(after) ||
+  // A Change that closes no Issue is routine factory work (a slice of a
+  // larger Issue stays open). It used to fail here, which left PR Links Issue
+  // red until the owner applied `no-issue` by hand (#2256, #2260). The
+  // trusted publisher now applies that label itself — scoped to exactly this
+  // case: the previous body closed nothing either, so nothing is hidden.
+  const closesNothing = before.length === 0 && after.length === 0 && !hasClosingKeyword(body);
+  if (!closesNothing && (!hasClosingKeyword(body) || !before.length || JSON.stringify(before) !== JSON.stringify(after)) ||
     // Case-insensitive: the section headings are the check, not their casing.
     // Every factory body in the wild says `## Merge danger`, so an exact-case
     // guard threw away complete rounds and parked the Change (#2247).
     ["Summary", "Evidence", "Merge Danger"].some(section => !new RegExp(`^## ${section}\\s*$`, "mi").test(body))) {
     throw new Error("Repair body must keep Summary/Evidence/Merge Danger and existing closing references");
   }
-  if (publish) run("gh", ["pr", "edit", String(target.pr), "--repo", target.repository, "--body-file", file]);
+  if (publish) {
+    run("gh", ["pr", "edit", String(target.pr), "--repo", target.repository, "--body-file", file]);
+    if (closesNothing) run("gh", ["pr", "edit", String(target.pr), "--repo", target.repository, "--add-label", "no-issue"]);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

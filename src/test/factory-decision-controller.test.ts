@@ -6,11 +6,12 @@ import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
 import { blockNotice } from "../../scripts/factory/block-report.ts";
+import { activeAttempts } from "../../scripts/factory/decisions.ts";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; parked?: "closed" | "open" | "stale"; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -18,13 +19,29 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
   const output = path.join(dir, "output");
   writeFileSync(data, JSON.stringify({
     failAck: options.failAck,
-    issues: [7, 8].map(number => ({ number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined, labels: [{ name: "needs-human" }] })),
+    issues: [
+      ...[7, 8].map(number => ({ number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined, labels: [{ name: options.parked && number === 7 ? "factory:blocked" : "needs-human" }] })),
+      ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: [] }] : []),
+    ],
     comments: Object.fromEntries([7, 8].map(number => [number, [
+      ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:01:00Z" : "2026-12-05T09:59:58Z" }] : []),
       ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: "bot" }, created_at: "2026-12-05T10:01:00Z" }]),
       ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
     ]])),
   }));
+  // Production order for a park: marker comment first, factory:blocked label
+  // second (factory-fix-loop.yml). A stale marker sits inside an earlier
+  // park that ended with a label removal before the current hold began.
+  const events = options.parked === "stale"
+    ? [
+        { id: 500, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 502, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:30:00Z" },
+        { id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" },
+      ]
+    : options.parked
+      ? [{ id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:00Z" }]
+      : [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }];
   writeFileSync(path.join(dir, "bin/gh"), `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2), state = JSON.parse(fs.readFileSync(process.env.STATE, 'utf8'));
@@ -42,7 +59,7 @@ if (args.includes('DELETE')) {
     const label = decodeURIComponent(endpoint.match(/labels=([^&]+)/)[1]);
     result = state.issues.filter(issue => issue.labels.some(item => item.name === label));
   } else if (endpoint.includes('/comments?')) result = state.comments[number];
-  else if (endpoint.includes('/events?')) result = [{ id: 501, event: 'labeled', label: { name: 'needs-human' }, created_at: '2026-12-05T10:00:00Z' }];
+  else if (endpoint.includes('/events?')) result = ${JSON.stringify(events)};
   else result = state.issues.find(issue => issue.number === number);
 } else if (args[0] === 'issue' && args[1] === 'comment') {
   if (state.failAck) {
@@ -50,7 +67,7 @@ if (args.includes('DELETE')) {
     fs.writeFileSync(process.env.STATE, JSON.stringify(state));
     throw new Error('Simulated acknowledgement API failure');
   }
-  state.comments[Number(args[2])].push({ body: args[args.indexOf('--body') + 1], user: { login: 'bot' } });
+  state.comments[Number(args[2])].push({ body: args[args.indexOf('--body') + 1], user: { login: '${roleLogin("janitor")}' }, created_at: '2026-12-05T10:03:00Z' });
 } else if (args[0] === 'label' && args[1] === 'create') {
 } else if (args[0] === 'issue' && args[1] === 'edit') {
   state.issues.find(issue => issue.number === Number(args[2])).labels.push({ name: args[args.indexOf('--add-label') + 1] });
@@ -181,6 +198,37 @@ describe("owner decision controller CLI", () => {
     finally { f.cleanup(); }
   });
 
+  it("targets a parked Change whose blocker closed without writing from the read-only pick", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", notified: false });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      const calls = f.calls();
+      expect(calls.some(call => call.includes("DELETE"))).toBe(false);
+      expect(calls.some(call => call[0] === "issue" && call[1] === "comment")).toBe(false);
+      expect(f.state().issues.find(i => i.number === 7)?.labels.some(l => l.name === "factory:blocked")).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("unblocks a parked Change in the write-capable run and reports the resume to wake", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", notified: false });
+    try {
+      f.run("7");
+      expect(f.state().issues.find(i => i.number === 7)?.labels.some(l => l.name === "factory:blocked")).toBe(false);
+      expect(f.state().comments["7"].some(c => c.body.includes("<!-- factory:unblocked:44 -->"))).toBe(true);
+      expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("ignores a blocker marker from before the current hold", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "stale", notified: false });
+    try {
+      f.run("7");
+      expect(f.state().issues.find(i => i.number === 7)?.labels.some(l => l.name === "factory:blocked")).toBe(true);
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
+      expect(f.run("7", true)).not.toContain("targets=[7]");
+    } finally { f.cleanup(); }
+  });
+
   it("ignores closed work and rejects invalid target numbers", () => {
     const f = fixture(undefined, undefined, { state: "closed" });
     try {
@@ -189,6 +237,22 @@ describe("owner decision controller CLI", () => {
       expect(() => f.run("7/comments")).toThrow();
       expect(f.calls()).toHaveLength(1);
     } finally { f.cleanup(); }
+  });
+});
+
+describe("attempt budget after an automatic unblock", () => {
+  const owner = loadConfig().owner;
+  const attempt = { body: "factory: attempt <review> (1/10)", author: { login: roleLogin("janitor") } };
+  it("renews the budget when a publisher posts the unblock ack", () => {
+    // The decide job runs as the janitor role; its login comes from factory.json,
+    // not from a literal this file could drift from.
+    const comments = [attempt, { body: "<!-- factory:unblocked:44 -->\nBlocker closed.", author: { login: roleLogin("janitor") } }];
+    expect(activeAttempts(comments, owner)).toEqual([]);
+    expect(activeAttempts([...comments, attempt], owner)).toEqual([attempt]);
+  });
+  it("does not let a stranger forge a budget renewal with the same words", () => {
+    const comments = [{ body: "<!-- factory:unblocked:44 -->", author: { login: "anyone" } }, attempt];
+    expect(activeAttempts(comments, owner)).toHaveLength(2);
   });
 });
 

@@ -332,6 +332,45 @@ describe("the reviewer check is the gate, not a comment", () => {
   });
 });
 
+describe("expert lenses never share the verdict workspace", () => {
+  // Lenses run in their own job (discarded runner filesystem) and cross into
+  // the reviewer job only as findings JSON. If they ever shared the
+  // reviewer's workspace, a prompt-injected lens could write
+  // `.factory-review/verdict` itself and the publisher would sign a forgery —
+  // a command-string deny cannot stop that (`.factory-revie?` globbing walks
+  // around any substring rule), so isolation has to be structural.
+  const jobs = () => {
+    const doc = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
+      jobs?: Record<string, {
+        needs?: string | string[];
+        steps?: Array<{ uses?: string; run?: string; with?: { path?: string; name?: string } }>;
+      }>;
+    };
+    return doc.jobs ?? {};
+  };
+  const stepText = (job: { steps?: Array<{ uses?: string; run?: string; with?: { path?: string } }> }) =>
+    (job?.steps ?? []).map((s) => `${s.uses ?? ""} ${s.with?.path ?? ""} ${s.run ?? ""}`).join("\n");
+
+  it("runs picked lenses in their own job and hands findings over as an artifact", () => {
+    const j = jobs();
+    expect(j.lenses, "a lenses job exists").toBeTruthy();
+    const needs = j.reviewer?.needs ?? [];
+    expect(Array.isArray(needs) ? needs : [needs]).toContain("lenses");
+    expect(stepText(j.lenses!)).toContain("upload-artifact");
+    expect(stepText(j.lenses!)).toContain(".factory-lenses/");
+    expect(stepText(j.reviewer!)).toContain("download-artifact");
+    expect(stepText(j.reviewer!)).toContain(".factory-lenses");
+  });
+
+  it("never lets the lenses job touch the signed verdict artifact", () => {
+    const j = jobs();
+    expect(stepText(j.lenses!)).not.toContain(".factory-review");
+    expect(stepText(j.lenses!)).not.toContain("factory-review\n");
+    // The verdict upload stays owned by the reviewer job alone.
+    expect(stepText(j.reviewer!)).toContain(".factory-review/");
+  });
+});
+
 describe("a run never leaves the checkout", () => {
   // A read outside the checkout resolves to a permission request, and an
   // unattended run has nobody to answer it: the step waits for its timeout and
@@ -654,6 +693,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(sign).toContain("needs.reviewer.outputs.expected");
     expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("superseded");
     expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
+  });
+
+  it("always leaves a signed verdict and never posts the same head twice", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
+    // A step-limit kill wrote no body: the publisher synthesizes the honest
+    // one instead of posting nothing and looking unreviewed to every trigger.
+    expect(sign).toContain("did not finish writing its review");
+    expect(sign).toContain('verdict="refuse"');
+    // The check step reads the verdict FILE, so the synthesized refusal must
+    // land there too — otherwise an approve-then-timeout publishes green.
+    expect(sign).toContain("printf 'refuse\\n' > .factory-review/verdict");
+    // One signed verdict per head, whatever raced to post it first.
+    expect(sign).toContain("already carries a signed verdict");
+    expect(sign).toContain("factory:reviewed:");
+    // Event and dispatch picks run the same predicate as the schedule.
+    expect(raw).toContain("next-review.ts --only");
   });
 
   it("caps the step and serialises rather than cancelling", () => {

@@ -285,6 +285,35 @@ describe("getStakesPreview (server assembly)", () => {
     const preview = await getStakesPreview(event.id, GAME_DATE, { teamOne: ["Ana"], teamTwo: ["Bia"] }, "Ana");
     expect(preview).toBeNull();
   });
+
+  it("projects a Game on the Season's closing calendar day, and not the next day", async () => {
+    const { event, season } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { registrationClosesAt: new Date("2026-01-31T00:00:00Z") },
+    });
+    await seedMembers(event.id, season.id, [
+      { name: "Ana", crew: "Sharks" },
+      { name: "Bia", crew: "Sharks" },
+    ]);
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-01-31T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Bia"] },
+      "Ana",
+    );
+    expect(preview).not.toBeNull();
+    expect(preview!.scenarios).toHaveLength(3);
+
+    const nextDay = await getStakesPreview(
+      event.id,
+      new Date("2026-02-01T00:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Bia"] },
+      "Ana",
+    );
+    expect(nextDay).toBeNull();
+  });
 });
 
 describe("POST /api/events/:id/stakes-preview", () => {
@@ -321,6 +350,23 @@ describe("POST /api/events/:id/stakes-preview", () => {
 
     const res = await postStakes(context({ id: event.id }, { teamOne: ["Ana"], teamTwo: ["Bia"] }));
     expect(res.status).toBe(401);
+  });
+
+  it("returns the preview when the current Game falls on the Season's closing calendar day", async () => {
+    const closing = new Date("2026-01-31T18:00:00Z");
+    const { event, season, game } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { registrationClosesAt: new Date("2026-01-31T00:00:00Z") },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { dateTime: closing } });
+    await prisma.game.update({ where: { id: game.id }, data: { dateTime: closing } });
+    const users = await seedMembers(event.id, season.id, [{ name: "Ana" }, { name: "Bia" }]);
+    mockGetSession.mockResolvedValue({ user: { id: users.get("Ana")!.userId } });
+
+    const res = await postStakes(context({ id: event.id }, { teamOne: ["Ana"], teamTwo: ["Bia"] }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).active).toBe(true);
   });
 
   it("reports active:false when there is no active Season", async () => {
