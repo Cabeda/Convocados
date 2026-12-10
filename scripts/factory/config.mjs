@@ -20,6 +20,11 @@ import { parseModelChain } from "./model-chain.mjs";
  *      FACTORY_CONFIG targets that still speak JSON.
  *   4. No implicit defaults: the file must be complete, as factory.json was.
  *
+ * When this loader itself lives in an extracted runtime checkout (Mordecai
+ * consumed as a submodule under .factory-runtime/), the consumer root — the
+ * process cwd — wins over the runtime's own root, so the consumer's
+ * factory.yaml is found without setting FACTORY_CONFIG.
+ *
  * FACTORY_CONFIG (env or the explicit file argument) selects the file — or a
  * directory, resolved by the same yaml-before-json rule — and wins over the
  * project-root lookup. File format follows the extension.
@@ -35,17 +40,18 @@ function resolveConfigFile(file, sourceEnv) {
       return false;
     }
   };
-  const inDirectory = (directory) => {
+  const existingInDirectory = (directory) => {
     for (const name of CONFIG_NAMES) {
       const candidate = join(directory, name);
       if (existsSync(candidate)) return candidate;
     }
-    return join(directory, CONFIG_NAMES[0]);
+    return undefined;
   };
+  const inDirectory = (directory) => existingInDirectory(directory) ?? join(directory, CONFIG_NAMES[0]);
 
   const explicit = file ?? sourceEnv.FACTORY_CONFIG;
   if (explicit) return isDirectory(explicit) ? inDirectory(explicit) : explicit;
-  return inDirectory(ROOT);
+  return existingInDirectory(process.cwd()) ?? inDirectory(ROOT);
 }
 
 const present = (value) => value !== undefined && String(value).trim() !== "";

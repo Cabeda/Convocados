@@ -89,6 +89,18 @@ describe("loadConfig precedence: env > factory.yaml > factory.json", () => {
     expect(loadConfig(join(dir, "factory.json")).owner).toBe("JsonOwner");
   });
 
+  it("resolves the consumer root (cwd) before the runtime's own root", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "factory.yaml"), yamlConfig("ConsumerOwner"));
+    const previous = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(loadConfig().owner).toBe("ConsumerOwner");
+    } finally {
+      process.chdir(previous);
+    }
+  });
+
   it("the committed factory.yaml parses and carries the chain", () => {
     const config = loadConfig();
     expect(config.identity).toBe("master");
