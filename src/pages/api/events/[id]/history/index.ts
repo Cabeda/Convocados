@@ -7,7 +7,7 @@ import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
-import { buildSettlementRows, chargedParticipants, resolveGameLineups, type PaymentMode } from "../../../../../lib/settlement.server";
+import { chargedParticipants, projectGameSettlement, resolveGameLineups } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
 import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
@@ -227,14 +227,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   const paymentConfigByDate = new Map<string, unknown>();
   for (const g of canReadFinances ? playedGames : []) {
     const participants = chargedParticipants(g.participants, lineups.get(g.id), event.maxPlayers);
-    paymentConfigByDate.set(g.dateTime.toISOString(), {
-      gameId: g.id,
-      mode: (g.paymentMode as PaymentMode | null) ?? "tracked",
-      payerName: g.payerEventPlayer?.name ?? g.payerExternalName,
-      payerIsPlayer: !!g.payerEventPlayer,
-      hasCost: totalFor(g) > 0,
-      rows: buildSettlementRows(g, participants, totalFor(g), event.maxPlayers),
-    });
+    paymentConfigByDate.set(
+      g.dateTime.toISOString(),
+      projectGameSettlement(g, participants, totalFor(g), event.maxPlayers),
+    );
   }
   const pageWithConfig = page.map((entry) => ({
     ...entry,

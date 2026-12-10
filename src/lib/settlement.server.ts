@@ -1447,6 +1447,59 @@ export function buildSettlementRows(
   });
 }
 
+/** The Game fields the settlement projection reads. */
+export interface GameSettlementSource {
+  id: string;
+  paymentMode: string | null;
+  payerEventPlayerId: string | null;
+  payerStoodDownAt?: Date | null;
+  payerEventPlayer?: { name: string } | null;
+  payerExternalName?: string | null;
+  payments: Array<{
+    eventPlayerId: string;
+    amount: number;
+    status: string;
+    /** "payer" marks the share auto-settled because this player fronts the cost. */
+    method?: string | null;
+  }>;
+}
+
+/**
+ * The one settlement projection every money surface reads (ADR 0055): who is
+ * collecting, whether the role is Vacant, whether the game has a cost, and each
+ * player's share. Callers resolve the charged participants and the effective
+ * cost; they never re-derive the payer or the rows.
+ */
+export function projectGameSettlement(
+  game: GameSettlementSource,
+  participants: Array<{ eventPlayer: { id: string; name: string } }>,
+  total: number,
+  maxPlayers: number,
+): CurrentGameSettlement {
+  const payerName = effectivePayerName(game);
+  const vacant = Boolean(game.payerStoodDownAt);
+  return {
+    gameId: game.id,
+    mode: (game.paymentMode as PaymentMode | null) ?? "tracked",
+    payerName,
+    payerIsPlayer: !!payerName && !!game.payerEventPlayer,
+    hasCost: total > 0,
+    rows: buildSettlementRows(
+      {
+        // A stand-down vacates the role: the retained id is history (and an
+        // invitation back), not a claim on a share, so no row is the payer.
+        payerEventPlayerId: payerName ? game.payerEventPlayerId : null,
+        // The auto-settled payer share reverts to pending with the role — nobody
+        // has fronted the cost any more. A share settled by hand keeps its money.
+        payments: vacant ? game.payments.filter((p) => p.method !== "payer") : game.payments,
+      },
+      participants,
+      total,
+      maxPlayers,
+    ),
+  };
+}
+
 /** Payment config + rows for any single game (current, played, or untracked). */
 export async function getGameSettlement(eventId: string, gameId: string): Promise<CurrentGameSettlement | null> {
   const game = await prisma.game.findUnique({
@@ -1479,20 +1532,7 @@ export async function getGameSettlement(eventId: string, gameId: string): Promis
     : undefined;
   const charged = chargedParticipants(participants, lineup, maxPlayers);
 
-  const payerName = effectivePayerName(game);
-  return {
-    gameId: game.id,
-    mode: (game.paymentMode as PaymentMode | null) ?? "tracked",
-    payerName,
-    payerIsPlayer: !!payerName && !!game.payerEventPlayer,
-    hasCost: total > 0,
-    rows: buildSettlementRows(
-      payerName ? game : { ...game, payerEventPlayerId: null },
-      charged,
-      total,
-      maxPlayers,
-    ),
-  };
+  return projectGameSettlement(game, charged, total, maxPlayers);
 }
 
 /**

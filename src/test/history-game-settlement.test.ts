@@ -15,7 +15,7 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 
 import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
 import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
-import { syncGamePayments, setPaymentConfig } from "~/lib/settlement.server";
+import { getGameSettlement, syncGamePayments, setPaymentConfig } from "~/lib/settlement.server";
 import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 
 function ctx(params: Record<string, string>) {
@@ -187,6 +187,49 @@ describe("GET /api/events/[id]/history/[historyId] — game settlement", () => {
     const body = await res.json();
     expect(body.paymentConfig?.mode).toBe("untracked");
     expect(body.paymentsSnapshot).toBeNull();
+  });
+});
+
+describe("a stood-down payer reads Vacant on both history surfaces", () => {
+  it("serves the shared settlement projection from the list and the detail", async () => {
+    const { event, game } = await seedEventWithGame({ withPayer: true });
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { eventId: event.id, name: "Ana" } });
+    // ADR 0055: the id stays, the role is Vacant. The auto-settled payer row is
+    // still in GamePayment, and no surface may present it as money in.
+    await prisma.game.update({ where: { id: game.id }, data: { payerStoodDownAt: new Date() } });
+    const gh = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        source: "live",
+      },
+    });
+
+    const expected = await getGameSettlement(event.id, game.id);
+    expect(expected?.payerName).toBeNull();
+
+    const listRes = await getHistoryList(listCtx(event.id));
+    expect(listRes.status).toBe(200);
+    const listBody = await listRes.json();
+    const entry = listBody.data.find((e: { id: string }) => e.id === gh.id);
+    expect(entry?.paymentConfig).toEqual(expected);
+
+    const detailRes = await getHistoryEntry(singleCtx(event.id, gh.id));
+    expect(detailRes.status).toBe(200);
+    const detailBody = await detailRes.json();
+    expect(detailBody.paymentConfig).toEqual(expected);
+
+    for (const config of [entry.paymentConfig, detailBody.paymentConfig]) {
+      expect(config.payerName).toBeNull();
+      expect(config.payerIsPlayer).toBe(false);
+      expect(config.rows.some((r: { isPayer: boolean }) => r.isPayer)).toBe(false);
+      expect(config.rows.find((r: { eventPlayerId: string }) => r.eventPlayerId === ana.id)).toMatchObject({
+        status: "pending",
+      });
+    }
   });
 });
 
