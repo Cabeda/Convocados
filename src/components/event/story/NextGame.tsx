@@ -7,7 +7,8 @@ import { canUndoRemoval, nextGamePhase, removeRule, rsvpView, type RemoveRule } 
 import { teamTitle } from "~/lib/teamsView";
 import { splitRoster } from "~/lib/rosterCapacity";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
-import { apiErrorMessage, apiRequest } from "~/lib/api/client";
+import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
+import { RE_RERANK_MAX_GAMES } from "~/lib/playerSeeding";
 import { isSetsScoringSport } from "~/lib/eventStory";
 import { addedNamesHere, forgetAdded } from "~/lib/addedHere";
 import { normalizeForMatch } from "~/lib/stringMatch";
@@ -139,6 +140,7 @@ export function NextGame(p: NextGameProps) {
   // Options for one person (their profile, remove), opened from their name in the line-up or in a team.
   const [selection, setSelection] = useState<{ id: string; name: string } | null>(null);
   const [rerankFor, setRerankFor] = useState<string | null>(null);
+  const [rerankConfirmFor, setRerankConfirmFor] = useState<Player | null>(null);
   const [removeConfirm, setRemoveConfirm] = useState<{ player: Player; guest: boolean; benchEmptyAfter: boolean; within48h: boolean } | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -275,7 +277,7 @@ export function NextGame(p: NextGameProps) {
   const canManageGame = perms.isOwner || perms.isAdmin;
   const canPress = (player: Player) => canRemove(player) || !!player.userId || (canManageGame && !!event.eloEnabled);
   const requestRerank = async (player: Player) => {
-    closeOptions();
+    setRerankConfirmFor(null);
     try {
       await apiRequest("POST /api/events/{id}/know-player/reset", {
         params: { id: p.eventId },
@@ -283,14 +285,22 @@ export function NextGame(p: NextGameProps) {
       });
       setRerankFor(player.name);
     } catch (requestError) {
-      p.notify(apiErrorMessage(requestError, t("somethingWentWrong")));
+      // The server's sentence is English-only; the refusal the organizer can
+      // actually hit (too many games) gets the localized copy.
+      p.notify(
+        requestError instanceof ApiError && requestError.status === 400
+          ? t("knowPlayerRerankRefused")
+          : apiErrorMessage(requestError, t("somethingWentWrong")),
+      );
     }
   };
   const optionsFor = (pl: Player) => (
     <PlayerOptions
       id="player-options" player={pl} onClose={closeOptions} disabled={removal.busy || claiming} self={isSelf(pl)}
       onRemove={canRemove(pl) ? () => requestRemove(pl) : undefined} onClaim={nameRow?.id === pl.id ? () => void claim(pl) : undefined}
-      onRerank={canManageGame && event.eloEnabled && !isSelf(pl) ? () => void requestRerank(pl) : undefined}
+      onRerank={canManageGame && event.eloEnabled && !isSelf(pl) && (pl.gamesPlayed ?? 0) <= RE_RERANK_MAX_GAMES
+        ? () => { closeOptions(); setRerankConfirmFor(pl); }
+        : undefined}
     />
   );
   const rows = { viewerId: viewer?.id ?? null, positionsEnabled: !!event.positionsEnabled, canPress, selectedId: selection?.id ?? null, onPress: select, controlsId: "player-options", options: optionsFor };
@@ -435,6 +445,27 @@ export function NextGame(p: NextGameProps) {
           } finally { setLeaveBusy(false); setLeaving(null); }
         }}
       />
+
+      {/* Confirm before any reset POST: a 0-game tap destroys accumulated reads. */}
+      <Dialog open={rerankConfirmFor !== null} onClose={() => setRerankConfirmFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {(rerankConfirmFor?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+        </DialogTitle>
+        <DialogContent>
+          {(rerankConfirmFor?.gamesPlayed ?? 0) > 0
+            ? t("knowPlayerRerankConfirm", { name: rerankConfirmFor?.name ?? "" })
+            : t("knowPlayerResetConfirm", { name: rerankConfirmFor?.name ?? "" })}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRerankConfirmFor(null)}>{t("cancel")}</Button>
+          <Button
+            color="error" variant="contained"
+            onClick={() => { if (rerankConfirmFor) void requestRerank(rerankConfirmFor); }}
+          >
+            {(rerankConfirmFor?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Organizer-requested re-rank: the deck for this player, co-players vote too. */}
       <Dialog open={rerankFor !== null} onClose={() => setRerankFor(null)} maxWidth="xs" fullWidth>

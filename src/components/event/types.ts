@@ -9,6 +9,8 @@ export interface Player {
   invitationOptOutAt?: string | null;
   /** Optional preference: GK | DEF | MID | FWD, or null (#1448). */
   position?: string | null;
+  /** Games played, when the payload carries counts (organizer affordances gate on it). */
+  gamesPlayed?: number;
 }
 
 export interface TeamMember {

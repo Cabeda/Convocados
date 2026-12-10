@@ -464,6 +464,7 @@ const de: TranslationKeys = {
   knowPlayerRerankSeed: "Neu-Einordnung anfragen",
   knowPlayerRerankConfirm: "Spieler, die mit {name} gespielt haben, um eine neue Einordnung bitten? Das aktuelle Rating bleibt der Startpunkt — ihre Stimmen können es bewegen.",
   notifyKnowPlayerRerank: "Ordne {name} neu ein — sag, wie er wirklich spielt",
+  knowPlayerRerankRefused: "Zu viele Spiele für eine Neu-Einordnung — passe stattdessen das Anfangsrating an.",
   notifyKnowPlayer: "Kennst du {name}? Ordne ihn in unter einer Minute ein",
   editRating: "Bearbeiten",
   eloHowItWorks: "Wie ELO funktioniert",

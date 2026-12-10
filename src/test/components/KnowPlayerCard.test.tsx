@@ -68,7 +68,7 @@ describe("KnowPlayerCard", () => {
     });
   });
 
-  it("swiping the card right picks the newcomer, swiping up says don't know", async () => {
+  it("swiping the card right picks the newcomer; a vertical drag posts nothing (it is a page scroll)", async () => {
     apiRequest
       .mockResolvedValueOnce({
         done: false,
@@ -97,16 +97,16 @@ describe("KnowPlayerCard", () => {
     );
 
     const nextCard = await screen.findByTestId("know-player-swipe-card");
+    apiRequest.mockClear();
     fireEvent.pointerDown(nextCard, { clientX: 100, clientY: 100, pointerId: 1 });
     fireEvent.pointerMove(nextCard, { clientX: 100, clientY: -80, pointerId: 1 });
     fireEvent.pointerUp(nextCard, { clientX: 100, clientY: -80, pointerId: 1 });
 
-    await waitFor(() =>
-      expect(apiRequest).toHaveBeenLastCalledWith("POST /api/events/{id}/know-player", {
-        params: { id: "e1" },
-        body: { candidateName: "Jay", anchorName: "Dave", choice: "skip" },
-      }),
+    expect(apiRequest).not.toHaveBeenCalledWith(
+      "POST /api/events/{id}/know-player",
+      expect.objectContaining({ body: expect.objectContaining({ choice: "skip" }) }),
     );
+    expect(apiRequest).not.toHaveBeenCalled();
   });
 
   it("a cancelled drag past the threshold posts nothing", async () => {

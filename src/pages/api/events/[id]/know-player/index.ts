@@ -8,6 +8,14 @@ import {
   type NextComparison,
 } from "../../../../../lib/playerSeeding.server";
 import { SEED_VOTES_NEEDED, type SeedingChoice } from "../../../../../lib/playerSeeding";
+import { denyMissingEventWriteScope } from "../../../../../lib/eventAuthz.server";
+
+function voterDenied(resolved: { error: string; status: number; locked?: true }): Response {
+  return Response.json(
+    resolved.locked ? { error: resolved.error, locked: true } : { error: resolved.error },
+    { status: resolved.status },
+  );
+}
 
 const CHOICES: SeedingChoice[] = ["candidate", "anchor", "tie", "skip"];
 
@@ -35,7 +43,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
   const resolved = await resolveSeedingVoter(request, event);
-  if ("error" in resolved) return Response.json({ error: resolved.error }, { status: resolved.status });
+  if ("error" in resolved) return voterDenied(resolved);
 
   // `?candidate=` is the post-add deck asking for the player just named.
   const preferred = new URL(request.url).searchParams.get("candidate") ?? undefined;
@@ -51,11 +59,15 @@ export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
 
+  // A read-only bearer must not rewrite ratings through the participant path.
+  const scopeDenied = await denyMissingEventWriteScope(request);
+  if (scopeDenied) return scopeDenied;
+
   const event = await prisma.event.findUnique({ where: { id: params.id } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
   const resolved = await resolveSeedingVoter(request, event);
-  if ("error" in resolved) return Response.json({ error: resolved.error }, { status: resolved.status });
+  if ("error" in resolved) return voterDenied(resolved);
 
   let body: { candidateName?: unknown; anchorName?: unknown; choice?: unknown };
   try {

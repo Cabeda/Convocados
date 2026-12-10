@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../../lib/db.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { dismissCandidate, resolveSeedingVoter } from "../../../../../lib/playerSeeding.server";
+import { denyMissingEventWriteScope } from "../../../../../lib/eventAuthz.server";
 
 /**
  * POST — the notification's "Don't know him" action: `{ candidateName }`.
@@ -12,11 +13,19 @@ export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
 
+  const scopeDenied = await denyMissingEventWriteScope(request);
+  if (scopeDenied) return scopeDenied;
+
   const event = await prisma.event.findUnique({ where: { id: params.id } });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
   const resolved = await resolveSeedingVoter(request, event);
-  if ("error" in resolved) return Response.json({ error: resolved.error }, { status: resolved.status });
+  if ("error" in resolved) {
+    return Response.json(
+      resolved.locked ? { error: resolved.error, locked: true } : { error: resolved.error },
+      { status: resolved.status },
+    );
+  }
 
   let body: { candidateName?: unknown };
   try {

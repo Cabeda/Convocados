@@ -492,6 +492,7 @@ const en = {
   knowPlayerRerankSeed: "Request re-rank",
   knowPlayerRerankConfirm: "Ask players who played with {name} to re-rank them? Their rating stays the starting point — co-players' votes can move it.",
   notifyKnowPlayerRerank: "Re-rank {name} — tell the deck how they really play",
+  knowPlayerRerankRefused: "Too many games played to re-rank — edit their initial rating instead.",
   notifyKnowPlayer: "Know {name}? Rank them in under a minute",
   editRating: "Edit",
   eloHowItWorks: "How ELO works",

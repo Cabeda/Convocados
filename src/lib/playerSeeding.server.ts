@@ -27,6 +27,7 @@ import {
 } from "./playerSeeding";
 import { DEFAULT_MU, DEFAULT_SIGMA, ratingToMu } from "./skill";
 import { logEvent } from "./eventLog.server";
+import { hasEventPasswordAccess } from "./eventAuthz.server";
 
 export interface SeedingVoter {
   userId: string;
@@ -95,13 +96,22 @@ function sameName(a: string, b: string): boolean {
  */
 export async function resolveSeedingVoter(
   request: Request,
-  event: { id: string; ownerId: string | null; eloEnabled: boolean },
-): Promise<{ voter: SeedingVoter } | { error: string; status: 401 | 403 }> {
+  event: { id: string; ownerId: string | null; eloEnabled: boolean; accessPassword: string | null; isPublic?: boolean },
+): Promise<{ voter: SeedingVoter } | { error: string; status: 401 | 403; locked?: true }> {
   const { isOwner, isAdmin, session } = await checkOwnership(request, event.ownerId, undefined, event.id);
   const user = session?.user;
   if (!user) return { error: "Sign in to rank new players.", status: 401 };
   if (!event.eloEnabled) return { error: "Ratings are turned off for this event.", status: 403 };
   if (isOwner || isAdmin) return { voter: { userId: user.id, name: user.name, isManager: true } };
+
+  // A password-locked Event keeps its gate here too: the linked roster row
+  // alone is not the unlock capability (it survives a password change).
+  const passwordOk = await hasEventPasswordAccess(
+    request,
+    { id: event.id, ownerId: event.ownerId, isPublic: event.isPublic ?? false, accessPassword: event.accessPassword },
+    session,
+  );
+  if (!passwordOk) return { error: "This game is locked.", status: 403, locked: true };
 
   const linked =
     (await prisma.eventPlayer.findFirst({
@@ -109,7 +119,9 @@ export async function resolveSeedingVoter(
       select: { id: true },
     })) ??
     (await prisma.player.findFirst({
-      where: { eventId: event.id, userId: user.id },
+      // Removal soft-archives the row but keeps userId: an archived link is
+      // revoked, not a back door back into the group.
+      where: { eventId: event.id, userId: user.id, archivedAt: null },
       select: { id: true },
     }));
   if (!linked) return { error: "Only players in this game can rank new players.", status: 403 };

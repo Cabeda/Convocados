@@ -464,6 +464,7 @@ const es: TranslationKeys = {
   knowPlayerRerankSeed: "Solicitar revaloración",
   knowPlayerRerankConfirm: "¿Pedir a quienes jugaron con {name} que lo revaloren? Su rating actual es el punto de partida: los votos de sus compañeros pueden moverlo.",
   notifyKnowPlayerRerank: "Revalora a {name}: cuenta cómo juega de verdad",
+  knowPlayerRerankRefused: "Demasiados partidos para revalorar: edita su rating inicial.",
   notifyKnowPlayer: "¿Conoces a {name}? Valóralo en menos de un minuto",
   editRating: "Editar",
   eloHowItWorks: "Cómo funciona el ELO",

@@ -87,8 +87,8 @@ function SwipeBadge({
 
 /**
  * "Know this player?" — the swipe-deck pairwise seeding game. The newcomer's
- * card sits on top of the anchor's; drag it right/left to call the winner,
- * up for "don't know", down for "about the same" — or tap the name buttons,
+ * card sits on top of the anchor's; drag it right/left to call the winner —
+ * vertical drags belong to the page scroll — or tap the name buttons,
  * which always stay as the non-gesture path. "Don't know" never moves the
  * estimate. Renders nothing for signed-out/ineligible viewers and when
  * nothing is pending.
@@ -166,10 +166,17 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
-    setDrag({
-      x: e.clientX - dragStartRef.current.x,
-      y: e.clientY - dragStartRef.current.y,
-    });
+    const x = e.clientX - dragStartRef.current.x;
+    const y = e.clientY - dragStartRef.current.y;
+    // A clearly vertical drag is the page scrolling, not a swipe: hand it
+    // back (touchAction pan-y lets the browser take the pan; mouse gets the
+    // same lock) instead of recording a vote for an ordinary scroll.
+    if (Math.abs(y) > 12 && Math.abs(y) > Math.abs(x)) {
+      dragStartRef.current = null;
+      setDrag(null);
+      return;
+    }
+    setDrag({ x, y });
   };
 
   const onPointerEnd = () => {
@@ -179,12 +186,10 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
     if (!offset || busy) return;
     if (offset.x > SWIPE_THRESHOLD) void answer("candidate");
     else if (offset.x < -SWIPE_THRESHOLD) void answer("anchor");
-    else if (offset.y < -SWIPE_THRESHOLD) void answer("skip");
-    else if (offset.y > SWIPE_THRESHOLD) void answer("tie");
   };
 
-  // A cancelled drag (system gesture, scroll takeover) never commits a vote.
-  const onPointerCancel = () => {
+  /** The browser took the gesture (scroll pan): never a vote. */
+  const onPointerCancelReset = () => {
     dragStartRef.current = null;
     setDrag(null);
   };
@@ -253,14 +258,14 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
-            onPointerCancel={onPointerCancel}
+            onPointerCancel={onPointerCancelReset}
             onDragStart={(e) => e.preventDefault()}
             onAnimationEnd={() => setHintPlayed(true)}
             sx={{
               position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
               borderRadius: 3, bgcolor: "background.paper",
               border: "2px solid", borderColor: alpha(theme.palette.primary.main, 0.35),
-              boxShadow: 3, cursor: busy ? "default" : "grab", touchAction: "none", userSelect: "none",
+              boxShadow: 3, cursor: busy ? "default" : "grab", touchAction: "pan-y", userSelect: "none",
               transform: `translate(${dx}px, ${dy}px) rotate(${dx / 14}deg)`,
               transition: drag ? "none" : "transform 180ms ease-out",
               // One self-teaching nudge on first appear: the card wiggles sideways once.
@@ -278,8 +283,6 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
             <ChevronRightIcon sx={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", color: "text.secondary", opacity: drag ? 0 : 0.35, pointerEvents: "none" }} />
             <SwipeBadge label={pair.candidateName ?? ""} sx={{ top: 12, left: 12 }} opacity={dx / SWIPE_THRESHOLD} />
             <SwipeBadge label={pair.anchorName ?? ""} sx={{ top: 12, right: 12 }} opacity={-dx / SWIPE_THRESHOLD} />
-            <SwipeBadge label={tt("knowPlayerDontKnow")} sx={{ top: 12, left: "50%", transform: "translateX(-50%)" }} opacity={-dy / SWIPE_THRESHOLD} />
-            <SwipeBadge label={tt("knowPlayerAboutSame")} sx={{ bottom: 12, left: "50%", transform: "translateX(-50%)" }} opacity={dy / SWIPE_THRESHOLD} />
           </Box>
         </Box>
 

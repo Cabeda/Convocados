@@ -961,3 +961,37 @@ describe("Manage lineup — a visible way in for the organizer", () => {
     expect(screen.queryByRole("link", { name: "Manage lineup" })).not.toBeInTheDocument();
   });
 });
+
+describe("Rank again — the organizer entry", () => {
+  beforeEach(() => {
+    mockSession.data = OWNER;
+  });
+
+  it("is absent for a player whose games put him past the re-rank window", async () => {
+    const user = userEvent.setup();
+    renderPage({
+      eloEnabled: true,
+      players: [{ id: "p9", name: "Veteran", userId: null, gamesPlayed: 4 }],
+    });
+    await user.click(await screen.findByRole("button", { name: /Veteran/ }));
+    expect(await screen.findByRole("group", { name: "Options for Veteran" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rank Veteran again" })).not.toBeInTheDocument();
+  });
+
+  it("posts nothing until the organizer confirms, then resets and opens the deck", async () => {
+    const user = userEvent.setup();
+    renderPage({
+      eloEnabled: true,
+      players: [{ id: "p8", name: "Rookie", userId: null, gamesPlayed: 0 }],
+    });
+    await user.click(await screen.findByRole("button", { name: /Rookie/ }));
+    await user.click(await screen.findByRole("button", { name: "Rank Rookie again" }));
+
+    expect(await screen.findByText(/Clear Rookie's ranking reads/)).toBeInTheDocument();
+    expect(server.sent("POST", "/know-player/reset")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Reset ranking reads" }));
+    await waitFor(() => expect(server.sent("POST", "/know-player/reset")).toHaveLength(1));
+    expect(server.sent("POST", "/know-player/reset")[0].body).toMatchObject({ candidateName: "Rookie" });
+  });
+});

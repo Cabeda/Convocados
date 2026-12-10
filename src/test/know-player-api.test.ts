@@ -116,6 +116,41 @@ describe("Know this player — seeding API", () => {
     expect(JSON.stringify(body)).not.toContain("rating");
   });
 
+  it("answers locked:true to a linked participant with no unlock on a password-locked event", async () => {
+    const event = await seedEvent();
+    await prisma.event.update({ where: { id: event.id }, data: { accessPassword: "stored-hash" } });
+    asUser("voter1", "Vera");
+
+    const lockedRes = await GET(ctx({ id: event.id }));
+    expect(lockedRes.status).toBe(403);
+    expect((await lockedRes.json()).locked).toBe(true);
+
+    const vote = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "C1000", choice: "candidate" }));
+    expect(vote.status).toBe(403);
+    expect((await vote.json()).locked).toBe(true);
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(0);
+
+    // The owner is exempt from the gate.
+    mockCheckOwnership.mockResolvedValue({
+      isOwner: true, isAdmin: false, session: { user: { id: "owner1", name: "Owner" } },
+    } as any);
+    expect((await GET(ctx({ id: event.id }))).status).toBe(200);
+  });
+
+  it("revokes an archived legacy player's voting rights on both routes", async () => {
+    const event = await seedEvent();
+    await prisma.eventPlayer.deleteMany({ where: { eventId: event.id, name: "Vera" } });
+    await prisma.player.create({
+      data: { eventId: event.id, name: "Vera", userId: "voter1", archivedAt: new Date() },
+    });
+    asUser("voter1", "Vera");
+
+    expect((await GET(ctx({ id: event.id }))).status).toBe(403);
+    const vote = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "C1000", choice: "candidate" }));
+    expect(vote.status).toBe(403);
+    expect(await prisma.knowPlayerVote.count({ where: { eventId: event.id } })).toBe(0);
+  });
+
   it("carries profile image urls for linked players (and null for anonymous ones)", async () => {
     const event = await seedEvent();
     await seedUser("carol1", "Carol");
