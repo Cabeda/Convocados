@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -168,6 +169,7 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
             }
             Box(
                 modifier = Modifier.fillMaxSize()
+                    .testTag("know_player_swipe_card")
                     .graphicsLayer {
                         translationX = x.value
                         translationY = y.value
