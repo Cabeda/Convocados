@@ -1,6 +1,6 @@
 {
   "name": "convocados",
-  "version": "3.310.0",
+  "version": "3.311.0",
   "private": true,
   "type": "module",
   "scripts": {

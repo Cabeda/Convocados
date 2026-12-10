@@ -831,6 +831,7 @@
     <string name="story_ng_manage_error">Impossible d\'enregistrer la modification. Vérifiez la connexion et réessayez.</string>
     <string name="story_ng_manage_move_up">Monter %1$s</string>
     <string name="story_ng_manage_move_down">Descendre %1$s</string>
+    <string name="story_ng_manage_drag">Déplacer %1$s en faisant glisser</string>
     <string name="story_ng_youre_out">Vous n\'en êtes pas</string>
     <string name="story_ng_stay_out">Rester en dehors</string>
     <string name="story_ng_rsvp_error">Impossible d\'enregistrer votre réponse. Vérifiez la connexion et réessayez.</string>
