@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.R
+import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
@@ -49,9 +50,14 @@ class EventSettingsViewModel @Inject constructor(
     val loading: StateFlow<Boolean> = _loading
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
+    private val _lockMessage = MutableStateFlow(false)
+
+    /** The competition save hit the Season-lock 409; the screen renders the localized copy. */
+    val lockMessage: StateFlow<Boolean> = _lockMessage
 
     fun clearMessage() {
         _message.value = null
+        _lockMessage.value = false
     }
 
     fun load(id: String) {
@@ -81,22 +87,26 @@ class EventSettingsViewModel @Inject constructor(
     fun unarchive(id: String) = exec { repository.unarchiveEvent(id); load(id) }
     fun transferOwnership(id: String, targetUserId: String) = exec { api.transferOwnership(id, targetUserId); load(id) }
 
-    fun toggleCompetition(id: String, enabled: Boolean) = execEmit {
-        api.updateCompetition(id, CompetitionRequest(enabled = enabled))
-        load(id)
+    fun toggleCompetition(id: String, enabled: Boolean) = viewModelScope.launch {
+        runCatching {
+            api.updateCompetition(id, CompetitionRequest(enabled = enabled))
+            _message.value = null
+            _lockMessage.value = false
+            load(id)
+        }.onFailure { e ->
+            // The rejected write must not become the shown state: read the persisted
+            // Event back, and let the screen show the localized Season-lock copy.
+            if (e is ApiException && e.code == 409) {
+                _lockMessage.value = true
+                _message.value = null
+            } else {
+                _message.value = e.message ?: "Request failed"
+            }
+            load(id)
+        }
     }
 
     private fun exec(block: suspend () -> Unit) { viewModelScope.launch { runCatching { block() } } }
-
-    /** Like [exec], but surfaces the failure (e.g. the Season-lock 409) as a message. */
-    private fun execEmit(block: suspend () -> Unit) {
-        viewModelScope.launch {
-            runCatching {
-                block()
-                _message.value = null
-            }.onFailure { e -> _message.value = e.message ?: "Request failed" }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,13 +119,20 @@ fun EventSettingsScreen(
     val event by viewModel.event.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val message by viewModel.message.collectAsState()
+    val lockMessage by viewModel.lockMessage.collectAsState()
+    val lockText = stringResource(R.string.competitive_settings_locked)
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(eventId) { viewModel.load(eventId) }
-    LaunchedEffect(message) {
-        message?.let {
-            snackbarHostState.showSnackbar(it)
+    LaunchedEffect(message, lockMessage) {
+        if (lockMessage) {
+            snackbarHostState.showSnackbar(lockText)
             viewModel.clearMessage()
+        } else {
+            message?.let {
+                snackbarHostState.showSnackbar(it)
+                viewModel.clearMessage()
+            }
         }
     }
 
@@ -207,7 +224,26 @@ fun EventSettingsScreen(
 
             // Competition (ADR 0031)
             SectionTitle(stringResource(R.string.competition_settings))
-            ToggleRow(stringResource(R.string.competitive_rankings), eloEnabled && rankEnabled) {
+            if (ev.competitionLocked) {
+                Text(
+                    stringResource(R.string.competitive_settings_locked),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            ToggleRow(
+                stringResource(R.string.competitive_rankings),
+                eloEnabled && rankEnabled,
+                enabled = !ev.competitionLocked,
+            ) {
+                // Optimistic like the web switch; a 409 reloads the persisted Event.
+                eloEnabled = it
+                rankEnabled = it
+                if (!it) {
+                    hideEloInTeams = true
+                    mvpEloEnabled = false
+                }
                 viewModel.toggleCompetition(eventId, it)
             }
             Text(

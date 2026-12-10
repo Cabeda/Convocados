@@ -9,10 +9,12 @@ import dev.convocados.ui.screen.event.story.CrewChip
 import dev.convocados.ui.screen.event.story.CrewRef
 import dev.convocados.ui.screen.event.story.OUTCOMES
 import dev.convocados.ui.screen.event.story.contributionFor
+import dev.convocados.ui.screen.event.story.countedMembers
 import dev.convocados.ui.screen.event.story.crewChips
 import dev.convocados.ui.screen.event.story.crewColorArgb
 import dev.convocados.ui.screen.event.story.crewMapFromLineup
 import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewMembers
 import dev.convocados.ui.screen.event.story.liveCrewRoundScore
 import dev.convocados.ui.screen.event.story.scenarioAt
 import dev.convocados.ui.screen.event.story.stakeMap
@@ -57,6 +59,11 @@ class StakesLogicTest {
         assertFalse("Guest" in map)
     }
 
+    @Test fun `the live members are the current lineup grouped by crew`() {
+        val crews = mapOf("Ana" to CrewRef("c1", "Reds"), "Bia" to CrewRef("c1", "Reds"), "Guest" to null)
+        assertEquals(mapOf("c1" to listOf("Ana", "Bia")), liveCrewMembers(listOf("Ana", "Bia", "Guest"), crews))
+    }
+
     @Test fun `a crew's round score is the mean of its people in the lineup`() {
         val crews = mapOf("Ana" to CrewRef("c1", "Reds"), "Bia" to CrewRef("c1", "Reds"), "Rui" to CrewRef("c2", "Blues"), "Guest" to null)
         val points = mapOf("Ana" to 3, "Bia" to 0, "Rui" to 1, "Guest" to 3)
@@ -90,6 +97,13 @@ class StakesLogicTest {
     @Test fun `a chip's score is the live one when the lineup moved, else the server's`() {
         assertEquals(3.0, crewChips(scenario, emptyMap())[0][0].roundScore, 0.0)
         assertEquals(1.5, crewChips(scenario, mapOf("c1" to 1.5))[0][0].roundScore, 0.0)
+    }
+
+    @Test fun `the counting members are the lineup people with that Crew, never a guest or free agent`() {
+        assertEquals(listOf("Ana", "Bia"), countedMembers(scenario, "c1"))
+        assertEquals(listOf("Rui"), countedMembers(scenario, "c2"))
+        assertEquals(emptyList<String>(), countedMembers(scenario, "c3"))
+        assertEquals(emptyList<String>(), countedMembers(scenario, "no-crew"))
     }
 
     @Test fun `a chip says the place and an arrow only when the place changes`() {

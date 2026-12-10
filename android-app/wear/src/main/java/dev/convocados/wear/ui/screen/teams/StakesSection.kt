@@ -49,7 +49,7 @@ fun StakesSection(
             onClick = { onScenario((scenarioIndex + 1) % data.scenarios.size) },
             modifier = Modifier.fillMaxWidth().roundListInset().padding(top = 4.dp).heightIn(min = MIN_TOUCH_TARGET).testTag("stakes-outcome-next"),
         ) { Text(outcome, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        scenario.crews.sortedBy { it.positionAfter }.forEach { CrewRow(it) }
+        scenario.crews.sortedBy { it.positionAfter }.forEach { CrewRow(it, countedMembers(scenario, it.name)) }
         if (mine != null && data.rankEnabled) {
             val delta = (if (mine.rpDelta > 0) "+" else "") + mine.rpDelta
             Text(
@@ -68,10 +68,22 @@ fun StakesSection(
 }
 
 @Composable
-private fun CrewRow(crew: StakesCrew) {
+private fun CrewRow(crew: StakesCrew, members: List<String>) {
     val color = Color(crewColorArgb(crew.crewId))
-    Row(Modifier.fillMaxWidth().roundListInset().padding(vertical = 2.dp).clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.25f)).padding(horizontal = 10.dp, vertical = 4.dp).testTag("stakes-crew-${crew.crewId}"), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).background(color, CircleShape))
-        Text(stringResource(R.string.stakes_crew_line, crew.name, crew.roundScore, crew.positionAfter, crewMove(crew.passed)), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth().roundListInset().padding(vertical = 2.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.25f)).padding(horizontal = 10.dp, vertical = 4.dp).testTag("stakes-crew-${crew.crewId}"), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(color, CircleShape))
+            Text(stringResource(R.string.stakes_crew_line, crew.name, crew.roundScore, crew.positionAfter, crewMove(crew.passed)), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (members.isNotEmpty()) {
+            Text(
+                members.joinToString(", "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 10.dp, top = 2.dp).testTag("stakes-counted-${crew.crewId}"),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

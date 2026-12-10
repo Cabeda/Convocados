@@ -56,6 +56,7 @@ const pt: TranslationKeys = {
   maxPlayers: "Máx. jogadores",
   maxPlayersHelper: "Jogadores acima deste limite vão para o banco",
   maxPlayersError: "O máximo de jogadores deve estar entre 2 e 100",
+  invalidCostAmount: "Introduz um montante válido, por exemplo 12,50 ou 12.50.",
 
   // Bench
   activePlayers: "A jogar ({n}/{max})",
@@ -167,8 +168,9 @@ const pt: TranslationKeys = {
   openGame: "Abrir jogo",
   leaderboard: "Classificação",
   leaderboardDescription: "Classificação ao estilo do futebol, com jogos disputados não amigáveis.",
-  playerLeague: "Liga de jogadores",
-  crewLeague: "Liga de equipas",
+  seasonStandings: "Classificação da época",
+  seasonStandingsPlayers: "Jogadores",
+  seasonStandingsCrews: "Equipas",
   allGames: "Todos os jogos",
   leaderboardGames: "{n} jogos contabilizados",
   leaderboardPlayer: "Jogador",

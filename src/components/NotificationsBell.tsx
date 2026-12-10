@@ -23,7 +23,7 @@ export default function NotificationsBell({ signedIn }: { signedIn: boolean }) {
     const refresh = () => {
       apiRequest("GET /api/me/notifications", { query: { limit: 1 } })
         .then((body) => {
-          const count = (body as { unreadCount?: number }).unreadCount;
+          const count = body.unreadCount;
           if (!cancelled && typeof count === "number") setUnread(count);
         })
         .catch(() => {});

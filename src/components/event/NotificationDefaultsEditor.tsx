@@ -2,13 +2,10 @@ import { useState, useEffect } from "react";
 import { Stack, Switch, FormControlLabel, Typography, Snackbar, Box, alpha, useTheme } from "@mui/material";
 import { useT } from "~/lib/useT";
 import { ApiError, apiRequest } from "~/lib/api/client";
+import type { ApiResponse } from "~/lib/api/client";
 
-interface Defaults {
-  mutePlayerActivity?: boolean;
-  muteReminders?: boolean;
-  mutePostGame?: boolean;
-  muteEventDetails?: boolean;
-}
+/** The event's stored mute flags; the description is the one transport source. */
+type Defaults = ApiResponse<"GET /api/events/{id}/notification-defaults">;
 
 interface Props {
   eventId: string;
@@ -28,7 +25,7 @@ export function NotificationDefaultsEditor({ eventId, canEdit }: Props) {
 
   useEffect(() => {
     apiRequest("GET /api/events/{id}/notification-defaults", { params: { id: eventId } })
-      .then(d => setDefaults(d as Defaults))
+      .then(d => setDefaults(d))
       .catch(() => {});
   }, [eventId]);
 

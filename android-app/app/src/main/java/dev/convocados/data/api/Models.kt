@@ -122,6 +122,8 @@ data class EventDetail(
     val hasLastGame: Boolean = false,
     /** The Season whose period contains today; the recap's Ranking row opens it. */
     val activeSeason: ActiveSeason? = null,
+    /** An active or under-review Season locks the competition switch (ADR 0031 §12). */
+    val competitionLocked: Boolean = false,
 )
 
 @Serializable
