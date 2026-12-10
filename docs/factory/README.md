@@ -198,8 +198,9 @@ reads the truth from GitHub.
 | `factory:explored` | Evidenced finding, awaiting triage or validated promotion; implementation requires `ready-for-agent`. |
 | `wayfinder:grilling` | Spec not yet implementable — needs a grilling session first. **Not** queued. |
 
-New owner-authored issues with a nonempty Acceptance Criteria, Testing Decisions,
-or Verification section are queued on opening. Public submissions, existing human
+New owner-authored issues with an Acceptance Criteria, Testing Decisions, or
+Verification section containing a substantive line (10+ characters) are queued
+on opening. Public submissions, existing human
 holds, and expert findings do not get implementation rights from intake. An approved
 maintainer can still add `ready-for-agent` after triage. The label is the durable queue
 entry; only an admitted issue starts implementation, at the existing FIFO and capacity

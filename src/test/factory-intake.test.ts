@@ -34,6 +34,11 @@ describe("owner issue intake", () => {
   it("does not queue a ready issue twice or mistake placeholders for a spec", () => {
     expect(intakeDecision({ ...original, labels: [{ name: ready }] }, owner, ready, blocked)).toBe("already-ready");
     expect(decide({ ...original, body: "## Acceptance criteria\n<!-- Add acceptance criteria here -->\n## Notes\nThis text is not a criterion." })).toBe("needs-spec");
+    // Fixed-point stripping is load-bearing (CodeQL `<!--` residue): one pass
+    // over this nested comment leaves `<!--zABCDEFGHIJ-->`, whose tail reads
+    // as a substantive line and would queue a comment-only spec. Only the
+    // loop reaches the empty, correctly declined body.
+    expect(decide({ ...original, body: "## Acceptance criteria\n<!-<!--a-->-zABCDEFGHIJ-->\n" })).toBe("needs-spec");
     expect(decide({ ...original, body: "Just fix this." })).toBe("needs-spec");
   });
 });
