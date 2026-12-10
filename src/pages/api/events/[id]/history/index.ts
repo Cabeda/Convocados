@@ -13,6 +13,7 @@ import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.
 import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
+import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
 
 // GET /api/events/[id]/history — paginated history entries
 export const GET: APIRoute = async ({ params, request }) => {
@@ -118,9 +119,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const allHistory = await prisma.gameHistory.findMany({
     where: { eventId: params.id },
     orderBy: { dateTime: "asc" },
-    select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true },
+    select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true, isFriendly: true },
   });
-  const eloMap = computeHistoryDeltas(allHistory);
+  const eloMap = computeHistoryDeltas(allHistory, await initialRatingsMap(params.id ?? ""));
 
   // Merge legacy GameHistory + new Game rows into a unified response
   // ADR 0016 / 5rhgs71k: when the occurrence's Game exists, its GamePayment
@@ -324,51 +325,57 @@ async function attachMatchEvents<T extends { id: string }>(entries: T[]) {
   return entries.map((entry) => ({ ...entry, matchEvents: byHistory.get(entry.id) ?? [] }));
 }
 
-/** Replay ELO from scratch in memory to get per-game deltas without touching the DB */
+/** Manual initial ratings per player name — the seed recalculateAllRatings replays from. */
+export async function initialRatingsMap(eventId: string): Promise<Map<string, number>> {
+  const rows = await prisma.playerRating.findMany({
+    where: { eventId, initialRating: { not: null } },
+    select: { name: true, initialRating: true },
+  });
+  return new Map(rows.filter((r) => r.initialRating !== null).map((r) => [r.name, r.initialRating as number]));
+}
+
+/**
+ * Replay ratings from scratch in memory to get per-game deltas without
+ * touching the DB. Mirrors the write path (elo.server processGame /
+ * recalculateAllRatings): OpenSkill engine, friendly games excluded,
+ * manual initial ratings seeded. shortcut: the MVP bonus
+ * (processGame, mvpEloEnabled events) is not re-applied here — upgrade when
+ * a history chip must match an MVP-boosted rating exactly.
+ */
 export function computeHistoryDeltas(
-  history: { id: string; status: string; scoreOne: number | null; scoreTwo: number | null; teamsSnapshot: string | null; dateTime: Date }[],
+  history: { id: string; status: string; scoreOne: number | null; scoreTwo: number | null; teamsSnapshot: string | null; dateTime: Date; isFriendly?: boolean }[],
+  initialRatings?: Map<string, number>,
 ): Map<string, { name: string; delta: number }[]> {
   const result = new Map<string, { name: string; delta: number }[]>();
-  const ratings = new Map<string, number>();
+  const state = new Map<string, SkillPlayerInfo>();
 
-  // Process in chronological order
   const sorted = [...history].sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
 
   for (const game of sorted) {
-    if (game.status !== "played" || game.scoreOne === null || game.scoreTwo === null || !game.teamsSnapshot) continue;
+    if (game.status !== "played" || game.isFriendly || game.scoreOne === null || game.scoreTwo === null || !game.teamsSnapshot) continue;
 
-    let teams: { team: string; players: { name: string }[] }[];
+    let teams: { team: string; players: { name: string; order: number }[] }[];
     try { teams = JSON.parse(game.teamsSnapshot); } catch { continue; }
     if (teams.length !== 2) continue;
 
-    const t1 = teams[0].players.map((p) => p.name);
-    const t2 = teams[1].players.map((p) => p.name);
-    const all = [...t1, ...t2];
-
-    // Ensure all players have a rating
-    for (const name of all) {
-      if (!ratings.has(name)) ratings.set(name, 1000);
+    const infos: SkillPlayerInfo[] = [];
+    for (const team of teams) {
+      for (const p of team.players) {
+        let info = state.get(p.name);
+        if (!info) {
+          info = { name: p.name, rating: initialRatings?.get(p.name) ?? 1000, gamesPlayed: 0 };
+          state.set(p.name, info);
+        }
+        infos.push(info);
+      }
     }
 
-    const get = (n: string): number => ratings.get(n) ?? 1000;
-    const avg = (names: string[]) => names.reduce((s, n) => s + get(n), 0) / names.length;
-    const teamOneElo = avg(t1);
-    const teamTwoElo = avg(t2);
-    const outcome = game.scoreOne > game.scoreTwo ? 1 : game.scoreOne < game.scoreTwo ? 0 : 0.5;
-
-    const deltas: { name: string; delta: number }[] = [];
-    for (const name of all) {
-      const r = get(name);
-      const isT1 = t1.includes(name);
-      const pOutcome = isT1 ? outcome : 1 - outcome;
-      const oppElo = isT1 ? teamTwoElo : teamOneElo;
-      const expected = 1 / (1 + Math.pow(10, (oppElo - r) / 400));
-      const k = 32;
-      const delta = Math.round(k * (pOutcome - expected));
-      ratings.set(name, r + delta);
-      deltas.push({ name, delta });
+    const updates = computeSkillUpdates(infos, teams, game.scoreOne, game.scoreTwo);
+    for (const u of updates) {
+      const prev = state.get(u.name);
+      state.set(u.name, { name: u.name, rating: u.newRating, gamesPlayed: (prev?.gamesPlayed ?? 0) + 1, mu: u.mu, sigma: u.sigma });
     }
-    result.set(game.id, deltas);
+    result.set(game.id, updates.map((u) => ({ name: u.name, delta: Math.round(u.delta) })));
   }
 
   return result;

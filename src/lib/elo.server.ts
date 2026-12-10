@@ -98,11 +98,21 @@ export async function processGame(
       },
     });
 
-    // EventPlayer caches the rating as an MCP/crew fallback — keep it in sync
-    // (rows may not exist yet, so an update-only mirror never creates one).
+    // EventPlayer caches rating + record as an MCP/crew fallback — keep it in
+    // sync (rows may not exist yet, so an update-only mirror never creates one).
+    // Absolute values from the pre-update row: replay resets PlayerRating to
+    // zero first, so increments here would drift from the replayed totals.
     await prisma.eventPlayer.updateMany({
       where: { eventId, name: update.name },
-      data: { rating: update.newRating, ratingMu: update.mu, ratingSigma: update.sigma },
+      data: {
+        rating: update.newRating,
+        ratingMu: update.mu,
+        ratingSigma: update.sigma,
+        gamesPlayed: r.gamesPlayed + 1,
+        wins: r.wins + (isWin ? 1 : 0),
+        draws: r.draws + (isDraw ? 1 : 0),
+        losses: r.losses + (!isWin && !isDraw ? 1 : 0),
+      },
     });
   }
 

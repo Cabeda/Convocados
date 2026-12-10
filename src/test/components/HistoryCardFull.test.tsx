@@ -467,7 +467,112 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[]}
       />,
     );
+    // Untracked games already have a settlement answer: each pays their own share.
+    expect(screen.getByText("Each player pays their own share")).toBeInTheDocument();
+    expect(screen.queryByText("Who paid this game?")).not.toBeInTheDocument();
+  });
+
+  it("names the payer on the config control when someone already paid", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={{ ...baseEntry, paymentConfig: { gameId: "g-1", mode: "tracked", payerName: "Cabeda", payerIsPlayer: true, hasCost: true, rows: [] } }}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[]}
+      />,
+    );
+    expect(screen.getByText("Paid by Cabeda")).toBeInTheDocument();
+    expect(screen.queryByText("Who paid this game?")).not.toBeInTheDocument();
+  });
+
+  it("asks who paid only when a tracked game has no payer yet", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={{ ...baseEntry, paymentConfig: { gameId: "g-1", mode: "tracked", payerName: null, payerIsPlayer: false, hasCost: true, rows: [] } }}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[]}
+      />,
+    );
     expect(screen.getByText("Who paid this game?")).toBeInTheDocument();
+  });
+
+  it("lets a manager trigger a rating re-evaluation for a player from a history row", async () => {
+    const fetchMock = mockFetchSequence({
+      "POST /api/events/evt-1/know-player/reset": { ok: true },
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    // Confirm dialog (mirrors the roster flow), then the reset POST fires.
+    expect(screen.getAllByText("Request re-rank").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+      const post = calls.find(([u, i]) => u.includes("/know-player/reset") && (i?.method ?? "GET") === "POST");
+      expect(post).toBeDefined();
+      expect(JSON.parse(post![1].body as string)).toEqual({ candidateName: "TF" });
+    });
+  });
+
+  it("hides the rating re-evaluation trigger for non-managers and veterans", () => {
+    renderCard({}, undefined, { playerRatings: [{ name: "TF", rating: 1000, gamesPlayed: 1 }] });
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+
+    cleanup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1400, gamesPlayed: 10 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
   it("hides the 'Who paid' config control when there is no cost", () => {

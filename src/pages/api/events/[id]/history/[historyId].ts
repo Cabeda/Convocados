@@ -11,7 +11,7 @@ import {
   eventMutationDenied,
   hasEventPasswordAccess,
 } from "../../../../../lib/eventAuthz.server";
-import { computeHistoryDeltas } from "./index";
+import { computeHistoryDeltas, initialRatingsMap } from "./index";
 import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../../lib/eventReadAccess.server";
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
@@ -121,7 +121,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   // a 404, not a read granted by an unrelated Event's finances grant.
   const gh = await prisma.gameHistory.findFirst({ where: { id: params.historyId, eventId } });
   if (gh) {
-    const eloUpdates = hideCompetitive ? null : (computeHistoryDeltas(await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } })).get(gh.id) ?? null);
+    const eloUpdates = hideCompetitive ? null : (computeHistoryDeltas(await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } }), await initialRatingsMap(eventId)).get(gh.id) ?? null);
     // Resolve the source Game (same occurrence) so payments read from the
     // durable GamePayment rows instead of the stale legacy snapshot.
     const sourceGame = canReadFinances

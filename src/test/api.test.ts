@@ -1140,6 +1140,38 @@ describe("GET /api/events/[id]/known-players", () => {
     expect(body.players[0].gamesPlayed).toBe(2);
   });
 
+  it("returns a player with few games beyond the top 30 (SS regression)", async () => {
+    const id = await seedEvent();
+    // 35 regulars outrank a one-game anonymous player when sorted by games.
+    for (let i = 0; i < 35; i++) {
+      await seedEventPlayer(id, `Regular ${i}`, 35 - i);
+    }
+    // SS played once: EventPlayer.gamesPlayed is stale (0), PlayerRating knows better.
+    await seedEventPlayer(id, "SS", 0);
+    await prisma.playerRating.create({
+      data: { eventId: id, name: "SS", rating: 969, gamesPlayed: 1 },
+    });
+    const res = await getKnownPlayers(ctx({ id }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const ss = body.players.find((p: any) => p.name === "SS");
+    expect(ss).toBeDefined();
+    expect(ss.gamesPlayed).toBe(1);
+    expect(ss.userId).toBeNull();
+  });
+
+  it("filters by q before limiting, so a rare name is findable", async () => {
+    const id = await seedEvent();
+    for (let i = 0; i < 35; i++) {
+      await seedEventPlayer(id, `Regular ${i}`, 35 - i);
+    }
+    await seedEventPlayer(id, "SS", 0);
+    const res = await getKnownPlayers(ctx({ id }, undefined, "q=SS"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.players.map((p: any) => p.name)).toEqual(["SS"]);
+  });
+
   it("excludes current players from suggestions", async () => {
     const id = await seedEvent();
     await prisma.player.createMany({ data: [{ name: "Alice", eventId: id }] });

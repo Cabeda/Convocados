@@ -20,6 +20,7 @@ import CancelIcon from "@mui/icons-material/Cancel";
 import SportsIcon from "@mui/icons-material/Sports";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import AssessmentIcon from "@mui/icons-material/Assessment";
 
 import LocationOnIcon from "@mui/icons-material/LocationOn";
 import AttachMoneyIcon from "@mui/icons-material/AttachMoney";
@@ -46,6 +47,8 @@ import { formatMoney, toCents } from "~/lib/money";
 import { apiRequest, ApiError, type ApiInput } from "~/lib/api/client";
 import { PaymentConfigDialog, type PaymentConfigGame } from "./PaymentConfigDialog";
 import { playerInputPasswordManagerProps } from "./event/PlayerAutocomplete";
+import { KnowPlayerCard } from "./KnowPlayerCard";
+import { RE_RERANK_MAX_GAMES } from "~/lib/playerSeeding";
 
 type PlayerOption =
   | { type: "existing"; name: string; gamesPlayed: number; userId: string | null }
@@ -477,6 +480,28 @@ export function HistoryCardFull({
 
   const [togglingFriendly, setTogglingFriendly] = useState(false);
   const [approvingElo, setApprovingElo] = useState(false);
+  // Rating re-evaluation for one player (mirrors the roster's PlayerOptions flow).
+  const [rerankTarget, setRerankTarget] = useState<string | null>(null);
+  const [rerankFor, setRerankFor] = useState<string | null>(null);
+  const rerankGamesPlayed = (name: string | null) =>
+    name ? playerRatings.find((p) => p.name === name)?.gamesPlayed ?? 0 : 0;
+  const requestRerank = async (candidateName: string) => {
+    setRerankTarget(null);
+    setError(null);
+    try {
+      await apiRequest("POST /api/events/{id}/know-player/reset", {
+        params: { id: eventId },
+        body: { candidateName },
+      });
+      setRerankFor(candidateName);
+    } catch (requestError) {
+      setError(
+        requestError instanceof ApiError && requestError.status === 400
+          ? t("knowPlayerRerankRefused")
+          : requestError instanceof ApiError ? requestError.message : t("somethingWentWrong"),
+      );
+    }
+  };
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -999,7 +1024,12 @@ export function HistoryCardFull({
             <Button size="small" variant="text" startIcon={<PaymentsIcon />}
               onClick={() => setPaymentConfigOpen(true)}
               sx={{ textTransform: "none", minWidth: 0, p: 0.5, color: "text.secondary" }}>
-              {t("paymentsConfigTitle")}
+              {/* Name the settled answer instead of re-asking a settled question. */}
+              {entry.paymentConfig.mode === "untracked"
+                ? t("paymentsModeUntracked")
+                : entry.paymentConfig.payerName
+                  ? t("paymentsPaidBy", { name: entry.paymentConfig.payerName })
+                  : t("paymentsConfigTitle")}
             </Button>
           )}
         </Stack>
@@ -1202,6 +1232,44 @@ export function HistoryCardFull({
         </DialogActions>
       </Dialog>
 
+      {/* Rating re-evaluation confirm — same copy/gate as the roster flow. */}
+      <Dialog open={rerankTarget !== null} onClose={() => setRerankTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {rerankGamesPlayed(rerankTarget) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+        </DialogTitle>
+        <DialogContent>
+          {rerankGamesPlayed(rerankTarget) > 0
+            ? t("knowPlayerRerankConfirm", { name: rerankTarget ?? "" })
+            : t("knowPlayerResetConfirm", { name: rerankTarget ?? "" })}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
+          <Button
+            color="error" variant="contained"
+            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
+          >
+            {rerankGamesPlayed(rerankTarget) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Organizer-requested re-rank: the deck for this player, co-players vote too. */}
+      <Dialog open={rerankFor !== null} onClose={() => setRerankFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
+        <DialogContent>
+          {rerankFor && (
+            <KnowPlayerCard
+              eventId={eventId}
+              preferredCandidateName={rerankFor}
+              onUnavailable={() => setRerankFor(null)}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRerankFor(null)}>{t("done")}</Button>
+        </DialogActions>
+      </Dialog>
+
       {/* "Who paid this game?" config — switch the mode back on a past game */}
       <PaymentConfigDialog
         open={paymentConfigOpen && !!entry.paymentConfig}
@@ -1324,7 +1392,7 @@ export function HistoryCardFull({
                           onDragStart={canEditTeams ? () => handleDragStart(row.name, teamIdx) : undefined}
                           sx={{
                             display: "grid",
-                            gridTemplateColumns: "1fr auto auto auto auto auto",
+                            gridTemplateColumns: "1fr auto auto auto auto auto auto",
                             alignItems: "center",
                             gap: 1,
                             py: 0.25, px: 1, borderRadius: 1.5,
@@ -1371,6 +1439,23 @@ export function HistoryCardFull({
                               variant={elo === 0 ? "outlined" : "filled"}
                               tooltipText={eloTooltipText(t, row.name, elo, teams, playerRatings, entry.scoreOne, entry.scoreTwo)}
                             />
+                          ) : (
+                            <Box /> /* keep grid alignment */
+                          )}
+
+                          {/* Trigger this player's rating evaluation (managers, early career only — same gate as the roster) */}
+                          {isPlayAdmin && (playerRatings.find((p) => p.name === row.name)?.gamesPlayed ?? 0) <= RE_RERANK_MAX_GAMES ? (
+                            <Tooltip title={t("knowPlayerRerankAction", { name: row.name })}>
+                              <IconButton
+                                size="small"
+                                aria-label={t("knowPlayerRerankAction", { name: row.name })}
+                                data-testid={`rerank-player-${row.name}`}
+                                onClick={() => setRerankTarget(row.name)}
+                                sx={{ p: 0.5 }}
+                              >
+                                <AssessmentIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
                           ) : (
                             <Box /> /* keep grid alignment */
                           )}

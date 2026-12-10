@@ -76,5 +76,5 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     { "name": "Bob", "gamesPlayed": 3 }
   ]
 }`}</code></pre>
-  <p>Returns up to 30 suggestions. Only includes names from "played" (not cancelled) history entries.</p>
+  <p>Returns every known name (most games first, capped at 500); pass <code>?q=&lt;text&gt;</code> to filter server-side before the cap. Only includes names from "played" (not cancelled) history entries.</p>
 </DocsLayout>

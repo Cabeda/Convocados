@@ -973,6 +973,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    query: {
+      q?: string;
+    };
   };
   "GET /api/events/{id}/teams": {
     params: {
