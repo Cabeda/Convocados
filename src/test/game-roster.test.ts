@@ -53,15 +53,26 @@ describe("occurrenceRoster", () => {
     expect(roster.names).toEqual(["Real Rita"]);
   });
 
-  it("falls back to the snapshot when no GameParticipant rows exist", async () => {
+  it("treats an empty durable roll on an existing Game as authoritative (the snapshot is residue)", async () => {
     const event = await seedEvent();
-    const game = await seedGame(event.id, event.dateTime);
-    void game;
+    await seedGame(event.id, event.dateTime);
 
     const roster = await occurrenceRoster(event.id, {
       dateTime: event.dateTime,
       teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Snap Sam", order: 0 }] }]),
     });
+    expect(roster.fromGame).toBe(true);
+    expect(roster.names).toEqual([]);
+  });
+
+  it("falls back to the snapshot only when the occurrence has no Game yet", async () => {
+    const event = await seedEvent();
+
+    const roster = await occurrenceRoster(event.id, {
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Snap Sam", order: 0 }] }]),
+    });
+    expect(roster.gameId).toBeNull();
     expect(roster.fromGame).toBe(false);
     expect(roster.names).toEqual(["Snap Sam"]);
   });

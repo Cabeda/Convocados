@@ -225,6 +225,43 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Bob" } } })).toBe(1);
   });
 
+  it("does not serve the purged name from the snapshot after purging the only active participant", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-05");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: alice.id, order: 0 } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+      },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    const res = await DELETE(deleteCtx("e-purge", { name: "Alice" }));
+    expect(res.status).toBe(200);
+
+    // The Game is the durable occurrence: its (now empty) roll is authoritative,
+    // so the roster read must not fall back to the frozen name.
+    const roster = await occurrenceRoster("e-purge", { gameId: game.id, teamsSnapshot: snapshot });
+    expect(roster.fromGame).toBe(true);
+    expect(roster.names).not.toContain("Alice");
+    expect(roster.names).toEqual([]);
+
+    // The frozen trace is still residue: it is never rewritten.
+    const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(frozen!.teamsSnapshot).toBe(snapshot);
+  });
+
   it("deletes the purged player's durable GamePayment and leaves the frozen payments snapshot alone", async () => {
     await seedOwnerAndEvent();
     const payments = JSON.stringify([

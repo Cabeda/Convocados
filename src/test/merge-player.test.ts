@@ -156,6 +156,40 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(frozen!.teamsSnapshot).toBe(snapshot);
   });
 
+  it("does not serve the merged-away name from the snapshot when the occurrence's roll is empty", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+    // Legacy occurrence whose only identity is the frozen snapshot: the source
+    // name has a rating but no durable EventPlayer/participant row.
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
+
+    const dateTime = new Date("2026-03-02");
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The Game has no durable roll, and its snapshot is residue: the roster read
+    // must not serve the merged-away name back.
+    const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: snapshot });
+    expect(roster.fromGame).toBe(true);
+    expect(roster.names).not.toContain("Gonçalo");
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Gonçalo" } })).toBeNull();
+  });
+
   it("inherits userId from source when target has none", async () => {
     const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
     const event = await seedEvent();

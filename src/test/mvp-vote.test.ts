@@ -728,6 +728,40 @@ describe("POST mvp-vote (name-based)", () => {
     expect(body.vote.votedForName).toBe("Bob");
   });
 
+  it("rejects a name-based vote for a name only the frozen snapshot still carries", async () => {
+    const user = await seedUser("Alice");
+    mockAuth(user.id, "Alice");
+    const event = await seedEvent({ dateTime: new Date(Date.now() + 7 * 86400_000) });
+    // The Game is the durable occurrence and has no active participant left (a
+    // purge/merge of its only player): the purged name survives only in the
+    // frozen snapshot, so it must not be an MVP target.
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 3600_000),
+        status: "played",
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    const history = await seedHistory(event.id, {
+      dateTime: game.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Alice", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Ghost Gary", order: 0 }] },
+      ]),
+    });
+
+    const res = await castMvpVote(postCtx(
+      { id: event.id, historyId: history.id },
+      { votedForPlayerId: "name:Ghost Gary" },
+    ));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/not found/i);
+  });
+
   it("rejects name-based vote for unknown player", async () => {
     const user = await seedUser("Alice");
     mockAuth(user.id, "Alice");

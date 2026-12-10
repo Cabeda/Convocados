@@ -7,7 +7,7 @@ import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
 export interface RosterOccurrence {
   /** Game id when a Game row exists for the occurrence, else null. */
   gameId: string | null;
-  /** Player names who played, in order. GP-first, snapshot fallback. */
+  /** Player names who played, in order. Durable roll first, snapshot only pre-Game. */
   names: string[];
   /** True when the names came from GameParticipant (durable), false = snapshot residue. */
   fromGame: boolean;
@@ -16,9 +16,11 @@ export interface RosterOccurrence {
 /**
  * Who-played names for one occurrence (ADR 0016 / mrcokrf9).
  *
- * Prefers the durable `GameParticipant` rows (joined to EventPlayer) and falls
- * back to the frozen `GameHistory.teamsSnapshot` for pre-backfill rows. Keyed
- * by game id when known, else by matching the occurrence dateTime.
+ * A `Game` is the durable occurrence, so its `GameParticipant` rows are
+ * authoritative — including an empty roll, which is what a purge/merge of the
+ * occurrence's last player leaves behind. The frozen `teamsSnapshot` is residue
+ * and is only read for an occurrence that has no `Game` yet (pre-backfill).
+ * Same rule as `loadReplayGames`.
  */
 export async function occurrenceRoster(
   eventId: string,
@@ -43,11 +45,7 @@ export async function occurrenceRoster(
       orderBy: { order: "asc" },
       select: { eventPlayer: { select: { name: true } } },
     });
-    if (participants.length > 0) {
-      return { gameId: game.id, names: participants.map((p) => p.eventPlayer.name), fromGame: true };
-    }
-    // Game exists but nobody recorded — fall through to snapshot residue.
-    return { gameId: game.id, names: namesFromTeamsSnapshot(occurrence.teamsSnapshot), fromGame: false };
+    return { gameId: game.id, names: participants.map((p) => p.eventPlayer.name), fromGame: true };
   }
 
   return { gameId: null, names: namesFromTeamsSnapshot(occurrence.teamsSnapshot), fromGame: false };
@@ -73,7 +71,8 @@ export async function occurrenceRosterNamesMap<K extends string>(
 
 /**
  * Attach durable who-played names (GameParticipant) to history-shaped rows,
- * snapshot residue as fallback (mrcokrf9).
+ * with the frozen snapshot only for an occurrence that has no Game yet
+ * (mrcokrf9).
  */
 export async function withRosterNames<T extends { id: string; dateTime: Date; teamsSnapshot: string | null }>(
   eventId: string,
