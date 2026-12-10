@@ -1,6 +1,6 @@
 # Mobile Apps
 
-Convocados has native apps for Android and iOS. Both connect to any self-hosted Convocados instance.
+Convocados has a native Android app, and a web app that installs as the iOS client. Both connect to any self-hosted Convocados instance.
 
 ## Android
 
@@ -76,45 +76,9 @@ The unsigned APK will be at `app/build/outputs/apk/release/`.
 
 ## iOS
 
-Native iOS app built with SwiftUI (MVVM, zero third-party dependencies). Under development and **awaiting funding**.
+The iOS client is the **PWA**: open the site in Safari, then *Share → Add to Home Screen*.
+It runs standalone and receives web push, and it needs no App Store listing — see
+[ADR 0054](adr/0054-ios-is-served-by-the-pwa.md).
 
-- **Funding:** https://ko-fi.com/cabeda/goal?g=20 — one-time campaign to cover the $100 Apple Developer Program membership
-- **Recurring support:** https://github.com/sponsors/Cabeda
-- **Auth:** email/password and Google sign-in via `/api/auth/mobile-native`; tokens stored in Keychain
-- **Status:** builds and runs on the iOS Simulator; same feature set as Android
-
-### Development setup
-
-```bash
-cd ios-app
-xcodegen generate          # Regenerate the Xcode project (requires xcodegen)
-open Convocados.xcodeproj  # Build & run in Xcode — simulator works out of the box
-```
-
-### E2E tests
-
-`ios-app/ConvocadosUITests` (XCUITest) drives the app on the simulator against a local dev server: sign in, create a game, open it.
-
-```bash
-cd ios-app
-./scripts/run-e2e.sh
-```
-
-### Project structure
-
-```
-ios-app/
-├── Convocados/            # App source
-│   ├── App/               # SwiftUI entry, root wiring
-│   ├── Data/              # API client, auth, push, settings
-│   ├── UI/                # Screens, components, theme
-│   └── Resources/         # Info.plist, entitlements, assets
-├── ConvocadosUITests/     # XCUITest end-to-end suite
-├── project.yml            # xcodegen project definition
-└── scripts/run-e2e.sh     # E2E test runner
-```
-
-### Authentication
-
-The app authenticates via `/api/auth/mobile-native` (email/password or Google sign-in) and refreshes tokens through the
-same endpoint's `refresh` action. Tokens are stored in the iOS Keychain.
+The native SwiftUI app was removed on 2026-12-07. It was never a release surface, no
+pipeline built it, and the PWA already reached every iPhone user.
