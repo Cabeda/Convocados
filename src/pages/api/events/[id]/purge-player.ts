@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { recalculateAllRatings } from "../../../../lib/elo.server";
+import { backfillUnifiedModel } from "../../../../lib/backfillUnified.server";
 import { logEvent } from "../../../../lib/eventLog.server";
 
 export const DELETE: APIRoute = async ({ params, request }) => {
@@ -23,6 +24,11 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   if (!name || typeof name !== "string") {
     return Response.json({ error: "name is required." }, { status: 400 });
   }
+
+  // Purge only reaches durable rows, so materialise the frozen lineups first:
+  // a pre-backfill occurrence otherwise keeps the purged name on its snapshot,
+  // which occurrenceRoster and the ELO replay still read. Idempotent expand step.
+  await backfillUnifiedModel({ eventId });
 
   const eventPlayers = await prisma.eventPlayer.findMany({ where: { eventId, name }, select: { id: true } });
   const eventPlayerIds = eventPlayers.map((ep) => ep.id);

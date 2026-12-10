@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createLogger } from "./logger.server";
 import { ensureSystemUserId, movePlayerLedger, systemUserId } from "./payerIdentity.server";
+import { backfillUnifiedModel } from "./backfillUnified.server";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -35,7 +36,9 @@ export function shouldKeepSourcePayment(
  * Collapse one player name into another *within a single event* (ADR 0016:
  * player identity is keyed by `(eventId, name)`, not by user). Repoints the
  * durable occurrence rows and denormalized names, then deletes the source
- * rows. The frozen `GameHistory` snapshots are residue: never read or rewritten.
+ * rows. The expand step runs first, so any pre-backfill occurrence gains its
+ * durable roll from the frozen snapshot; after that the snapshots are residue:
+ * this module never reads or rewrites them.
  *
  * Does NOT recalculate ELO — callers decide whether to (tests skip it).
  */
@@ -47,6 +50,12 @@ export async function mergePlayerIdentity(
   mergedUserId: string | null,
 ): Promise<void> {
   if (!sourceName || !targetName || sourceName === targetName) return;
+
+  // Materialise the frozen lineups into durable occurrence rows before the
+  // collapse: every reader below (and any ELO replay after it) then sees one
+  // identity source. Idempotent expand step — a pre-backfill occurrence only
+  // had its snapshot.
+  await backfillUnifiedModel({ eventId }, tx);
 
   const [sourceEp, targetEp] = await Promise.all([
     tx.eventPlayer.findUnique({ where: { eventId_name: { eventId, name: sourceName } } }),

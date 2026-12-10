@@ -1,4 +1,12 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "./db.server";
+
+/**
+ * A Prisma client or an interactive-transaction handle. The expand step runs
+ * both from the cron route (client) and in-path from the identity edits that
+ * need durable occurrence rows (callers already hold a transaction).
+ */
+export type BackfillDb = Prisma.TransactionClient | PrismaClient;
 
 /**
  * Migrate the legacy snapshot model into the durable Game model (expand phase).
@@ -65,9 +73,9 @@ function parseJson<T>(raw: string | null | undefined): T | null {
   }
 }
 
-async function ensureEventPlayer(eventId: string, name: string): Promise<string> {
+async function ensureEventPlayer(db: BackfillDb, eventId: string, name: string): Promise<string> {
   const trimmed = name.trim();
-  const ep = await prisma.eventPlayer.upsert({
+  const ep = await db.eventPlayer.upsert({
     where: { eventId_name: { eventId, name: trimmed } },
     create: { eventId, name: trimmed },
     update: {},
@@ -92,7 +100,7 @@ interface HistoryRow {
   paymentsSnapshot: string | null;
 }
 
-async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResult): Promise<void> {
+async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResult, db: BackfillDb): Promise<void> {
   const teams = parseJson<SnapshotTeam[]>(history.teamsSnapshot) ?? [];
   const payments = parseJson<SnapshotPayment[]>(history.paymentsSnapshot) ?? [];
 
@@ -104,13 +112,13 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
 
   // 1. Resolve or create the occurrence. A live played Game already exists for
   //    live histories; historical backfills have none.
-  let game = await prisma.game.findFirst({
+  let game = await db.game.findFirst({
     where: { eventId: history.eventId, dateTime: history.dateTime },
     orderBy: { createdAt: "desc" },
   });
 
   if (!game) {
-    game = await prisma.game.create({
+    game = await db.game.create({
       data: {
         eventId: history.eventId,
         dateTime: history.dateTime,
@@ -141,7 +149,7 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
     if (isNil(game.teamOneFormation)) patch.teamOneFormation = formationFor(history.teamOneName);
     if (isNil(game.teamTwoFormation)) patch.teamTwoFormation = formationFor(history.teamTwoName);
     if (Object.keys(patch).length > 0) {
-      game = await prisma.game.update({ where: { id: game.id }, data: patch });
+      game = await db.game.update({ where: { id: game.id }, data: patch });
     }
   }
 
@@ -152,8 +160,8 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
       for (const player of team.players ?? []) {
         const name = player.name?.trim();
         if (!name) continue;
-        const eventPlayerId = await ensureEventPlayer(history.eventId, name);
-        await prisma.gameParticipant.upsert({
+        const eventPlayerId = await ensureEventPlayer(db, history.eventId, name);
+        await db.gameParticipant.upsert({
           where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
           create: {
             gameId: game.id,
@@ -181,15 +189,15 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
     for (const entry of payments) {
       const name = entry.playerName?.trim();
       if (!name) continue;
-      const eventPlayerId = await ensureEventPlayer(history.eventId, name);
-      const existing = await prisma.gamePayment.findUnique({
+      const eventPlayerId = await ensureEventPlayer(db, history.eventId, name);
+      const existing = await db.gamePayment.findUnique({
         where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
       });
       if (existing) {
         result.paymentsSkipped++;
         continue;
       }
-      await prisma.gamePayment.create({
+      await db.gamePayment.create({
         data: {
           gameId: game.id,
           eventPlayerId,
@@ -205,7 +213,7 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
 
   // 4. Link MVP votes to their Game. Historical votes carry no paidAt/markedBy
   //    fidelity loss — MvpVote only stores the identity references.
-  const linked = await prisma.mvpVote.updateMany({
+  const linked = await db.mvpVote.updateMany({
     where: { gameHistoryId: history.id, gameId: null },
     data: { gameId: game.id },
   });
@@ -218,10 +226,11 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
  */
 export async function backfillUnifiedModel(
   opts: { eventId?: string; onProgress?: (done: number, total: number) => void } = {},
+  db: BackfillDb = prisma,
 ): Promise<BackfillUnifiedResult> {
   const result = emptyResult();
 
-  const histories = await prisma.gameHistory.findMany({
+  const histories = await db.gameHistory.findMany({
     where: opts.eventId ? { eventId: opts.eventId } : {},
     orderBy: { dateTime: "asc" },
     select: {
@@ -236,7 +245,7 @@ export async function backfillUnifiedModel(
 
   let done = 0;
   for (const history of histories) {
-    await backfillHistory(history, result);
+    await backfillHistory(history, result, db);
     done++;
     opts.onProgress?.(done, histories.length);
   }

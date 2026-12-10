@@ -688,14 +688,13 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(newRating?.rating).toBe(1200);
   });
 
-  it("refuses to claim a settled identity on a locked event and leaves the frozen snapshot alone", async () => {
+  it("refuses to claim a snapshot-only settled identity on a locked event and leaves the frozen snapshot alone", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);
     const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
     const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
-    await testPrisma.playerRating.create({ data: { eventId: id, name: "Anon", gamesPlayed: 1 } });
 
-    // Create game history with the anonymous name in the snapshot
+    // No rating and no durable roll: only the frozen snapshot proves the result.
     const snapshot = JSON.stringify([
       { team: "Ninjas", players: [{ name: "Anon", order: 0 }, { name: "Alice", order: 1 }] },
       { team: "Gunas", players: [{ name: "Bob", order: 0 }, { name: "Charlie", order: 1 }] },
@@ -721,6 +720,25 @@ describe("POST /api/events/[id]/claim-player", () => {
     const player = await testPrisma.player.findUnique({ where: { id: p.id } });
     expect(player?.userId).toBeNull();
     expect(player?.name).toBe("Anon");
+  });
+
+  it("refuses to claim an identity whose durable roll is settled, even with no rating row", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: new Date(), status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    const anon = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Anon" } });
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: anon.id, order: 0 },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+    expect((await testPrisma.eventPlayer.findUnique({ where: { id: anon.id } }))?.userId).toBeNull();
   });
 
   it("refuses to move a settled PlayerRating for event-level access on a locked event", async () => {

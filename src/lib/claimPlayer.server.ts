@@ -3,6 +3,7 @@ import { prisma } from "./db.server";
 import { checkAccess } from "./eventAccess";
 import { movePlayerLedger, systemUserId } from "./payerIdentity.server";
 import { enqueuePushSetupHintSafe } from "./pushSetupHint";
+import { backfillUnifiedModel } from "./backfillUnified.server";
 
 export interface ClaimPlayerInput {
   playerId: string;
@@ -152,8 +153,16 @@ export async function claimPlayer(
 
   const { viaInvite } = await authorizeClaim(event, oldName, input);
   if (target?.archivedAt) throw new Error("This player is archived.");
+
+  // The claim below only repoints durable rows (EventPlayer and its children),
+  // so materialise the frozen lineups into that roll first. A pre-backfill
+  // occurrence otherwise keeps reading the anonymous name out of its snapshot
+  // here — in the settled-history guard — and in every later roster/ELO read.
+  // Idempotent expand step.
+  await backfillUnifiedModel({ eventId });
+
   // Event-level access on a locked Event (owner, admin, password) is not proof
-  // of this specific identity, so it may not rewrite settled history. The
+  // of this specific identity, so it may not adopt settled history. The
   // per-player invite token and an unlocked Event's link both are that proof
   // (ADR 0026: claimed rows inherit their history).
   const selfService = !event.accessPassword || viaInvite;
