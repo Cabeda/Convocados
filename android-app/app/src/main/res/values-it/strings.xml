@@ -349,6 +349,7 @@
     <string name="competition_settings">Competizione</string>
     <string name="competitive_rankings">Classifiche competitive</string>
     <string name="competitive_rankings_desc">Un interruttore attiva classifiche, squadre bilanciate, Classifica della Stagione e impatto MVP.</string>
+    <string name="competitive_settings_locked">Le impostazioni competitive sono bloccate mentre una Stagione è attiva.</string>
     <string name="advanced_settings">Avanzate</string>
     <string name="mvp_voting">Votazione MVP</string>
     <string name="mvp_elo">ELO MVP</string>

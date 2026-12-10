@@ -44,6 +44,7 @@ class StringsParityTest {
         "competition_settings",
         "competitive_rankings",
         "competitive_rankings_desc",
+        "competitive_settings_locked",
         "advanced_settings",
         "this_device_title",
         "device_push_on",

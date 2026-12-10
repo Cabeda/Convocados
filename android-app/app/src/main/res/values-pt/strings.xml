@@ -349,6 +349,7 @@
     <string name="competition_settings">Competição</string>
     <string name="competitive_rankings">Classificações competitivas</string>
     <string name="competitive_rankings_desc">Um interruptor liga as classificações, equipas equilibradas, Classificação da Época e impacto do MVP.</string>
+    <string name="competitive_settings_locked">As definições competitivas estão bloqueadas enquanto uma Época estiver ativa.</string>
     <string name="advanced_settings">Avançado</string>
     <string name="mvp_voting">Votação MVP</string>
     <string name="mvp_elo">ELO do MVP</string>
