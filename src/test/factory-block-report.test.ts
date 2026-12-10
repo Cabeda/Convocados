@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockKind, blockNotice, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
+import { blockedByMarker, blockKind, blockNotice, latestBlockedBy, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
 
 const question = JSON.stringify({ question: "Keep the opt-in default off?", recommendation: "Yes, preserve existing behavior." });
 
@@ -47,5 +47,15 @@ describe("blocked work does not imply a missing owner decision", () => {
       { ...report, createdAt: "invalid" },
     ]) expect(reportedBlockKind([bad], since, [report.author])).toBe("unknown");
     expect(reportedBlockKind([report], "", [report.author])).toBe("unknown");
+  });
+  it("names the head the hold is about, so a decision block cannot go stale silently", () => {
+    expect(blockNotice("decision", "Cabeda", question, "head abc1234, mergeable=CONFLICTING")).toContain("head abc1234, mergeable=CONFLICTING");
+    expect(blockNotice("technical", "Cabeda", undefined, "head abc1234")).toContain("head abc1234");
+    expect(blockNotice("technical", "Cabeda")).not.toContain("State when this hold was posted");
+  });
+  it("parks a Change on a named blocker Issue and reads the latest one back", () => {
+    expect(blockedByMarker(2244)).toBe("<!-- factory:blocked-by:#2244 -->");
+    expect(latestBlockedBy(["nothing here", blockedByMarker(9), `again ${blockedByMarker(12)}`])).toBe(12);
+    expect(latestBlockedBy(["no marker", undefined, null])).toBeNull();
   });
 });

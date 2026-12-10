@@ -3,9 +3,9 @@ export const prerender = true;
 import DocsLayout from '../../layouts/DocsLayout.astro';
 ---
 
-<DocsLayout title="Mobile Apps" description="Native Android and iOS apps for Convocados.">
+<DocsLayout title="Mobile Apps" description="Native Android app and installable web app for Convocados.">
   <h1>Mobile Apps</h1>
-  <p class="subtitle">Convocados ships native apps for Android and iOS that connect to any Convocados instance.</p>
+  <p class="subtitle">Convocados ships a native Android app and a web app that installs as the iOS client.</p>
 
   <h2>Android</h2>
   <p>
@@ -43,21 +43,13 @@ import DocsLayout from '../../layouts/DocsLayout.astro';
 
   <h2>iOS</h2>
   <p>
-    A native <strong>iOS app</strong> (SwiftUI, MVVM) is under development and awaiting funding. The one-time
-    <strong>$100 Apple Developer Program</strong> membership is required to publish it. We keep Convocados free and open
-    source, so we're asking the community to help cover this fee.
-  </p>
-  <p>
-    <a href="https://ko-fi.com/cabeda/goal?g=20" target="_blank" rel="noopener noreferrer">Help fund the iOS app</a>
-  </p>
-  <p>
-    iOS builds and runs on the iOS Simulator today. The app covers the same feature set as Android: email/password sign-in,
-    games list, event detail, team randomization, rankings, payments, history, stats, and notifications.
+    On iPhone the app is the <strong>web app installed to the home screen</strong>: open Convocados in Safari, tap
+    <em>Share → Add to Home Screen</em>. It runs standalone and receives web push, with no App Store listing required.
   </p>
 
   <h3>Support</h3>
   <ul>
-    <li><a href="https://ko-fi.com/cabeda/goal?g=20" target="_blank" rel="noopener noreferrer">One-time: fund the iOS app</a></li>
+    <li><a href="https://ko-fi.com/cabeda" target="_blank" rel="noopener noreferrer">One-time: Ko-fi</a></li>
     <li><a href="https://github.com/sponsors/Cabeda" target="_blank" rel="noopener noreferrer">Recurring: GitHub Sponsors</a></li>
   </ul>
 
@@ -68,18 +60,14 @@ import DocsLayout from '../../layouts/DocsLayout.astro';
 ./gradlew installDebug     # Install on a connected device / emulator</code></pre>
 
   <h3>iOS</h3>
-  <pre><code>cd ios-app
-xcodegen generate          # Regenerate the Xcode project
-open Convocados.xcodeproj  # Build & run in Xcode (simulator works out of the box)</code></pre>
   <p>
-    iOS has an XCUITest end-to-end suite (<code>ios-app/scripts/run-e2e.sh</code>) that drives login, event creation, and
-    event detail on the simulator against a local dev server.
+    No native build. The iOS client is the web app installed to the home screen — see
+    <a href="https://github.com/Cabeda/Convocados/blob/main/docs/adr/0054-ios-is-served-by-the-pwa.md" target="_blank" rel="noopener noreferrer">ADR 0054</a>.
   </p>
 
   <h2>Authentication</h2>
   <p>
-    Both apps authenticate via the Convocados OIDC provider (Authorization Code + PKCE on Android; email/password or
-    Google sign-in through <code>/api/auth/mobile-native</code> on iOS). Tokens are stored securely in platform keychains.
-    The server must have the app's redirect URI registered as a trusted client.
+    The Android app authenticates via the Convocados OIDC provider (Authorization Code + PKCE). Tokens are stored securely
+    in the Android Keystore. The server must have the app's redirect URI registered as a trusted client.
   </p>
 </DocsLayout>
