@@ -38,6 +38,7 @@ import { hashPassword, buildAccessCookie } from "~/lib/eventAccess";
 import { POST as claim } from "~/pages/api/events/[id]/payments/payer/claim";
 import { POST as standDown } from "~/pages/api/events/[id]/payments/payer/stand-down";
 import { GET as getPayer } from "~/pages/api/events/[id]/payments/payer/index";
+import { syncGamePayments } from "~/lib/settlement.server";
 import { payerPaymentDetailsPath } from "~/lib/paymentDetailsLink";
 
 const CTX = (id: string, body: unknown = {}) =>
@@ -278,6 +279,37 @@ describe("POST payer/stand-down", () => {
       where: { eventId: event.id, type: "payer_vacant" },
     });
     expect(job).toBeTruthy();
+  });
+
+  it("reverts the auto-settled share and its credit so every reader agrees", async () => {
+    const { event, game, ana, anaPlayer } = await seed();
+    await testPrisma.eventCost.create({
+      data: { eventId: event.id, totalAmount: 20, currency: "EUR" },
+    });
+    await syncGamePayments(game.id, event.id);
+    const before = await testPrisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: anaPlayer.id } },
+    });
+    expect(before).toMatchObject({ status: "paid", method: "payer" });
+    expect(
+      await testPrisma.walletTransaction.count({
+        where: { eventId: event.id, eventInstanceId: game.id, markedById: "payer-auto" },
+      }),
+    ).toBe(1);
+    mockGetSession.mockResolvedValue({ user: { id: ana.id } });
+
+    await standDown(CTX(event.id));
+
+    const after = await testPrisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: anaPlayer.id } },
+    });
+    // The share was never fronted: it goes back to owed, and so does the credit.
+    expect(after).toMatchObject({ status: "pending", method: null });
+    expect(
+      await testPrisma.walletTransaction.count({
+        where: { eventId: event.id, eventInstanceId: game.id, markedById: "payer-auto" },
+      }),
+    ).toBe(0);
   });
 
   it("refuses a roster player who is not the payer", async () => {
