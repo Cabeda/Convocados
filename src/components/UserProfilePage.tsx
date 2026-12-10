@@ -436,6 +436,7 @@ function ChangePasswordSection({ hasPassword }: { hasPassword: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [snackbar, setSnackbar] = useState(false);
+  const [revokedOpen, setRevokedOpen] = useState(false);
 
   const handleChangePassword = async () => {
     setError(null);
@@ -469,6 +470,22 @@ function ChangePasswordSection({ hasPassword }: { hasPassword: boolean }) {
     }
   };
 
+  // The only revocation path for passwordless accounts, which have no
+  // password to change (reviewer finding 1 on PR #2313).
+  const handleRevokeOtherSessions = async () => {
+    setError(null);
+    try {
+      const result = await authClient.revokeOtherSessions();
+      if (result.error) {
+        setError(result.error.message || t("somethingWentWrong"));
+      } else {
+        setRevokedOpen(true);
+      }
+    } catch {
+      setError(t("somethingWentWrong"));
+    }
+  };
+
   return (
     <Paper elevation={2} sx={{ borderRadius: 3, p: { xs: 2, sm: 3 } }}>
       <Stack spacing={2}>
@@ -476,11 +493,11 @@ function ChangePasswordSection({ hasPassword }: { hasPassword: boolean }) {
           <LockIcon fontSize="small" color="action" />
           <Typography variant="h6" fontWeight={600}>{t("accountSecurity")}</Typography>
         </Stack>
+        {error && <Alert severity="error">{error}</Alert>}
         {!hasPassword ? (
           <Alert severity="info">{t("noPasswordSet")}</Alert>
         ) : (
           <>
-            {error && <Alert severity="error">{error}</Alert>}
             <TextField
               label={t("currentPassword")}
               type="password"
@@ -517,14 +534,28 @@ function ChangePasswordSection({ hasPassword }: { hasPassword: boolean }) {
                 {saving ? t("changingPassword") : t("changePasswordBtn")}
               </Button>
             </Stack>
+            <Typography variant="caption" color="text.secondary">
+              {t("passwordChangeSignsOutOthers")}
+            </Typography>
           </>
         )}
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={handleRevokeOtherSessions}>
+            {t("signOutOtherDevices")}
+          </Button>
+        </Stack>
       </Stack>
       <Snackbar
         open={snackbar}
         autoHideDuration={3000}
         onClose={() => setSnackbar(false)}
         message={t("passwordChanged")}
+      />
+      <Snackbar
+        open={revokedOpen}
+        autoHideDuration={3000}
+        onClose={() => setRevokedOpen(false)}
+        message={t("otherDevicesSignedOut")}
       />
     </Paper>
   );
