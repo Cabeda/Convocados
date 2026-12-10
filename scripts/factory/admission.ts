@@ -105,6 +105,13 @@ export function decideAdmission(input: AdmissionInput): Admission {
   const already = changeForIssue(input.candidate, input.openChanges);
   if (already) return { run: false, reason: `already has Change #${already.number}` };
 
+  const waiting = input.waitingOnHuman ?? DEFAULT_WAITING_ON_HUMAN;
+  const candidate = input.issues.find((issue) => issue.number === input.candidate);
+  if (!candidate) return { run: false, reason: "no ready issue matches this offer" };
+  if (candidate.labels.some((label) => waiting.includes(label))) {
+    return { run: false, reason: "issue is waiting on a human" };
+  }
+
   if (!input.force) {
     const oldest = nextReadyIssue(input.issues, input.openChanges, input.waitingOnHuman);
     if (!oldest) return { run: false, reason: "no ready issue" };
@@ -119,7 +126,7 @@ export function decideAdmission(input: AdmissionInput): Admission {
   if (inFlight >= input.maxInFlight) {
     return { run: false, reason: `${inFlight} actionable Change(s) open (cap ${input.maxInFlight})` };
   }
-  return { run: true, reason: "oldest ready issue, under the cap" };
+  return { run: true, reason: input.force ? "ready issue, under the cap" : "oldest ready issue, under the cap" };
 }
 
 function gh<T>(args: string[]): T {
@@ -151,7 +158,7 @@ function main(args: string[]): number {
   const activeHours = positive(flag(args, "--active-hours") ?? process.env.FACTORY_ACTIVE_HOURS, 2);
   const readyLabel = process.env.FACTORY_READY_LABEL || DEFAULT_READY_LABEL;
   const blockedLabel = process.env.FACTORY_BLOCKED_LABEL || "factory:blocked";
-  const waitingOnHuman = ["needs-human", blockedLabel];
+  const waitingOnHuman = ["needs-human", "ready-for-human", "wayfinder:grilling", blockedLabel];
   const { issues, openChanges } = fetchQueue(readyLabel);
 
   // The dispatcher asks "which Issue next?"; it must get the same answer the

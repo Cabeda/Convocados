@@ -25,6 +25,15 @@ export function ledgerKey(kind: string, eventId: string, userId: string, gameId:
   return `${kind}:${eventId}:${userId}:${gameId}`;
 }
 
+/**
+ * One restore per redeemed Game Unit, whichever reverser runs first: deleting
+ * the cost and cancelling the Game both return the same redemption, so they
+ * must share a key or the unit comes back twice.
+ */
+export function creditRestoredKey(redemptionId: string): string {
+  return `creditrestored:${redemptionId}`;
+}
+
 export interface LedgerEntry {
   eventId: string;
   userId: string;
