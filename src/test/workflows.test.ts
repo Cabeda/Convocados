@@ -739,7 +739,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
         const steps = job.steps ?? [];
-        const invokesFactory = steps.some((s) => typeof s.run === "string" && s.run.includes("scripts/factory/"));
+        const invokesFactory = steps.some(
+          (s) => typeof s.run === "string" && /(scripts\/factory\/|pnpm test|vitest)/.test(s.run),
+        );
         if (!invokesFactory) continue;
         const hasSubmoduleCheckout = steps.some(
           (s) =>
@@ -749,6 +751,12 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         expect(hasSubmoduleCheckout, `${file} job ${jobName} invokes scripts/factory without submodules: true`).toBe(true);
       }
     }
+  });
+
+  it("the closing-keyword helper copies agree (runtime vs required check)", () => {
+    const consumer = readFileSync(join(repoRoot, "scripts/check-pr-closing-keyword.mjs"), "utf8");
+    const runtime = readFileSync(join(repoRoot, ".factory-runtime/scripts/check-pr-closing-keyword.mjs"), "utf8");
+    expect(runtime, "Mordecai copy diverged from scripts/check-pr-closing-keyword.mjs — sync them").toBe(consumer);
   });
 
   it("worktree bootstrap initializes the Mordecai submodule before installing", () => {

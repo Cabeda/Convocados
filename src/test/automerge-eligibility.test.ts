@@ -485,6 +485,9 @@ describe("the findings a re-run leaves", () => {
       ".gitmodules",
       "factory-kit/src/config.ts",
       "factory.yaml",
+      ".opencode",
+      "scripts/factory",
+      "factory-kit",
     ]) {
       expect(isTwoWayDoor([file]).eligible, file).toBe(false);
     }
