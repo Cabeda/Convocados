@@ -11,8 +11,10 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 import { getSession, checkOwnership } from "~/lib/auth.helpers.server";
 import { GET as getPostGameStatus } from "~/pages/api/events/[id]/post-game-status";
 import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
+import { PATCH as patchHistory } from "~/pages/api/events/[id]/history/[historyId]";
 import { GET as getMvp } from "~/pages/api/events/[id]/history/[historyId]/mvp";
 import { POST as castVote } from "~/pages/api/events/[id]/history/[historyId]/mvp-vote";
+import { isSettledGameParticipant } from "~/lib/participants.server";
 
 const mockGetSession = vi.mocked(getSession);
 const mockCheckOwnership = vi.mocked(checkOwnership);
@@ -142,7 +144,36 @@ async function seedDriftedGame() {
       data: { gameId: live.id, eventPlayerId, team, slot, order, status: "active" },
     });
   }
-  return { eventId: event.id, historyId: history.id, ana: anaUser.id };
+  return { eventId: event.id, historyId: history.id, ana: anaUser.id, moved, liveGameId: live.id };
+}
+
+/**
+ * The same drifted occurrence once the series has advanced: the re-timed Game
+ * is now the played Game of `H`, while `currentGameId` and `Event.dateTime`
+ * have moved on to the next occurrence's fresh Game. A player drawn only into
+ * that next Game never played `H` (issue #658).
+ */
+async function seedAdvancedPastDrift() {
+  const seed = await seedDriftedGame();
+  const next = new Date(seed.moved.getTime() + 7 * 86_400_000);
+  const nextGame = await prisma.game.create({
+    data: {
+      eventId: seed.eventId, dateTime: next, status: "upcoming",
+      teamOneName: "Foxes", teamTwoName: "Lions",
+    },
+  });
+  const eveUser = await prisma.user.create({ data: { id: "u-eve-next", name: "Eve", email: "e@test" } });
+  const eve = await prisma.eventPlayer.create({
+    data: { eventId: seed.eventId, name: "Eve", userId: eveUser.id },
+  });
+  await prisma.gameParticipant.create({
+    data: { gameId: nextGame.id, eventPlayerId: eve.id, team: "Foxes", slot: 0, order: 0, status: "active" },
+  });
+  await prisma.event.update({
+    where: { id: seed.eventId },
+    data: { dateTime: next, currentGameId: nextGame.id },
+  });
+  return { ...seed, eve: eveUser.id, nextGameId: nextGame.id, next };
 }
 
 beforeEach(async () => {
@@ -251,5 +282,47 @@ describe("a rescheduled occurrence still reads who played from the settled Game"
     const status = await (await getPostGameStatus(ctx({ id: seed.eventId }))).json();
     expect(status.viewerTeam).toBe(0);
     expect(status.lastGamePlayerCount).toBe(4);
+  });
+});
+
+describe("a history orphaned by a kickoff edit stays on its played Game after the series advances", () => {
+  // Once the series rolls forward, currentGameId points at the next
+  // occurrence's fresh Game. The drifted Game the edit re-timed is now history;
+  // it, not the next Game, is the occurrence H's players played.
+  it("never binds an orphaned history to the next occurrence's Game", async () => {
+    const seed = await seedAdvancedPastDrift();
+    const event = { id: seed.eventId, dateTime: seed.next, currentGameId: seed.nextGameId };
+    const latestHistory = { id: seed.historyId, dateTime: kickoff, teamsSnapshot: null };
+
+    // A player drawn only into the next occurrence's Game did not play H; a
+    // player drawn into the drifted Game still did.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: seed.eve, name: "Eve" }, event, latestHistory,
+    })).toBe(false);
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: seed.ana, name: "Ana" }, event, latestHistory,
+    })).toBe(true);
+
+    // The ballot still lists the drifted Game's drawn lineup.
+    const mvp = await (await getMvp(ctx({ id: seed.eventId, historyId: seed.historyId }))).json();
+    expect(mvp.participants.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bob", "Cara", "Dan"]);
+
+    // The next occurrence's player neither votes on H nor edits it.
+    signIn({ id: seed.eve, name: "Eve" });
+    expect((await castVote(ctx({ id: seed.eventId, historyId: seed.historyId }, "POST", { votedForName: "Cara" }))).status).toBe(403);
+    expect((await patchHistory(ctx({ id: seed.eventId, historyId: seed.historyId }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(403);
+
+    // The player who played it may still edit it.
+    signIn({ id: seed.ana, name: "Ana" });
+    expect((await patchHistory(ctx({ id: seed.eventId, historyId: seed.historyId }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(200);
+
+    // The history list offers the edit control to exactly the accounts the
+    // PATCH accepts — never to the next occurrence's player.
+    const anaList = await (await getHistoryList(ctx({ id: seed.eventId }))).json();
+    expect(anaList.data.find((e: { id: string }) => e.id === seed.historyId).viewerCanEdit).toBe(true);
+
+    signIn({ id: seed.eve, name: "Eve" });
+    const eveList = await (await getHistoryList(ctx({ id: seed.eventId }))).json();
+    expect(eveList.data.find((e: { id: string }) => e.id === seed.historyId).viewerCanEdit).toBe(false);
   });
 });

@@ -177,16 +177,17 @@ export async function computePostGameStatus(
     select: { totalAmount: true, currency: true },
   });
 
-  // Resolve the payment roll for the past game. When the event has NOT reset
-  // (history dateTime == event dateTime), the past occurrence is the live
-  // currentGameId — its Game.dateTime can drift from Event.dateTime after a
-  // datetime edit. After a reset, the past occurrence is the game matching the
-  // latest history's dateTime.
+  // Resolve the occurrence's Game once, the same way the voter seat does, so
+  // the banner's payment line and its lineup never name two occurrences. A
+  // kickoff-time edit re-times the Game with the Event but leaves its
+  // GameHistory behind; the played Game is the one the advance made history,
+  // not the fresh next Game `currentGameId` now points at (#658).
   const occurrenceDt = latestHistory?.dateTime ?? event.dateTime;
+  const settledOccurrenceGameId = latestHistory
+    ? await settledGameId(event, latestHistory)
+    : event.currentGameId ?? null;
   const hasResetOccurred = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
-  const pastRoll = hasResetOccurred
-    ? await occurrencePaymentRoll(event.id, occurrenceDt)
-    : await occurrencePaymentRoll(event.id, occurrenceDt, event.currentGameId);
+  const pastRoll = await occurrencePaymentRoll(event.id, occurrenceDt, settledOccurrenceGameId);
 
   let hasCost: boolean;
   let allPaid = true;
@@ -229,8 +230,8 @@ export async function computePostGameStatus(
   const lineup = latestHistory
     ? await occurrenceRoster(event.id, {
         // The banner resolves the occurrence like the voter seat does: the
-        // moved Game, not the stale one left at the history's dateTime.
-        gameId: await settledGameId(event, latestHistory),
+        // played Game the advance made history, not the fresh next one.
+        gameId: settledOccurrenceGameId,
         historyId: latestHistory.id,
         dateTime: latestHistory.dateTime,
       })
