@@ -24,13 +24,6 @@ permissions:
   - action: shell
     resource: "*"
     effect: allow
-  # The PR Reviewer's verdict lives in .factory-review/ and gets signed by the
-  # workflow. A lens consulted by the Reviewer must never write there — via
-  # shell redirection, tee, cp or an interpreter — or it could forge the very
-  # verdict the signature exists to protect. (Daily runs use .factory-daily/.)
-  - action: shell
-    resource: "*.factory-review*"
-    effect: deny
   - action: shell
     resource: "git commit*"
     effect: deny
