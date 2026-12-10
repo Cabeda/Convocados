@@ -635,6 +635,7 @@
     <string name="channel_app_push">Push da app</string>
     <string name="sign_up">Criar conta</string>
     <string name="sign_in_with_google">Entrar com Google</string>
+    <string name="sign_in_with_passkey">Entrar com uma chave de acesso</string>
     <string name="magic_link">Link mágico</string>
     <string name="send_magic_link">Enviar link mágico</string>
     <string name="email">Email</string>

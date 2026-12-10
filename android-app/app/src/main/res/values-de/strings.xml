@@ -552,6 +552,7 @@
     <string name="channel_app_push">App-Push</string>
     <string name="sign_up">Registrieren</string>
     <string name="sign_in_with_google">Mit Google anmelden</string>
+    <string name="sign_in_with_passkey">Mit Passkey anmelden</string>
     <string name="magic_link">Magic-Link</string>
     <string name="send_magic_link">Magic-Link senden</string>
     <string name="email">E-Mail</string>
