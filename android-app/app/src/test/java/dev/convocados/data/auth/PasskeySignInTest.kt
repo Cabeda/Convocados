@@ -76,6 +76,42 @@ class PasskeySignInTest {
     }
 
     @Test
+    fun `unknown credential errors map to the localized passkey failure`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tokenStore = mockk<TokenStore>(relaxed = true)
+        io.mockk.every { tokenStore.getServerUrl() } returns "https://convocados.cabeda.dev"
+        val manager = AuthManager(
+            context = context,
+            tokenStore = tokenStore,
+            wearAuthSync = mockk(relaxed = true),
+            restoreCredentialCoordinator = mockk(relaxed = true),
+        )
+        val result = manager.handlePasskeyCredentialError(
+            mockk<androidx.credentials.exceptions.GetCredentialUnknownException>(),
+        )
+        assertTrue(result is AuthResult.Error)
+        assertEquals(
+            context.getString(dev.convocados.R.string.passkey_signin_failed),
+            (result as AuthResult.Error).message,
+        )
+    }
+
+    @Test
+    fun `passkey cancellation maps to AuthResult Cancelled`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tokenStore = mockk<TokenStore>(relaxed = true)
+        io.mockk.every { tokenStore.getServerUrl() } returns "https://convocados.cabeda.dev"
+        val manager = AuthManager(
+            context = context,
+            tokenStore = tokenStore,
+            wearAuthSync = mockk(relaxed = true),
+            restoreCredentialCoordinator = mockk(relaxed = true),
+        )
+        val result = manager.handlePasskeyCredentialError(mockk<GetCredentialCancellationException>())
+        assertEquals(AuthResult.Cancelled, result)
+    }
+
+    @Test
     fun `cancellation maps to AuthResult Cancelled`() {
         val context = mockk<android.content.Context>(relaxed = true)
         val tokenStore = mockk<TokenStore>(relaxed = true)

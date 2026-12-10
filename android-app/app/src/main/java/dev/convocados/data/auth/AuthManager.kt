@@ -209,6 +209,19 @@ class AuthManager @Inject constructor(
         }
     }
 
+    /**
+     * Map a Credential Manager failure on the passkey flow: cancellation is
+     * silent, everything else surfaces the localized passkey failure —
+     * never the raw (English) Credential Manager message.
+     */
+    fun handlePasskeyCredentialError(e: GetCredentialException): AuthResult =
+        if (e is GetCredentialCancellationException) {
+            AuthResult.Cancelled
+        } else {
+            Log.e(TAG, "Passkey credential error", e)
+            AuthResult.Error(context.getString(dev.convocados.R.string.passkey_signin_failed))
+        }
+
     // ── Account linking (ADR 0040) ───────────────────────────────────────────
 
     /**

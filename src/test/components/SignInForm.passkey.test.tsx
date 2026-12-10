@@ -87,6 +87,21 @@ describe("SignInForm passkey (#2311)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([undefined, () => {}])(
+    "a non-cancel passkey failure shows the passkey error, never the password error (onSuccess=%s)",
+    async (onSuccess) => {
+      mockSignInPasskey.mockResolvedValue({
+        data: null,
+        error: { code: "UNKNOWN_ERROR", message: "boom", status: 500 },
+      });
+      const user = userEvent.setup();
+      render(<SignInForm callbackURL="/dashboard" onSuccess={onSuccess} />);
+      await user.click(await screen.findByRole("button", { name: /signInWithPasskey/ }));
+      await waitFor(() => expect(screen.getByText("passkeySignInError")).toBeInTheDocument());
+      expect(screen.queryByText("authError")).toBeNull();
+    },
+  );
+
   it("appends the webauthn token to autocomplete on email and password inputs", async () => {
     const user = userEvent.setup();
     render(<SignInForm callbackURL="/dashboard" />);

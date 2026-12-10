@@ -665,6 +665,7 @@ sportBadmintonSingles: "Badminton (singles)",
   // Social auth
   signInWithGoogle: "Entrar com Google",
   signInWithPasskey: "Entrar com chave de acesso",
+  passkeySignInError: "Não foi possível entrar com a chave de acesso. Tente novamente.",
   addPasskeyBtn: "Adicionar chave de acesso",
   passkeysTitle: "Chaves de acesso",
   passkeyFallback: "Chave de acesso",

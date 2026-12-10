@@ -100,7 +100,8 @@ class LoginViewModel @Inject constructor(
             } catch (e: NoCredentialException) {
                 handleResult(AuthResult.Error(activity.getString(R.string.no_passkey_on_device)))
             } catch (e: GetCredentialException) {
-                handleResult(authManager.handleCredentialError(e))
+                // Passkey flow: never render the raw Credential Manager text.
+                handleResult(authManager.handlePasskeyCredentialError(e))
             } catch (e: Exception) {
                 handleResult(AuthResult.Error(activity.getString(R.string.passkey_signin_failed)))
             }

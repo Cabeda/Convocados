@@ -663,6 +663,7 @@ sportBadmintonSingles: "Badminton (singles)",
   // Social auth
   signInWithGoogle: "Sign in with Google",
   signInWithPasskey: "Sign in with a passkey",
+  passkeySignInError: "Could not sign in with a passkey. Try again.",
   addPasskeyBtn: "Add a passkey",
   passkeysTitle: "Passkeys",
   passkeyFallback: "Passkey",

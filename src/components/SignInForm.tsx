@@ -87,13 +87,15 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
           code === "ERROR_CEREMONY_ABORTED" ||
           code === "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY";
         if (!cancelled) {
-          setError(t("authError"));
+          // Passkey-specific copy — never blame the password for a
+          // passkey failure (no password was involved).
+          setError(t("passkeySignInError"));
         }
       } else {
         handlePasskeySuccess();
       }
     } catch {
-      setError(t("authError"));
+      setError(t("passkeySignInError"));
     } finally {
       setLoading(false);
     }
