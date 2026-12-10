@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import {
-  Alert, Box, Button, Chip, CircularProgress, Container, IconButton, Paper, Stack, Typography,
+  Alert, Box, Button, Chip, CircularProgress, Container, Dialog, DialogActions, DialogContent,
+  DialogContentText, DialogTitle, IconButton, Paper, Stack, Typography,
 } from "@mui/material";
 import DoneAllIcon from "@mui/icons-material/DoneAll";
 import NotificationsNoneIcon from "@mui/icons-material/NotificationsNone";
+import ArchiveIcon from "@mui/icons-material/Archive";
+import RestoreFromTrashIcon from "@mui/icons-material/RestoreFromTrash";
+import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
@@ -28,11 +32,20 @@ export default function NotificationsPage() {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The archived view lives at ?archived=true so the inbox header can link to
+  // it (and a bookmark survives a reload); this page is client-only.
+  const [archivedView] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("archived") === "true",
+  );
 
   const load = async () => {
     try {
-      setFeed(await apiRequest("GET /api/me/notifications"));
+      setFeed(await apiRequest("GET /api/me/notifications", {
+        query: archivedView ? { archived: true } : undefined,
+      }));
     } catch (loadError) {
       // A failed load must not render an error object as a feed.
       if (loadError instanceof ApiError && loadError.status === 401) { setNeedsSignIn(true); return; }
@@ -50,6 +63,39 @@ export default function NotificationsPage() {
     try {
       await apiRequest("POST /api/me/notifications", {
         body: ids ? { ids } : {},
+      });
+      await load();
+      announceRead();
+    } catch (writeError) {
+      setError(apiErrorMessage(writeError, t("somethingWentWrong")));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Append the next cursor page; the first page is `load`'s job. */
+  const loadMore = async () => {
+    if (!feed?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await apiRequest("GET /api/me/notifications", {
+        query: { ...(archivedView ? { archived: true } : {}), cursor: feed.nextCursor },
+      });
+      setFeed((prev) => (prev ? { ...page, notifications: [...prev.notifications, ...page.notifications] } : page));
+    } catch (loadError) {
+      setError(apiErrorMessage(loadError, t("somethingWentWrong")));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  /** Move rows between inbox and archive; no ids means every row in the inbox. */
+  const archiveRows = async (action: "archive" | "unarchive", ids?: string[]) => {
+    setBusy(true);
+    setConfirmClear(false);
+    try {
+      await apiRequest("POST /api/me/notifications", {
+        body: ids ? { action, ids } : { action },
       });
       await load();
       announceRead();
@@ -143,20 +189,53 @@ export default function NotificationsPage() {
           )}
           {feed && (
             <Stack spacing={2}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                <Typography variant="h5" fontWeight={700}>{t("notifications")}</Typography>
-                {feed.unreadCount > 0 && (
-                  <Button size="small" startIcon={<DoneAllIcon />} disabled={busy} onClick={() => void markRead()}>
-                    {t("markAllRead")}
-                  </Button>
-                )}
+              <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
+                <Typography variant="h5" fontWeight={700}>
+                  {archivedView ? t("archivedNotifications") : t("notifications")}
+                </Typography>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                  {!archivedView && feed.unreadCount > 0 && (
+                    <Button size="small" startIcon={<DoneAllIcon />} disabled={busy} onClick={() => void markRead()}>
+                      {t("markAllRead")}
+                    </Button>
+                  )}
+                  {!archivedView && feed.notifications.length > 0 && (
+                    <Button size="small" startIcon={<DeleteSweepIcon />} disabled={busy} onClick={() => setConfirmClear(true)}>
+                      {t("clearInbox")}
+                    </Button>
+                  )}
+                  {archivedView ? (
+                    <Button size="small" href="/notifications">{t("backToInbox")}</Button>
+                  ) : (
+                    <Button size="small" href="/notifications?archived=true">
+                      {t("archivedNotifications")}{feed.archivedCount > 0 ? ` (${feed.archivedCount})` : ""}
+                    </Button>
+                  )}
+                </Stack>
               </Stack>
+
+              <Dialog open={confirmClear} onClose={() => setConfirmClear(false)} aria-labelledby="clear-inbox-title">
+                <DialogTitle id="clear-inbox-title">{t("clearInbox")}</DialogTitle>
+                <DialogContent>
+                  <DialogContentText>{t("clearInboxDesc")}</DialogContentText>
+                </DialogContent>
+                <DialogActions>
+                  <Button onClick={() => setConfirmClear(false)} disabled={busy}>{t("cancel")}</Button>
+                  <Button onClick={() => void archiveRows("archive")} disabled={busy} autoFocus>
+                    {t("clearInbox")}
+                  </Button>
+                </DialogActions>
+              </Dialog>
 
               {feed.notifications.length === 0 && (
                 <Paper elevation={1} sx={{ borderRadius: 3, p: 4, textAlign: "center" }}>
                   <NotificationsNoneIcon sx={{ fontSize: 40, color: "text.disabled" }} />
-                  <Typography variant="h6" color="text.secondary" gutterBottom>{t("notificationsEmpty")}</Typography>
-                  <Typography variant="body2" color="text.secondary">{t("notificationsEmptyDesc")}</Typography>
+                  <Typography variant="h6" color="text.secondary" gutterBottom>
+                    {archivedView ? t("notificationsArchivedEmpty") : t("notificationsEmpty")}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {archivedView ? t("notificationsArchivedEmptyDesc") : t("notificationsEmptyDesc")}
+                  </Typography>
                 </Paper>
               )}
 
@@ -211,10 +290,27 @@ export default function NotificationsPage() {
                           <DoneAllIcon fontSize="small" />
                         </IconButton>
                       )}
+                      {archivedView ? (
+                        <IconButton size="small" aria-label={t("unarchiveNotification")} disabled={busy} onClick={() => void archiveRows("unarchive", [row.id])}>
+                          <RestoreFromTrashIcon fontSize="small" />
+                        </IconButton>
+                      ) : (
+                        <IconButton size="small" aria-label={t("archiveNotification")} disabled={busy} onClick={() => void archiveRows("archive", [row.id])}>
+                          <ArchiveIcon fontSize="small" />
+                        </IconButton>
+                      )}
                     </Stack>
                   </Paper>
                 );
               })}
+
+              {feed.hasMore && (
+                <Box sx={{ display: "flex", justifyContent: "center" }}>
+                  <Button variant="outlined" disabled={loadingMore || busy} onClick={() => void loadMore()}>
+                    {loadingMore ? <CircularProgress size={18} /> : t("loadMoreNotifications")}
+                  </Button>
+                </Box>
+              )}
             </Stack>
           )}
         </Container>

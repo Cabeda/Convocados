@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import NotificationsPage from "~/components/NotificationsPage";
@@ -7,7 +7,7 @@ import NotificationsBell from "~/components/NotificationsBell";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-const feed = (overrides: Partial<{ unreadCount: number; rows: unknown[] }> = {}) => ({
+const feed = (overrides: Partial<{ unreadCount: number; rows: unknown[]; archivedCount: number; nextCursor: string | null; hasMore: boolean }> = {}) => ({
   notifications: overrides.rows ?? [
     {
       id: "n1", type: "crew_captain_nominated", title: "Old Bones",
@@ -21,12 +21,13 @@ const feed = (overrides: Partial<{ unreadCount: number; rows: unknown[] }> = {})
     },
   ],
   unreadCount: overrides.unreadCount ?? 1,
-  nextCursor: null,
-  hasMore: false,
+  archivedCount: overrides.archivedCount ?? 0,
+  nextCursor: overrides.nextCursor ?? null,
+  hasMore: overrides.hasMore ?? false,
 });
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); window.history.pushState({}, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("NotificationsPage", () => {
   it("lists the feed and deep-links a row to the surface that can act on it", async () => {
@@ -123,6 +124,63 @@ describe("NotificationsPage", () => {
 
     // The bell and the page share no store; the page owes it this event.
     await waitFor(() => expect(dispatched).toContain("notifications:changed"));
+  });
+
+  it("links to the archived notifications", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(feed({ archivedCount: 2 })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+
+    const link = await screen.findByRole("link", { name: /Archived notifications/ });
+    expect(link).toHaveAttribute("href", "/notifications?archived=true");
+  });
+
+  it("loads the next page when asked for more", async () => {
+    const page2Row = {
+      id: "n3", type: "player_left", title: "Sunday League", body: "Kim left",
+      url: "/events/e2", readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: "e2",
+    };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ nextCursor: "n2", hasMore: true })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: [page2Row] })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+
+    expect(await screen.findByText("Kim left")).toBeInTheDocument();
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(urls.some((u) => u.includes("cursor=n2"))).toBe(true);
+  });
+
+  it("clears the inbox into the archive after confirming", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed()), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: [], unreadCount: 0, archivedCount: 2 })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Clear inbox" }));
+    // The dialog repeats the label; confirm inside the dialog itself.
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear inbox" }));
+
+    await waitFor(() => {
+      const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ action: "archive" });
+    });
+    expect(await screen.findByText("You are all caught up")).toBeInTheDocument();
+  });
+
+  it("shows the archived view with a way back and a restore action", async () => {
+    window.history.pushState({}, "", "/notifications?archived=true");
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(feed({ archivedCount: 1 })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+
+    expect(await screen.findByText("Archived notifications")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to inbox" })).toHaveAttribute("href", "/notifications");
+    expect(screen.getAllByRole("button", { name: "Restore" }).length).toBeGreaterThan(0);
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(urls.some((u) => u.includes("archived=true"))).toBe(true);
   });
 
   it("asks a signed-out visitor to sign in", async () => {

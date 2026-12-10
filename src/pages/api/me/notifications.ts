@@ -2,20 +2,23 @@ import type { APIRoute } from "astro";
 import { prisma } from "~/lib/db.server";
 import { getSession } from "~/lib/auth.helpers.server";
 import { authenticateRequest } from "~/lib/authenticate.server";
+import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 
-/** GET /api/me/notifications — get in-app notification feed */
+/** GET /api/me/notifications — get in-app notification feed (inbox, or archived with ?archived=true) */
 export const GET: APIRoute = async ({ request }) => {
   const authCtx = await authenticateRequest(request);
   const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
   if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const url = new URL(request.url);
-  const limit = Math.min(parseInt(url.searchParams.get("limit") ?? "50"), 100);
+  const rawLimit = parseInt(url.searchParams.get("limit") ?? "50");
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 50;
   const cursor = url.searchParams.get("cursor") ?? undefined;
+  const archived = url.searchParams.get("archived") === "true" || url.searchParams.get("archived") === "1";
 
   const notifications = await prisma.inAppNotification.findMany({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
+    where: { userId, archivedAt: archived ? { not: null } : null },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     select: { id: true, type: true, title: true, body: true, url: true, eventId: true, readAt: true, createdAt: true },
@@ -23,35 +26,63 @@ export const GET: APIRoute = async ({ request }) => {
 
   const hasMore = notifications.length > limit;
   const slice = hasMore ? notifications.slice(0, limit) : notifications;
-  const unreadCount = await prisma.inAppNotification.count({ where: { userId, readAt: null } });
+  const [unreadCount, archivedCount] = await Promise.all([
+    prisma.inAppNotification.count({ where: { userId, archivedAt: null, readAt: null } }),
+    prisma.inAppNotification.count({ where: { userId, archivedAt: { not: null } } }),
+  ]);
 
   return Response.json({
     notifications: slice,
     unreadCount,
+    archivedCount,
     nextCursor: hasMore ? slice[slice.length - 1].id : null,
     hasMore,
   });
 };
 
-/** POST /api/me/notifications/read — mark notifications as read */
+/** POST /api/me/notifications — mark read (default), or archive/unarchive rows */
 export const POST: APIRoute = async ({ request }) => {
+  const limited = await rateLimitResponse(request, "write");
+  if (limited) return limited;
+
   const authCtx = await authenticateRequest(request);
   const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
   if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await request.json().catch(() => ({}));
-  const { ids } = body as { ids?: string[] };
+  const { ids, action } = body as { ids?: unknown; action?: unknown };
 
-  if (ids && Array.isArray(ids)) {
+  if (action !== undefined && action !== "archive" && action !== "unarchive") {
+    return Response.json({ error: "Invalid action" }, { status: 400 });
+  }
+  if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== "string"))) {
+    return Response.json({ error: "Invalid ids" }, { status: 400 });
+  }
+  const idList = ids as string[] | undefined;
+  const now = new Date();
+
+  if (action === "archive") {
+    // Clearing the inbox is archiving, not deleting: the archived view keeps
+    // the rows reachable, and a cleared row comes back read, never as new.
     await prisma.inAppNotification.updateMany({
-      where: { userId, id: { in: ids } },
-      data: { readAt: new Date() },
+      where: { userId, archivedAt: null, ...(idList ? { id: { in: idList } } : {}) },
+      data: { archivedAt: now, readAt: now },
+    });
+  } else if (action === "unarchive") {
+    await prisma.inAppNotification.updateMany({
+      where: { userId, archivedAt: { not: null }, ...(idList ? { id: { in: idList } } : {}) },
+      data: { archivedAt: null },
+    });
+  } else if (idList) {
+    await prisma.inAppNotification.updateMany({
+      where: { userId, id: { in: idList } },
+      data: { readAt: now },
     });
   } else {
-    // Mark all as read
+    // Mark all as read (inbox only — archived rows are already out of sight)
     await prisma.inAppNotification.updateMany({
-      where: { userId, readAt: null },
-      data: { readAt: new Date() },
+      where: { userId, archivedAt: null, readAt: null },
+      data: { readAt: now },
     });
   }
 

@@ -110,3 +110,88 @@ describe("POST /api/me/notifications (mark read)", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("GET /api/me/notifications pagination and archived view", () => {
+  it("paginates by cursor without overlap", async () => {
+    await testPrisma.inAppNotification.createMany({
+      data: [
+        { userId, type: "player_joined", title: "Game", body: "one", createdAt: new Date("2026-01-01") },
+        { userId, type: "player_joined", title: "Game", body: "two", createdAt: new Date("2026-01-02") },
+        { userId, type: "player_joined", title: "Game", body: "three", createdAt: new Date("2026-01-03") },
+      ],
+    });
+    const page1 = await (await GET(getCtx("?limit=2"))).json();
+    expect(page1.notifications.map((n: any) => n.body)).toEqual(["three", "two"]);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.nextCursor).toBe(page1.notifications[1].id);
+    const page2 = await (await GET(getCtx(`?limit=2&cursor=${page1.nextCursor}`))).json();
+    expect(page2.notifications.map((n: any) => n.body)).toEqual(["one"]);
+    expect(page2.hasMore).toBe(false);
+    expect(page2.nextCursor).toBeNull();
+  });
+
+  it("hides archived rows from the inbox and shows them in the archived view", async () => {
+    const inbox = await testPrisma.inAppNotification.create({
+      data: { userId, type: "player_joined", title: "Game", body: "in inbox" },
+    });
+    const archived = await testPrisma.inAppNotification.create({
+      data: { userId, type: "player_left", title: "Game", body: "cleared", archivedAt: new Date() },
+    });
+    const inboxFeed = await (await GET(getCtx())).json();
+    expect(inboxFeed.notifications.map((n: any) => n.id)).toEqual([inbox.id]);
+    expect(inboxFeed.archivedCount).toBe(1);
+    expect(inboxFeed.unreadCount).toBe(1);
+
+    const archivedFeed = await (await GET(getCtx("?archived=true"))).json();
+    expect(archivedFeed.notifications.map((n: any) => n.id)).toEqual([archived.id]);
+    expect(archivedFeed.archivedCount).toBe(1);
+    expect(archivedFeed.unreadCount).toBe(1);
+  });
+});
+
+describe("POST /api/me/notifications archive actions", () => {
+  it("archives every inbox notification when no ids are given (clear inbox)", async () => {
+    await testPrisma.inAppNotification.createMany({
+      data: [
+        { userId, type: "player_joined", title: "Game", body: "a" },
+        { userId, type: "player_left", title: "Game", body: "b" },
+      ],
+    });
+    const res = await POST(postCtx({ action: "archive" }));
+    expect(res.status).toBe(200);
+    expect(await testPrisma.inAppNotification.count({ where: { userId, archivedAt: null } })).toBe(0);
+    expect(await testPrisma.inAppNotification.count({ where: { userId, archivedAt: { not: null } } })).toBe(2);
+  });
+
+  it("archives only the given ids", async () => {
+    const keep = await testPrisma.inAppNotification.create({ data: { userId, type: "t", title: "G", body: "keep" } });
+    const clear = await testPrisma.inAppNotification.create({ data: { userId, type: "t", title: "G", body: "clear" } });
+    const res = await POST(postCtx({ action: "archive", ids: [clear.id] }));
+    expect(res.status).toBe(200);
+    expect((await testPrisma.inAppNotification.findUnique({ where: { id: keep.id } }))?.archivedAt).toBeNull();
+    expect((await testPrisma.inAppNotification.findUnique({ where: { id: clear.id } }))?.archivedAt).not.toBeNull();
+  });
+
+  it("restores archived notifications with the unarchive action", async () => {
+    const row = await testPrisma.inAppNotification.create({
+      data: { userId, type: "t", title: "G", body: "back", archivedAt: new Date() },
+    });
+    const res = await POST(postCtx({ action: "unarchive", ids: [row.id] }));
+    expect(res.status).toBe(200);
+    expect((await testPrisma.inAppNotification.findUnique({ where: { id: row.id } }))?.archivedAt).toBeNull();
+  });
+
+  it("rejects an unknown action and malformed ids", async () => {
+    expect((await POST(postCtx({ action: "delete" }))).status).toBe(400);
+    expect((await POST(postCtx({ action: "archive", ids: "n1" }))).status).toBe(400);
+  });
+
+  it("never archives another user's notification", async () => {
+    await testPrisma.user.create({ data: { id: "other-user", name: "Other", email: "other@test.com" } });
+    const other = await testPrisma.inAppNotification.create({
+      data: { userId: "other-user", type: "t", title: "G", body: "theirs" },
+    });
+    await POST(postCtx({ action: "archive", ids: [other.id] }));
+    expect((await testPrisma.inAppNotification.findUnique({ where: { id: other.id } }))?.archivedAt).toBeNull();
+  });
+});

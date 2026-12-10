@@ -1208,9 +1208,11 @@ model InAppNotification {
   body      String
   url       String?
   readAt    DateTime?
+  archivedAt DateTime?
   createdAt DateTime  @default(now())
 
   @@index([userId, readAt])
+  @@index([userId, archivedAt])
   @@index([eventId])
 }
 

@@ -50,7 +50,7 @@ describe("enqueuePushSetupHint", () => {
   it("is a no-op when a recent hint already exists (cooldown)", async () => {
     mockFindFirst.mockResolvedValue({
       id: "n1", userId: "user-1", eventId: null, type: "push_setup_hint",
-      title: "t", body: "b", url: null, readAt: null, createdAt: new Date(),
+      title: "t", body: "b", url: null, readAt: null, archivedAt: null, createdAt: new Date(),
     });
 
     await enqueuePushSetupHint("user-1", "event-1");

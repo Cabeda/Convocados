@@ -1278,16 +1278,19 @@ export interface ApiOperations {
     query: {
       limit?: number;
       cursor?: string;
+      archived?: boolean;
     };
     response: {
       notifications: { id: string; type: string; title: string; body: string; url: string | null; eventId: string | null; readAt: string | null; createdAt: string }[];
       unreadCount: number;
+      archivedCount: number;
       nextCursor: string | null;
       hasMore: boolean;
     };
   };
   "POST /api/me/notifications": {
     body: {
+      action?: "archive" | "unarchive";
       ids?: string[];
     };
     response: {
