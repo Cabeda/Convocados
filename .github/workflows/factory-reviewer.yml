@@ -200,7 +200,13 @@ jobs:
           Write no other file. Do not comment, label, approve, merge, push or commit.
           PROMPT
           for lens in $LENSES; do
-            prompt="$(sed -e "s|__LENS__|$lens|g" -e "s|__PR__|$PR|g" -e "s|__HEAD__|$head_sha|g" -e "s|__CHANGED__|$changed|g" .factory-lenses/prompt-template.txt)"
+            # Node split/join, not sed: changed paths are PR-controlled input,
+            # and a `|` (or `&`) in one must not break or bend the substitution.
+            prompt="$(LENS="$lens" PR="$PR" HEAD="$head_sha" CHANGED="$changed" node -e '
+              const fs = require("fs");
+              let s = fs.readFileSync(".factory-lenses/prompt-template.txt", "utf8");
+              for (const k of ["LENS", "PR", "HEAD", "CHANGED"]) s = s.split("__" + k + "__").join(process.env[k]);
+              process.stdout.write(s);')"
             echo "Running daily/$lens for #$PR"
             timeout 600 node scripts/factory/opencode.mjs run --agent "daily/$lens" --model "$FACTORY_MODEL" "$prompt" > ".factory-lenses/$lens.log" 2>&1 || true
             if [ ! -s ".factory-lenses/$lens.json" ]; then
