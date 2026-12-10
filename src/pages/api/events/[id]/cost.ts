@@ -11,6 +11,7 @@ import { setEventCost } from "../../../../lib/eventCost.server";
 import { effectivePaymentMethodsRaw } from "../../../../lib/paymentMethods";
 import { resolvePaymentDetails } from "../../../../lib/paymentDetailsResolve.server";
 import { listCurrentGamePayments } from "../../../../lib/eventPayments.server";
+import { postLedgerEntry } from "../../../../lib/ledger.server";
 
 /** PUT — set or update event cost. Creates/recalculates player payment records. */
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -155,29 +156,53 @@ export const DELETE: APIRoute = async ({ params, request }) => {
     : null;
   const liveGameId = currentGame && currentGame.status !== "played" ? currentGame.id : null;
 
-  await prisma.$transaction([
-    prisma.eventCost.delete({ where: { id: existing.id } }),
-    ...(liveGameId
-      ? [
-          // syncGamePayments posted these against the roll; left behind, the
-          // join gate charges or credits money for a cost that no longer exists.
-          prisma.walletTransaction.deleteMany({
-            where: {
-              eventInstanceId: liveGameId,
-              OR: [
-                { reason: "per_game_share", direction: "debit" },
-                { reason: "payment_received", direction: "credit", markedById: "payer-auto" },
-              ],
-            },
-          }),
-          prisma.gamePayment.deleteMany({ where: { gameId: liveGameId } }),
-          prisma.game.update({
-            where: { id: liveGameId },
-            data: { costTotalAmount: null, costCurrency: null },
-          }),
-        ]
-      : []),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    await tx.eventCost.delete({ where: { id: existing.id } });
+    if (!liveGameId) return;
+
+    // syncGamePayments posted these against the roll; left behind, the
+    // join gate charges or credits money for a cost that no longer exists.
+    await tx.walletTransaction.deleteMany({
+      where: {
+        eventId: event.id,
+        eventInstanceId: liveGameId,
+        OR: [
+          { reason: "per_game_share", direction: "debit" },
+          { reason: "payment_received", direction: "credit", markedById: "payer-auto" },
+        ],
+      },
+    });
+
+    // The ledger is append-only: a Game Unit redeemed against this charge is
+    // returned by a compensating `credit_restored`, never by deleting the
+    // redemption (same reversal as a cancelled game).
+    const redeemed = await tx.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: liveGameId, reason: "credit_redeemed" },
+      select: { id: true, userId: true, currency: true, gameUnits: true },
+    });
+    for (const r of redeemed) {
+      await postLedgerEntry(
+        {
+          eventId: event.id,
+          userId: r.userId,
+          amountCents: 0,
+          currency: r.currency,
+          direction: "credit",
+          gameUnits: -r.gameUnits,
+          reason: "credit_restored",
+          eventInstanceId: liveGameId,
+          idempotencyKey: `costdeleted:creditrestored:${r.id}`,
+        },
+        tx,
+      );
+    }
+
+    await tx.gamePayment.deleteMany({ where: { gameId: liveGameId } });
+    await tx.game.update({
+      where: { id: liveGameId },
+      data: { costTotalAmount: null, costCurrency: null },
+    });
+  });
 
   return Response.json({ ok: true });
 };

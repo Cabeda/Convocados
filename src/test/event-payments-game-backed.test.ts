@@ -11,6 +11,7 @@ import { PUT as bulkUpdatePayments } from "~/pages/api/events/[id]/payments/bulk
 import { GET as getCost, DELETE as deleteCost } from "~/pages/api/events/[id]/cost";
 import { setEventCost } from "~/lib/eventCost.server";
 import { syncPaymentsForEvent } from "~/lib/payments.server";
+import { computeAvailableUnits, type WalletTx } from "~/lib/wallet";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 const DATE = new Date("2026-06-15T20:00:00Z");
 function ctx(eventId: string, method = "GET", body?: unknown) {
@@ -162,6 +163,41 @@ it("DELETE /cost clears the current Game's roll and ledger but never a played Ga
   expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(0);
   expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id } })).toBe(0);
   expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).costTotalAmount).toBeNull();
+});
+it("DELETE /cost returns a Game Unit redeemed to cover the live Game's charge", async () => {
+  const { event, game } = await seed();
+  const user = await prisma.user.create({ data: { id: "unit-user", name: "Ana", email: "ana@example.com" } });
+  // One unit earned on an earlier game, spent on this Game's share.
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 0, currency: "EUR", direction: "credit", gameUnits: 1, reason: "missed_game_credit" },
+  });
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR", direction: "debit", reason: "per_game_share", eventInstanceId: game.id },
+  });
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 0, currency: "EUR", direction: "credit", gameUnits: -1, reason: "credit_redeemed", eventInstanceId: game.id },
+  });
+  // A payment the payer confirmed by hand: the money did arrive, so it is not
+  // part of the automatic charge reversal.
+  await prisma.walletTransaction.create({
+    data: { eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR", direction: "credit", reason: "payment_received", eventInstanceId: game.id },
+  });
+  const availableUnits = async () => {
+    const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id, userId: user.id } });
+    return computeAvailableUnits(txs as unknown as WalletTx[]);
+  };
+  expect(await availableUnits()).toBe(0); // the earned unit is tied up in this Game's share
+
+  const request = new Request(`http://localhost/api/events/${event.id}/cost`, { method: "DELETE" });
+  const res = await deleteCost({ request, params: { id: event.id }, url: new URL(request.url) } as any);
+  expect(res.status).toBe(200);
+
+  // The charge the unit covered is gone, so the unit is available again.
+  expect(await availableUnits()).toBe(1);
+  // Append-only ledger: the redemption stays, the return is a compensating row.
+  expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id, reason: "credit_redeemed" } })).toBe(1);
+  // A human-recorded payment survives; only the automatic charge is reversed.
+  expect(await prisma.walletTransaction.count({ where: { eventInstanceId: game.id, reason: "payment_received", markedById: null } })).toBe(1);
 });
 it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment rows", async () => {
   const { event, game } = await seed();
