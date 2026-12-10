@@ -770,7 +770,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         const withValue = (step as { with?: unknown }).with;
         expect(
           withValue !== null && typeof withValue === "object" && Object.keys(withValue).length > 0,
-          `${file} step ${index} (${String(step.uses ?? step.name ?? step.run ?? "?")}) has an empty with: mapping`,
+          `${file} step ${index} (${String(step.uses ?? step.run ?? "?")}) has an empty with: mapping`,
         ).toBe(true);
       }
     }
