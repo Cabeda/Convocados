@@ -5,6 +5,7 @@ import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
 import { settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
+import { isNameInList } from "../../../../../../lib/snapshotParticipants";
 
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
@@ -64,6 +65,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   const roster = await occurrenceRoster(params.id ?? "", {
     historyId: history.id,
     dateTime: history.dateTime,
+    teamsSnapshot: history.teamsSnapshot,
   });
   const rosterNames = roster.playedNames;
 
@@ -109,6 +111,12 @@ export const POST: APIRoute = async ({ params, request }) => {
     }
     targetPlayerId = targetPlayer?.id ?? votedForPlayerId;
     targetPlayerName = targetPlayer?.name ?? targetEventPlayer!.name;
+    // The ID path must obey the same rule as the name path: a roster row that
+    // was never drawn did not play, so it is not a candidate (mrcokrf9). A row
+    // with no resolvable lineup keeps the legacy behaviour.
+    if (rosterNames.length > 0 && !isNameInList(rosterNames, targetPlayerName)) {
+      return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
+    }
 
     // Prevent self-vote: check by userId or by playerId
     const targetUserId = targetPlayer?.userId ?? targetEventPlayer?.userId;

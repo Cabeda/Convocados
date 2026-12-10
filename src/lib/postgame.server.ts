@@ -7,7 +7,8 @@ import { getWrapUpGameSettlement } from "./settlement.server";
 import { occurrencePaymentRoll } from "./paymentRoll.server";
 import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type ViewerRankStanding } from "./seasonRank.server";
 import { summarizePayments } from "./paymentSummary";
-import { occurrenceRoster, type LineupTeam } from "./gameRoster.server";
+import { occurrenceRoster } from "./gameRoster.server";
+import type { SnapshotTeams } from "./gameSnapshot";
 import { findViewerName, isNameInList } from "./snapshotParticipants";
 import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
@@ -416,12 +417,12 @@ export async function computePostGameStatus(
     seasonRank = await getViewerGameRank(
       event.id,
       {
+        id: latestHistory.id,
         dateTime: latestHistory.dateTime,
         status: latestHistory.status,
         isFriendly: latestHistory.isFriendly,
         scoreOne: latestHistory.scoreOne,
         scoreTwo: latestHistory.scoreTwo,
-        teamsSnapshot: latestHistory.teamsSnapshot,
       },
       playedAs ?? session.user.name,
     );
@@ -435,9 +436,9 @@ export async function computePostGameStatus(
     rankStanding = await getViewerRankStanding(
       event.id,
       {
+        id: latestHistory.id,
         dateTime: latestHistory.dateTime,
         isFriendly: latestHistory.isFriendly,
-        teamsSnapshot: latestHistory.teamsSnapshot,
       },
       playedAs ?? session.user.name,
     );
@@ -509,7 +510,7 @@ async function collectorPaymentMethods(
 }
 
 /** The index of the team (0 = score one) whose drawn lineup contains any of `names`, or null. */
-function viewerTeamIndex(teams: [LineupTeam, LineupTeam] | null, names: readonly string[]): 0 | 1 | null {
+function viewerTeamIndex(teams: SnapshotTeams | null, names: readonly string[]): 0 | 1 | null {
   if (!teams) return null;
   const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
   return idx === 0 || idx === 1 ? idx : null;

@@ -35,6 +35,52 @@ const errorResponses = {
   "404": { description: "Not found" },
 };
 
+/** Every stored preference toggle; the read and write contracts share the list. */
+const notificationPreferenceToggleNames = [
+  "emailEnabled",
+  "pushEnabled",
+  "gameInviteEmail",
+  "gameInvitePush",
+  "gameReminderEmail",
+  "gameReminderPush",
+  "playerActivityPush",
+  "eventDetailsPush",
+  "postGamePush",
+  "weeklySummaryEmail",
+  "paymentReminderEmail",
+  "paymentReminderPush",
+  "invitesEnabled",
+  "reminder24h",
+  "reminder2h",
+  "reminder1h",
+] as const;
+
+/** GET answers defaults-only when no row exists, so row metadata is optional. */
+const notificationPreferencesResponseSchema = {
+  type: "object",
+  required: ["userId", ...notificationPreferenceToggleNames],
+  properties: {
+    id: { type: "string" },
+    userId: { type: "string" },
+    ...Object.fromEntries(notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }])),
+    digestMode: { type: "boolean" },
+    digestTime: { type: "string" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" },
+  },
+};
+
+/** The mute flags stored on an Event, plus the retired `muteReminders` legacy key. */
+const notificationDefaultsResponseSchema = {
+  type: "object",
+  properties: {
+    mutePlayerActivity: { type: "boolean" },
+    muteReminders: { type: "boolean" },
+    mutePostGame: { type: "boolean" },
+    muteEventDetails: { type: "boolean" },
+  },
+};
+
 export const openApiSpec = {
   openapi: "3.1.0",
   info: {
@@ -1031,7 +1077,13 @@ export const openApiSpec = {
         summary: "Get the event's notification defaults",
         tags: ["Events"],
         parameters: [eventIdParam],
-        responses: { "200": { description: "Notification defaults" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "Notification defaults",
+            content: { "application/json": { schema: notificationDefaultsResponseSchema } },
+          },
+          ...errorResponses,
+        },
       },
       put: {
         summary: "Update the event's notification defaults (null resets a field)",
@@ -1053,7 +1105,13 @@ export const openApiSpec = {
             },
           },
         },
-        responses: { "200": { description: "Notification defaults updated" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "Notification defaults updated",
+            content: { "application/json": { schema: notificationDefaultsResponseSchema } },
+          },
+          ...errorResponses,
+        },
       },
     },
     "/api/events/{id}/attendance": {
@@ -1385,6 +1443,10 @@ export const openApiSpec = {
         summary: "Transfer event ownership",
         tags: ["Events"],
         parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", required: ["targetUserId"], properties: { targetUserId: { type: "string" } } } } },
+        },
         responses: { "200": { description: "Ownership transferred" }, ...errorResponses },
       },
     },
@@ -1696,6 +1758,51 @@ export const openApiSpec = {
         tags: ["Ratings"],
         parameters: [eventIdParam],
         responses: { "200": { description: "Ratings recalculated" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/know-player": {
+      get: {
+        summary: "Next 'know this player' comparison for the signed-in participant (names only, no ratings)",
+        tags: ["Ratings"],
+        parameters: [
+          eventIdParam,
+          { name: "candidate", in: "query", required: false, schema: { type: "string" }, description: "Serve this candidate first (the post-add deck); done when they are not rankable by this voter" },
+        ],
+        responses: { "200": { description: "Next comparison or { done: true }" }, ...errorResponses },
+      },
+      post: {
+        summary: "Record one 'know this player' answer (candidate | anchor | tie | skip)",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" }, anchorName: { type: "string" }, choice: { type: "string", enum: ["candidate", "anchor", "tie", "skip"] } }, required: ["candidateName", "anchorName", "choice"] } } },
+        },
+        responses: { "200": { description: "Answer recorded; next comparison returned" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/know-player/dismiss": {
+      post: {
+        summary: "One-tap 'don't know him' from a notification: retire a candidate for this voter",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
+        },
+        responses: { "200": { description: "Candidate dismissed for this voter" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/know-player/reset": {
+      post: {
+        summary: "Admin-only: clear a pre-debut player's ranking reads so the group ranks them again",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
+        },
+        responses: { "200": { description: "Seed reset" }, ...errorResponses },
       },
     },
     "/api/events/{id}/purge-player": {
@@ -2065,7 +2172,39 @@ export const openApiSpec = {
           { name: "cursor", in: "query", schema: { type: "string" }, description: "Id of the last row of the previous page" },
         ],
         responses: {
-          "200": { description: "notifications[], unreadCount, nextCursor, hasMore" },
+          "200": {
+            description: "notifications[], unreadCount, nextCursor, hasMore",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["notifications", "unreadCount", "nextCursor", "hasMore"],
+                  properties: {
+                    notifications: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["id", "type", "title", "body", "url", "eventId", "readAt", "createdAt"],
+                        properties: {
+                          id: { type: "string" },
+                          type: { type: "string" },
+                          title: { type: "string" },
+                          body: { type: "string" },
+                          url: { type: ["string", "null"] },
+                          eventId: { type: ["string", "null"] },
+                          readAt: { type: ["string", "null"] },
+                          createdAt: { type: "string" },
+                        },
+                      },
+                    },
+                    unreadCount: { type: "integer" },
+                    nextCursor: { type: ["string", "null"] },
+                    hasMore: { type: "boolean" },
+                  },
+                },
+              },
+            },
+          },
           "401": { description: "Unauthorized" },
         },
       },
@@ -2084,14 +2223,34 @@ export const openApiSpec = {
             },
           },
         },
-        responses: { "200": { description: "Marked" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "Marked",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["ok"],
+                  properties: { ok: { type: "boolean" } },
+                },
+              },
+            },
+          },
+          ...errorResponses,
+        },
       },
     },
     "/api/me/notification-preferences": {
       get: {
         summary: "Get notification preferences",
         tags: ["Users"],
-        responses: { "200": { description: "Notification preferences" }, "401": { description: "Unauthorized" } },
+        responses: {
+          "200": {
+            description: "Notification preferences",
+            content: { "application/json": { schema: notificationPreferencesResponseSchema } },
+          },
+          "401": { description: "Unauthorized" },
+        },
       },
       put: {
         summary: "Update notification preferences",
@@ -2102,13 +2261,19 @@ export const openApiSpec = {
               schema: {
                 type: "object",
                 properties: Object.fromEntries(
-                  ["emailEnabled", "pushEnabled", "gameInviteEmail", "gameInvitePush", "gameReminderEmail", "gameReminderPush", "playerActivityPush", "eventDetailsPush", "postGamePush", "weeklySummaryEmail", "paymentReminderEmail", "paymentReminderPush", "invitesEnabled", "reminder24h", "reminder2h", "reminder1h"].map((name) => [name, { type: "boolean" }]),
+                  notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }]),
                 ),
               },
             },
           },
         },
-        responses: { "200": { description: "Preferences updated" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "Preferences updated",
+            content: { "application/json": { schema: notificationPreferencesResponseSchema } },
+          },
+          ...errorResponses,
+        },
       },
     },
     "/api/me/payment-details": {

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -76,7 +77,7 @@ class StakesUiTest {
             data = data, scenarioIndex = index, onScenario = onScenario, teamNames = "Lions" to "Tigers",
             crewOf = { mapOf("Ana" to "Reds", "Bruno" to "Blues")[it] },
             stakes = mapOf("Ana" to PlayerStakeView(3, 3, 9, 2, 2), "Bruno" to PlayerStakeView(0, 0, 4, 1, 3)),
-            liveCrewScore = emptyMap(), onDismiss = onDismiss,
+            liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = onDismiss,
         )
     }
 
@@ -88,6 +89,31 @@ class StakesUiTest {
         composeRule.onNode(hasText("Tigers win")).assertIsDisplayed()
         composeRule.onNode(hasText("Reds 3 pts #1 of the table ▲1")).assertIsDisplayed()
         composeRule.onNode(hasText("Blues 0 pts #2 of the table ▼1")).assertIsDisplayed()
+    }
+
+    @Test fun `the sheet names who counts toward each crew's score, and never a free agent`() {
+        val winner = scenario("teamOne", 3, 0)
+        val withFreeAgent = preview.copy(
+            scenarios = listOf(
+                winner.copy(players = winner.players + StakesPlayer("Zoe", "teamOne", null, null, contribution = 3, rpDelta = 3)),
+            ),
+        )
+        themed(sheet(withFreeAgent))
+        composeRule.onNodeWithTag("stakes-counted-c1").assertIsDisplayed().assertTextEquals("Ana")
+        composeRule.onNodeWithTag("stakes-counted-c2").assertTextEquals("Bruno")
+    }
+
+    @Test fun `the names under a crew follow the same live lineup as its score`() {
+        val answered = preview.copy(scenarios = listOf(scenario("teamOne", 3, 0)))
+        themed {
+            StakesSheet(
+                data = answered, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = emptyMap(),
+                liveCrewScore = mapOf("c1" to 0.0), liveCrewMembers = mapOf("c1" to listOf("Bia")), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("Reds 0 pts #1 of the table ▲1")).assertIsDisplayed()
+        composeRule.onNodeWithTag("stakes-counted-c1").assertTextEquals("Bia")
     }
 
     @Test fun `choosing a result tells the page which one`() {
@@ -108,7 +134,7 @@ class StakesUiTest {
             StakesSheet(
                 data = preview, scenarioIndex = 2, onScenario = {}, teamNames = "Lions" to "Tigers",
                 crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6, 1, 4)),
-                liveCrewScore = emptyMap(), onDismiss = {},
+                liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = {},
             )
         }
         composeRule.onNode(hasText("+0 RP → 6 RP · Silver · Place 4")).assertIsDisplayed()
@@ -120,7 +146,7 @@ class StakesUiTest {
             StakesSheet(
                 data = preview, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
                 crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6)),
-                liveCrewScore = emptyMap(), onDismiss = {},
+                liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = {},
             )
         }
         composeRule.onNode(hasText("+0 RP → 6 RP")).assertIsDisplayed()

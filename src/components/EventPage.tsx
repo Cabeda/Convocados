@@ -31,6 +31,7 @@ import { useConnection } from "./event/story/useConnection";
 import { OfflineNotice } from "./event/story/OfflineNotice";
 import type { NextGameHint } from "~/lib/nextGame";
 import { PushPromptBanner } from "./PushPromptBanner";
+import { KnowPlayerCard } from "./KnowPlayerCard";
 import { deriveEventPermissions } from "~/lib/eventView";
 
 
@@ -268,6 +269,11 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
     fetchEvent();
   };
 
+  const handleTransferOwnership = async (targetUserId: string) => {
+    await apiRequest("POST /api/events/{id}/transfer", { params: { id: eventId }, body: { targetUserId } });
+    await fetchEvent();
+  };
+
   const handleRelinquishOwnership = async () => {
     setRelinquishConfirmOpen(false);
     try {
@@ -371,6 +377,7 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 sport={event.sport}
                 gameDate={gameDate}
                 canEditSettings={canEditSettings}
+                isOwner={isOwner}
                 isAuthenticated={isAuthenticated}
                 isOwnerless={isOwnerless}
                 hasTeams={event.teamResults.length > 0}
@@ -381,10 +388,12 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
                 onSaveDateTime={handleSaveDateTime}
                 onSaveSport={handleSaveSport}
                 onClaimOwnership={handleClaimOwnership}
+                onTransferOwnership={handleTransferOwnership}
                 onCancelGame={() => setCancelConfirmOpen(true)}
               />
               <OfflineNotice since={offlineSince} />
               {cancelled && <Box sx={{ mt: 3 }}><CancelledBanner canManage={canEditSettings} /></Box>}
+              <Box sx={{ mt: 2, "&:empty": { display: "none" } }}><KnowPlayerCard eventId={eventId} /></Box>
             </Box>
 
             {/* Last game recap — for everyone (signed-out and non-players get the result).

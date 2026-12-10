@@ -119,6 +119,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   const roster = await occurrenceRoster(params.id ?? "", {
     historyId: history.id,
     dateTime: history.dateTime,
+    teamsSnapshot: history.teamsSnapshot,
   });
   if (roster.playedNames.length > 0) {
     try {

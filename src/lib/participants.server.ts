@@ -97,9 +97,11 @@ async function settledGameEventPlayer(
     // Once the game has a settled lineup, the drawn teams are the authority:
     // being on the roster is not the same as having played this game. The
     // lineup reads GameParticipant.team; the frozen snapshot is only its
-    // legacy fallback.
+    // legacy fallback. Keyed by the Game settledGame just resolved, so a
+    // datetime edit cannot point the lineup at another occurrence.
     const playedNames = new Set(
       (await occurrenceRoster(event.id, {
+        gameId: game.id,
         historyId: latestHistory?.id,
         dateTime: occurrenceDt,
         teamsSnapshot: latestHistory?.teamsSnapshot,
@@ -144,6 +146,7 @@ async function settledGameEventPlayer(
   ]);
   const legacyNames = new Set(
     (await occurrenceRoster(event.id, {
+      gameId: game?.id ?? null,
       historyId: latestHistory?.id,
       dateTime: occurrenceDt,
       teamsSnapshot: latestHistory?.teamsSnapshot,

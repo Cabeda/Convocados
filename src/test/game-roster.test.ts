@@ -18,14 +18,22 @@ async function seedGame(eventId: string, at: Date, status = "played") {
   return prisma.game.create({ data: { eventId, dateTime: at, status } });
 }
 
-async function addParticipant(gameId: string, eventId: string, name: string, order: number, status = "active") {
+async function addParticipant(
+  gameId: string,
+  eventId: string,
+  name: string,
+  order: number,
+  status = "active",
+  team: string | null = null,
+  slot: number | null = null,
+) {
   const ep = await prisma.eventPlayer.upsert({
     where: { eventId_name: { eventId, name } },
     create: { eventId, name },
     update: {},
   });
   return prisma.gameParticipant.create({
-    data: { gameId, eventPlayerId: ep.id, order, status },
+    data: { gameId, eventPlayerId: ep.id, order, status, team, slot },
   });
 }
 
@@ -51,6 +59,25 @@ describe("occurrenceRoster", () => {
     });
     expect(roster.fromGame).toBe(true);
     expect(roster.names).toEqual(["Real Rita"]);
+    // The durable roster speaks even when no side was drawn: the snapshot's
+    // ghost never played.
+    expect(roster.playedNames).toEqual(["Real Rita"]);
+  });
+
+  it("keeps the whole roster in names while playedNames follows the drawn sides", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A", 0);
+    await addParticipant(game.id, event.id, "Drawn Dev", 1, "active", "B", 1);
+    await addParticipant(game.id, event.id, "Bench Bea", 2, "active", null, 2);
+
+    const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
+
+    // Attendance/stats/priority read `names`: being recorded for the Game
+    // counts, drawn or not.
+    expect(roster.names).toEqual(["Drawn Dana", "Drawn Dev", "Bench Bea"]);
+    // The ballot and banner read `playedNames`: only the drawn sides played.
+    expect(roster.playedNames).toEqual(["Drawn Dana", "Drawn Dev"]);
   });
 
   it("falls back to the snapshot when no GameParticipant rows exist", async () => {
@@ -154,5 +181,22 @@ describe("calculateAttendance with injected roster names", () => {
 
     const enriched = await withRosterNames(event.id, [history]);
     expect(enriched[0].playerNames).toEqual(["Real Rita"]);
+  });
+
+  it("withRosterNames keeps an undrawn roster player in the attendance names", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A", 0);
+    await addParticipant(game.id, event.id, "Drawn Dev", 1, "active", "B", 1);
+    await addParticipant(game.id, event.id, "Bench Bea", 2, "active", null, 2);
+    const history = await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+
+    const enriched = await withRosterNames(event.id, [history]);
+
+    // Attendance, stats and priority count everyone recorded for the Game, so
+    // an undrawn roster player must not disappear from `playerNames`.
+    expect(enriched[0].playerNames).toEqual(["Drawn Dana", "Drawn Dev", "Bench Bea"]);
   });
 });

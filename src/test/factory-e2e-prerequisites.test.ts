@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const gate = path.join(process.cwd(), "scripts/factory/gate.sh");
 
-function runGate(options: { failAt?: string; browser?: string; changed?: string } = {}) {
+function runGate(options: { failAt?: string; browser?: string; changed?: string; lines?: number } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "factory-e2e-prerequisites-"));
   try {
     mkdirSync(path.join(root, "bin"));
@@ -14,7 +14,7 @@ function runGate(options: { failAt?: string; browser?: string; changed?: string 
 case "$1 $2" in
   "diff --quiet") exit 1 ;;
   "diff --name-only") printf '%s\\n' "$CHANGED" ;;
-  "diff --numstat") printf '1\\t1\\t%s\\n' "$CHANGED" ;;
+  "diff --numstat") printf '%s\\t%s\\t%s\\n' "$LINES" "$LINES" "$CHANGED" ;;
 esac
 exit 0
 `, { mode: 0o700 });
@@ -40,10 +40,11 @@ exit 0
       cwd: root, encoding: "utf8",
       env: { ...process.env, PATH: `${path.join(root, "bin")}:${process.env.PATH}`,
         FAIL_AT: options.failAt ?? "", PLAYWRIGHT_CHROMIUM_EXECUTABLE: options.browser ?? "",
+        LINES: String(options.lines ?? 1),
         CHANGED: options.changed ?? "src/pages/api/example.ts" },
     });
     if (result.error) throw result.error;
-    return { status: result.status, calls: readFileSync(path.join(root, "calls"), "utf8").trim().split("\n") };
+    return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}`, calls: readFileSync(path.join(root, "calls"), "utf8").trim().split("\n") };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -68,6 +69,13 @@ describe("factory E2E prerequisites", () => {
     expect(result.calls).toContain("build");
     expect(result.calls).toContain("test:e2e");
     expect(result.calls).not.toContain("exec playwright install --with-deps chromium");
+  });
+
+  it("approves an over-cap Change as-is instead of stopping at scope", () => {
+    const result = runGate({ lines: 999 });
+    expect(result.status).toBe(0);
+    expect(result.output).toContain("approved as-is over cap");
+    expect(result.calls).toContain("test:e2e");
   });
 
   it("keeps non-page changes outside the E2E lane", () => {

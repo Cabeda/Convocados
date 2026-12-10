@@ -12,7 +12,7 @@ const mockGetSession = vi.mocked(getSession);
 const mockCheckOwnership = vi.mocked(checkOwnership);
 
 import { getOutstandingBalance, getGateBalance, getEventBalanceSummary } from "~/lib/balance.server";
-import { isSettledGameParticipant } from "~/lib/participants.server";
+import { isSettledGameParticipant, settledGamePlayer } from "~/lib/participants.server";
 import { computePostGameStatus } from "~/lib/postgame.server";
 import { GET as GET_HISTORY_LIST } from "~/pages/api/events/[id]/history/index";
 import { DELETE as DELETE_PURGE } from "~/pages/api/events/[id]/purge-player";
@@ -246,6 +246,42 @@ describe("isSettledGameParticipant payment names from GamePayment", () => {
       latestHistory: history,
     });
     expect(isParticipant).toBe(false);
+  });
+
+  it("reads the lineup from the settled Game, not from a Game sharing the history dateTime", async () => {
+    const drift = new Date(Date.now() - 3_600_000);
+    const event = await seedEvent({ dateTime: drift });
+    // A stale Game at the history's dateTime carries a different lineup.
+    const stale = await seedGame(event.id, { dateTime: drift });
+    // The live Game drifted out of the event's dateTime after a datetime edit.
+    const live = await seedGame(event.id, {
+      dateTime: new Date(Date.now() - 1_800_000),
+      teamOneName: "Reds",
+      teamTwoName: "Blues",
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: live.id } });
+    const history = await seedHistory(event.id, { id: "hist-drift", dateTime: drift, teamsSnapshot: null });
+
+    const cara = await seedEP(event.id, "Cara");
+    await prisma.gameParticipant.create({
+      data: { gameId: stale.id, eventPlayerId: cara.id, team: "Reds", order: 0 },
+    });
+    const ana = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Ana", userId: "ana-1" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: live.id, eventPlayerId: ana.id, team: "Reds", order: 0 },
+    });
+
+    const player = await settledGamePlayer({
+      sessionUser: { id: "ana-1", name: "Ana" },
+      event: { id: event.id, dateTime: event.dateTime, currentGameId: live.id },
+      latestHistory: history,
+    });
+
+    // Ana is on the settled Game's drawn side; a lineup read by dateTime would
+    // see only Cara and wrongly deny her.
+    expect(player?.name).toBe("Ana");
   });
 });
 

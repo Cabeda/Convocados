@@ -21,6 +21,7 @@ import dev.convocados.ui.screen.event.story.removeRule
 import dev.convocados.ui.screen.event.story.repeatLabelOf
 import dev.convocados.ui.screen.event.story.rsvpView
 import dev.convocados.ui.screen.event.story.sentenceCase
+import dev.convocados.ui.screen.event.story.reorderedIds
 import dev.convocados.ui.screen.event.story.splitRoster
 import dev.convocados.ui.screen.event.story.waitingCounts
 import java.time.Instant
@@ -223,6 +224,23 @@ class NextGameLogicTest {
         assertEquals(2, splitRoster(listOf(player("a")), 3).spotsLeft)
         assertTrue(splitRoster(listOf(player("a")), 3).bench.isEmpty())
         assertEquals(0, splitRoster(listOf(player("a")), 0).spotsLeft)
+    }
+
+    // ── drag to reorder ────────────────────────────────────────────────
+
+    @Test fun `a dragged player lands at the place it was dropped on`() {
+        val ids = listOf("a", "b", "c", "d")
+        assertEquals(listOf("b", "c", "a", "d"), reorderedIds(ids, 0, 2))
+        assertEquals(listOf("d", "a", "b", "c"), reorderedIds(ids, 3, 0))
+        assertEquals(listOf("a", "c", "b", "d"), reorderedIds(ids, 1, 2))
+    }
+
+    @Test fun `a drop that changes nothing, or a place off the list, leaves the order alone`() {
+        val ids = listOf("a", "b", "c")
+        assertEquals(ids, reorderedIds(ids, 1, 1))
+        assertEquals(ids, reorderedIds(ids, -1, 2))
+        assertEquals(ids, reorderedIds(ids, 0, 3))
+        assertEquals(emptyList<String>(), reorderedIds(emptyList(), 0, 0))
     }
 
     // ── status line and date parts ─────────────────────────────────────

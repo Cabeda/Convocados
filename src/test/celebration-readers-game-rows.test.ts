@@ -80,7 +80,14 @@ async function seedDifferingGame() {
       data: { gameId: game.id, eventPlayerId, team, slot, order, status: "active" },
     });
   }
-  return { eventId: event.id, historyId: history.id, ana: anaUser.id, bea: beaUser.id };
+  return {
+    eventId: event.id,
+    historyId: history.id,
+    ana: anaUser.id,
+    bea: beaUser.id,
+    bobEventPlayerId: bob.id,
+    beaEventPlayerId: bea.id,
+  };
 }
 
 beforeEach(async () => {
@@ -119,6 +126,26 @@ describe("MVP ballot follows the drawn Game lineup", () => {
 
     signIn({ id: seed.bea, name: "Bea" });
     expect((await castVote(ctx({ id: seed.eventId, historyId: seed.historyId }, "POST", { votedForName: "Cara" }))).status).toBe(403);
+  });
+
+  it("applies the drawn-lineup rule to the votedForPlayerId path too", async () => {
+    const seed = await seedDifferingGame();
+    signIn({ id: seed.ana, name: "Ana" });
+
+    // A drawn player is a valid target by EventPlayer id.
+    expect((await castVote(ctx(
+      { id: seed.eventId, historyId: seed.historyId },
+      "POST",
+      { votedForPlayerId: seed.bobEventPlayerId },
+    ))).status).toBe(200);
+
+    // Bea is on the roster but never drawn: the ballot excludes her, so the id
+    // path must not store a vote for her either.
+    expect((await castVote(ctx(
+      { id: seed.eventId, historyId: seed.historyId },
+      "POST",
+      { votedForPlayerId: seed.beaEventPlayerId },
+    ))).status).toBe(400);
   });
 });
 describe("post-game banner follows the drawn Game lineup", () => {
