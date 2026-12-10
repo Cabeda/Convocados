@@ -196,8 +196,9 @@ describe("POST /api/events/[id]/roster (#814 unified endpoint)", () => {
     });
     expect(gp.status).toBe("active");
     // A promoted player is on the roster and must be billed like any other add.
-    const payments = await prisma.playerPayment.count({
-      where: { eventCost: { eventId: ev.id } },
+    // #2173: the live bill is the current Game's GamePayment roll.
+    const payments = await prisma.gamePayment.count({
+      where: { gameId: ev.currentGameId, archivedAt: null },
     });
     expect(payments).toBeGreaterThan(0);
   });
