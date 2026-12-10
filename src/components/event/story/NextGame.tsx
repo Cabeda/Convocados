@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
+import { KnowPlayerCard } from "../../KnowPlayerCard";
 import { useLocale, useT } from "~/lib/useT";
 import { nextOccurrence, parseRecurrenceRule } from "~/lib/recurrence";
 import { canUndoRemoval, nextGamePhase, removeRule, rsvpView, type RemoveRule } from "~/lib/nextGame";
 import { teamTitle } from "~/lib/teamsView";
 import { splitRoster } from "~/lib/rosterCapacity";
 import { findSelfRosterRow, type EventPermissions } from "~/lib/eventView";
-import { apiRequest } from "~/lib/api/client";
+import { apiErrorMessage, apiRequest } from "~/lib/api/client";
 import { isSetsScoringSport } from "~/lib/eventStory";
 import { addedNamesHere, forgetAdded } from "~/lib/addedHere";
 import { normalizeForMatch } from "~/lib/stringMatch";
@@ -137,6 +138,7 @@ export function NextGame(p: NextGameProps) {
   const addButtonRef = useRef<HTMLButtonElement>(null);
   // Options for one person (their profile, remove), opened from their name in the line-up or in a team.
   const [selection, setSelection] = useState<{ id: string; name: string } | null>(null);
+  const [rerankFor, setRerankFor] = useState<string | null>(null);
   const [removeConfirm, setRemoveConfirm] = useState<{ player: Player; guest: boolean; benchEmptyAfter: boolean; within48h: boolean } | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -267,12 +269,28 @@ export function NextGame(p: NextGameProps) {
   const error = roster.error ?? invites.error ?? removal.error;
   const selectedPlayer = selection ? event.players.find((x) => x.id === selection.id) ?? null : null;
 
-  // What a tap on a name offers: their profile, and Remove or Leave when the page's rules allow it.
-  const canPress = (player: Player) => canRemove(player) || !!player.userId;
+  // What a tap on a name offers: their profile, Remove or Leave when the page's rules allow it,
+  // and — for an organizer — ranking this player again (the server refuses once match
+  // evidence outweighs opinions, and says so in the toast).
+  const canManageGame = perms.isOwner || perms.isAdmin;
+  const canPress = (player: Player) => canRemove(player) || !!player.userId || (canManageGame && !!event.eloEnabled);
+  const requestRerank = async (player: Player) => {
+    closeOptions();
+    try {
+      await apiRequest("POST /api/events/{id}/know-player/reset", {
+        params: { id: p.eventId },
+        body: { candidateName: player.name },
+      });
+      setRerankFor(player.name);
+    } catch (requestError) {
+      p.notify(apiErrorMessage(requestError, t("somethingWentWrong")));
+    }
+  };
   const optionsFor = (pl: Player) => (
     <PlayerOptions
       id="player-options" player={pl} onClose={closeOptions} disabled={removal.busy || claiming} self={isSelf(pl)}
       onRemove={canRemove(pl) ? () => requestRemove(pl) : undefined} onClaim={nameRow?.id === pl.id ? () => void claim(pl) : undefined}
+      onRerank={canManageGame && event.eloEnabled && !isSelf(pl) ? () => void requestRerank(pl) : undefined}
     />
   );
   const rows = { viewerId: viewer?.id ?? null, positionsEnabled: !!event.positionsEnabled, canPress, selectedId: selection?.id ?? null, onPress: select, controlsId: "player-options", options: optionsFor };
@@ -418,6 +436,22 @@ export function NextGame(p: NextGameProps) {
         }}
       />
 
+      {/* Organizer-requested re-rank: the deck for this player, co-players vote too. */}
+      <Dialog open={rerankFor !== null} onClose={() => setRerankFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
+        <DialogContent>
+          {rerankFor && (
+            <KnowPlayerCard
+              eventId={p.eventId}
+              preferredCandidateName={rerankFor}
+              onUnavailable={() => setRerankFor(null)}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRerankFor(null)}>{t("done")}</Button>
+        </DialogActions>
+      </Dialog>
     </PageSection>
 
     {phase !== "signupsSoon" && (

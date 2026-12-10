@@ -90,9 +90,19 @@ export function pickAnchor(
 export const SEED_BRACKET_WIDTH = 80;
 export const SEED_MIN_EARLY_VOTES = 3;
 
-/** Fold every informative vote into the newcomer's OpenSkill posterior. */
-export function applySeedingVotes(votes: SeedingVote[]): SeedingEstimate {
-  let candidate: Rating = openskillRating({ mu: DEFAULT_MU, sigma: DEFAULT_SIGMA });
+/** A re-rank may only reopen a player whose match evidence is still thin. */
+export const RE_RERANK_MAX_GAMES = 3;
+
+/**
+ * Fold every informative vote into the newcomer's OpenSkill posterior.
+ * `prior` is the re-rank starting point (the rating at request time, with a
+ * widened sigma); absent, a newcomer starts from the fresh 1000 prior.
+ */
+export function applySeedingVotes(
+  votes: SeedingVote[],
+  prior?: { mu: number; sigma: number },
+): SeedingEstimate {
+  let candidate: Rating = openskillRating(prior ?? { mu: DEFAULT_MU, sigma: DEFAULT_SIGMA });
   let informativeVotes = 0;
   let bracketLow = SEED_RATING_MIN;
   let bracketHigh = SEED_RATING_MAX;

@@ -369,8 +369,8 @@ describe("Know this player — seeding API", () => {
     expect(next.informativeVotes).toBe(0);
   });
 
-  it("reset refuses a player who already has real games, and refuses non-managers", async () => {
-    const event = await seedEvent({ jayGames: 2 });
+  it("reset refuses a player with many games, and refuses non-managers", async () => {
+    const event = await seedEvent({ jayGames: 5 });
     mockCheckOwnership.mockResolvedValue({
       isOwner: true, isAdmin: false, session: { user: { id: "owner1", name: "Owner" } },
     } as any);
@@ -413,6 +413,67 @@ describe("Know this player — seeding API", () => {
       `http://localhost/events/${event.id}`,
     );
     expect(await prisma.notificationJob.count({ where: { eventId: event.id, type: "know_player" } })).toBe(0);
+  });
+
+  it("re-rank: organizer opens a 1-game player; only co-players can vote", async () => {
+    const event = await seedEvent({ jayGames: 1 });
+    const jayEp = await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Jay" } });
+    const veraEp = await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Vera" } });
+    const game = await prisma.game.create({ data: { eventId: event.id, dateTime: new Date() } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: jayEp!.id },
+        { gameId: game.id, eventPlayerId: veraEp!.id },
+      ],
+    });
+    // Not open yet: a played player is not rankable by default.
+    asUser("voter1", "Vera");
+    expect((await (await GET(ctx({ id: event.id }))).json()).done).toBe(true);
+
+    await seedUser("nils1", "Nils");
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Nils", userId: "nils1" } });
+
+    // The organizer requests the re-rank from the event page.
+    mockCheckOwnership.mockResolvedValue({
+      isOwner: true, isAdmin: false, session: { user: { id: "owner1", name: "Owner" } },
+    } as any);
+    const res = await resetSeed(ctx({ id: event.id }, { candidateName: "Jay" }));
+    expect(res.status).toBe(200);
+
+    const opened = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Jay" } },
+    });
+    expect(opened?.needsRerank).toBe(true);
+    expect(opened?.rating).toBe(1010); // current rating stays the prior
+    expect(opened?.ratingSigma).toBeCloseTo(25 / 3, 5); // widened back out
+    expect(opened?.initialRating).toBe(1010);
+
+    // Co-players got the ping (not the whole group).
+    const jobs = await prisma.notificationJob.findMany({ where: { eventId: event.id, type: "know_player" } });
+    expect(jobs).toHaveLength(1);
+    const payload = JSON.parse(jobs[0].payload) as { key: string; recipientUserIds: string[] };
+    expect(payload.key).toBe("notifyKnowPlayerRerank");
+    expect(payload.recipientUserIds).toContain("voter1");
+    expect(payload.recipientUserIds).not.toContain("nils1");
+
+    // Nils never shared a game with Jay: Jay is not offered to him (Vera, an
+    // unseeded name to Nils, may be), and a direct vote on Jay is refused.
+    asUser("nils1", "Nils");
+    expect((await (await GET(ctx({ id: event.id }))).json()).candidateName).not.toBe("Jay");
+    const nilsVote = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "F1225", choice: "tie" }));
+    expect(nilsVote.status).toBe(403);
+
+    // Vera shared the game: offered Jay, and her tie vs the top anchor pulls him up from 1010.
+    asUser("voter1", "Vera");
+    const next = await (await GET(ctx({ id: event.id }))).json();
+    expect(next.candidateName).toBe("Jay");
+    const vote = await POST(ctx({ id: event.id }, { candidateName: "Jay", anchorName: "F1225", choice: "tie" }));
+    expect(vote.status).toBe(200);
+    const after = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Jay" } },
+    });
+    expect(after!.rating).toBeGreaterThan(1010);
+    expect(after!.needsRerank).toBe(true); // one read does not close the window
   });
 
   it("lets the owner seed even without a linked player row", async () => {

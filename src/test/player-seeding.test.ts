@@ -95,6 +95,17 @@ describe("playerSeeding — pairwise placement", () => {
     expect(r.rating).toBeGreaterThanOrEqual(700);
   });
 
+  it("a re-rank prior starts from the current rating instead of 1000", () => {
+    const r = applySeedingVotes(
+      [vote("P3", 1075, "tie")],
+      { mu: ratingToMu(900), sigma: 25 / 3 },
+    );
+    expect(r.rating).toBeGreaterThan(900);
+    expect(r.rating).toBeLessThan(1075);
+    // From the default prior the same tie would land above 1000.
+    expect(r.rating).toBeLessThan(applySeedingVotes([vote("P3", 1075, "tie")]).rating);
+  });
+
   it("pickAnchor chooses the ladder player nearest the current estimate, skipping excluded ones", () => {
     expect(pickAnchor(ladder, 1005, new Set())?.name).toBe("P2");
     expect(pickAnchor(ladder, 1005, new Set(["P2"]))?.name).toBe("P3");

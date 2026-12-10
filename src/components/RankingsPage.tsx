@@ -18,6 +18,7 @@ import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { KnowPlayerCard } from "./KnowPlayerCard";
+import { RE_RERANK_MAX_GAMES } from "~/lib/playerSeeding";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
@@ -529,8 +530,8 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
                                       </IconButton>
                                     </Tooltip>
                                   )}
-                                  {canManage && r.gamesPlayed === 0 && r.initialRating !== null && (
-                                    <Tooltip title={t("knowPlayerResetSeed")}>
+                                  {canManage && ((r.gamesPlayed === 0 && r.initialRating !== null) || (r.gamesPlayed > 0 && r.gamesPlayed <= RE_RERANK_MAX_GAMES)) && (
+                                    <Tooltip title={r.gamesPlayed > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}>
                                       <IconButton size="small" onClick={() => setResetTarget(r.name)}>
                                         <RestartAltIcon sx={{ fontSize: 20 }} />
                                       </IconButton>
@@ -632,16 +633,18 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
 
         {/* Reset a pre-debut seed so the group ranks the player again */}
         <Dialog open={!!resetTarget} onClose={() => !resetting && setResetTarget(null)} maxWidth="xs" fullWidth>
-          <DialogTitle>{t("knowPlayerResetSeed")}</DialogTitle>
+          <DialogTitle>{(ratings.find((r) => r.name === resetTarget)?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}</DialogTitle>
           <DialogContent>
             <DialogContentText>
-              {t("knowPlayerResetConfirm", { name: resetTarget ?? "" })}
+              {(ratings.find((r) => r.name === resetTarget)?.gamesPlayed ?? 0) > 0
+                ? t("knowPlayerRerankConfirm", { name: resetTarget ?? "" })
+                : t("knowPlayerResetConfirm", { name: resetTarget ?? "" })}
             </DialogContentText>
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setResetTarget(null)} disabled={resetting}>{t("cancel")}</Button>
             <Button color="error" variant="contained" onClick={handleResetSeed} disabled={resetting}>
-              {resetting ? t("loading") : t("knowPlayerResetSeed")}
+              {resetting ? t("loading") : (ratings.find((r) => r.name === resetTarget)?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
             </Button>
           </DialogActions>
         </Dialog>

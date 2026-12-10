@@ -18,6 +18,7 @@ import { enqueueNotification } from "./notificationQueue.server";
 import {
   applySeedingVotes,
   pickAnchor,
+  RE_RERANK_MAX_GAMES,
   SEED_PRIOR,
   SEED_VOTES_NEEDED,
   type AnchorInfo,
@@ -30,6 +31,8 @@ import { logEvent } from "./eventLog.server";
 export interface SeedingVoter {
   userId: string;
   name: string;
+  /** Owner/admin voters are exempt from the co-player restriction on re-ranks. */
+  isManager?: boolean;
 }
 
 export type NextComparison =
@@ -60,7 +63,18 @@ interface RosterPlayer {
 
 interface SeedingContext {
   roster: RosterPlayer[];
-  ratingByName: Map<string, { rating: number; mu: number; sigma: number; gamesPlayed: number }>;
+  ratingByName: Map<
+    string,
+    {
+      rating: number;
+      mu: number;
+      sigma: number;
+      gamesPlayed: number;
+      needsRerank: boolean;
+      priorMu: number | null;
+      priorSigma: number | null;
+    }
+  >;
   votesByCandidate: Map<string, SeedingVote[]>;
   /** `${candidateName}::${anchorName}` pairs (JSON-tuple key) this voter already answered. */
   voterSeenPairs: Set<string>;
@@ -87,7 +101,7 @@ export async function resolveSeedingVoter(
   const user = session?.user;
   if (!user) return { error: "Sign in to rank new players.", status: 401 };
   if (!event.eloEnabled) return { error: "Ratings are turned off for this event.", status: 403 };
-  if (isOwner || isAdmin) return { voter: { userId: user.id, name: user.name } };
+  if (isOwner || isAdmin) return { voter: { userId: user.id, name: user.name, isManager: true } };
 
   const linked =
     (await prisma.eventPlayer.findFirst({
@@ -157,6 +171,9 @@ async function loadContext(eventId: string, voterUserId: string): Promise<Seedin
         mu: r.ratingMu ?? ratingToMu(r.rating),
         sigma: r.ratingSigma ?? DEFAULT_SIGMA,
         gamesPlayed: r.gamesPlayed,
+        needsRerank: r.needsRerank,
+        priorMu: r.rerankPriorMu,
+        priorSigma: r.rerankPriorSigma,
       },
     ]),
   );
@@ -214,8 +231,50 @@ function anchorPoolFor(ctx: SeedingContext, candidate: RosterPlayer, voter: Seed
     .map((p) => ({ name: p.name, rating: SEED_PRIOR.rating, mu: SEED_PRIOR.mu, sigma: SEED_PRIOR.sigma }));
 }
 
+function priorFor(ctx: SeedingContext, candidateName: string) {
+  const row = ctx.ratingByName.get(candidateName);
+  return row?.needsRerank && row.priorMu !== null
+    ? { mu: row.priorMu, sigma: row.priorSigma ?? DEFAULT_SIGMA }
+    : undefined;
+}
+
 function candidateEstimate(ctx: SeedingContext, candidateName: string) {
-  return applySeedingVotes(ctx.votesByCandidate.get(candidateName) ?? []);
+  return applySeedingVotes(ctx.votesByCandidate.get(candidateName) ?? [], priorFor(ctx, candidateName));
+}
+
+/**
+ * Linked users who have actually shared a Game with the candidate — the only
+ * non-manager voters for their re-rank. Null when the candidate has no Game
+ * rows to judge by (legacy worlds), which falls back to the whole group.
+ */
+async function coPlayedUserIds(eventId: string, candidateName: string): Promise<Set<string> | null> {
+  const candidate = await prisma.eventPlayer.findFirst({
+    where: { eventId, name: candidateName },
+    select: { id: true },
+  });
+  if (!candidate) return null;
+  const games = await prisma.gameParticipant.findMany({
+    where: { eventPlayerId: candidate.id },
+    select: { gameId: true },
+  });
+  if (games.length === 0) return null;
+  const mates = await prisma.gameParticipant.findMany({
+    where: { gameId: { in: games.map((g) => g.gameId) }, eventPlayerId: { not: candidate.id } },
+    select: { eventPlayer: { select: { userId: true } } },
+  });
+  return new Set(mates.map((m) => m.eventPlayer.userId).filter((id): id is string => !!id));
+}
+
+async function voterMayRerank(
+  eventId: string,
+  voter: SeedingVoter,
+  candidateName: string,
+  cache: Map<string, Set<string> | null>,
+): Promise<boolean> {
+  if (voter.isManager) return true;
+  if (!cache.has(candidateName)) cache.set(candidateName, await coPlayedUserIds(eventId, candidateName));
+  const coPlayers = cache.get(candidateName);
+  return !coPlayers || coPlayers.has(voter.userId);
 }
 
 export async function nextComparison(
@@ -245,7 +304,7 @@ export async function nextComparison(
       (c) =>
         c.skips < SKIPS_PER_CANDIDATE &&
         !c.estimate.seeded &&
-        (!c.row || c.row.gamesPlayed === 0),
+        (!c.row || c.row.gamesPlayed === 0 || c.row.needsRerank),
     )
     .sort((a, b) => {
       const aStarted = a.estimate.informativeVotes > 0 ? 0 : 1;
@@ -267,7 +326,16 @@ export async function nextComparison(
     candidates.unshift(preferred);
   }
 
+  const coPlayCache = new Map<string, Set<string> | null>();
   for (const candidate of candidates) {
+    // A re-rank (games > 0) is judged only by people who played with them.
+    if (
+      candidate.row &&
+      candidate.row.gamesPlayed > 0 &&
+      !(await voterMayRerank(eventId, voter, candidate.player.name, coPlayCache))
+    ) {
+      continue;
+    }
     const exclude = new Set(
       ctx.roster
         .filter((p) => ctx.voterSeenPairs.has(pairKey(candidate.player.name, p.name)))
@@ -306,8 +374,15 @@ export async function recordVote(
   }
   const candidateRow = ctx.ratingByName.get(candidate.name);
   const estimate = candidateEstimate(ctx, candidate.name);
-  if (estimate.seeded || (candidateRow && candidateRow.gamesPlayed > 0)) {
+  if (estimate.seeded || (candidateRow && candidateRow.gamesPlayed > 0 && !candidateRow.needsRerank)) {
     return { ok: false, status: 400, error: "That player already has a rating." };
+  }
+  if (
+    candidateRow &&
+    candidateRow.gamesPlayed > 0 &&
+    !(await voterMayRerank(eventId, voter, candidate.name, new Map()))
+  ) {
+    return { ok: false, status: 403, error: "Only players who have played with them can re-rank this player." };
   }
   if ((ctx.voterSkipCountByCandidate.get(candidate.name) ?? 0) >= SKIPS_PER_CANDIDATE) {
     return { ok: false, status: 403, error: "You already said you don't know this player." };
@@ -333,11 +408,16 @@ export async function recordVote(
 
   if (input.choice !== "skip") {
     const votes = ctx.votesByCandidate.get(candidate.name) ?? [];
-    const next = applySeedingVotes([
-      ...votes,
-      { anchorName: anchor.name, anchorMu: anchor.mu, anchorSigma: anchor.sigma, choice: input.choice },
-    ]);
+    const next = applySeedingVotes(
+      [
+        ...votes,
+        { anchorName: anchor.name, anchorMu: anchor.mu, anchorSigma: anchor.sigma, choice: input.choice },
+      ],
+      priorFor(ctx, candidate.name),
+    );
     const rounded = Math.round(next.rating);
+    // A completed re-rank leaves the window; an unfinished one stays open.
+    const keepsRerank = (candidateRow?.needsRerank ?? false) && !next.seeded;
     await prisma.playerRating.upsert({
       where: { eventId_name: { eventId, name: candidate.name } },
       create: {
@@ -348,7 +428,15 @@ export async function recordVote(
         ratingSigma: next.sigma,
         initialRating: rounded,
       },
-      update: { rating: next.rating, ratingMu: next.mu, ratingSigma: next.sigma, initialRating: rounded },
+      update: {
+        rating: next.rating,
+        ratingMu: next.mu,
+        ratingSigma: next.sigma,
+        initialRating: rounded,
+        needsRerank: keepsRerank,
+        rerankPriorMu: keepsRerank ? candidateRow?.priorMu ?? null : null,
+        rerankPriorSigma: keepsRerank ? candidateRow?.priorSigma ?? null : null,
+      },
     });
     await prisma.eventPlayer.updateMany({
       where: { eventId, name: candidate.name },
@@ -380,7 +468,7 @@ export async function dismissCandidate(
 
   const row = ctx.ratingByName.get(candidate.name);
   const already = ctx.voterSeenPairs.has(pairKey(candidate.name, ""));
-  if (!already && !candidateEstimate(ctx, candidate.name).seeded && (!row || row.gamesPlayed === 0)) {
+  if (!already && !candidateEstimate(ctx, candidate.name).seeded && (!row || row.gamesPlayed === 0 || row.needsRerank)) {
     await prisma.knowPlayerVote.create({
       data: {
         eventId,
@@ -419,16 +507,18 @@ export async function dismissCandidate(
 }
 
 /**
- * Admin "this seed is wrong, start over" — pre-debut only. Deletes the
- * candidate's votes and returns their rating to the fresh prior so the group
- * ranks them again. A player with real games is refused: match evidence
- * outranks opinions, and the initial-rating edit is the tool for that case.
+ * Admin "this seed is wrong, start over". Pre-debut (0 games): votes deleted,
+ * rating back to the fresh prior. Early career (1..RE_RERANK_MAX_GAMES games):
+ * opens a re-rank window instead — current rating stays as the prior (sigma
+ * widened), co-players vote, and only they may. Beyond that the request is
+ * refused: match evidence outranks opinions, initial-rating edit is the tool.
  */
 export async function resetCandidate(
   eventId: string,
   candidateName: string,
   actorName: string | null,
   actorId: string | null,
+  originUrl?: string,
 ): Promise<RecordVoteResult> {
   const ctx = await loadContext(eventId, "");
   let candidate = ctx.roster.find((p) => sameName(p.name, candidateName));
@@ -443,7 +533,8 @@ export async function resetCandidate(
   }
   if (!candidate) return { ok: false, status: 400, error: "That player is not in this game." };
   const row = ctx.ratingByName.get(candidate.name);
-  if (row && row.gamesPlayed > 0) {
+  const gamesPlayed = row?.gamesPlayed ?? 0;
+  if (gamesPlayed > RE_RERANK_MAX_GAMES) {
     return {
       ok: false,
       status: 400,
@@ -452,24 +543,64 @@ export async function resetCandidate(
   }
 
   await prisma.knowPlayerVote.deleteMany({ where: { eventId, candidateName: candidate.name } });
-  await prisma.playerRating.upsert({
+
+  if (gamesPlayed === 0) {
+    await prisma.playerRating.upsert({
+      where: { eventId_name: { eventId, name: candidate.name } },
+      create: {
+        eventId,
+        name: candidate.name,
+        rating: 1000,
+        ratingMu: DEFAULT_MU,
+        ratingSigma: DEFAULT_SIGMA,
+        initialRating: null,
+      },
+      update: {
+        rating: 1000,
+        ratingMu: DEFAULT_MU,
+        ratingSigma: DEFAULT_SIGMA,
+        initialRating: null,
+        needsRerank: false,
+        rerankPriorMu: null,
+        rerankPriorSigma: null,
+      },
+    });
+    await prisma.eventPlayer.updateMany({
+      where: { eventId, name: candidate.name },
+      data: { rating: 1000, ratingMu: DEFAULT_MU, ratingSigma: DEFAULT_SIGMA },
+    });
+    logEvent(eventId, "know_player_reset", actorName, actorId, { player: candidate.name });
+    return { ok: true, next: await nextComparison(eventId, { userId: actorId ?? "", name: actorName ?? "" }) };
+  }
+
+  // Re-rank window: keep the rating as the prior, widen the sigma back out,
+  // and let co-players' votes move it. Anchor initialRating at the current
+  // level so a later recalculate replays games from here, not from 1000.
+  await prisma.playerRating.update({
     where: { eventId_name: { eventId, name: candidate.name } },
-    create: {
-      eventId,
-      name: candidate.name,
-      rating: 1000,
-      ratingMu: DEFAULT_MU,
+    data: {
       ratingSigma: DEFAULT_SIGMA,
-      initialRating: null,
+      initialRating: Math.round(row!.rating),
+      needsRerank: true,
+      rerankPriorMu: row!.mu,
+      rerankPriorSigma: DEFAULT_SIGMA,
     },
-    update: { rating: 1000, ratingMu: DEFAULT_MU, ratingSigma: DEFAULT_SIGMA, initialRating: null },
   });
   await prisma.eventPlayer.updateMany({
     where: { eventId, name: candidate.name },
-    data: { rating: 1000, ratingMu: DEFAULT_MU, ratingSigma: DEFAULT_SIGMA },
+    data: { rating: row!.rating, ratingMu: row!.mu, ratingSigma: DEFAULT_SIGMA },
   });
-  logEvent(eventId, "know_player_reset", actorName, actorId, { player: candidate.name });
-  return { ok: true, next: await nextComparison(eventId, { userId: actorId ?? "", name: actorName ?? "" }) };
+  logEvent(eventId, "know_player_reset", actorName, actorId, { player: candidate.name, rerank: true });
+  if (originUrl) {
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, title: true, ownerId: true, eloEnabled: true },
+    });
+    if (event) {
+      await notifyKnowPlayer(event, candidate.name, `${originUrl}/events/${eventId}`, { force: true }).catch(() => {});
+    }
+  }
+  return { ok: true, next: await nextComparison(eventId, { userId: actorId ?? "", name: actorName ?? "", isManager: true }) };
 }
 
 /**
@@ -481,13 +612,15 @@ export async function notifyKnowPlayer(
   event: { id: string; title: string; ownerId: string | null; eloEnabled: boolean },
   playerName: string,
   url: string,
+  opts?: { force?: boolean },
 ): Promise<void> {
   if (!event.eloEnabled) return;
   const row = await prisma.playerRating.findUnique({
     where: { eventId_name: { eventId: event.id, name: playerName } },
-    select: { gamesPlayed: true },
+    select: { gamesPlayed: true, needsRerank: true },
   });
-  if (row && row.gamesPlayed > 0) return;
+  const isRerank = !!row && row.gamesPlayed > 0 && row.needsRerank;
+  if (row && row.gamesPlayed > 0 && !isRerank) return;
   const votes = await prisma.knowPlayerVote.findMany({
     where: { eventId: event.id, candidateName: playerName },
     select: { anchorName: true, anchorMu: true, anchorSigma: true, choice: true },
@@ -516,7 +649,7 @@ export async function notifyKnowPlayer(
     },
     select: { id: true },
   });
-  if (recentAny) return;
+  if (recentAny && !opts?.force) return;
 
   const [members, admins] = await Promise.all([
     prisma.eventPlayer.findMany({
@@ -525,9 +658,14 @@ export async function notifyKnowPlayer(
     }),
     prisma.eventAdmin.findMany({ where: { eventId: event.id }, select: { userId: true } }),
   ]);
+  // A re-rank ping goes to co-players (the people who played with them);
+  // a first seeding ping goes to the whole linked group.
+  const coPlayers = isRerank ? await coPlayedUserIds(event.id, playerName) : null;
   const recipients = new Set<string>();
   for (const member of members) {
-    if (member.userId && !sameName(member.name, playerName)) recipients.add(member.userId);
+    if (!member.userId || sameName(member.name, playerName)) continue;
+    if (coPlayers && !coPlayers.has(member.userId)) continue;
+    recipients.add(member.userId);
   }
   for (const admin of admins) recipients.add(admin.userId);
   if (event.ownerId) recipients.add(event.ownerId);
@@ -535,7 +673,7 @@ export async function notifyKnowPlayer(
 
   await enqueueNotification(event.id, "know_player", {
     title: event.title,
-    key: "notifyKnowPlayer",
+    key: isRerank ? "notifyKnowPlayerRerank" : "notifyKnowPlayer",
     params: { name: playerName },
     url: `${url}?knowPlayer=1`,
     spotsLeft: 0,

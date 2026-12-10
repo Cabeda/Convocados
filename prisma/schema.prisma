@@ -345,6 +345,12 @@ model PlayerRating {
   ratingMu      Float?
   ratingSigma   Float?
   initialRating Float?
+  // Re-rank window: an organizer opened this player (≤3 games played) for
+  // co-players to vote again. Prior is the rating at request time; cleared
+  // when the re-rank seeds. See src/lib/playerSeeding.server.ts.
+  needsRerank      Boolean @default(false)
+  rerankPriorMu    Float?
+  rerankPriorSigma Float?
   gamesPlayed   Int      @default(0)
   wins          Int      @default(0)
   draws         Int      @default(0)
