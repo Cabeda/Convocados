@@ -43,7 +43,9 @@ function runFixture(): Record<string, number> {
 }
 
 describe("scripts/code-size.sh", () => {
-  it("counts only hand-written text code, in buckets that sum to the total", () => {
+  // Spawns git + bash subprocesses; under full-suite parallel load the
+  // default timeout can flake (observed in the pre-push hook, 2026-12-10).
+  it("counts only hand-written text code, in buckets that sum to the total", { timeout: 30_000 }, () => {
     const size = runFixture();
     expect(size.web_source).toBe(3);
     expect(size.web_tests).toBe(1);
