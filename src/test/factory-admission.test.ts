@@ -107,6 +107,12 @@ describe("factory admission", () => {
     ).toBe(false);
   });
 
+  it("never forces an unqueued or held issue into implementation", () => {
+    const input = { ...base, candidate: 99, force: true, openChanges: [] };
+    expect(decideAdmission({ ...input, issues: [] }).run).toBe(false);
+    expect(decideAdmission({ ...input, issues: [issue(99, day(9), ["factory:blocked"])] }).run).toBe(false);
+  });
+
   it("honours the repo's own label vocabulary", () => {
     const decision = decideAdmission({
       ...base,
