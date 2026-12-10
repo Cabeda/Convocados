@@ -132,16 +132,25 @@ async function loadContext(eventId: string, voterUserId: string): Promise<Seedin
     roster = participants.map((p) => ({ name: p.eventPlayer.name, userId: p.eventPlayer.userId, imageUrl: null }));
   }
   if (roster.length === 0) {
-    const eventPlayers = await prisma.eventPlayer.findMany({
-      where: { eventId },
-      select: { name: true, userId: true },
-    });
-    roster = eventPlayers.map((p) => ({ name: p.name, userId: p.userId, imageUrl: null }));
-  }
-  if (roster.length === 0) {
-    roster = await prisma.player
-      .findMany({ where: { eventId, archivedAt: null }, select: { name: true, userId: true } })
-      .then((rows) => rows.map((p) => ({ name: p.name, userId: p.userId, imageUrl: null })));
+    // No current game: union both roster tables. Legacy adds (no current
+    // Game) land only in Player, seeded groups only in EventPlayer — either
+    // alone silently drops real players from the deck (found live: API-added
+    // players never got offered). EventPlayer wins on name collisions.
+    const [eventPlayers, legacyPlayers] = await Promise.all([
+      prisma.eventPlayer.findMany({ where: { eventId }, select: { name: true, userId: true } }),
+      prisma.player.findMany({
+        where: { eventId, archivedAt: null },
+        select: { name: true, userId: true },
+      }),
+    ]);
+    const byName = new Map<string, RosterPlayer>();
+    for (const p of legacyPlayers) {
+      byName.set(p.name.toLowerCase(), { name: p.name, userId: p.userId, imageUrl: null });
+    }
+    for (const p of eventPlayers) {
+      byName.set(p.name.toLowerCase(), { name: p.name, userId: p.userId, imageUrl: null });
+    }
+    roster = [...byName.values()];
   }
 
   // Profile photos for linked accounts — the swipe deck shows a face when
@@ -223,12 +232,23 @@ function anchorPoolFor(ctx: SeedingContext, candidate: RosterPlayer, voter: Seed
       pool.push({ name: player.name, rating: row.rating, mu: row.mu, sigma: row.sigma });
     }
   }
-  if (pool.length > 0) return pool;
-  // Cold start — nobody carries a ladder yet. Compare against the unseeded
-  // crowd at the prior; seeded players join the pool above as they finish.
-  return ctx.roster
-    .filter((p) => !sameName(p.name, candidate.name) && !isVoterPlayer(p, voter))
-    .map((p) => ({ name: p.name, rating: SEED_PRIOR.rating, mu: SEED_PRIOR.mu, sigma: SEED_PRIOR.sigma }));
+  // Everyone else joins as a soft anchor at their current estimate (wide
+  // sigma). In a cold-start group this is what keeps the deck moving: with
+  // only the seeded rung(s) as anchors, each candidate would exhaust after
+  // one comparison against the single rung and never reach seeding.
+  const poolNames = new Set(pool.map((a) => a.name.toLowerCase()));
+  for (const player of ctx.roster) {
+    if (sameName(player.name, candidate.name) || isVoterPlayer(player, voter)) continue;
+    if (poolNames.has(player.name.toLowerCase())) continue;
+    const estimate = candidateEstimate(ctx, player.name);
+    pool.push({
+      name: player.name,
+      rating: estimate.rating,
+      mu: ratingToMu(estimate.rating),
+      sigma: DEFAULT_SIGMA,
+    });
+  }
+  return pool;
 }
 
 function priorFor(ctx: SeedingContext, candidateName: string) {
@@ -651,9 +671,14 @@ export async function notifyKnowPlayer(
   });
   if (recentAny && !opts?.force) return;
 
-  const [members, admins] = await Promise.all([
+  const [members, legacyMembers, admins] = await Promise.all([
     prisma.eventPlayer.findMany({
       where: { eventId: event.id, userId: { not: null } },
+      select: { userId: true, name: true },
+    }),
+    // Legacy Player-only linked members (see loadContext's roster union).
+    prisma.player.findMany({
+      where: { eventId: event.id, userId: { not: null }, archivedAt: null },
       select: { userId: true, name: true },
     }),
     prisma.eventAdmin.findMany({ where: { eventId: event.id }, select: { userId: true } }),
@@ -662,7 +687,7 @@ export async function notifyKnowPlayer(
   // a first seeding ping goes to the whole linked group.
   const coPlayers = isRerank ? await coPlayedUserIds(event.id, playerName) : null;
   const recipients = new Set<string>();
-  for (const member of members) {
+  for (const member of [...members, ...legacyMembers]) {
     if (!member.userId || sameName(member.name, playerName)) continue;
     if (coPlayers && !coPlayers.has(member.userId)) continue;
     recipients.add(member.userId);

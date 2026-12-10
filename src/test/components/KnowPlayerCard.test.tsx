@@ -55,6 +55,7 @@ describe("KnowPlayerCard", () => {
     ).not.toBeNull();
     expect(screen.getByTestId("know-player-anchor")).toHaveTextContent("Carol");
     expect(screen.getByTestId("know-player-card")).toHaveTextContent("Jay");
+    expect(screen.getByTestId("know-player-progress").children).toHaveLength(5);
 
     fireEvent.click(candidateButton);
 

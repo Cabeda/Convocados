@@ -476,6 +476,17 @@ describe("Know this player — seeding API", () => {
     expect(after!.needsRerank).toBe(true); // one read does not close the window
   });
 
+  it("offers a legacy Player-only candidate (no EventPlayer row) to the deck", async () => {
+    const event = await seedEvent();
+    await prisma.eventPlayer.deleteMany({ where: { eventId: event.id, name: "Jay" } });
+    await prisma.player.create({ data: { eventId: event.id, name: "Jay" } });
+    asUser("voter1", "Vera");
+
+    const res = await GET(ctx({ id: event.id }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).candidateName).toBe("Jay");
+  });
+
   it("lets the owner seed even without a linked player row", async () => {
     const event = await seedEvent();
     asUser("owner1", "Owner");

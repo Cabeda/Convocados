@@ -3,6 +3,7 @@ package dev.convocados.ui.screen.rankings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,8 +25,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -102,15 +108,20 @@ private fun PlayerInitials(name: String) {
 
 @Composable
 private fun SwipeBadge(label: String, alphaFraction: Float, modifier: Modifier = Modifier) {
-    Text(
-        label.uppercase(),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.ExtraBold,
-        color = MaterialTheme.colorScheme.primary,
+    Box(
         modifier = modifier
             .alpha(alphaFraction.coerceIn(0f, 1f))
+            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 2.dp),
-    )
+    ) {
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 /**
@@ -126,17 +137,34 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
     val x = remember(candidate, anchor) { Animatable(0f) }
     val y = remember(candidate, anchor) { Animatable(0f) }
     val thresholdPx = with(LocalDensity.current) { SwipeThreshold.toPx() }
+    // One self-teaching nudge on first appear: the card wiggles sideways once.
+    var hintDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!hintDone) {
+            hintDone = true
+            x.animateTo(48f, tween(160))
+            x.animateTo(-48f, tween(220))
+            x.animateTo(0f, tween(160))
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(modifier = Modifier.fillMaxWidth().height(210.dp)) {
-            PlayerCardFace(
-                name = anchor,
-                imageUrl = next.anchorImageUrl,
+        Box(modifier = Modifier.fillMaxWidth().height(222.dp)) {
+            Box(
                 modifier = Modifier.fillMaxSize()
-                    .offset(y = 12.dp)
-                    .graphicsLayer { scaleX = 0.95f; scaleY = 0.95f }
-                    .alpha(0.75f),
-            )
+                    .offset(y = 20.dp)
+                    .graphicsLayer { scaleX = 0.94f; scaleY = 0.94f }
+                    .alpha(0.8f),
+            ) {
+                PlayerCardFace(name = anchor, imageUrl = next.anchorImageUrl, modifier = Modifier.fillMaxSize())
+                Text(
+                    anchor,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                )
+            }
             Box(
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer {
@@ -218,6 +246,17 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
             }
             TextButton(onClick = { onAnswer("skip") }, enabled = !busy) {
                 Text(stringResource(R.string.know_player_dont_know))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            repeat(next.votesNeeded) { i ->
+                Box(
+                    Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp))
+                        .background(
+                            if (i < next.informativeVotes) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                )
             }
         }
         Text(

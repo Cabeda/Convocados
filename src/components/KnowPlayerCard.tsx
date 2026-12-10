@@ -5,6 +5,8 @@ import {
 } from "@mui/material";
 import SportsSoccerIcon from "@mui/icons-material/SportsSoccer";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import { useT } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
 
@@ -49,7 +51,7 @@ function PlayerFace({ name, imageUrl }: { name: string; imageUrl?: string | null
       <Avatar
         src={imageUrl ?? undefined}
         alt={name}
-        sx={{ width: 76, height: 76, fontSize: "1.6rem", fontWeight: 700 }}
+        sx={{ width: 76, height: 76, fontSize: "1.6rem", fontWeight: 700, bgcolor: "primary.main", color: "common.white" }}
       >
         {initials(name)}
       </Avatar>
@@ -99,6 +101,7 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
   const [answered, setAnswered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const [hintPlayed, setHintPlayed] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const unavailableFiredRef = useRef(false);
 
@@ -228,16 +231,22 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
           {tt("knowPlayerHint")}
         </Typography>
 
-        {/* The deck: anchor peeking behind, newcomer on top and draggable. */}
-        <Box sx={{ position: "relative", height: 196, mx: 1 }}>
+        {/* The deck: anchor peeking behind (name visible in the strip), newcomer on top. */}
+        <Box sx={{ position: "relative", height: 216, mx: 1 }}>
           <Box
             sx={{
               position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
               borderRadius: 3, bgcolor: "background.paper", border: "1px solid", borderColor: "divider",
-              transform: "translateY(12px) scale(0.95)", opacity: 0.75,
+              transform: "translateY(20px) scale(0.94)", opacity: 0.8,
             }}
           >
             <PlayerFace name={pair.anchorName ?? ""} imageUrl={pair.anchorImageUrl} />
+            <Typography
+              variant="caption" fontWeight={700} color="text.secondary"
+              sx={{ position: "absolute", bottom: 5, left: 0, right: 0, textAlign: "center" }}
+            >
+              {pair.anchorName}
+            </Typography>
           </Box>
           <Box
             data-testid="know-player-swipe-card"
@@ -246,6 +255,7 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
             onPointerUp={onPointerEnd}
             onPointerCancel={onPointerCancel}
             onDragStart={(e) => e.preventDefault()}
+            onAnimationEnd={() => setHintPlayed(true)}
             sx={{
               position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
               borderRadius: 3, bgcolor: "background.paper",
@@ -253,9 +263,19 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
               boxShadow: 3, cursor: busy ? "default" : "grab", touchAction: "none", userSelect: "none",
               transform: `translate(${dx}px, ${dy}px) rotate(${dx / 14}deg)`,
               transition: drag ? "none" : "transform 180ms ease-out",
+              // One self-teaching nudge on first appear: the card wiggles sideways once.
+              animation: hintPlayed ? undefined : "knowPlayerNudge 0.7s ease",
+              "@keyframes knowPlayerNudge": {
+                "0%": { transform: "translate(0px, 0px) rotate(0deg)" },
+                "35%": { transform: "translate(16px, 0px) rotate(1.5deg)" },
+                "70%": { transform: "translate(-16px, 0px) rotate(-1.5deg)" },
+                "100%": { transform: "translate(0px, 0px) rotate(0deg)" },
+              },
             }}
           >
             <PlayerFace name={pair.candidateName ?? ""} imageUrl={pair.candidateImageUrl} />
+            <ChevronLeftIcon sx={{ position: "absolute", left: 6, top: "50%", transform: "translateY(-50%)", color: "text.secondary", opacity: drag ? 0 : 0.35, pointerEvents: "none" }} />
+            <ChevronRightIcon sx={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", color: "text.secondary", opacity: drag ? 0 : 0.35, pointerEvents: "none" }} />
             <SwipeBadge label={pair.candidateName ?? ""} sx={{ top: 12, left: 12 }} opacity={dx / SWIPE_THRESHOLD} />
             <SwipeBadge label={pair.anchorName ?? ""} sx={{ top: 12, right: 12 }} opacity={-dx / SWIPE_THRESHOLD} />
             <SwipeBadge label={tt("knowPlayerDontKnow")} sx={{ top: 12, left: "50%", transform: "translateX(-50%)" }} opacity={-dy / SWIPE_THRESHOLD} />
@@ -305,6 +325,17 @@ export function KnowPlayerCard({ eventId, showEmptyState, onCompleted, preferred
           >
             {tt("knowPlayerDontKnow")}
           </Button>
+        </Box>
+        <Box data-testid="know-player-progress" sx={{ display: "flex", gap: 0.75 }}>
+          {Array.from({ length: pair.votesNeeded ?? 5 }, (_, i) => (
+            <Box
+              key={i}
+              sx={{
+                flex: 1, height: 6, borderRadius: 3,
+                bgcolor: i < (pair.informativeVotes ?? 0) ? "primary.main" : alpha(theme.palette.text.primary, 0.12),
+              }}
+            />
+          ))}
         </Box>
         <Typography variant="caption" color="text.secondary">
           {tt("knowPlayerProgress", {
