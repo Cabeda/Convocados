@@ -82,6 +82,14 @@ fun canEditEvent(
  */
 fun showsGuestEntry(hasProfile: Boolean, hasSession: Boolean): Boolean = !hasProfile && !hasSession
 
+/**
+ * Whether the quiet signed-out add is still offered. Once the name this device added is on the roster the entry is
+ * done: the web hides "Or add just your name" the same way (`anonName` in NextGame.tsx), so a tap the page left open
+ * after a successful add cannot become a 409 ALREADY_IN_ROSTER the guest did not mean to make.
+ */
+fun showsGuestAdd(hasProfile: Boolean, hasSession: Boolean, addedHereOnRoster: Boolean): Boolean =
+    showsGuestEntry(hasProfile, hasSession) && !addedHereOnRoster
+
 /** Who may ask the server for the price: the same people it will answer (`canReadEventFinances`). */
 fun canViewPrice(canEdit: Boolean, isParticipant: Boolean, isOwnerless: Boolean, isPublic: Boolean): Boolean =
     canEdit || isParticipant || (isOwnerless && !isPublic)

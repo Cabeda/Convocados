@@ -37,6 +37,7 @@ class EventDetailViewModelTest {
     private val client = mockk<ApiClient>(relaxed = true)
     private val settingsStore = mockk<dev.convocados.data.datastore.SettingsStore>(relaxed = true) {
         every { autoPayOnJoin } returns flowOf(false)
+        every { addedHereNames(any()) } returns flowOf(emptySet())
     }
     private val testDispatcher = StandardTestDispatcher()
 
@@ -352,6 +353,27 @@ class EventDetailViewModelTest {
         advanceUntilIdle()
 
         coVerify { repository.addPlayer(eventId, "Ana", false, null, any()) }
+    }
+
+    @Test
+    fun `a successful guest add is remembered for this device, a failed one is not`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers { Result.success("Ana") }
+        coEvery { repository.addPlayer(eventId, "Rui", false, null, any()) } coAnswers {
+            Result.failure(java.io.IOException("offline"))
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.addPlayer(eventId, "Ana", link = false)
+        advanceUntilIdle()
+        viewModel.addPlayer(eventId, "Rui", link = false)
+        advanceUntilIdle()
+
+        // Only the name the server accepted is the visitor's to take back; a failed add leaves the entry as it was.
+        coVerify(exactly = 1) { settingsStore.rememberAddedHere(any(), any(), any()) }
+        coVerify { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
     }
 
     @Test

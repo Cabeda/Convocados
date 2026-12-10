@@ -153,6 +153,7 @@ import dev.convocados.ui.screen.event.story.isSetsScoringSport
 import dev.convocados.ui.screen.event.story.RsvpRow
 import dev.convocados.ui.screen.event.story.canViewPrice
 import dev.convocados.ui.screen.event.story.canEditEvent
+import dev.convocados.ui.screen.event.story.showsGuestAdd
 import dev.convocados.ui.screen.event.story.showsGuestEntry
 import dev.convocados.ui.screen.event.story.perPlayerShare
 import dev.convocados.ui.screen.event.story.rememberNextGameClock
@@ -276,6 +277,8 @@ data class EventScreenState(
     val coPlayers: List<CoPlayer> = emptyList(),
     /** An add-player request is in flight: the add panel's submit disables until the server answers. */
     val addingPlayer: Boolean = false,
+    /** Normalized names this device added to this event as guests: the entry closes and the row is theirs to remove. */
+    val addedHereNames: Set<String> = emptySet(),
 )
 
 /** Result of a pending-invite resend, surfaced as a snackbar. */
@@ -371,6 +374,11 @@ class EventDetailViewModel @Inject constructor(
     private val _eventId = MutableStateFlow<String?>(null)
     private val _optimisticTeamResults = MutableStateFlow<List<TeamResult>?>(null)
 
+    /** Names this device added to the event (guest rows): closes the signed-out entry and lets the visitor take the row back. */
+    private val addedHere = _eventId.flatMapLatest { id ->
+        if (id == null) flowOf(emptySet()) else settingsStore.addedHereNames(id)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     val event = _eventId.flatMapLatest { id ->
         if (id == null) flowOf(null) else repository.getEventDetail(id)
     }.combine(_optimisticTeamResults) { event, optimisticTeams ->
@@ -386,7 +394,7 @@ class EventDetailViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _state = MutableStateFlow(EventScreenState(locked = true))
-    val state: StateFlow<EventScreenState> = combine(_state, event, history, _optimisticTeamResults) { s, e, h, optimisticTeams ->
+    val state: StateFlow<EventScreenState> = combine(_state, event, history, _optimisticTeamResults, addedHere) { s, e, h, optimisticTeams, added ->
         val visibleEvent = e?.let { currentEvent ->
             if (optimisticTeams == null) currentEvent else currentEvent.copy(teamResults = optimisticTeams)
         }
@@ -400,6 +408,7 @@ class EventDetailViewModel @Inject constructor(
             // cache at all we surface the error page.
             isStale = s.refreshFailed && visibleEvent != null,
             loadFailed = s.refreshFailed && visibleEvent == null,
+            addedHereNames = added,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EventScreenState(locked = true))
 
@@ -667,7 +676,11 @@ class EventDetailViewModel @Inject constructor(
                 idempotencyKey = idempotencyKey,
             )
                 .onSuccess { resolvedName ->
-                    _state.value = _state.value.copy(addedPlayerName = resolvedName ?: name)
+                    val resolved = resolvedName ?: name
+                    _state.value = _state.value.copy(addedPlayerName = resolved)
+                    // A name added without linking an account is this device's to take back (web parity: rememberAdded).
+                    // Local bookkeeping must never turn a successful add into an error.
+                    if (!link) runCatching { settingsStore.rememberAddedHere(eventId, resolved) }
                     // Joining auto-follows and makes the caller a player — re-sync
                     // so the hero hides the toggle and shows the bell immediately.
                     refreshFollowState(eventId)
@@ -850,9 +863,14 @@ class EventDetailViewModel @Inject constructor(
     }
 
     fun removePlayer(eventId: String, playerId: String) {
+        val removedName = _state.value.event?.players?.firstOrNull { it.id == playerId }?.name
         viewModelScope.launch {
             repository.removePlayer(eventId, playerId)
                 .onSuccess { undo ->
+                    // The visitor took back a name they added: forget the shortcut so a later add is a new one.
+                    if (removedName != null && normalizeForMatch(removedName) in addedHere.value) {
+                        runCatching { settingsStore.forgetAddedHere(eventId, removedName) }
+                    }
                     _state.value = _state.value.copy(undoData = undo)
                     // Leaving archives the player row and auto-unfollows — re-sync
                     // so the follow toggle reappears without a manual refresh.
@@ -1875,9 +1893,18 @@ fun EventDetailScreen(
                             }
                             // Signed out, the page is still a real invitation: a way to sign in, and the quiet add
                             // that posts just a name — the server's name/capacity/password rules decide the rest (#2182).
+                            // A name this device already put on the list closes the add: the web does the same, so a
+                            // successful add cannot invite a second tap the server answers with 409.
                             if (showsGuestEntry(hasProfile = effectiveUser != null, hasSession = hasSession) && !playAgain) {
+                                val addedHereOnRoster = ds.addedHereNames.any { added ->
+                                    ev.players.any { it.userId == null && normalizeForMatch(it.name) == added }
+                                }
                                 SignedOutEntry(
-                                    rosterOpen = rosterOpen,
+                                    rosterOpen = rosterOpen && showsGuestAdd(
+                                        hasProfile = effectiveUser != null,
+                                        hasSession = hasSession,
+                                        addedHereOnRoster = addedHereOnRoster,
+                                    ),
                                     busy = state.addingPlayer,
                                     onSignIn = onSignIn,
                                     onSubmit = { name -> viewModel.addPlayer(eventId, name, link = false) },
@@ -1908,7 +1935,13 @@ fun EventDetailScreen(
                             // Teams exist only for the game that is ahead or running: a finished game's teams are not the next game's.
                             val teamsDrawn = ev.teamResults?.size == 2 && teamsBlockVisible(gamePhase)
                             val removeRuleOf: (Player) -> RemoveRule = { p ->
-                                removeRule(effectiveUser?.id, organizer = isOwner || ds.isAdmin, playerUserId = p.userId, nameMatch = myPlayer?.id == p.id && p.userId == null)
+                                removeRule(
+                                    effectiveUser?.id,
+                                    organizer = isOwner || ds.isAdmin,
+                                    playerUserId = p.userId,
+                                    addedHere = p.userId == null && normalizeForMatch(p.name) in ds.addedHereNames,
+                                    nameMatch = myPlayer?.id == p.id && p.userId == null,
+                                )
                             }
                             val onRemoveRow: (Player) -> Unit = { p ->
                                 when (removeRuleOf(p)) {

@@ -3,6 +3,9 @@ package dev.convocados.ui.screen.event
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -208,6 +211,29 @@ class EventStoryUiTest {
         }
         composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
         composeRule.onNodeWithTag("guest-add-just-name").assertDoesNotExist()
+    }
+
+    @Test fun `after the guest add succeeds the entry is gone, so there is no second submit to make`() {
+        var added by mutableStateOf(false)
+        var posted: String? = null
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(
+                rosterOpen = !added,
+                busy = false,
+                onSignIn = {},
+                onSubmit = { posted = it; added = true },
+            )
+        }
+        composeRule.onNodeWithTag("guest-add-just-name").performClick()
+        composeRule.onNodeWithTag("guest-name-field").performTextInput("Ana Lopes")
+        composeRule.onNodeWithTag("guest-add-me").performClick()
+        assertEquals("Ana Lopes", posted)
+        // The name is on the list now: no open panel and no entry to tap again (the web's `anonName` behaviour).
+        composeRule.onNodeWithTag("guest-add-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("guest-add-just-name").assertDoesNotExist()
+        // Leaving the guest path for sign-in is still offered.
+        composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
     }
 
     @Test fun `the guest add cannot be submitted twice while the first one is in flight`() {

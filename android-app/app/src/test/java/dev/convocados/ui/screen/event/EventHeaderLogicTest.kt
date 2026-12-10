@@ -135,6 +135,15 @@ class EventHeaderLogicTest {
         assertTrue(showsGuestEntry(hasProfile = false, hasSession = false))
     }
 
+    // ── showsGuestAdd ─────────────────────────────────────────────────────────
+    @Test fun `the guest add is offered once, until this device's name is on the roster`() {
+        // A second submit is the natural next tap once the panel stayed open after a successful add; the server
+        // answers it with 409 ALREADY_IN_ROSTER. The web hides "Or add just your name" the same way (`anonName`).
+        assertTrue(showsGuestAdd(hasProfile = false, hasSession = false, addedHereOnRoster = false))
+        assertFalse(showsGuestAdd(hasProfile = false, hasSession = false, addedHereOnRoster = true))
+        assertFalse(showsGuestAdd(hasProfile = false, hasSession = true, addedHereOnRoster = false))
+    }
+
     // ── venueParts ────────────────────────────────────────────────────────────
     @Test fun `the first comma part is the venue and the rest the address`() {
         assertEquals(VenueParts("Campo da Luz", "Lisboa"), venueParts("Campo da Luz, Lisboa"))
