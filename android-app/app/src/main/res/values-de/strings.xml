@@ -349,6 +349,7 @@
     <string name="competition_settings">Wettbewerb</string>
     <string name="competitive_rankings">Wettbewerbs-Ränge</string>
     <string name="competitive_rankings_desc">Ein Schalter aktiviert Skill-Ratings, ausgeglichene Teams, Saison-Rang und MVP-Einfluss.</string>
+    <string name="competitive_settings_locked">Wettbewerbseinstellungen sind gesperrt, solange eine Saison aktiv ist.</string>
     <string name="advanced_settings">Erweitert</string>
     <string name="mvp_voting">MVP-Abstimmung</string>
     <string name="mvp_elo">MVP-ELO</string>

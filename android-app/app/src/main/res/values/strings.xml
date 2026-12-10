@@ -390,6 +390,7 @@
     <string name="competition_settings">Competition</string>
     <string name="competitive_rankings">Competitive rankings</string>
     <string name="competitive_rankings_desc">One switch turns on skill ratings, balanced teams, Season Rank, and MVP impact.</string>
+    <string name="competitive_settings_locked">Competitive settings are locked while a Season is active.</string>
     <string name="advanced_settings">Advanced</string>
     <string name="mvp_voting">MVP voting</string>
     <string name="mvp_elo">MVP ELO</string>

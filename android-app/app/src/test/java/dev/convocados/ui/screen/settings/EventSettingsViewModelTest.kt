@@ -81,6 +81,7 @@ class EventSettingsViewModelTest {
         coVerify { api.updateCompetition("e1", CompetitionRequest(enabled = false)) }
         coVerify(atLeast = 2) { api.fetchEvent("e1") }
         assertNull(viewModel.message.value)
+        assertEquals(false, viewModel.lockMessage.value)
     }
 
     @Test
@@ -98,8 +99,8 @@ class EventSettingsViewModelTest {
     }
 
     @Test
-    fun `competition lock 409 surfaces the server message`() = runTest {
-        coEvery { api.fetchEvent("e1") } returns event()
+    fun `competition lock 409 reloads the persisted event and raises the lock flag`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event(eloEnabled = true, rankEnabled = true)
         coEvery { api.updateCompetition("e1", any()) } throws
             ApiException(409, "Competitive settings are locked while a Season is active.")
 
@@ -107,15 +108,35 @@ class EventSettingsViewModelTest {
         viewModel.load("e1")
         advanceUntilIdle()
 
-        viewModel.toggleCompetition("e1", true)
+        viewModel.toggleCompetition("e1", false)
         advanceUntilIdle()
 
-        assertEquals(
-            "Competitive settings are locked while a Season is active.",
-            viewModel.message.value,
-        )
+        // The rejected write never becomes the shown state: the ViewModel re-reads the
+        // persisted event instead of trusting the optimistic toggle.
+        assertEquals(true, viewModel.event.value?.eloEnabled)
+        assertEquals(true, viewModel.event.value?.rankEnabled)
+        assertEquals(true, viewModel.lockMessage.value)
+        assertNull(viewModel.message.value)
+        coVerify(atLeast = 2) { api.fetchEvent("e1") }
 
         viewModel.clearMessage()
+        assertEquals(false, viewModel.lockMessage.value)
+    }
+
+    @Test
+    fun `unlocked competition toggle saves without a lock message`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+        coEvery { api.updateCompetition("e1", any()) } returns CompetitionResponse()
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.toggleCompetition("e1", false)
+        advanceUntilIdle()
+
+        assertEquals(false, viewModel.lockMessage.value)
         assertNull(viewModel.message.value)
+        coVerify { api.updateCompetition("e1", CompetitionRequest(enabled = false)) }
     }
 }

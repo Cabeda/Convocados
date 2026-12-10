@@ -357,6 +357,29 @@ describe("GET /api/events/[id]", () => {
     expect(await read()).toEqual({ id: season.id, name: "Spring Season" });
   });
 
+  it("publishes the competition lock for an active or under-review Season", async () => {
+    const id = await seedEvent();
+    const read = async () => (await (await getEvent(ctx({ id }))).json()).competitionLocked;
+    expect(await read()).toBe(false);
+
+    const now = Date.now();
+    const season = await prisma.season.create({
+      data: {
+        eventId: id, name: "Locking Season", status: "active",
+        registrationOpensAt: new Date(now - 86400_000), registrationClosesAt: new Date(now + 86400_000),
+      },
+    });
+    expect(await read()).toBe(true);
+
+    // Under review is the other status that locks the competition endpoint.
+    await prisma.season.update({ where: { id: season.id }, data: { status: "review" } });
+    expect(await read()).toBe(true);
+
+    // A completed Season does not lock it.
+    await prisma.season.update({ where: { id: season.id }, data: { status: "completed" } });
+    expect(await read()).toBe(false);
+  });
+
   it("tells even a signed-out viewer whether there is a last game to recap", async () => {
     const id = await seedEvent();
     const read = async () => (await (await getEvent(ctx({ id }))).json()).hasLastGame;
