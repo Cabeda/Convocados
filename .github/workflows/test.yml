@@ -35,7 +35,6 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -59,7 +58,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -95,7 +93,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -131,7 +128,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -154,7 +150,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -220,7 +215,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -271,7 +265,6 @@ jobs:
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -313,7 +306,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -357,7 +349,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -408,7 +399,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -468,7 +458,6 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -490,7 +479,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -537,7 +525,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0
@@ -598,7 +585,6 @@ jobs:
       # The job needs the checkout for that: the gate used to be inline shell,
       # which is why it had no working tree.
       - uses: actions/checkout@v7
-        with:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           ref: v1.1.0

@@ -758,6 +758,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(existsSync(join(repoRoot, ".gitmodules")), ".gitmodules must not exist once Mordecai is consumed by ref").toBe(false);
   });
 
+  it("no step carries an empty `with:` mapping (GitHub rejects the file at load time)", () => {
+    // A `with:` left childless by scripted edits parses as null in YAML — and
+    // GitHub refuses the whole workflow file, so no `CI` check is ever
+    // created for the head. The yaml package cannot see this; assert shape.
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
+      const steps = Object.values(doc.jobs ?? {}).flatMap((job) => job.steps ?? []);
+      for (const [index, step] of steps.entries()) {
+        if (!("with" in step)) continue;
+        const withValue = (step as { with?: unknown }).with;
+        expect(
+          withValue !== null && typeof withValue === "object" && Object.keys(withValue).length > 0,
+          `${file} step ${index} (${String(step.uses ?? step.name ?? step.run ?? "?")}) has an empty with: mapping`,
+        ).toBe(true);
+      }
+    }
+  });
+
   it("the closing-keyword helper copies agree (runtime vs required check)", () => {
     const consumer = readFileSync(join(repoRoot, "scripts/check-pr-closing-keyword.mjs"), "utf8");
     const runtime = readFileSync(join(repoRoot, ".factory-runtime/scripts/check-pr-closing-keyword.mjs"), "utf8");
@@ -772,6 +790,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
     expect(hooks).toContain("MORDECAI_REF=v1.1.0");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    // Presence is not version: both scripts record the materialized ref and
+    // re-clone when it differs, so a pin bump cannot leave a stale runtime
+    // silently serving the pre-push gate.
+    expect(script).toContain(".factory-runtime/.mordecai-ref");
+    expect(hooks).toContain(".factory-runtime/.mordecai-ref");
   });
 
   it("forbids rebuilding what the checks already produced", () => {
