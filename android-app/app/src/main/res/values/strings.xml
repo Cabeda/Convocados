@@ -852,6 +852,7 @@
     <string name="story_ng_manage_error">Couldn\'t save the change. Check your connection and try again.</string>
     <string name="story_ng_manage_move_up">Move %1$s up</string>
     <string name="story_ng_manage_move_down">Move %1$s down</string>
+    <string name="story_ng_manage_drag">Move %1$s by dragging</string>
     <string name="story_ng_youre_out">You\'re out</string>
     <string name="story_ng_stay_out">Stay out</string>
     <string name="story_ng_rsvp_error">Couldn\'t save your answer. Check your connection and try again.</string>

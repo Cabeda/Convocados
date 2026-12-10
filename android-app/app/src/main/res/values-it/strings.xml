@@ -832,6 +832,7 @@
     <string name="story_ng_manage_error">Impossibile salvare la modifica. Controlla la connessione e riprova.</string>
     <string name="story_ng_manage_move_up">Sposta %1$s su</string>
     <string name="story_ng_manage_move_down">Sposta %1$s giù</string>
+    <string name="story_ng_manage_drag">Sposta %1$s trascinando</string>
     <string name="story_ng_youre_out">Sei fuori</string>
     <string name="story_ng_stay_out">Resta fuori</string>
     <string name="story_ng_rsvp_error">Impossibile salvare la risposta. Controlla la connessione e riprova.</string>
