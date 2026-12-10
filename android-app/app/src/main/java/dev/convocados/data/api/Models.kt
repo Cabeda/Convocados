@@ -423,6 +423,35 @@ data class PlayerRating(
     val mvpAwards: Int = 0,
 )
 
+/** One "know this player" pair: names (and photos) only, never a rating. */
+@Serializable
+data class KnowPlayerNext(
+    val done: Boolean = true,
+    val candidateName: String? = null,
+    val anchorName: String? = null,
+    val candidateImageUrl: String? = null,
+    val anchorImageUrl: String? = null,
+    val informativeVotes: Int = 0,
+    val votesNeeded: Int = 5,
+)
+
+@Serializable
+data class KnowPlayerVoteRequest(
+    val candidateName: String,
+    val anchorName: String,
+    /** "candidate" | "anchor" | "tie" | "skip" */
+    val choice: String,
+)
+
+@Serializable
+data class KnowPlayerVoteResponse(
+    val ok: Boolean = true,
+    val next: KnowPlayerNext = KnowPlayerNext(),
+)
+
+@Serializable
+data class KnowPlayerResetRequest(val candidateName: String)
+
 @Serializable
 data class PaginatedRatings(
     val data: List<PlayerRating> = emptyList(),

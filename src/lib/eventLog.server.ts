@@ -33,6 +33,7 @@ export type EventAction =
   | "history_elo_approved"
   | "rating_initial_set"
   | "rating_recalculated"
+  | "know_player_reset"
   | "rating_manual_enabled"
   | "rating_manual_disabled"
   | "player_archived"

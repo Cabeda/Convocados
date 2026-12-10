@@ -6,6 +6,7 @@ import { useT } from "~/lib/useT";
 import type { SuggestionPill } from "~/lib/suggestionPills";
 import { normalizeForMatch } from "~/lib/stringMatch";
 import { PlayerAvatar } from "../PlayerIdentity";
+import { KnowPlayerCard } from "../../KnowPlayerCard";
 import { playerInputPasswordManagerProps } from "../PlayerAutocomplete";
 import { controlBorder, tappable } from "./styles";
 import { isEmailLike, type FriendInput, type FriendResult } from "./useFriendActions";
@@ -15,6 +16,9 @@ const POSITIONS = [["", "positionNone"], ["GK", "positionGk"], ["DEF", "position
 const COLLAPSED_PILLS = 8;
 
 interface Props {
+  eventId: string;
+  /** Offer the optional ranking deck in-panel right after a successful add. */
+  rankGameEnabled?: boolean;
   /** "friend": add someone else. "self": a signed-out visitor adding just their own name. */
   variant?: "friend" | "self";
   /** The list is full: a new person goes on the bench. */
@@ -44,7 +48,7 @@ const toInput = (line: string): FriendInput => (isEmailLike(line) ? { email: lin
  * and one primary action. An invite link and "add several" are quiet text actions underneath.
  * It stays open after an add so the next person is one tap away; the close button is the only way out.
  */
-export function AddFriendPanel({ variant = "friend", full, positionsEnabled, suggestions, busy, onSubmit, onAddNamedEmail, onSubmitMany, onLink, onClose }: Props) {
+export function AddFriendPanel({ eventId, rankGameEnabled, variant = "friend", full, positionsEnabled, suggestions, busy, onSubmit, onAddNamedEmail, onSubmitMany, onLink, onClose }: Props) {
   const t = useT();
   const id = useId();
   const [several, setSeveral] = useState(false);
@@ -53,6 +57,12 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
   const [position, setPosition] = useState("");
   const [error, setError] = useState("");
   const [showAll, setShowAll] = useState(false);
+  // Whose deck is showing under the form: the just-added name, "" for the
+  // general queue after a bulk add, null for none.
+  const [rankFor, setRankFor] = useState<string | null>(null);
+  const offerRankGame = (name?: string) => {
+    if (rankGameEnabled && name && !isEmailLike(name)) setRankFor(name);
+  };
   // An email nobody has registered: who is it? Never the address as a name.
   const [namingEmail, setNamingEmail] = useState<string | null>(null);
   const [theirName, setTheirName] = useState("");
@@ -90,6 +100,7 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
     if (!out) return;
     if (out.ok) {
       setText(""); setPosition(""); setError("");
+      if (!self) offerRankGame((out as { name?: string }).name);
       // One person, themselves: done. A friend's panel stays open for the next one.
       if (self) onClose(); else refocus();
     }
@@ -101,13 +112,13 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
     if (!namingEmail || !theirName.trim()) return;
     const out = await onAddNamedEmail(namingEmail, theirName, position || undefined);
     if (!out) return;
-    if (out.ok) { setNamingEmail(null); setTheirName(""); setText(""); setPosition(""); setError(""); refocus(); } else setError(out.message);
+    if (out.ok) { offerRankGame(theirName.trim()); setNamingEmail(null); setTheirName(""); setText(""); setPosition(""); setError(""); refocus(); } else setError(out.message);
   };
 
   const addMany = async (inputs: FriendInput[]) => {
     const out = await onSubmitMany(inputs);
     if (!out) return;
-    if (out.stoppedAt === null) { setList(""); setError(""); refocus(); return; }
+    if (out.stoppedAt === null) { setList(""); setError(""); if (rankGameEnabled) setRankFor(""); refocus(); return; }
     // Keep what is left in the box, starting with the one that failed.
     setList(inputs.slice(out.stoppedAt).map((i) => i.name ?? i.email ?? "").join("\n"));
     setError(out.message);
@@ -230,6 +241,19 @@ export function AddFriendPanel({ variant = "friend", full, positionsEnabled, sug
       </Button>
       {full && (
         <Typography sx={{ mt: 1, ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngBenchExplain")}</Typography>
+      )}
+
+      {/* Optional ranking game for the player just added — inline, so the
+          field above stays usable for the next name while it is up. */}
+      {rankGameEnabled && rankFor !== null && (
+        <Box sx={{ mt: 2 }}>
+          <KnowPlayerCard
+            key={rankFor || "queue"}
+            eventId={eventId}
+            preferredCandidateName={rankFor || undefined}
+            onUnavailable={() => setRankFor(null)}
+          />
+        </Box>
       )}
 
       {!naming && !self && (

@@ -310,6 +310,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     teamBalance = teamBalanceView(filteredTeamResults, new Map(rows.map((r) => [r.name, r.rating])));
   }
 
+  // Games played per roster name, so organizer-only affordances (the re-rank
+  // entry) can gate on the window the server enforces. Counts only — never
+  // ratings — and only where competitive data or management already shows.
+  if (event.eloEnabled && (event.showCompetitiveData || viewerManages)) {
+    const gpRows = await prisma.playerRating.findMany({
+      where: { eventId: event.id, name: { in: playersPayload.map((p) => p.name) } },
+      select: { name: true, gamesPlayed: true },
+    });
+    const gpByName = new Map(gpRows.map((r) => [r.name, r.gamesPlayed]));
+    playersPayload = playersPayload.map((p) => ({ ...p, gamesPlayed: gpByName.get(p.name) ?? 0 }));
+  }
+
   // Post-game wrap-up status rides the initial payload so the UI can decide
   // whether to render the post-game banner without flashing it and hiding it
   // after a client-side fetch resolves. Only computed for authenticated
