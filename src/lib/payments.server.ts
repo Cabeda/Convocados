@@ -242,6 +242,9 @@ export interface RecordSelfReportedArgs {
   eventId: string;
   userId: string;
   playerName: string;
+  /** Optional exact share in euros (2dp). When set, overrides the maxPlayers-derived
+   *  share so the self-reported credit matches the actual GamePayment share. */
+  amount?: number;
 }
 
 export async function recordSelfReported(args: RecordSelfReportedArgs): Promise<void> {
@@ -249,7 +252,8 @@ export async function recordSelfReported(args: RecordSelfReportedArgs): Promise<
   const eventCost = await findEventCost(eventId);
   if (!eventCost) throw new Error(`No EventCost for event ${eventId}`);
 
-  const { gameId, shareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
+  const { gameId, shareCents: derivedShareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
+  const shareCents = args.amount !== undefined ? Math.round(args.amount * 100) : derivedShareCents;
 
   await postLedgerEntry({
     eventId,
@@ -329,6 +333,15 @@ export async function syncPaymentsForEvent(eventId: string): Promise<void> {
     select: { id: true, maxPlayers: true, ownerId: true, currentGameId: true },
   });
   if (!event) return;
+
+  // #2173: with a current Game the Game roll is the one live payment record.
+  // Reconcile it through the module that owns it instead of duplicating the
+  // roster into the legacy ledger. Lazy import: settlement imports this module.
+  if (event.currentGameId) {
+    const { syncGamePayments } = await import("./settlement.server");
+    await syncGamePayments(event.currentGameId, eventId);
+    return;
+  }
 
   // ADR 0016: the current Game's Roster, already filtered and split into active
   // spots and bench by the module that owns both — same source of truth as the

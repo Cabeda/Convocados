@@ -101,7 +101,10 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(admit, "factory-issue.yml must have an admit job").toBeDefined();
     const cond = (admit?.if ?? "").replace(/\s+/g, " ");
     expect(cond).toContain("github.event_name == 'workflow_dispatch'");
-    expect(cond).toContain("contains(github.event.label.name, 'ready-for-agent')");
+    expect(cond).toContain("github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')");
+    expect(cond).toContain("needs.intake.outputs.queued == 'true'");
+    expect(cond).toContain("!cancelled()");
+    expect(admit.needs).toBe("intake");
   });
 
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
