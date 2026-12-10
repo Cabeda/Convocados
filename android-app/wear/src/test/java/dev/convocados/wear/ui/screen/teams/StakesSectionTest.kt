@@ -31,6 +31,16 @@ class StakesSectionTest {
         composeRule.onNodeWithText("You +2 RP · 3 pts").assertExists()
         composeRule.onNodeWithText("Bob · Blues").assertExists()
         composeRule.onNodeWithText("+9").assertDoesNotExist()
+        composeRule.onNodeWithTag("stakes-counted-c1").assertTextEquals("Alice")
+        composeRule.onNodeWithTag("stakes-counted-c2").assertTextEquals("Bob")
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun `names the counting members on a square display too`() {
+        render(stakesPreview())
+        composeRule.onNodeWithTag("stakes-counted-c1").assertTextEquals("Alice")
+        composeRule.onNodeWithTag("stakes-counted-c2").assertTextEquals("Bob")
     }
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")

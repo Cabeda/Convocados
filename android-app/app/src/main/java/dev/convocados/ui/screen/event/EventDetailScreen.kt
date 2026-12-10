@@ -111,6 +111,7 @@ import dev.convocados.ui.screen.event.story.StakesSheet
 import dev.convocados.ui.screen.event.story.crewChips
 import dev.convocados.ui.screen.event.story.crewMapFromLineup
 import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewMembers
 import dev.convocados.ui.screen.event.story.liveCrewRoundScore
 import dev.convocados.ui.screen.event.story.scenarioAt
 import dev.convocados.ui.screen.event.story.stakeMap
@@ -1893,6 +1894,7 @@ fun EventDetailScreen(
                             val stakesCrews = remember(stakesData) { stakesData?.let { crewMapFromLineup(it.lineup) }.orEmpty() }
                             val livePoints = stakesScenario?.let { liveContribution(teamOneNames, teamTwoNames, it.outcome) }.orEmpty()
                             val liveCrewScore = liveCrewRoundScore(teamOneNames + teamTwoNames, stakesCrews, livePoints)
+                            val liveMembersByCrew = liveCrewMembers(teamOneNames + teamTwoNames, stakesCrews)
                             val crewNames = stakesCrews.mapNotNull { (name, crew) -> crew?.let { name to it.crewName } }.toMap()
                             var stakesOpen by rememberSaveable { mutableStateOf(false) }
                             if (teamsDrawn) {
@@ -1940,6 +1942,7 @@ fun EventDetailScreen(
                                     crewOf = { crewNames[it] },
                                     stakes = stakesScenario?.let { stakeMap(it, livePoints) }.orEmpty(),
                                     liveCrewScore = liveCrewScore,
+                                    liveCrewMembers = liveMembersByCrew,
                                     onDismiss = { stakesOpen = false },
                                 )
                             }
