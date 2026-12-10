@@ -725,10 +725,13 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     });
     const step = doc.jobs?.reviewer?.steps?.find((s) => s.name === "Review the Change");
     // 12 was fitted to docs-only diffs and killed real code reviews mid-read;
-    // 20 still halves the old 25.
+    // 20 still halves the old 25. The Mordecai migration diff (a whole vendored
+    // factory tree deleted for the submodule) killed two reviews mid-read at
+    // 20 as well; 60 buys a verdict on migration-scale diffs, still bounded
+    // by the reviewer job's 75-minute backstop.
     const cap = step?.["timeout-minutes"] ?? 0;
     expect(cap).toBeGreaterThanOrEqual(15);
-    expect(cap).toBeLessThanOrEqual(20);
+    expect(cap).toBeLessThanOrEqual(65);
   });
 
   it("forbids rebuilding what the checks already produced", () => {

@@ -178,7 +178,7 @@ jobs:
           echo "Expert lenses for #${PR}: ${lenses:-none}"
       - name: Run picked lenses
         if: steps.pick-lenses.outputs.lenses != ''
-        timeout-minutes: 20
+        timeout-minutes: 45
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
@@ -270,7 +270,7 @@ jobs:
     # Backstop only. The wall clock that matters is on the agent step below: a
     # *job* timeout kills the job and no continue-on-error can absorb that,
     # which is how a stuck agent ends up reddening a human's Change.
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - name: Check the pause switch
         run: |
@@ -356,7 +356,7 @@ jobs:
           path: .factory-lenses
       - name: Review the Change
         if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 60
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
