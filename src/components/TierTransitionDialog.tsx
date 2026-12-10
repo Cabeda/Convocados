@@ -44,16 +44,17 @@ interface TierTransition {
   kind: "up" | "down";
   from: number;
   to: number;
-  toNext: number;
 }
 
 /**
- * Full-screen modal for a Season Rank tier change (ADR 0031 / dex l5m5ao3p).
- * UP: earned-competence celebration + to-go next tier. DOWN: calm fresh start
- * + path back. Fires once per transition, tracked per Season in localStorage.
+ * Full-screen modal for a Season Rank tier change (ADR 0031, ADR 0058).
+ * UP: earned-competence celebration. DOWN: calm note that the Season's cut-offs moved
+ * (RP only ever grows, so a lower Tier means the cut-offs scaled) + the way back.
+ * Every member has a Tier from game one, so there is no provisional case. Fires once per
+ * transition, tracked per Season in localStorage.
  */
 export function TierTransitionDialog({ players, seasonId, youName }: {
-  players: { name: string; tier: number; display: number; provisional: boolean }[];
+  players: { name: string; tier: number }[];
   seasonId: string;
   youName?: string | null;
 }) {
@@ -64,7 +65,7 @@ export function TierTransitionDialog({ players, seasonId, youName }: {
   useEffect(() => {
     if (!youName) return;
     const you = players.find((p) => p.name === youName);
-    if (!you || you.provisional) return;
+    if (!you) return;
     const key = `rank:tier:${seasonId}:${youName}`;
     const prevRaw = (() => {
       try {
@@ -78,7 +79,7 @@ export function TierTransitionDialog({ players, seasonId, youName }: {
     if (prevRaw === undefined || prevRaw === null) return;
     const prev = Number.parseInt(prevRaw, 10);
     if (Number.isNaN(prev) || prev === you.tier) return;
-    setTransition({ kind: you.tier > prev ? "up" : "down", from: prev, to: you.tier, toNext: 0 });
+    setTransition({ kind: you.tier > prev ? "up" : "down", from: prev, to: you.tier });
     setOpen(true);
   }, [players, seasonId, youName]);
 
@@ -91,7 +92,7 @@ export function TierTransitionDialog({ players, seasonId, youName }: {
       <DialogContent sx={{ position: "relative", overflow: "hidden", py: 4 }}>
         {up && <Confetti />}
         <Box sx={{ position: "relative" }}>
-          <Stack spacing={1.5} alignItems="center" sx={{ textAlign: "center" }}>
+          <Stack spacing={1.5} sx={{ alignItems: "center", textAlign: "center" }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
               <Badge tier={transition.from} size={52} />
               {up ? <ArrowUpwardIcon sx={{ color: c }} /> : <Typography sx={{ color: "text.secondary" }}>→</Typography>}

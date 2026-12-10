@@ -3,7 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { authorizeEventMutation, eventMutationDenied } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { announceEventDetailsChange } from "../../../../lib/eventDetailsAnnouncement.server";
-import { syncOccurrenceTime } from "../../../../lib/advanceOccurrence.server";
+import { updateOccurrenceTime } from "../../../../lib/advanceOccurrence.server";
 import {
   anchorDayOf,
   parseRecurrenceRule,
@@ -74,12 +74,11 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Nothing to update." }, { status: 400 });
   }
 
-  await prisma.event.update({ where: { id: params.id as string }, data: updates });
-
   // A moved occurrence drags its stored deadline and reminder jobs with it.
-  if (updates.dateTime) {
-    await syncOccurrenceTime(event, { dateTime: updates.dateTime });
-  }
+  // The time and its deadline share one UPDATE, so the sweep can never see the
+  // new time with the old, already-due deadline.
+  await updateOccurrenceTime(event, updates);
+
   const eventId = params.id as string;
   const actor = authz.session?.user?.name ?? null;
   const actorId = authz.session?.user?.id ?? null;

@@ -9,25 +9,12 @@ import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { detectLocale } from "~/lib/i18n";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
+import type { ApiResponse } from "~/lib/api/client";
 import { formatDateInTz } from "~/lib/timezones";
 import { NOTIFICATIONS_CHANGED } from "~/lib/notificationEvents";
 
-interface NotificationRow {
-  id: string;
-  type: string;
-  title: string;
-  body: string;
-  url: string | null;
-  readAt: string | null;
-  createdAt: string;
-}
-
-interface Feed {
-  notifications: NotificationRow[];
-  unreadCount: number;
-  nextCursor: string | null;
-  hasMore: boolean;
-}
+/** The feed's transport shape comes from the API description, not a local copy. */
+type Feed = ApiResponse<"GET /api/me/notifications">;
 
 /**
  * The in-app feed, on the web (#1560). Rows are the same ones Android shows:
@@ -45,7 +32,7 @@ export default function NotificationsPage() {
 
   const load = async () => {
     try {
-      setFeed((await apiRequest("GET /api/me/notifications")) as unknown as Feed);
+      setFeed(await apiRequest("GET /api/me/notifications"));
     } catch (loadError) {
       // A failed load must not render an error object as a feed.
       if (loadError instanceof ApiError && loadError.status === 401) { setNeedsSignIn(true); return; }

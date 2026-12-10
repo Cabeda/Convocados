@@ -93,6 +93,34 @@ export function isSeasonCurrent(season: { status: string } & SeasonWindow, now =
 }
 
 /**
+ * The Season covering `at`: active, with today inside its window (date-only,
+ * the same rule `isCurrent` displays). Null when the Event has none.
+ */
+export async function findActiveSeason(eventId: string, at = new Date()): Promise<{ id: string; name: string } | null> {
+  const seasons = await prisma.season.findMany({
+    where: { eventId, status: "active" },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, name: true, status: true, registrationOpensAt: true, registrationClosesAt: true },
+  });
+  const season = seasons.find((candidate) => isSeasonCurrent(candidate, at));
+  return season ? { id: season.id, name: season.name } : null;
+}
+
+/**
+ * The Season that locks competition settings: any active or under-review
+ * Season, regardless of today's date (ADR 0031 §12). This is the same
+ * predicate `PUT /api/events/:id/competition` enforces with its 409, so the
+ * UI can reflect the lock before attempting a doomed write.
+ */
+export async function findCompetitionLock(eventId: string): Promise<{ id: string; name: string; status: string } | null> {
+  return prisma.season.findFirst({
+    where: { eventId, status: { in: ["active", "review"] } },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, name: true, status: true },
+  });
+}
+
+/**
  * Attendance window for season recommendations and candidate stats: the
  * season period up to now. Future games have not been played yet, so they
  * never count toward attendance.

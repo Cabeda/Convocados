@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-12-03
+**Superseded in part by** [ADR 0058](./0058-season-rank-points-are-season-points.md): the payout clamp, the provisional fast K and the per-Season percentile Tier edges are replaced by 3/1/0 Rank Points and scaled Tier cut-offs. Starting every player at 0 stands.
 **Supersedes:** the seeding, soft-reset, signed-hidden-Rank and frozen-tier-edge parts of
 [ADR 0031](./0031-seasonal-rank-ladder.md). The ladder, the Rank Point unit, the payout
 clamp and the provisional fast K are unchanged.

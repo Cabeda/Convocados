@@ -36,6 +36,9 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     // needed to tell "never asked" (OFF) from "permanently denied" (BLOCKED),
     // since shouldShowRationale is false in both cases before the first ask.
     private val NOTIF_PERM_REQUESTED_KEY = booleanPreferencesKey("notification_permission_requested")
+    // When the event page's quiet push row was dismissed; hidden for a cooldown so
+    // a viewer who does not want notifications is not asked on every game.
+    private val EVENT_PUSH_DISMISSED_AT_KEY = longPreferencesKey("event_push_dismissed_at")
 
     val locale: Flow<String> = context.dataStore.data.map { it[LOCALE_KEY] ?: "en" }
 
@@ -99,6 +102,14 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
 
     suspend fun markNotificationPermissionRequested() {
         context.dataStore.edit { it[NOTIF_PERM_REQUESTED_KEY] = true }
+    }
+
+    /** Epoch millis of the last dismissal of the event page's push row; 0 means never dismissed. */
+    val eventPushDismissedAt: Flow<Long> =
+        context.dataStore.data.map { it[EVENT_PUSH_DISMISSED_AT_KEY] ?: 0L }
+
+    suspend fun dismissEventPushRow(nowMs: Long) {
+        context.dataStore.edit { it[EVENT_PUSH_DISMISSED_AT_KEY] = nowMs }
     }
 
     // #1166: epoch-ms until which the "Add your other games" Home prompt stays

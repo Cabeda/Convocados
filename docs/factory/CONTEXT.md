@@ -25,7 +25,7 @@ _Avoid_: ticket (use Issue), bug (an Issue may be a bug, a feature, or a chore)
 ## Fixer
 The agent that repairs an existing Change after Review findings or a red Gate, reproducing
 the defect with a test that fails first. It answers the Reviewer on the Change's own branch,
-for at most three rounds. Past that the disagreement is Cabeda's, because two machines
+for at most ten rounds. Past that the disagreement is Cabeda's, because two machines
 arguing is not convergence.
 _Avoid_: triager (it does the work), auto-fixer (the name hides the reproduction contract), bot
 

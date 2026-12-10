@@ -2,7 +2,7 @@
 #
 # Two machines arguing forever is not convergence, so the loop is bounded: the
 # Reviewer states findings, the Fixer answers them on the same branch, and after
-# three rounds the disagreement is Cabeda's. The round count lives on GitHub
+# ten rounds the disagreement is Cabeda's. The round count lives on GitHub
 # (`scripts/factory/attempt.ts` reads it from the PR's own comments), so a run
 # that dies does not get a free round. That ledger also bounds a nastier loop: a
 # failing run of *this* workflow completes a check suite on the branch, which
@@ -370,7 +370,7 @@ jobs:
           REPAIR_PROMPT: |
             Repair pull request #${{ needs.ledger.outputs.pr }} as the Fixer, in repair mode.
 
-            Follow `.opencode/agents/fixer.md`. This is one of three rounds; the round is already
+            Follow `.opencode/agents/fixer.md`. This is one of ten rounds; the round is already
             recorded on the Change. The workspace is already checked out on the Change's branch,
             and your token is read-only: commit, do not push, and do not comment.
 
@@ -436,15 +436,17 @@ jobs:
           # the round's work stranded on a stray branch after its Attempt was
           # spent. Move the Change's branch to HEAD, but only as a fast-forward.
           bash scripts/factory/sync-round-branch.sh "$branch"
+          # A round that only rewrote the Change body has nothing to push, and
+          # moving the head to publish it would spend a fresh signed review on a
+          # tree nobody changed. The push job publishes the body against the
+          # head the ledger captured, so only the validation result travels
+          # beside it.
+          if [ "${{ steps.validation.outcome }}" = "success" ]; then
+            printf 'validated\n' > .factory-handoff/validated
+          fi
           if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
-            if [ "${{ steps.validation.outcome }}" = "success" ] && [ -f .factory-handoff/pr-body.md ]; then
-              git -c user.name="convocarados-factory[bot]" -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
-                commit --allow-empty -m "factory: refresh repair description for PR #${{ needs.ledger.outputs.pr }}"
-              bash scripts/factory/sync-round-branch.sh "$branch"
-            else
-              echo "Round made no commits on $branch."
-              exit 0
-            fi
+            echo "Round made no commits on $branch."
+            exit 0
           fi
           # Name the ref. A range bundle (`origin/$branch..HEAD`) stores the tip
           # as `HEAD` and no other ref, so the push job's fetch of
@@ -471,6 +473,10 @@ jobs:
     if: >-
       always() &&
       needs.ledger.outputs.run == 'true'
+    # Set when the round published a new description without moving the head.
+    # The recheck job starts the review that the missing push event would have.
+    outputs:
+      recheck: ${{ steps.publish.outputs.recheck }}
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 15
@@ -499,6 +505,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","issues":"write","pull_requests":"write"}'
       - name: Push the round and post its reply
+        id: publish
         env:
           GH_TOKEN: ${{ steps.push-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
@@ -515,6 +522,31 @@ jobs:
           case "$current" in 0) ;; 10) exit 0 ;; *) exit "$current" ;; esac
           if [ "$ROUND_RESULT" != "success" ]; then
             mkdir -p "$HANDOFF_DIR"
+            # What failed decides who answers it. A round that died mechanically
+            # is not a disagreement for the owner, and holding it cost nothing
+            # but made a transient fault permanent while the Attempt budget was
+            # almost untouched (#2247: a lower-case `## Merge danger`; #2233: the
+            # model provider's balance). With a round left, leave the Change
+            # pickable so the next scheduled round retries it — the budget, not
+            # this branch, is what ends the loop.
+            kind="$(HANDOFF_DIR="$HANDOFF_DIR" node --input-type=module -e '
+              import {readFileSync} from "node:fs";
+              import {blockKind} from "./scripts/factory/block-report.ts";
+              const dir = process.env.HANDOFF_DIR;
+              const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
+              console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")));
+            ')"
+            if [ "$kind" = "technical" ] && node scripts/factory/attempt.ts "$PR" review > /dev/null; then
+              {
+                echo "<!-- factory:retry -->"
+                echo "**Round failed mechanically; retrying.** It did not finish, so nothing was published and the review is unanswered. The Attempt it spent is recorded; the next scheduled round picks the Change up again."
+                echo
+                echo "Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              } > "$HANDOFF_DIR/decision.md"
+              if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
+              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              exit 0
+            fi
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
             node --input-type=module -e '
               import {readFileSync, writeFileSync} from "node:fs";
@@ -539,12 +571,18 @@ jobs:
             *) echo "Refusing a branch that is not factory/*: $BRANCH" >&2; exit 1 ;;
           esac
 
+          # Publish the body against the head the ledger captured, before any
+          # push. A body-only round therefore updates the Change without moving
+          # the head, so no reviewer pays to read a tree that did not change.
+          if [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/pr-body.md" ]; then
+            node scripts/factory/round-publication.ts publish-body
+          fi
+
           pushed=0
           if [ -f "$HANDOFF_DIR/round.bundle" ]; then
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then
-              node scripts/factory/round-publication.ts publish-body
               gh auth setup-git
               git push origin "$BRANCH"
               pushed=1
@@ -559,4 +597,28 @@ jobs:
             bash scripts/factory/retire-stray-round-prs.sh "$BRANCH" \
               || echo "::warning title=Stray round PR::could not retire the action's own PR"
           fi
+          # No head moved, so no push event will start the next review. Ask for
+          # one: the description is what the reviewer judges for honesty, and a
+          # body-only repair must not leave a standing refusal on the same tree.
+          if [ "$pushed" = "0" ] && [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/pr-body.md" ]; then
+            echo "recheck=true" >> "$GITHUB_OUTPUT"
+          fi
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/reply.md"
+
+  # A description-only round moves no head, so the push event that normally
+  # starts the next review never happens. This starts it, with `actions: write`
+  # on its own token — the same scope the reviewer's `relay` job uses — instead
+  # of widening the App token that pushes code.
+  recheck:
+    needs: [ledger, push]
+    if: needs.push.outputs.recheck == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    steps:
+      - name: Start a review of the unchanged head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+        run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"

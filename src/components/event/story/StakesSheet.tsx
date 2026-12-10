@@ -2,6 +2,7 @@ import { Box, Dialog, IconButton, ToggleButton, ToggleButtonGroup, Typography, u
 import CloseIcon from "@mui/icons-material/Close";
 import { useLocale } from "~/lib/useT";
 import { OUTCOMES, type MatchOutcome } from "~/lib/stakesPreview";
+import { TIER_NAMES } from "~/lib/seasonRank";
 import StakesPreview from "../../StakesPreview";
 import type { PlayerStake } from "../../team/types";
 import type { useTeamsState } from "./useTeamsState";
@@ -34,6 +35,8 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
     outcome === "teamOne" ? t("stakesPreviewOutcomeOne", { team: teamNames[0] })
       : outcome === "teamTwo" ? t("stakesPreviewOutcomeTwo", { team: teamNames[1] }) : t("stakesPreviewOutcomeDraw");
   const mine = viewerName ? stakeOf(viewerName) : undefined;
+  const signed = (n: number) => (n >= 0 ? `+${n}` : String(n));
+  const tierName = (tier: number) => TIER_NAMES[tier] ?? "";
 
   return (
     <Dialog
@@ -57,19 +60,26 @@ export function StakesSheet({ open, onClose, stakes, teamNames, crewOf, stakeOf,
             ))}
           </ToggleButtonGroup>
         )}
-        <StakesPreview seasonName={data.seasonName} roundAvailable={data.roundAvailable} roundsCounted={data.roundsCounted} scenario={stakes.scenario} liveRoundScore={stakes.liveCrewScore} />
+        <StakesPreview seasonName={data.seasonName} roundAvailable={data.roundAvailable} roundsCounted={data.roundsCounted} scenario={stakes.scenario} liveRoundScore={stakes.liveCrewScore} liveMembers={stakes.liveMembers} />
         {mine && data.rankEnabled && (
           <Typography data-testid="stakes-you" sx={{ mt: 1.5, ...typo.caption }}>
-            {mine.provisional ? t("seasonRankProvisional") : t("stakesPreviewRankDelta", { delta: `${mine.rpDelta > 0 ? "+" : ""}${mine.rpDelta}` })}
-            {" · "}{t("stakesPreviewPts", { n: mine.contribution })}
+            {t("stakesPreviewYou", { delta: signed(mine.rpDelta), rp: mine.rankAfter, place: mine.placeAfter, tier: tierName(mine.tierAfter) })}
+            {mine.tierAfter > mine.tierBefore ? ` · ${t("stakesPreviewTierUp", { tier: tierName(mine.tierAfter) })}` : ""}
           </Typography>
+        )}
+        {stakes.scenario && data.rankEnabled && (
+          <Typography data-testid="stakes-place-note" sx={{ mt: 1.5, color: "text.secondary", ...typo.fine }}>{t("stakesPreviewPlaceNote")}</Typography>
         )}
         {stakes.scenario && (
           <Box component="ul" sx={{ listStyle: "none", m: 0, mt: 1.5, p: 0 }}>
             {stakes.scenario.players.map((p) => (
               <Box component="li" key={p.name} sx={{ display: "flex", justifyContent: "space-between", gap: 1, minHeight: 32, alignItems: "center", ...typo.caption }}>
                 <span>{p.name}{crewOf(p.name) ? <Box component="span" sx={{ color: "text.secondary" }}> · {crewOf(p.name)}</Box> : null}</span>
-                <Box component="span" sx={{ color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>{t("stakesPreviewPts", { n: stakeOf(p.name)?.contribution ?? p.contribution })}</Box>
+                <Box component="span" sx={{ color: "text.secondary", fontVariantNumeric: "tabular-nums", textAlign: "right" }}>
+                  {data.rankEnabled && p.name === viewerName
+                    ? t("stakesPreviewRow", { delta: signed(p.rpDelta), place: p.placeAfter })
+                    : t("stakesPreviewPts", { n: stakeOf(p.name)?.contribution ?? p.contribution })}
+                </Box>
               </Box>
             ))}
           </Box>

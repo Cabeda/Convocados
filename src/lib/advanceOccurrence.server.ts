@@ -23,36 +23,86 @@ export type EventForAdvance = Prisma.EventGetPayload<{
   include: { teamResults: { include: { members: true } } };
 }>;
 
+export type OccurrenceEvent = {
+  id: string;
+  isRecurring: boolean;
+  dateTime: Date;
+  durationMinutes: number;
+  currentGameId?: string | null;
+};
+
+export type OccurrenceTimeData = {
+  dateTime?: Date;
+  durationMinutes?: number;
+  timezone?: string;
+  recurrenceRule?: string | null;
+  title?: string;
+  location?: string;
+  sport?: string;
+  maxPlayers?: number;
+  isPublic?: boolean;
+};
+
 /**
- * Keep a moved occurrence's stored deadline and reminder jobs in step.
+ * Persist an occurrence-time edit and the deadline the advance sweep reads in
+ * one UPDATE (#1798), then move the current Game and re-arm reminders.
  *
- * `nextResetAt` is a stored copy of `dateTime + durationMinutes` and the only
- * deadline the advance sweep reads. Rescheduling or re-timing an occurrence
- * without recomputing it leaves the old deadline live, so the sweep advances
- * the occurrence the organizer just moved (phantom history, cleared teams).
- * Recurring Events own a deadline; every occurrence-time edit must call this.
+ * `nextResetAt` is a stored copy of `dateTime + durationMinutes`. Writing it in
+ * a second statement leaves a window where the sweep reads the new `dateTime`
+ * with the old, already-due deadline and advances the occurrence the organizer
+ * just moved — the phantom game this issue is about. Recurring Events own a
+ * deadline; every occurrence-time edit goes through here.
+ */
+export async function updateOccurrenceTime(
+  event: OccurrenceEvent,
+  data: OccurrenceTimeData,
+): Promise<void> {
+  const dateTime = data.dateTime ?? event.dateTime;
+  const durationMinutes = data.durationMinutes ?? event.durationMinutes;
+  // Only an occurrence-time edit owns the deadline. A title or timezone edit
+  // must not arm a legacy recurring Event whose nextResetAt is still null: the
+  // sweep would treat it as due and advance an occurrence nobody moved.
+  const occurrenceChanged =
+    data.dateTime !== undefined || data.durationMinutes !== undefined;
+  const nextResetAt =
+    event.isRecurring && occurrenceChanged
+      ? new Date(dateTime.getTime() + durationMinutes * 60_000)
+      : null;
+
+  await prisma.event.update({
+    where: { id: event.id },
+    data: { ...data, ...(nextResetAt ? { nextResetAt } : {}) },
+  });
+
+  await syncOccurrenceTime(event, {
+    dateTime: data.dateTime,
+    durationMinutes: data.durationMinutes,
+  });
+}
+
+/**
+ * Move a moved occurrence's reminder jobs and current Game with it.
+ *
+ * Call after `updateOccurrenceTime` has stored the Event's new time and
+ * deadline. The current Game row is the live instant for the home pay prompt,
+ * the invitation inbox, invite expiry, payer instructions and the history
+ * mirror, so a moved occurrence must move it too. Played is revivable — an
+ * explicit edit re-times the Game and derives its phase from the new clock
+ * (#2002) — but a cancellation is terminal: the cancelled Game and the
+ * GameHistory snapshot taken at cancel time record a skipped occurrence, so
+ * neither date moves.
  */
 export async function syncOccurrenceTime(
-  event: {
-    id: string;
-    isRecurring: boolean;
-    dateTime: Date;
-    durationMinutes: number;
-    currentGameId?: string | null;
-  },
+  event: OccurrenceEvent,
   changes: { dateTime?: Date; durationMinutes?: number },
 ): Promise<void> {
   const dateTime = changes.dateTime ?? event.dateTime;
   const durationMinutes = changes.durationMinutes ?? event.durationMinutes;
 
-  if (event.isRecurring) {
-    const nextResetAt = new Date(dateTime.getTime() + durationMinutes * 60_000);
-    await prisma.event.update({ where: { id: event.id }, data: { nextResetAt } });
-  }
-
   const timeChanged =
     dateTime.getTime() !== event.dateTime.getTime() ||
     durationMinutes !== event.durationMinutes;
+
   if (timeChanged) {
     // The occurrence the organizer just moved is the clock the phase reads, so
     // an explicit move may reset the current Game backwards.
@@ -61,15 +111,14 @@ export async function syncOccurrenceTime(
         where: { id: event.currentGameId },
         select: { id: true, status: true },
       });
-      if (game) {
+      // A cancelled Game records the occurrence that was skipped: re-timing it
+      // would detach the GameHistory snapshot taken at cancel time from its
+      // mirror match and rewrite a result nobody can play. Leave it alone.
+      if (game && game.status !== "cancelled") {
         // An explicit edit re-times the Game, so classify from the new clock
         // rather than the reader's sticky "played": a Game moved into the live
-        // window (or extended past now) must become visible again. Only a
-        // cancellation is terminal.
-        const phase =
-          game.status === "cancelled"
-            ? "cancelled"
-            : gamePhase({ dateTime, status: null }, durationMinutes);
+        // window (or extended past now) must become visible again.
+        const phase = gamePhase({ dateTime, status: null }, durationMinutes);
         await prisma.game.update({
           where: { id: game.id },
           data: { dateTime, status: phase },

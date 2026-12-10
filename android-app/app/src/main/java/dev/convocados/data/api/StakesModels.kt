@@ -53,8 +53,15 @@ data class StakesPlayer(
     val crewName: String? = null,
     /** 3 for a win, 1 for a draw, 0 for a loss. */
     val contribution: Int = 0,
+    /** Exact RP this result pays: +3 win, +1 draw, +0 loss. */
     val rpDelta: Int = 0,
-    val provisional: Boolean = false,
+    /** RP before and after the result (RP = the Season's points). */
+    val rankBefore: Int = 0,
+    val rankAfter: Int = 0,
+    val tierBefore: Int = 0,
+    val tierAfter: Int = 0,
+    /** The shared Place this result would give; 0 from a server that predates Places. */
+    val placeAfter: Int = 0,
     /** Places climbed on the Rank ladder (positive = up). */
     val passed: Int = 0,
 )

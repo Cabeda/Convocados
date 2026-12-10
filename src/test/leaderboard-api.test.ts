@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET as getLeaderboard } from "~/pages/api/events/[id]/history/leaderboard/index";
 
@@ -338,5 +338,79 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     const body = await response.json();
     expect(body.gamesCount).toBe(2);
     expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ played: 2, points: 6 });
+  });
+
+  describe("Season goals, assists, MVP awards and per-game results", () => {
+    async function seedSeasonWithStats() {
+      const event = await prisma.event.create({ data: { title: "Stats", location: "Pitch", dateTime: new Date("2026-02-01") } });
+      const season = await prisma.season.create({
+        data: { eventId: event.id, name: "Stats League", status: "active", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-01-31") },
+      });
+      for (const name of ["Alice", "Bob"]) {
+        const user = await prisma.user.create({ data: { id: `stats-${name}`, name, email: `stats-${name}@test.com` } });
+        const player = await prisma.eventPlayer.create({ data: { eventId: event.id, name, userId: user.id } });
+        await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: player.id, userId: user.id } });
+      }
+      const snapshot = JSON.stringify([{ team: "A", players: [{ name: "Alice" }] }, { team: "B", players: [{ name: "Bob" }] }]);
+      const g1 = await prisma.gameHistory.create({ data: { eventId: event.id, dateTime: new Date("2026-01-05"), status: "played", scoreOne: 3, scoreTwo: 1, teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot } });
+      const g2 = await prisma.gameHistory.create({ data: { eventId: event.id, dateTime: new Date("2026-01-12"), status: "played", scoreOne: 1, scoreTwo: 1, teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot } });
+      // Outside the Season window: must not count.
+      const outside = await prisma.gameHistory.create({ data: { eventId: event.id, dateTime: new Date("2026-03-05"), status: "played", scoreOne: 5, scoreTwo: 0, teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot } });
+      return { event, season, g1, g2, outside };
+    }
+
+    it("sums goals (count, no own goals), assists and MVP awards inside the Season, per game and in total", async () => {
+      const { event, season, g1, g2, outside } = await seedSeasonWithStats();
+      await prisma.matchEvent.createMany({
+        data: [
+          { gameHistoryId: g1.id, type: "goal", team: "one", scorerName: "alice", count: 2, assistName: "Bob" },
+          { gameHistoryId: g1.id, type: "goal", team: "one", scorerName: "Alice", assistName: null },
+          { gameHistoryId: g1.id, type: "goal", team: "two", scorerName: "Bob" },
+          // An own goal credits no goal to its scorer.
+          { gameHistoryId: g2.id, type: "goal", team: "two", scorerName: "Alice", ownGoal: true },
+          { gameHistoryId: g2.id, type: "goal", team: "two", scorerName: "Bob" },
+          { gameHistoryId: outside.id, type: "goal", team: "one", scorerName: "Alice", count: 5 },
+        ],
+      });
+      const vote = (gameHistoryId: string, voter: string, votedFor: string) => ({
+        gameHistoryId, voterPlayerId: `v-${voter}-${gameHistoryId}`, voterName: voter, votedForPlayerId: `p-${votedFor}`, votedForName: votedFor,
+      });
+      await prisma.mvpVote.createMany({
+        data: [
+          vote(g1.id, "Alice", "Bob"), vote(g1.id, "Bob", "Alice"), vote(g1.id, "Carol", "Alice"), // Alice wins g1
+          vote(g2.id, "Alice", "Bob"), vote(g2.id, "Bob", "Alice"), // tie: both are MVP of g2
+          vote(outside.id, "Alice", "Alice"),
+        ],
+      });
+
+      const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+      const alice = body.players.find((p: { name: string }) => p.name === "Alice");
+      const bob = body.players.find((p: { name: string }) => p.name === "Bob");
+      expect(alice).toMatchObject({ goals: 3, assists: 0, mvp: 2 });
+      expect(bob).toMatchObject({ goals: 2, assists: 1, mvp: 1 });
+      expect(alice.games.map((g: { gameId: string; goals: number; mvp: boolean; rp: number }) => [g.gameId, g.goals, g.mvp, g.rp]))
+        .toEqual([[g1.id, 3, true, 3], [g2.id, 0, true, 1]]);
+      expect(bob.games[0]).toMatchObject({ gameId: g1.id, goals: 1, assists: 1, mvp: false, rp: 0, side: 2, ownScore: 1, opponentScore: 3, result: "L" });
+    });
+
+    it("uses one query for events and one for votes however many games there are", async () => {
+      const { event, season, g1 } = await seedSeasonWithStats();
+      await prisma.matchEvent.create({ data: { gameHistoryId: g1.id, type: "goal", team: "one", scorerName: "Alice" } });
+      const events = vi.spyOn(prisma.matchEvent, "findMany");
+      const votes = vi.spyOn(prisma.mvpVote, "findMany");
+      await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+      expect(events).toHaveBeenCalledTimes(1);
+      expect(votes).toHaveBeenCalledTimes(1);
+      events.mockRestore();
+      votes.mockRestore();
+    });
+
+    it("keeps scores, goals and per-game data hidden when competitive data is hidden", async () => {
+      const { event, season, g1 } = await seedSeasonWithStats();
+      await prisma.matchEvent.create({ data: { gameHistoryId: g1.id, type: "goal", team: "one", scorerName: "Alice" } });
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+      const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+      expect(body).toMatchObject({ hidden: true, players: [], crews: [] });
+    });
   });
 });

@@ -201,3 +201,57 @@ describe("GET season reopen gating", () => {
     expect(body.season.hasOtherLiveSeason).toBe(false);
   });
 });
+
+describe("PATCH season update — expected games follow the window of a running Season", () => {
+  async function seedRecurringEvent() {
+    const event = await seedEvent();
+    return prisma.event.update({
+      where: { id: event.id },
+      data: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "TU" }) },
+    });
+  }
+
+  it("recomputes expectedGames when an active Season's window changes", async () => {
+    const event = await seedRecurringEvent();
+    const season = await seedSeason(event.id, "active");
+    await prisma.season.update({ where: { id: season.id }, data: { expectedGames: 2 } });
+    mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
+
+    const response = await patchSeason(context({ id: event.id, seasonId: season.id }, "PATCH", {
+      action: "update",
+      registrationOpensAt: "2026-01-01T00:00:00.000Z",
+      registrationClosesAt: "2026-01-28T00:00:00.000Z",
+    }));
+
+    expect(response.status).toBe(200);
+    // 28 inclusive days, weekly = 4 games.
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))?.expectedGames).toBe(4);
+  });
+
+  it("leaves expectedGames alone when only the name changes", async () => {
+    const event = await seedRecurringEvent();
+    const season = await seedSeason(event.id, "active");
+    await prisma.season.update({ where: { id: season.id }, data: { expectedGames: 9 } });
+    mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
+
+    const response = await patchSeason(context({ id: event.id, seasonId: season.id }, "PATCH", { action: "update", name: "Renamed" }));
+
+    expect(response.status).toBe(200);
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))?.expectedGames).toBe(9);
+  });
+
+  it("does not store expectedGames for a Season still in registration", async () => {
+    const event = await seedRecurringEvent();
+    const season = await seedSeason(event.id, "registration");
+    mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
+
+    const response = await patchSeason(context({ id: event.id, seasonId: season.id }, "PATCH", {
+      action: "update",
+      registrationOpensAt: "2026-01-01T00:00:00.000Z",
+      registrationClosesAt: "2026-01-28T00:00:00.000Z",
+    }));
+
+    expect(response.status).toBe(200);
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))?.expectedGames).toBeNull();
+  });
+});

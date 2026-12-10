@@ -30,36 +30,93 @@ class ModelsTest {
         val status = json.decodeFromString<PostGameStatus>(
             """
             {"gameEnded":true,"hasScore":true,"seasonRank":{
-              "seasonId":"s1","seasonName":"Spring Season","counted":true,"delta":32,
-              "before":1500,"after":1532,"tierBefore":1,"tierAfter":1,
-              "provisional":false,"gamesThisSeason":5,
-              "edges":[0,1000,1600,2000,2300,2600]}}
+              "seasonId":"s1","seasonName":"Spring Season","counted":true,"delta":3,
+              "before":6,"after":9,"tierBefore":1,"tierAfter":2,
+              "provisional":false,"gamesThisSeason":5,"place":2,"placeBefore":3,
+              "edges":[0,2,5,8,11,14]}}
             """.trimIndent()
         )
         val rank = status.seasonRank!!
         assertEquals("s1", rank.seasonId)
         assertEquals("Spring Season", rank.seasonName)
         assertEquals(true, rank.counted)
-        assertEquals(32.0, rank.delta, 0.0)
-        assertEquals(1500.0, rank.before, 0.0)
-        assertEquals(1532.0, rank.after, 0.0)
+        assertEquals(3.0, rank.delta, 0.0)
+        assertEquals(6.0, rank.before, 0.0)
+        assertEquals(9.0, rank.after, 0.0)
         assertEquals(1, rank.tierBefore)
-        assertEquals(1, rank.tierAfter)
-        assertEquals(false, rank.provisional)
+        assertEquals(2, rank.tierAfter)
+        assertEquals(2, rank.place)
+        assertEquals(3, rank.placeBefore)
         assertEquals(5, rank.gamesThisSeason)
-        assertEquals(listOf(0.0, 1000.0, 1600.0, 2000.0, 2300.0, 2600.0), rank.edges)
+        assertEquals(listOf(0.0, 2.0, 5.0, 8.0, 11.0, 14.0), rank.edges)
     }
 
     @Test
-    fun `decodes provisional seasonRank and defaults missing fields`() {
+    fun `reads a seasonRank from an older server and defaults the new fields`() {
+        // An older server still sends `provisional`; it is ignored, and Place is simply unknown.
         val status = json.decodeFromString<PostGameStatus>(
             """{"seasonRank":{"seasonId":"s1","counted":true,"provisional":true,"gamesThisSeason":2}}"""
         )
         val rank = status.seasonRank!!
-        assertEquals(true, rank.provisional)
+        assertEquals(0, rank.place)
+        assertNull(rank.placeBefore)
         assertEquals(0.0, rank.delta, 0.0)
         assertEquals(0.0, rank.after, 0.0)
         assertEquals(emptyList<Double>(), rank.edges)
+    }
+
+    @Test
+    fun `decodes the season rank payload with Places, expected games and the decided-by criterion`() {
+        val rank = json.decodeFromString<SeasonRankPayload>(
+            """
+            {"seasonId":"s1","players":[
+               {"name":"Ana","hidden":6,"display":6,"tier":2,"tierName":"Gold","games":3,"provisional":false,"seeded":true,"place":1,"decidedBy":"rp"},
+               {"name":"Bruno","hidden":3,"display":3,"tier":1,"tierName":"Silver","games":2,"place":2,"decidedBy":null}],
+             "edges":[0,2,5,8,11,14],"expectedGames":5,"maxPoints":15,"anchor":0,
+             "gamesCount":3,"enabled":true,"youName":"Ana"}
+            """.trimIndent()
+        )
+        assertEquals(5, rank.expectedGames)
+        assertEquals(15, rank.maxPoints)
+        assertEquals(listOf(1, 2), rank.players.map { it.place })
+        assertEquals("rp", rank.players[0].decidedBy)
+        assertNull(rank.players[1].decidedBy)
+        assertEquals("Gold", rank.players[0].tierName)
+    }
+
+    @Test
+    fun `decodes the leaderboard players with stats and per-game results`() {
+        val board = json.decodeFromString<LeaderboardPayload>(
+            """
+            {"players":[{"rank":1,"name":"Ana","crewName":null,"points":4,"played":2,"wins":1,"draws":1,"losses":0,
+               "goalsFor":5,"goalsAgainst":3,"goalDifference":2,"decidedBy":"rp","goals":2,"assists":1,"mvp":1,
+               "games":[{"gameId":"g1","dateTime":"2026-03-05T20:30:00.000Z","side":1,"ownScore":3,"opponentScore":1,
+                         "result":"W","rp":3,"goals":2,"assists":0,"mvp":true},
+                        {"gameId":"g2","dateTime":"2026-03-12T20:30:00.000Z","side":2,"ownScore":2,"opponentScore":2,
+                         "result":"D","rp":1,"goals":0,"assists":1,"mvp":false}]}],
+             "crews":[],"gamesCount":2,"hidden":false}
+            """.trimIndent()
+        )
+        val ana = board.players.single()
+        assertEquals(1, ana.rank)
+        assertEquals(4.0, ana.points, 0.0)
+        assertEquals(2, ana.goals)
+        assertEquals(1, ana.mvp)
+        assertEquals(listOf(3, 1), ana.games.map { it.rp })
+        assertEquals(listOf("W", "D"), ana.games.map { it.result })
+        assertEquals(true, ana.games[0].mvp)
+        assertEquals(2, ana.games[1].side)
+    }
+
+    @Test
+    fun `an older leaderboard without the new fields still decodes`() {
+        val board = json.decodeFromString<LeaderboardPayload>(
+            """{"players":[{"rank":1,"name":"Ana","points":3,"played":1,"wins":1}],"hidden":false}"""
+        )
+        val ana = board.players.single()
+        assertEquals(0, ana.goals)
+        assertNull(ana.decidedBy)
+        assertEquals(emptyList<PlayerGameResult>(), ana.games)
     }
 
     @Test
@@ -126,7 +183,7 @@ class ModelsTest {
             {"scoreOne":3,"scoreTwo":1,"teamOneName":"Demo Team","teamTwoName":"Rivals",
              "viewerPaymentSettled":true,
              "rankStanding":{"seasonId":"s1","seasonName":"Spring","rank":1168,"tier":4,
-               "provisional":false,"gamesThisSeason":5,"edges":[0,900,1300],
+               "place":1,"gamesThisSeason":5,"edges":[0,900,1300],
                "crew":{"crewId":"c1","name":"Vermelhos","place":1,"placeCount":2,
                        "points":10,"pointsDelta":3}}}
             """.trimIndent()
@@ -140,6 +197,7 @@ class ModelsTest {
         assertEquals("s1", standing.seasonId)
         assertEquals(1168.0, standing.rank, 0.0)
         assertEquals(4, standing.tier)
+        assertEquals(1, standing.place)
         val crew = standing.crew!!
         assertEquals("Vermelhos", crew.name)
         assertEquals(1, crew.place)

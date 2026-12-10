@@ -49,7 +49,7 @@ interface SeedResult {
   userBId: string;
 }
 
-async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targetScored?: boolean; prefsA?: { pushEnabled: boolean }; localeA?: string } = {}) {
+async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targetScored?: boolean; targetDrawn?: boolean; prefsA?: { pushEnabled: boolean }; localeA?: string } = {}) {
   const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "owner@test" } });
   const userA = await prisma.user.create({ data: { id: "u-A", name: "A", email: "a@test" } });
   const userB = await prisma.user.create({ data: { id: "u-B", name: "B", email: "b@test" } });
@@ -66,7 +66,7 @@ async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targe
     },
   });
 
-  // Established Skill Ratings so calibration has something to anchor/derive from.
+  // Skill Ratings exist but play no part in Season Rank any more.
   await prisma.playerRating.create({ data: { eventId: event.id, name: "A", rating: 1000, gamesPlayed: 5 } });
   await prisma.playerRating.create({ data: { eventId: event.id, name: "B", rating: 1100, gamesPlayed: 5 } });
 
@@ -90,8 +90,7 @@ async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targe
     { team: "T2", players: [{ name: "B", order: 0 }] },
   ]);
 
-  // Prior games go to B, so B has Rank to lose when A wins the target game
-  // (a Season starts at 0 and a Rank never drops below it).
+  // Prior games go to B (3 RP each); a loss never takes RP away, it just pays 0.
   for (let i = 0; i < (opts.priorGames ?? 0); i++) {
     await prisma.gameHistory.create({
       data: {
@@ -115,8 +114,8 @@ async function seed(opts: { priorGames?: number; targetFriendly?: boolean; targe
       dateTime: targetDateTime,
       status: "played",
       isFriendly: opts.targetFriendly ?? false,
-      scoreOne: opts.targetScored ? 1 : null,
-      scoreTwo: opts.targetScored ? 0 : null,
+      scoreOne: opts.targetScored || opts.targetDrawn ? 1 : null,
+      scoreTwo: opts.targetDrawn ? 1 : opts.targetScored ? 0 : null,
       teamOneName: "T1",
       teamTwoName: "T2",
       teamsSnapshot: snapshot,
@@ -185,7 +184,7 @@ function countedGame(seedResult: SeedResult) {
 }
 
 describe("PATCH /api/events/[id]/history/[historyId] — Season Rank push", () => {
-  it("sends one personalized push per account-linked player who played, with the explainer URL", async () => {
+  it("pushes the winner +3 RP with the explainer URL and plain rank fields, and the loser nothing", async () => {
     const seedResult = await seed({ priorGames: 2, localeA: "pt" });
 
     const res = await patchHistory(
@@ -193,7 +192,7 @@ describe("PATCH /api/events/[id]/history/[historyId] — Season Rank push", () =
     );
     expect(res.status).toBe(200);
 
-    await vi.waitFor(() => expect(mockPush).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
 
     const gameShape = {
       dateTime: seedResult.targetDateTime,
@@ -206,41 +205,56 @@ describe("PATCH /api/events/[id]/history/[historyId] — Season Rank push", () =
 
     const rankA = await getViewerGameRank(seedResult.eventId, gameShape, "A");
     const rankB = await getViewerGameRank(seedResult.eventId, gameShape, "B");
-    expect(rankA).not.toBeNull();
-    expect(rankB).not.toBeNull();
-    expect(rankA!.provisional).toBe(false);
-    expect(rankA!.delta).toBeGreaterThan(0);
-    expect(rankB!.delta).toBeLessThan(0);
+    expect(rankA).toMatchObject({ provisional: false, delta: 3, before: 0, after: 3 });
+    // B lost: the game paid 0 RP, so nothing moved.
+    expect(rankB).toMatchObject({ delta: 0, before: 6, after: 6 });
 
     const callA = pushCallFor(seedResult.userAId)!;
-    const callB = pushCallFor(seedResult.userBId)!;
+    expect(pushCallFor(seedResult.userBId)).toBeUndefined();
 
     const expectedUrlA = buildRankExplainerHref(seedResult.eventId, {
       seasonId: rankA!.seasonId,
       rank: rankA!.after,
       delta: rankA!.delta,
       outcome: 1,
+      place: rankA!.place,
     });
     expect(callA[3]).toBe(expectedUrlA);
     expect(callA[3]).toContain(`seasonId=${seedResult.seasonId}`);
-    expect(callA[3]).toContain(`rank=${rankA!.after}`);
-    expect(callA[3]).toContain(`delta=${rankA!.delta}`);
+    expect(callA[3]).toContain("rank=3");
+    expect(callA[3]).toContain("delta=3");
     expect(callA[3]).toContain("outcome=1");
 
-    expect(callB[3]).toBe(
-      buildRankExplainerHref(seedResult.eventId, {
-        seasonId: rankB!.seasonId,
-        rank: rankB!.after,
-        delta: rankB!.delta,
-        outcome: 1,
-      }),
-    );
-
-    // Per-recipient locale: A uses pt, B has no push locale so falls back to en.
+    // Per-recipient locale: A uses pt.
     expect(callA[1]).toBe("Classificação da Época atualizada");
-    expect(callA[2]).toBe(`+${rankA!.delta} RP → ${rankA!.after} (${TIER_NAMES[rankA!.tierAfter]})`);
-    expect(callB[1]).toBe("Season Rank updated");
-    expect(callB[2]).toBe(`${rankB!.delta} RP → ${rankB!.after} (${TIER_NAMES[rankB!.tierAfter]})`);
+    expect(callA[2]).toBe(`+3 RP → 3 (${TIER_NAMES[rankA!.tierAfter]})`);
+    // i18n-free fields, so a client can say it in its own words.
+    expect(callA[4]).toEqual({
+      type: "season_rank",
+      delta: "3",
+      rankAfter: "3",
+      place: String(rankA!.place),
+      tierAfter: String(rankA!.tierAfter),
+      tierName: TIER_NAMES[rankA!.tierAfter],
+    });
+  });
+
+  it("pushes both players +1 RP for a draw, each with their own outcome", async () => {
+    const seedResult = await seed({ priorGames: 2 });
+
+    const res = await patchHistory(
+      patchCtx({ id: seedResult.eventId, historyId: seedResult.targetId }, { scoreOne: 2, scoreTwo: 2 }),
+    );
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(mockPush).toHaveBeenCalledTimes(2));
+
+    const callA = pushCallFor(seedResult.userAId)!;
+    const callB = pushCallFor(seedResult.userBId)!;
+    expect(callA[2]).toBe(`+1 RP → 1 (${TIER_NAMES[0]})`);
+    expect(callB[2]).toMatch(/^\+1 RP → 7 \(/);
+    expect(callA[3]).toContain("outcome=0.5");
+    expect(callB[3]).toContain("outcome=0.5");
+    expect(callB[4]).toMatchObject({ delta: "1", rankAfter: "7" });
   });
 
   it("does not push when the game is friendly (non-counting)", async () => {
@@ -257,7 +271,7 @@ describe("PATCH /api/events/[id]/history/[historyId] — Season Rank push", () =
     const seedResult = await seed({ priorGames: 2, prefsA: { pushEnabled: false } });
 
     const res = await patchHistory(
-      patchCtx({ id: seedResult.eventId, historyId: seedResult.targetId }, { scoreOne: 1, scoreTwo: 0 }),
+      patchCtx({ id: seedResult.eventId, historyId: seedResult.targetId }, { scoreOne: 1, scoreTwo: 1 }),
     );
     expect(res.status).toBe(200);
 
@@ -270,7 +284,7 @@ describe("PATCH /api/events/[id]/history/[historyId] — Season Rank push", () =
     const seedResult = await seed({ priorGames: 2 });
 
     await patchHistory(patchCtx({ id: seedResult.eventId, historyId: seedResult.targetId }, { scoreOne: 1, scoreTwo: 0 }));
-    await vi.waitFor(() => expect(mockPush).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
 
     mockPush.mockClear();
     const res = await patchHistory(
@@ -282,20 +296,21 @@ describe("PATCH /api/events/[id]/history/[historyId] — Season Rank push", () =
 });
 
 describe("notifySeasonRankChanges (direct)", () => {
-  it("uses the provisional unlock message before the viewer has 3 games", async () => {
+  it("announces RP from the very first game: there is no provisional state", async () => {
     const seedResult = await seed({ priorGames: 0, targetScored: true });
 
     await notifySeasonRankChanges(seedResult.eventId, countedGame(seedResult));
 
-    // B lost from 0: the Rank did not move, so there is nothing to announce.
+    // B lost: the game paid 0 RP, so there is nothing to announce.
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(pushCallFor(seedResult.userBId)).toBeUndefined();
     const callA = pushCallFor(seedResult.userAId)!;
-    expect(callA[2]).toContain("unlocks at 3 games (1/3)");
+    expect(callA[2]).toBe(`+3 RP → 3 (${TIER_NAMES[1]})`);
+    expect(callA[2]).not.toContain("unlocks");
   });
 
   it("skips a player who muted post-game for the event", async () => {
-    const seedResult = await seed({ priorGames: 2 });
+    const seedResult = await seed({ priorGames: 2, targetDrawn: true });
     await prisma.eventFollow.create({
       data: { eventId: seedResult.eventId, userId: seedResult.userAId, mutePostGame: true },
     });
@@ -307,7 +322,7 @@ describe("notifySeasonRankChanges (direct)", () => {
   });
 
   it("honours the event admin post-game default", async () => {
-    const seedResult = await seed({ priorGames: 2 });
+    const seedResult = await seed({ priorGames: 2, targetDrawn: true });
     await prisma.event.update({
       where: { id: seedResult.eventId },
       data: { notificationDefaults: JSON.stringify({ mutePostGame: true }) },
@@ -339,7 +354,7 @@ describe("notifySeasonRankChanges (direct)", () => {
   });
 
   it("swallows a per-player push failure and continues", async () => {
-    const seedResult = await seed({ priorGames: 2, targetScored: true });
+    const seedResult = await seed({ priorGames: 2, targetDrawn: true });
     mockPush.mockRejectedValueOnce(new Error("push down"));
 
     await notifySeasonRankChanges(seedResult.eventId, countedGame(seedResult));

@@ -9,10 +9,12 @@ import dev.convocados.ui.screen.event.story.CrewChip
 import dev.convocados.ui.screen.event.story.CrewRef
 import dev.convocados.ui.screen.event.story.OUTCOMES
 import dev.convocados.ui.screen.event.story.contributionFor
+import dev.convocados.ui.screen.event.story.countedMembers
 import dev.convocados.ui.screen.event.story.crewChips
 import dev.convocados.ui.screen.event.story.crewColorArgb
 import dev.convocados.ui.screen.event.story.crewMapFromLineup
 import dev.convocados.ui.screen.event.story.liveContribution
+import dev.convocados.ui.screen.event.story.liveCrewMembers
 import dev.convocados.ui.screen.event.story.liveCrewRoundScore
 import dev.convocados.ui.screen.event.story.scenarioAt
 import dev.convocados.ui.screen.event.story.stakeMap
@@ -57,6 +59,11 @@ class StakesLogicTest {
         assertFalse("Guest" in map)
     }
 
+    @Test fun `the live members are the current lineup grouped by crew`() {
+        val crews = mapOf("Ana" to CrewRef("c1", "Reds"), "Bia" to CrewRef("c1", "Reds"), "Guest" to null)
+        assertEquals(mapOf("c1" to listOf("Ana", "Bia")), liveCrewMembers(listOf("Ana", "Bia", "Guest"), crews))
+    }
+
     @Test fun `a crew's round score is the mean of its people in the lineup`() {
         val crews = mapOf("Ana" to CrewRef("c1", "Reds"), "Bia" to CrewRef("c1", "Reds"), "Rui" to CrewRef("c2", "Blues"), "Guest" to null)
         val points = mapOf("Ana" to 3, "Bia" to 0, "Rui" to 1, "Guest" to 3)
@@ -69,9 +76,9 @@ class StakesLogicTest {
     private val scenario = StakesScenario(
         outcome = "teamOne",
         players = listOf(
-            StakesPlayer("Ana", "teamOne", "c1", "Reds", contribution = 3, rpDelta = 4),
-            StakesPlayer("Bia", "teamOne", "c1", "Reds", contribution = 3, rpDelta = 2, provisional = true),
-            StakesPlayer("Rui", "teamTwo", "c2", "Blues", contribution = 0, rpDelta = -3),
+            StakesPlayer("Ana", "teamOne", "c1", "Reds", contribution = 3, rpDelta = 3, rankBefore = 6, rankAfter = 9, tierBefore = 1, tierAfter = 2, placeAfter = 2),
+            StakesPlayer("Bia", "teamOne", "c1", "Reds", contribution = 3, rpDelta = 3, rankBefore = 0, rankAfter = 3, tierBefore = 0, tierAfter = 1, placeAfter = 4),
+            StakesPlayer("Rui", "teamTwo", "c2", "Blues", contribution = 0, rpDelta = 0, rankBefore = 4, rankAfter = 4, tierBefore = 1, tierAfter = 1, placeAfter = 3),
             StakesPlayer("Guest", "teamTwo", null, null, contribution = 0),
         ),
         crews = listOf(
@@ -92,6 +99,13 @@ class StakesLogicTest {
         assertEquals(1.5, crewChips(scenario, mapOf("c1" to 1.5))[0][0].roundScore, 0.0)
     }
 
+    @Test fun `the counting members are the lineup people with that Crew, never a guest or free agent`() {
+        assertEquals(listOf("Ana", "Bia"), countedMembers(scenario, "c1"))
+        assertEquals(listOf("Rui"), countedMembers(scenario, "c2"))
+        assertEquals(emptyList<String>(), countedMembers(scenario, "c3"))
+        assertEquals(emptyList<String>(), countedMembers(scenario, "no-crew"))
+    }
+
     @Test fun `a chip says the place and an arrow only when the place changes`() {
         assertEquals("Reds 3 pts ▲2 · #1", CrewChip("c1", "Reds", 3.0, 1, 2).label("3 pts"))
         assertEquals("Blues 0 pts ▼1 · #2", CrewChip("c2", "Blues", 0.0, 2, -1).label("0 pts"))
@@ -103,12 +117,32 @@ class StakesLogicTest {
         assertEquals("Greens 0 pts #3 of the table", CrewChip("c3", "Greens", 0.0, 3, 0).tableLabel("0 pts", "#3 of the table"))
     }
 
-    @Test fun `a person's stake uses the live points where the lineup moved`() {
+    @Test fun `a person's stake is the exact RP of the result with the RP, Tier and Place it gives`() {
+        val ana = stakeMap(scenario, emptyMap())["Ana"]!!
+        assertEquals(3, ana.rpDelta)
+        assertEquals(9, ana.rankAfter)
+        assertEquals(2, ana.tierAfter)
+        assertEquals(2, ana.placeAfter)
+        val rui = stakeMap(scenario, emptyMap())["Rui"]!!
+        assertEquals(0, rui.rpDelta)
+        assertEquals(4, rui.rankAfter)
+    }
+
+    @Test fun `a person's stake uses the live points where the lineup moved and waits for the server's Tier and Place`() {
+        // Ana was moved to the losing side since the answer: she would now get +0, not +3.
         val stakes = stakeMap(scenario, mapOf("Ana" to 0))
         assertEquals(0, stakes["Ana"]!!.contribution)
-        assertEquals(4, stakes["Ana"]!!.rpDelta)
+        assertEquals(0, stakes["Ana"]!!.rpDelta)
+        assertEquals(6, stakes["Ana"]!!.rankAfter)
+        assertNull(stakes["Ana"]!!.tierAfter)
+        assertNull(stakes["Ana"]!!.placeAfter)
         assertEquals(3, stakes["Bia"]!!.contribution)
-        assertTrue(stakes["Bia"]!!.provisional)
+        assertEquals(1, stakes["Bia"]!!.tierAfter)
+    }
+
+    @Test fun `a server that does not know Places gives no Place`() {
+        val old = scenario.copy(players = listOf(StakesPlayer("Ana", "teamOne", contribution = 3, rpDelta = 3, rankBefore = 6, rankAfter = 9)))
+        assertNull(stakeMap(old, emptyMap())["Ana"]!!.placeAfter)
     }
 
     @Test fun `both sides need someone before the server is asked`() {
@@ -137,12 +171,16 @@ class StakesLogicTest {
         val answer = json.decodeFromString<StakesPreviewResponse>(
             """{"active":true,"preview":{"seasonId":"s","seasonName":"Autumn","rankEnabled":true,"roundAvailable":true,"roundsCounted":3,
             "viewerName":"Ana","lineup":[{"name":"Ana","side":"teamOne","crewId":"c1","crewName":"Reds","participant":true}],
-            "scenarios":[{"outcome":"draw","players":[{"name":"Ana","side":"teamOne","crewId":"c1","crewName":"Reds","contribution":1,"rpDelta":-1,"rankBefore":10,"rankAfter":9,"provisional":false,"passed":0}],
+            "scenarios":[{"outcome":"draw","players":[{"name":"Ana","side":"teamOne","crewId":"c1","crewName":"Reds","contribution":1,"rpDelta":1,"rankBefore":10,"rankAfter":11,"tierBefore":2,"tierAfter":2,"placeAfter":3,"provisional":false,"passed":0}],
             "crews":[{"crewId":"c1","name":"Reds","roundScore":1,"membersInLineup":1,"positionBefore":1,"positionAfter":1,"passed":0}]}]}}""",
         )
         assertTrue(answer.active)
         assertEquals("Autumn", answer.preview?.seasonName)
-        assertEquals(1, answer.preview?.scenarios?.single()?.players?.single()?.contribution)
+        val ana = answer.preview?.scenarios?.single()?.players?.single()
+        assertEquals(1, ana?.contribution)
+        assertEquals(1, ana?.rpDelta)
+        assertEquals(11, ana?.rankAfter)
+        assertEquals(3, ana?.placeAfter)
         assertNull(json.decodeFromString<StakesPreviewResponse>("""{"active":false}""").preview)
         assertNotNull(answer.preview)
     }

@@ -115,3 +115,40 @@ export async function resolveEventReadAccess(
 
   return access.granted ? { granted: true, privileged } : { granted: false, privileged, reason: access.reason };
 }
+
+export interface CompetitiveDataAccess {
+  /**
+   * Whether this caller may see the Event's competitive data — scores, ELO
+   * deltas, the scorer table and the goal timeline.
+   */
+  visible: boolean;
+  /** Whether the caller owns the Event. */
+  isOwner: boolean;
+  /** Whether the caller is an admin of the Event. */
+  isAdmin: boolean;
+}
+
+/**
+ * The one gate for an Event's competitive data (`showCompetitiveData`).
+ *
+ * `showCompetitiveData=false` hides scores, ELO deltas, the scorer table and the
+ * goal timeline from everyone but the Event's owner and admins. An ownerless
+ * Event has nobody to hide from, so it stays visible. Every route that serves a
+ * piece of this data calls this, so owner, admin, player and anonymous callers
+ * get the same verdict on `/history`, `/history/[historyId]`, `/match-stats`
+ * and `/history/[historyId]/match-events` instead of each hand-rolling one.
+ *
+ * The caller resolves the viewer first (`getSession`, or the equivalent auth
+ * seam) and passes the user id; anonymous callers pass null.
+ */
+export async function resolveCompetitiveDataAccess(
+  event: { id: string; ownerId: string | null; showCompetitiveData: boolean },
+  userId: string | null,
+): Promise<CompetitiveDataAccess> {
+  if (!userId) return { visible: event.showCompetitiveData || !event.ownerId, isOwner: false, isAdmin: false };
+
+  const isOwner = !!event.ownerId && userId === event.ownerId;
+  const isAdmin = !isOwner && (await checkEventAdmin(event.id, userId));
+  const visible = event.showCompetitiveData || !event.ownerId || isOwner || isAdmin;
+  return { visible, isOwner, isAdmin };
+}

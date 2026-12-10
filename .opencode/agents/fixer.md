@@ -135,7 +135,7 @@ a test that passes on `main`; that is worse than none.
 
 ## Budgets are hard stops
 
-3 Attempts per Gate, 6 per Issue, 500k tokens per Issue. Exceeding any of them ends the run as
+10 Attempts per Gate, 6 per Issue, 500k tokens per Issue. Exceeding any of them ends the run as
 **Blocked** with the failing command, its exit code, the log tail, and what you tried. A Budget is
 not a hint to wrap up.
 

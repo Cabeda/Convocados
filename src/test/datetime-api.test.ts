@@ -4,6 +4,7 @@ import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
 import { PUT as updateDateTime } from "~/pages/api/events/[id]/datetime";
 import { POST as createEvent } from "~/pages/api/events/index";
+import { computeHomeActions } from "~/lib/homeActions.server";
 
 // Mock geocoding — event creation calls resolveLocation() for the location
 // text, which would otherwise make a real network request to Nominatim on
@@ -253,5 +254,98 @@ describe("PUT /api/events/[id]/datetime", () => {
     const logs = await prisma.eventLog.findMany({ where: { eventId: event.id } });
     expect(logs.length).toBeGreaterThan(0);
     expect(logs[0].action).toBe("event_updated");
+  });
+
+  it("mirrors a reschedule onto the current Game", async () => {
+    const event = await prisma.event.create({
+      data: {
+        title: "Weekly Game",
+        location: "Pitch A",
+        dateTime: new Date(Date.now() + 86400_000),
+        isRecurring: true,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+
+    const newDate = new Date(Date.now() + 5 * 86400_000).toISOString();
+    const res = await updateDateTime(putCtx({ id: event.id }, { dateTime: newDate }));
+    expect(res.status).toBe(200);
+
+    const mirrored = await prisma.game.findUnique({ where: { id: game.id } });
+    expect(mirrored?.dateTime.toISOString()).toBe(new Date(newDate).toISOString());
+  });
+
+  it("does not re-time a cancelled current Game or its cancelled history", async () => {
+    // #2002 keeps the played-current-game revival: an explicit edit re-times a
+    // played Game and derives its phase from the new clock. A cancellation is
+    // terminal, though — the cancelled Game and the GameHistory snapshot taken
+    // at cancel time record an occurrence that was skipped, so moving either
+    // date would break the history mirror match.
+    const event = await prisma.event.create({
+      data: {
+        title: "Cancelled Game",
+        location: "Pitch A",
+        dateTime: new Date(Date.now() + 86400_000),
+        isRecurring: true,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "cancelled" },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: event.dateTime,
+        status: "cancelled",
+        teamOneName: "A",
+        teamTwoName: "B",
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+
+    const newDate = new Date(Date.now() + 9 * 86400_000).toISOString();
+    const res = await updateDateTime(putCtx({ id: event.id }, { dateTime: newDate }));
+    expect(res.status).toBe(200);
+
+    const untouchedGame = await prisma.game.findUnique({ where: { id: game.id } });
+    expect(untouchedGame?.dateTime.toISOString()).toBe(game.dateTime.toISOString());
+    expect(untouchedGame?.status).toBe("cancelled");
+    const untouchedHistory = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(untouchedHistory?.dateTime.toISOString()).toBe(history.dateTime.toISOString());
+  });
+
+  it("drops a pay_share before the new kickoff after a move-later reschedule", async () => {
+    const user = await prisma.user.create({
+      data: { id: "moved-payer", name: "Payer", email: "payer@test.com", emailVerified: false },
+    });
+    const event = await prisma.event.create({
+      data: {
+        title: "Moved Game",
+        location: "Pitch A",
+        dateTime: new Date(Date.now() - 3_600_000),
+        durationMinutes: 60,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const ep = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Payer", userId: user.id },
+    });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: ep.id, playerName: "Payer", amount: 15, status: "pending" },
+    });
+
+    expect((await computeHomeActions(user.id)).some((a) => a.type === "pay_share")).toBe(true);
+
+    const newDate = new Date(Date.now() + 2 * 86400_000).toISOString();
+    const res = await updateDateTime(putCtx({ id: event.id }, { dateTime: newDate }));
+    expect(res.status).toBe(200);
+
+    expect((await computeHomeActions(user.id)).some((a) => a.type === "pay_share")).toBe(false);
   });
 });
