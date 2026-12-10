@@ -3,7 +3,7 @@ import { prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
-import { settledGamePlayer } from "../../../../../../lib/participants.server";
+import { settledGameId, settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
 import { isNameInList } from "../../../../../../lib/snapshotParticipants";
 
@@ -63,6 +63,9 @@ export const POST: APIRoute = async ({ params, request }) => {
   // Only players who actually played in this game can vote — the durable Game
   // roster is authoritative, snapshot is residue (mrcokrf9).
   const roster = await occurrenceRoster(params.id ?? "", {
+    // Same occurrence resolution as the voter seat below, so the ballot a
+    // player votes from and the target check are the same game.
+    gameId: await settledGameId(event, history),
     historyId: history.id,
     dateTime: history.dateTime,
     teamsSnapshot: history.teamsSnapshot,

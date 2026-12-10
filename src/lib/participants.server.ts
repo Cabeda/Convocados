@@ -45,6 +45,28 @@ async function settledGame(
 }
 
 /**
+ * The settled occurrence's Game id. Display readers (MVP ballot, post-game
+ * banner) must resolve the occurrence exactly like the settlement seats, so a
+ * kickoff-time edit — which moves the Game, not its GameHistory — cannot make
+ * one half of a request read the stale Game the other half left behind.
+ */
+export async function settledGameId(
+  event: SettledGameParticipantContext["event"],
+  latestHistory: { dateTime: Date } | null,
+): Promise<string | null> {
+  const hasReset = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
+  const game = await settledGame(event, latestHistory?.dateTime ?? event.dateTime, hasReset);
+  return game?.id ?? null;
+}
+
+/** Batched `settledGameId`: one resolution per occurrence, in a fixed number of reads. */
+export async function settledGameIdsByOccurrence(
+  occurrences: SettledOccurrence[],
+): Promise<Map<string, string | null>> {
+  return resolveOccurrenceGames(occurrences);
+}
+
+/**
  * Whether the occurrence already has durable roster/payment rows. Only when it
  * has none may the frozen names bridge a legacy row to the linked account.
  */

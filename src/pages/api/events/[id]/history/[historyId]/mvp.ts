@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
-import { settledGameEligibleVoters, settledGamePlayer } from "../../../../../../lib/participants.server";
+import { settledGameEligibleVoters, settledGameId, settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
@@ -117,6 +117,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   let participants: Array<{ id: string; name: string; voteCount: number }> = [];
   let eligibleVoters = 0;
   const roster = await occurrenceRoster(params.id ?? "", {
+    // Resolve the occurrence the way the voter seat does (settledGamePlayer):
+    // after a kickoff-time edit the Game moved and the history's dateTime no
+    // longer names it, so the ballot and the seat must agree on the Game.
+    gameId: await settledGameId(event, history),
     historyId: history.id,
     dateTime: history.dateTime,
     teamsSnapshot: history.teamsSnapshot,

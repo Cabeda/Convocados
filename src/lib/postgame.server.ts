@@ -2,7 +2,7 @@ import { prisma } from "./db.server";
 import { isGameEnded } from "./gameStatus";
 import { getSession, checkOwnership } from "./auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
-import { isSettledGameParticipant, settledGameEligibleVoters, settledGamePlayer } from "./participants.server";
+import { isSettledGameParticipant, settledGameEligibleVoters, settledGameId, settledGamePlayer } from "./participants.server";
 import { getWrapUpGameSettlement } from "./settlement.server";
 import { occurrencePaymentRoll } from "./paymentRoll.server";
 import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type ViewerRankStanding } from "./seasonRank.server";
@@ -227,7 +227,13 @@ export async function computePostGameStatus(
   // is known by; only who may ACT is decided by the linked EventPlayer above.
   const viewerNames = session?.user ? await viewerNamesFor(event.id, session.user.id, session.user.name, light) : [];
   const lineup = latestHistory
-    ? await occurrenceRoster(event.id, { historyId: latestHistory.id, dateTime: latestHistory.dateTime })
+    ? await occurrenceRoster(event.id, {
+        // The banner resolves the occurrence like the voter seat does: the
+        // moved Game, not the stale one left at the history's dateTime.
+        gameId: await settledGameId(event, latestHistory),
+        historyId: latestHistory.id,
+        dateTime: latestHistory.dateTime,
+      })
     : null;
   const playedAs = findViewerName(viewerNames, lineup?.playedNames ?? []);
   // An ended one-off has no history row until its first score: who played is who was on the live game's roster.
