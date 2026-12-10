@@ -28,7 +28,12 @@ export function intakeDecision(
 
   // The trusted owner may use either a conventional acceptance section or a
   // Wayfinder testing section. This is a completeness check, not a model prompt.
-  const body = (issue.body ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  let body = issue.body ?? "";
+  let previousBody: string;
+  do {
+    previousBody = body;
+    body = body.replace(/<!--[\s\S]*?-->/g, "");
+  } while (body !== previousBody);
   const spec = body.match(/^#{1,6}\s+(?:acceptance(?: criteria)?|testing decisions|verification)\s*:?[^\S\n]*\n([\s\S]*?)(?=^#{1,6}\s|$(?![\s\S]))/im);
   if (!spec?.[1]?.split("\n").some((line) => /[\p{L}\p{N}].{9,}/u.test(line.trim()))) {
     return "needs-spec";
