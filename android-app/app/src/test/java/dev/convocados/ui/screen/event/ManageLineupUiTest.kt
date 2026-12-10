@@ -2,12 +2,19 @@ package dev.convocados.ui.screen.event
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import dev.convocados.data.api.Player
 import dev.convocados.ui.screen.event.story.ManageLineupSheet
 import dev.convocados.ui.theme.ConvocadosTheme
@@ -20,7 +27,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Manage lineup: "Reset order" asks first, sends once, and offers the old order back. */
+/**
+ * Manage lineup: "Reset order" asks first, sends once, and offers the old order back; a drag drops a player where
+ * the finger let go; a removal made in the sheet offers Undo without closing it.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h900dp")
@@ -29,14 +39,25 @@ class ManageLineupUiTest {
     val composeRule = createComposeRule()
 
     private val players = listOf(Player("a", "Ana", 0), Player("b", "Bia", 1))
+    private val threePlayers = listOf(Player("a", "Ana", 0), Player("b", "Bia", 1), Player("c", "Caio", 2))
 
-    private fun show(resetUndo: Boolean = false, onReset: () -> Unit = {}, onUndo: () -> Unit = {}) = composeRule.setContent {
+    private fun show(
+        resetUndo: Boolean = false,
+        onReset: () -> Unit = {},
+        onUndo: () -> Unit = {},
+        roster: List<Player> = players,
+        maxPlayers: Int = 2,
+        onMoveTo: (Player, Int) -> Unit = { _, _ -> },
+        removedName: String? = null,
+        onUndoRemove: () -> Unit = {},
+    ) = composeRule.setContent {
         ConvocadosTheme(themeMode = ThemeMode.Light) {
             Surface {
                 Column {
                     ManageLineupSheet(
-                        players = players, maxPlayers = 2, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
+                        players = roster, maxPlayers = maxPlayers, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
                         onRemove = {}, onDismiss = {}, resetUndo = resetUndo, onResetOrder = onReset, onUndoReset = onUndo,
+                        onMoveTo = onMoveTo, removedName = removedName, onUndoRemove = onUndoRemove,
                     )
                 }
             }
@@ -65,5 +86,62 @@ class ManageLineupUiTest {
         composeRule.onNodeWithTag("order-reset").assertIsDisplayed()
         composeRule.onNodeWithTag("order-reset-undo").performClick()
         assertEquals(1, undone)
+    }
+
+    @Test fun `dragging the grip drops the player on the row it lands on`() {
+        var moved: Pair<String, Int>? = null
+        show(roster = threePlayers, maxPlayers = 3, onMoveTo = { p, index -> moved = p.id to index })
+        // Rows are 44 dp with a 1 dp divider, so one row down is two places farther.
+        composeRule.onNodeWithTag("drag-a", useUnmergedTree = true).performTouchInput {
+            swipe(center, center + Offset(0f, 90.dp.toPx()), durationMillis = 200)
+        }
+        assertEquals("a" to 2, moved)
+    }
+
+    @Test fun `a drag that lands on its own row sends nothing`() {
+        var moved: Pair<String, Int>? = null
+        show(onMoveTo = { p, index -> moved = p.id to index })
+        composeRule.onNodeWithTag("drag-a", useUnmergedTree = true).performTouchInput { swipe(center, center + Offset(0f, 2.dp.toPx())) }
+        assertEquals(null, moved)
+    }
+
+    @Test fun `a second drag lands where the finger lets go, after the first reordered the rows`() {
+        var roster by mutableStateOf(threePlayers)
+        val moves = mutableListOf<Pair<String, Int>>()
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                Surface { Column {
+                    ManageLineupSheet(
+                        players = roster, maxPlayers = 3, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
+                        onRemove = {}, onDismiss = {},
+                        onMoveTo = { p, index ->
+                            moves += p.id to index
+                            val ids = roster.map { it.id }.toMutableList()
+                            ids.add(index, ids.removeAt(ids.indexOf(p.id)))
+                            roster = ids.map { id -> roster.first { it.id == id } }
+                        },
+                    )
+                } }
+            }
+        }
+        // A onto B's row, leaving [B, A, C] — the case where a stale order would misplace the next drop.
+        composeRule.onNodeWithTag("drag-a", useUnmergedTree = true).performTouchInput { swipe(center, center + Offset(0f, 45.dp.toPx()), durationMillis = 200) }
+        // C up onto B's row, now the top one: the drop is row 0 of the current order.
+        composeRule.onNodeWithTag("drag-c", useUnmergedTree = true).performTouchInput { swipe(center, center + Offset(0f, -90.dp.toPx()), durationMillis = 200) }
+        assertEquals(listOf("a" to 1, "c" to 0), moves)
+    }
+
+    @Test fun `a removal made here offers Undo without closing the sheet`() {
+        var undone = 0
+        show(removedName = "Ana", onUndoRemove = { undone++ })
+        composeRule.onNodeWithTag("remove-undo").assertIsDisplayed()
+        composeRule.onNodeWithTag("remove-undo-action").performClick()
+        assertEquals(1, undone)
+        composeRule.onNodeWithTag("manage-lineup").assertIsDisplayed()
+    }
+
+    @Test fun `no removal undo is offered when nothing was just removed`() {
+        show()
+        composeRule.onAllNodesWithTag("remove-undo").assertCountEquals(0)
     }
 }
