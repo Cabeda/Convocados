@@ -6,6 +6,7 @@ import { sendReminder } from "./email.server";
 import { getNotificationPrefs, wantsEmailReminder } from "./notificationPrefs.server";
 import { getRosterCapacity } from "./roster.server";
 import { fireWebhooks } from "./webhook.server";
+import { filterCancelledCurrentGames, isCurrentGameCancelled } from "./currentGame.server";
 
 const log = createLogger("reminders");
 
@@ -56,7 +57,10 @@ export async function getUpcomingReminders(type: "24h" | "2h" | "1h"): Promise<U
     },
   });
 
-  return events.map((e) => ({
+  // A cancelled occurrence is over. A one-off cancel leaves Event.dateTime in
+  // the window the cron scans, so the current Game's status is the filter —
+  // never the Event's, which stays live so the group can still be told (#2223).
+  return (await filterCancelledCurrentGames(events)).map((e) => ({
     eventId: e.id,
     eventTitle: e.title,
     dateTime: e.dateTime,
@@ -97,27 +101,29 @@ export async function getPostGameReminders(): Promise<UpcomingReminder[]> {
   });
 
   // Filter to events where dateTime + durationMinutes <= now
-  return events
-    .filter((e) => {
-      const endTime = new Date(e.dateTime.getTime() + e.durationMinutes * 60_000);
-      return endTime.getTime() <= now;
-    })
-    .map((e) => ({
-      eventId: e.id,
-      eventTitle: e.title,
-      dateTime: e.dateTime,
-      location: e.location,
-      maxPlayers: e.maxPlayers,
-      players: e.players.map((p) => ({
-        name: p.name,
-        userId: p.userId,
-        email: p.user?.email ?? null,
-      })),
-      currentGameId: e.currentGameId,
-      reminder24h: e.reminder24h,
-      reminder2h: e.reminder2h,
-      reminder1h: e.reminder1h,
-    }));
+  const ended = events.filter((e) => {
+    const endTime = new Date(e.dateTime.getTime() + e.durationMinutes * 60_000);
+    return endTime.getTime() <= now;
+  });
+
+  // Same guard as the pre-game scan: never chase a cancelled occurrence for a
+  // score nobody will enter (#2223).
+  return (await filterCancelledCurrentGames(ended)).map((e) => ({
+    eventId: e.id,
+    eventTitle: e.title,
+    dateTime: e.dateTime,
+    location: e.location,
+    maxPlayers: e.maxPlayers,
+    players: e.players.map((p) => ({
+      name: p.name,
+      userId: p.userId,
+      email: p.user?.email ?? null,
+    })),
+    currentGameId: e.currentGameId,
+    reminder24h: e.reminder24h,
+    reminder2h: e.reminder2h,
+    reminder1h: e.reminder1h,
+  }));
 }
 
 /**
@@ -149,7 +155,7 @@ export function isReminderEnabled(
 export type GameReminderType = "24h" | "2h" | "1h";
 export type ReminderType = GameReminderType | "post-game";
 
-export type ReminderOutcome = "delivered" | "delivered-with-failures" | "disabled" | "already-sent" | "archived";
+export type ReminderOutcome = "delivered" | "delivered-with-failures" | "disabled" | "already-sent" | "archived" | "cancelled";
 
 const REMINDER_KEYS = {
   "24h": "notifyGameReminder24h",
@@ -162,8 +168,9 @@ const REMINDER_KEYS = {
  * call this, so push, email, webhook and the ReminderLog cannot drift apart.
  *
  * Remaining capacity is the Roster's answer (ADR 0016), read once and shared by
- * the push and the email. An archived Event, a disabled Reminder Timing or an
- * already-logged `(eventId, type)` delivers nothing and does not throw.
+ * the push and the email. An archived Event, a cancelled current Game, a
+ * disabled Reminder Timing or an already-logged `(eventId, type)` delivers
+ * nothing and does not throw.
  *
  * The dedup is sequential, not a lease: two triggers that both read before
  * either marks can both deliver. At-least-once is deliberate — a claim would
@@ -180,6 +187,12 @@ export async function deliverReminder(eventId: string, type: ReminderType): Prom
   // Archived events never notify — a job may still be queued from before the
   // archive, and the window scans already exclude them.
   if (!event || event.archivedAt) return "archived";
+
+  // A cancelled occurrence never notifies either. The window scans skip it, but
+  // a queued job can outlive the cancel — `cancelEventJobs` spares a job already
+  // due — so the delivery re-checks the current Game instead of the trigger
+  // (#2223). Only `cancelled` is skipped: a played Game still asks for a score.
+  if (await isCurrentGameCancelled(event.currentGameId)) return "cancelled";
 
   const alreadySent = await prisma.reminderLog.findUnique({
     where: { eventId_type: { eventId: event.id, type } },
