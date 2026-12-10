@@ -228,7 +228,7 @@ export function EventHeader({
           {transferTo ? (
             <>
               <Typography sx={{ fontWeight: 700 }}>{transferTo.name}</Typography>
-              <Typography color="text.secondary">{t("transferOwnershipDesc")}</Typography>
+              <Typography color="text.secondary">{t("transferOwnershipConfirm")}</Typography>
             </>
           ) : (
             <>

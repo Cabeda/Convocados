@@ -244,6 +244,7 @@ describe("EventHeader — handing the game over", () => {
 
     await user.click(within(list).getByRole("button", { name: "Ana" }));
     expect(within(list).getByText("Ana")).toBeInTheDocument();
+    expect(within(list).getByText("You'll become a regular player.")).toBeInTheDocument();
     await user.click(within(list).getByRole("button", { name: "Transfer ownership" }));
     await waitFor(() => expect(props.onTransferOwnership).toHaveBeenCalledWith("ana-1"));
   });
