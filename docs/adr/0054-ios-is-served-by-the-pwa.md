@@ -6,7 +6,8 @@
 
 ## Context
 
-The repository carries a native iOS app (SwiftUI) and an open question about iOS push:
+At decision time the repository carried a native iOS app (SwiftUI) — unbuilt and unshipped,
+removed 2026-12-07 (see Consequences) — and an open question about iOS push:
 #1069 asked whether to fund the Apple Developer Program ($100/yr, the `aps-environment`
 entitlement, a physical device) and build an APNs sender (a p8 auth key, key/team IDs, an
 HTTP/2 sender), or to standardise on the PWA's web-push path. #1156 asked for the signed-in

@@ -6,11 +6,13 @@
 # exclusions are fixed here, in one place, and are only generated output,
 # vendored data, or prose:
 #
-#   - lockfiles and binary assets (not code)
+#   - lockfiles and binary assets (not code): archives (`*.jar`) by extension,
+#     and any file with no text content by detection — a zip's `0x0A` bytes are
+#     not lines anyone wrote
 #   - Markdown (prose, not code)
-#   - `generated/` trees and `*-prof.txt`: the device-measured Android baseline
-#     profiles are a build artifact committed so the release APK keeps its
-#     cold-start optimisation; nobody hand-writes those lines
+#   - `generated/` trees, `.astro/` output and `*-prof.txt`: the device-measured
+#     Android baseline profiles are a build artifact committed so the release
+#     APK keeps its cold-start optimisation; nobody hand-writes those lines
 #
 # Everything else counts, including migrations and tests. Deleting a test to
 # move this number is gaming the metric (AGENTS.md: "Never cheat a gate");
@@ -22,10 +24,12 @@ cd "$(dirname "$0")/.."
 
 code_files() {
   git ls-files \
-    | grep -vE '\.(md|markdown|png|jpe?g|webp|gif|ico|svg|ttf|otf|woff2?|lock|bru)$' \
+    | grep -vE '\.(md|markdown|png|jpe?g|webp|gif|ico|svg|ttf|otf|woff2?|lock|bru|jar)$' \
     | grep -vE '(^|/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$' \
     | grep -v '/generated/' \
-    | grep -vE '(^|/)(baseline|startup)-prof\.txt$'
+    | grep -vE '(^|/)(baseline|startup)-prof\.txt$' \
+    | grep -vE '(^|/)\.astro/' \
+    | while IFS= read -r f; do grep -Iq . "$f" 2>/dev/null && echo "$f"; done
 }
 
 # stdin: newline-separated paths -> line count
