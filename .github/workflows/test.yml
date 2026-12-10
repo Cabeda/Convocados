@@ -35,6 +35,9 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -55,6 +58,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -87,6 +93,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -119,6 +128,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -138,6 +150,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -200,6 +215,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -247,6 +265,9 @@ jobs:
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -285,6 +306,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -325,6 +349,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -372,6 +399,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -428,6 +458,9 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -446,7 +479,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -490,7 +525,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -548,6 +585,9 @@ jobs:
       # The job needs the checkout for that: the gate used to be inline shell,
       # which is why it had no working tree.
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - name: Check results
         env:
           NEEDS: ${{ toJSON(needs) }}
