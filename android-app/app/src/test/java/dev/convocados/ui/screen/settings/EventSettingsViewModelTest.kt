@@ -5,12 +5,16 @@ import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.CompetitionResponse
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.UserProfile
 import dev.convocados.data.repository.EventRepository
+import dev.convocados.data.repository.UserRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -26,11 +30,13 @@ import org.junit.Test
 class EventSettingsViewModelTest {
     private val api = mockk<ConvocadosApi>(relaxed = true)
     private val repository = mockk<EventRepository>(relaxed = true)
+    private val userRepository = mockk<UserRepository>(relaxed = true)
     private val testDispatcher = StandardTestDispatcher()
 
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        every { userRepository.userProfile } returns flowOf(null)
     }
 
     @After
@@ -50,7 +56,7 @@ class EventSettingsViewModelTest {
         rankEnabled = rankEnabled,
     )
 
-    private fun viewModel() = EventSettingsViewModel(api, repository)
+    private fun viewModel() = EventSettingsViewModel(api, repository, userRepository)
 
     @Test
     fun `load populates event including competition settings`() = runTest {
@@ -96,6 +102,78 @@ class EventSettingsViewModelTest {
         advanceUntilIdle()
 
         coVerify { api.updateReminderTiming("e1", "reminder1h", true) }
+    }
+
+    @Test
+    fun `loadViewer exposes the signed-in viewer id so the owner alone can hand over`() = runTest {
+        coEvery { api.fetchUserInfo() } returns dev.convocados.data.api.UserProfile(
+            id = "owner-1", name = "Sam", email = "sam@example.com",
+        )
+
+        val viewModel = viewModel()
+        viewModel.loadViewer()
+        advanceUntilIdle()
+
+        assertEquals("owner-1", viewModel.viewerId.value)
+    }
+
+    @Test
+    fun `loadViewer leaves the viewer unknown when the session cannot be read`() = runTest {
+        coEvery { api.fetchUserInfo() } throws ApiException(401, "unauthorized")
+
+        val viewModel = viewModel()
+        viewModel.loadViewer()
+        advanceUntilIdle()
+
+        assertNull(viewModel.viewerId.value)
+    }
+
+    @Test
+    fun `loadViewer keeps the cached viewer when the profile refresh fails`() = runTest {
+        every { userRepository.userProfile } returns
+            flowOf(UserProfile(id = "owner-1", name = "Sam", email = "sam@example.com"))
+        coEvery { api.fetchUserInfo() } throws ApiException(401, "unauthorized")
+
+        val viewModel = viewModel()
+        viewModel.loadViewer()
+        advanceUntilIdle()
+
+        assertEquals("owner-1", viewModel.viewerId.value)
+    }
+
+    @Test
+    fun `transferOwnership posts the target then reloads the event`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        val accepted = viewModel.transferOwnership("e1", "user-2")
+        advanceUntilIdle()
+
+        assertEquals(true, accepted)
+        coVerify { api.transferOwnership("e1", "user-2") }
+        coVerify(atLeast = 2) { api.fetchEvent("e1") }
+    }
+
+    @Test
+    fun `a rejected transfer reports failure, shows the message and reloads`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+        coEvery { api.transferOwnership("e1", "user-2") } throws
+            ApiException(403, "Only the event owner can transfer ownership.")
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        val accepted = viewModel.transferOwnership("e1", "user-2")
+        advanceUntilIdle()
+
+        // The dialog keys off this result, so a rejected write must not look like success.
+        assertEquals(false, accepted)
+        assertEquals("Only the event owner can transfer ownership.", viewModel.message.value)
+        coVerify(atLeast = 2) { api.fetchEvent("e1") }
     }
 
     @Test

@@ -402,6 +402,7 @@
     <string name="new_password_placeholder">New password (empty to remove)</string>
     <string name="transfer_ownership">Transfer Ownership</string>
     <string name="select_transfer_player">Select a player to transfer ownership to:</string>
+    <string name="transfer_ownership_confirm">You’ll become a regular player.</string>
     <string name="unarchive_game">Unarchive game</string>
     <string name="archive_game">Archive game</string>
     <string name="rankings_elo">Rankings / ELO</string>
