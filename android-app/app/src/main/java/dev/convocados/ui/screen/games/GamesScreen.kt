@@ -798,7 +798,7 @@ private fun SectionHeader(title: String) {
 /** Home has no viewer RSVP state: open Match Detail for the existing, permission-aware action. */
 @Composable
 internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
-    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
     val date = remember(game.dateTime, game.timezone, locale) {
         runCatching { gameDateParts(Instant.parse(game.dateTime).toEpochMilli(), game.timezone, locale) }.getOrNull()
     }
