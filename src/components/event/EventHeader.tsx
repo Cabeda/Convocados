@@ -1,6 +1,6 @@
 /* eslint-disable @eslint-react/purity -- React Compiler hint, not a bug. Reading the clock during render is how "has the game ended" is decided. */
 import { useEffect, useRef, useState } from "react";
-import { Box, Button, Chip, IconButton, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItemButton, ListItemText, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { useLocale } from "~/lib/useT";
@@ -8,7 +8,7 @@ import { googleCalendarUrl } from "~/lib/calendar";
 import { isGameEnded } from "~/lib/gameStatus";
 import { useLargeText } from "./story/useLargeText";
 import { menuGroups } from "~/lib/eventHeader";
-import type { EventData } from "./types";
+import type { EventData, Player } from "./types";
 import { MyNotificationsDialog } from "./MyNotificationsDialog";
 import { EventEditForm, type EditField, type EventEdits } from "./story/EventEditForm";
 import { EventInfoLines } from "./story/EventInfoLines";
@@ -29,6 +29,8 @@ interface Props {
   gameDate: Date;
   /** Owner or event admin. */
   canEditSettings: boolean;
+  /** The event's owner, who alone may hand the game over. */
+  isOwner: boolean;
   isAuthenticated: boolean;
   isOwnerless: boolean;
   hasTeams: boolean;
@@ -41,6 +43,7 @@ interface Props {
   onSaveSport: (sport: string) => Promise<void>;
   /** Rejects when the server says no, so the header can say so. */
   onClaimOwnership: () => Promise<void>;
+  onTransferOwnership: (targetUserId: string) => Promise<void>;
   onCancelGame: () => void;
 }
 
@@ -50,8 +53,8 @@ interface Props {
  * Next game lockup owns those, once. Everything else lives in the ⋮ sheet, which repeats Follow and Edit.
  */
 export function EventHeader({
-  eventId, event, sport, gameDate, canEditSettings, isAuthenticated, isOwnerless, hasTeams, gameStatus, inviteToken,
-  onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onCancelGame,
+  eventId, event, sport, gameDate, canEditSettings, isOwner, isAuthenticated, isOwnerless, hasTeams, gameStatus, inviteToken,
+  onSaveTitle, onSaveLocation, onSaveDateTime, onSaveSport, onClaimOwnership, onTransferOwnership, onCancelGame,
 }: Props) {
   const { t } = useLocale();
   const isMobile = useMediaQuery(useTheme().breakpoints.down("sm"));
@@ -60,6 +63,10 @@ export function EventHeader({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [claimFailed, setClaimFailed] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferTo, setTransferTo] = useState<Player | null>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferFailed, setTransferFailed] = useState(false);
   const { queue, push: setToast, next } = useHeaderToasts();
   const pencilRef = useRef<HTMLButtonElement>(null);
   const wasEditingRef = useRef(false);
@@ -104,8 +111,23 @@ export function EventHeader({
   const cancelled = gameStatus === "cancelled";
   const canFollow = !cancelled;
   const gameEnded = isGameEnded(event.dateTime, event.durationMinutes ?? 60);
+  const transferCandidates = event.players.filter((p) => !!p.userId && p.userId !== event.ownerId);
+  const closeTransfer = () => { setTransferOpen(false); setTransferTo(null); setTransferFailed(false); };
+  const handOver = async () => {
+    if (!transferTo?.userId || transferBusy) return;
+    setTransferBusy(true);
+    setTransferFailed(false);
+    try {
+      await onTransferOwnership(transferTo.userId);
+      closeTransfer();
+    } catch {
+      setTransferFailed(true);
+    } finally {
+      setTransferBusy(false);
+    }
+  };
   const groups = menuGroups({
-    canEdit: canEditSettings, isOwnerless, isAuthenticated,
+    canEdit: canEditSettings, isOwner, isOwnerless, isAuthenticated,
     ratingsOn: event.eloEnabled ?? true,
     calendarOpen: !cancelled && !gameEnded,
     lineupOpen: !gameEnded,
@@ -198,7 +220,39 @@ export function EventHeader({
         googleCalendarHref={googleCalendarHref} inviteToken={inviteToken} onCancelGame={onCancelGame} onOpenNotifications={() => setNotificationsOpen(true)}
         following={follow.following}
         onFollow={() => void follow.toggle()} onEdit={() => setEditing(true)}
+        onTransfer={() => setTransferOpen(true)}
       />
+      <Dialog open={transferOpen} onClose={() => { if (!transferBusy) closeTransfer(); }} aria-labelledby="transfer-title">
+        <DialogTitle id="transfer-title">{t("transferOwnership")}</DialogTitle>
+        <DialogContent>
+          {transferTo ? (
+            <>
+              <Typography sx={{ fontWeight: 700 }}>{transferTo.name}</Typography>
+              <Typography color="text.secondary">{t("transferOwnershipConfirm")}</Typography>
+            </>
+          ) : (
+            <>
+              <Typography color="text.secondary" sx={{ mb: 1 }}>{t("transferOwnershipDesc")}</Typography>
+              {transferCandidates.length > 0 && (
+                <List>
+                  {transferCandidates.map((p) => (
+                    <ListItemButton key={p.id} onClick={() => { setTransferTo(p); setTransferFailed(false); }}>
+                      <ListItemText primary={p.name} />
+                    </ListItemButton>
+                  ))}
+                </List>
+              )}
+            </>
+          )}
+          {transferFailed && <Typography role="alert" sx={{ mt: 1, color: "error.main" }}>{t("somethingWentWrong")}</Typography>}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => { if (transferTo) { setTransferTo(null); setTransferFailed(false); } else closeTransfer(); }} disabled={transferBusy}>
+            {t("cancel")}
+          </Button>
+          {transferTo && <Button onClick={handOver} disabled={transferBusy}>{t("transferOwnership")}</Button>}
+        </DialogActions>
+      </Dialog>
       <MyNotificationsDialog eventId={eventId} open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <HeaderToast queue={queue} onDone={next} />
     </Box>

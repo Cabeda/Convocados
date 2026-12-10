@@ -361,6 +361,7 @@
     <string name="new_password_placeholder">Nuova password (vuoto per rimuovere)</string>
     <string name="transfer_ownership">Trasferisci proprietà</string>
     <string name="select_transfer_player">Seleziona un giocatore a cui trasferire la proprietà:</string>
+    <string name="transfer_ownership_confirm">Diventerai un giocatore come gli altri.</string>
     <string name="unarchive_game">Ripristina partita</string>
     <string name="archive_game">Archivia partita</string>
     <string name="rankings_elo">Classifiche / ELO</string>

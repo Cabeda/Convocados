@@ -9,10 +9,13 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
 import dev.convocados.data.repository.EventRepository
+import dev.convocados.data.repository.UserRepository
 import dev.convocados.ui.theme.ConvocadosTheme
 import dev.convocados.ui.theme.ThemeMode
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,7 +54,9 @@ class EventSettingsScreenshotTest {
     private fun snapshot(name: String, locked: Boolean) {
         val api = mockk<ConvocadosApi>(relaxed = true)
         coEvery { api.fetchEvent("e1") } returns event(locked)
-        val viewModel = EventSettingsViewModel(api, mockk<EventRepository>(relaxed = true))
+        val userRepository = mockk<UserRepository>(relaxed = true)
+        every { userRepository.userProfile } returns flowOf(null)
+        val viewModel = EventSettingsViewModel(api, mockk<EventRepository>(relaxed = true), userRepository)
 
         composeRule.setContent {
             ConvocadosTheme(themeMode = ThemeMode.Light) {

@@ -884,6 +884,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    body: {
+      targetUserId: string;
+    };
   };
   "GET /api/events/{id}/status": {
     params: {
