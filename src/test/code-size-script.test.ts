@@ -6,6 +6,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const projectRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
+// A push hook runs this suite with GIT_DIR set; without scrubbing, the
+// fixture's git commands would operate on the host repository instead of
+// the temp one (observed in the pre-push hook, 2026-12-10).
+const scrubbedEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 
 /**
  * The code-size scoreboard must not be movable by changing what is counted
@@ -36,9 +40,9 @@ function runFixture(): Record<string, number> {
   // manifest is binary XML. Both must contribute zero.
   put("android-app/gradle/wrapper/gradle-wrapper.jar", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x0a, 0x00, 0x0a, 0x0a]));
   put("android-app/base/manifest/AndroidManifest.xml", Buffer.from([0x03, 0x00, 0x08, 0x00, 0x0a, 0x00]));
-  execFileSync("git", ["init", "-q"], { cwd: dir });
-  execFileSync("git", ["add", "-A"], { cwd: dir });
-  const out = execFileSync("bash", ["scripts/code-size.sh", "--json"], { cwd: dir, encoding: "utf8" });
+  execFileSync("git", ["init", "-q"], { cwd: dir, env: scrubbedEnv() });
+  execFileSync("git", ["add", "-A"], { cwd: dir, env: scrubbedEnv() });
+  const out = execFileSync("bash", ["scripts/code-size.sh", "--json"], { cwd: dir, encoding: "utf8", env: scrubbedEnv() });
   return JSON.parse(out) as Record<string, number>;
 }
 
