@@ -69,10 +69,22 @@ test.describe("Passkey sign-in (#2311)", () => {
     // Sign out (from the page, like the real client), then sign in with
     // the passkey button → callbackURL honoured.
     const signOut = async () => {
-      expect(await page.evaluate(async () => {
-        const r = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-        return r.status;
-      })).toBe(200);
+      // The autofill success path navigates the page; the session poll can
+      // pass while that navigation is still in flight, destroying the
+      // evaluate context. Wait for load, and retry once if it still races.
+      const doFetch = () =>
+        page.evaluate(async () => {
+          const r = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+          return r.status;
+        });
+      let status: number;
+      try {
+        status = await doFetch();
+      } catch {
+        await page.waitForLoadState("load");
+        status = await doFetch();
+      }
+      expect(status).toBe(200);
       expect(await sessionUserId(ctx)).toBeNull();
     };
 
