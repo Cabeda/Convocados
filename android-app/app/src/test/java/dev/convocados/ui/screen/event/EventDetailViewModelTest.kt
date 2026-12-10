@@ -3,7 +3,11 @@ package dev.convocados.ui.screen.event
 import app.cash.turbine.test
 import dev.convocados.data.api.*
 import dev.convocados.data.auth.TokenStore
+import dev.convocados.data.local.dao.EventDao
+import dev.convocados.data.local.dao.EventDetailDao
+import dev.convocados.data.local.dao.RecentlyViewedDao
 import dev.convocados.data.repository.EventRepository
+import dev.convocados.ui.UiEventManager
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.slot
@@ -205,6 +209,54 @@ class EventDetailViewModelTest {
             advanceUntilIdle()
 
             coVerify(exactly = 1) { api.reorderPlayers(eventId, listOf("p1", "p3", "p2")) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a dropped player sends the whole order with them at the dropped place`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(
+                Player("p1", "Alice", 0),
+                Player("p2", "Bob", 1),
+                Player("p3", "Caio", 2),
+            ),
+        )
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+
+            viewModel.movePlayerTo(eventId, "p1", 2)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { api.reorderPlayers(eventId, listOf("p2", "p3", "p1")) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a drop on the place the player already has sends nothing`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(Player("p1", "Alice", 0), Player("p2", "Bob", 1)),
+        )
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+
+            viewModel.movePlayerTo(eventId, "p2", 1)
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { api.reorderPlayers(any(), any()) }
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -494,6 +546,33 @@ class EventDetailViewModelTest {
             val after = expectMostRecentItem()
             assertFalse(after.isPlayer)
             assertFalse(after.isFollowing)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a second removal keeps its own undo after the first window closes`() = runTest {
+        // Through a real repository: MockK cannot return a non-null `kotlin.Result` (inline class).
+        val repo = EventRepository(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), UiEventManager())
+        val first = UndoData(name = "Alice", order = 0, userId = "p1", removedAt = 1L)
+        val second = UndoData(name = "Bob", order = 1, userId = "p2", removedAt = 2L)
+        coEvery { api.fetchEvent(eventId) } returns mockEvent
+        coEvery { api.fetchHistory(eventId) } returns PaginatedHistory()
+        coEvery { api.removePlayer(eventId, "p1") } returns RemovePlayerResponse(undo = first)
+        coEvery { api.removePlayer(eventId, "p2") } returns RemovePlayerResponse(undo = second)
+
+        val viewModel = EventDetailViewModel(repo, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.removePlayer(eventId, "p1")
+            runCurrent()
+            advanceTimeBy(30_000)
+            viewModel.removePlayer(eventId, "p2")
+            runCurrent()
+            // The first removal's minute is over; the second's has 30 s left, so its undo must still be offered.
+            advanceTimeBy(30_000)
+            runCurrent()
+
+            assertEquals(second, expectMostRecentItem().undoData)
             cancelAndIgnoreRemainingEvents()
         }
     }

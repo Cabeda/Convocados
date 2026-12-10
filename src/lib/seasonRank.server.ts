@@ -15,7 +15,7 @@ import {
   type SeasonMember,
   type TieBreakKey,
 } from "./leaderboard";
-import { seasonCompetitiveWindow, seasonWindowByDay } from "./seasonSetup.server";
+import { seasonCompetitiveWindow, seasonCoveringDayWhere, seasonWindowByDay } from "./seasonSetup.server";
 import { loadReplayGames, loadReplayLineup } from "./gameRoster.server";
 import { parseRecurrenceRule } from "./recurrence";
 import {
@@ -354,12 +354,7 @@ export async function getViewerRankStanding(
   if (!teams || !teams.some((team) => team.players.includes(playerName))) return null;
 
   const found = await prisma.season.findFirst({
-    where: {
-      eventId,
-      status: "active",
-      registrationOpensAt: { lte: game.dateTime },
-      registrationClosesAt: { gte: game.dateTime },
-    },
+    where: seasonCoveringDayWhere(eventId, game.dateTime, "active"),
     orderBy: { registrationOpensAt: "desc" },
     select: { id: true },
   });
@@ -481,14 +476,9 @@ export async function getViewerGameRank(
   const played = teams.some((team) => team.players.includes(playerName));
   if (!played) return null;
 
-  // The Season whose period contains this Game (the ladder's window).
+  // The Season whose day-granular period contains this Game (the ladder's window).
   const found = await prisma.season.findFirst({
-    where: {
-      eventId,
-      status: { not: "cancelled" },
-      registrationOpensAt: { lte: game.dateTime },
-      registrationClosesAt: { gte: game.dateTime },
-    },
+    where: seasonCoveringDayWhere(eventId, game.dateTime, { not: "cancelled" }),
     orderBy: { registrationOpensAt: "desc" },
     select: { id: true },
   });

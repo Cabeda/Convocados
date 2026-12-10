@@ -62,8 +62,11 @@ one meaning. The slow gates stay out of the hook: run `pnpm test:e2e` and the Gr
 `:app`/`:wear` builds yourself before handing a Change back. GATE 2 is GitHub CI, which
 repeats GATE 1 and adds Playwright, the Android builds and Lighthouse.
 
-A Change over **400 changed lines or 20 files** fails GATE 1 and must **split and hand back**
-— never silently truncate. The one exception a Change may claim without being split: a
+A Change over **400 changed lines or 20 files** is **approved as-is over the advisory cap**
+(GATE 1 warns and proceeds; owner, 2026-12-10). The factory splits when splitting is coherent
+and approves as-is otherwise — size is never an owner decision, not least because the cap
+counts the repair fixes and tests a review demanded on top of the original slice. Never
+silently truncate. The one exception a Change may claim without being split: a
 change and the test harness that re-encodes its invariant are one unit, because neither half
 is correct alone. Claim it in the PR body rather than silently exceeding. The cap governs a
 **factory Change** (one ticket); a human-driven integration wave PR may exceed it only when
@@ -110,6 +113,15 @@ minted and the role would fail on precisely the machine-authored Changes it exis
 labels what it finds `factory:explored` like any Explorer. A stuck Change's remedy stays on
 that Change. Findings remain evidence-only until Cabeda queues them or the trusted expert
 publisher validates promotion under `factory.json`; the implementing model cannot promote itself.
+
+## Operator status
+
+Run `pnpm factory:status` from the checkout with a signed-in GitHub CLI. It
+lists open PRs by review state, ready issues that can enter admission, ready
+issues already held or linked to a Factory PR, and the oldest waiting item.
+It reads the configured reviewer's check on the current PR head; an approval
+in this view is not merge eligibility. The command does not start workflows,
+edit GitHub, or require a model or the Factory App signing key.
 
 ## Files
 
@@ -230,6 +242,10 @@ Each step is independently shippable and ends with something you can watch work.
    orphan worktrees and stale states.
 6. **Reviewer** — the step that turns green into ready: Mission and Core Principles as
    criteria, Hard Block categories that only report, findings marked for the Fixer rather than fixed.
+   The diff's changed paths deterministically pick at most two `daily/*` expert lenses
+   (`scripts/factory/pick-lenses.mjs`: UI → ux, auth/server → security, API → qa, …); the Reviewer
+   may consult exactly those, attributed by lens, and remains sole judge — the signed verdict
+   path is unchanged. A UI-heavy Change no longer gets only a generalist read.
 7. **Baselines** — commit k6 scenarios and thresholds, Lighthouse budgets. No agent touches
    a metric until this lands. ADR 0047.
 8. **Explorers** — Performance first (it is the only one with a Baseline), then Bugs,

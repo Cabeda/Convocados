@@ -1,6 +1,6 @@
 {
   "name": "convocados",
-  "version": "3.308.4",
+  "version": "3.313.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,6 +15,7 @@
     "check:play-listing": "node scripts/check-play-listing.mjs",
     "check:play-screenshots": "node scripts/check-play-screenshots.mjs",
     "check:pr-body": "node scripts/check-pr-closing-keyword.mjs",
+    "check:code-size": "bash scripts/code-size.sh",
     "test:mutation": "node scripts/run-mutation.mjs",
     "test:route-coverage": "bash scripts/route-coverage.sh",
     "test:e2e": "sh scripts/e2e.sh",
@@ -42,7 +43,8 @@
     "check:api-client": "tsx scripts/generate-api-client.ts --check",
     "db:seed:settlement": "sh scripts/with-env.sh tsx prisma/seed-settlement-demo.ts",
     "db:backfill:merged-identity": "sh scripts/with-env.sh tsx scripts/backfill-merged-player-identity.ts",
-    "db:repair:participant-order": "sh scripts/with-env.sh tsx scripts/repair-game-participant-order.ts"
+    "db:repair:participant-order": "sh scripts/with-env.sh tsx scripts/repair-game-participant-order.ts",
+    "factory:status": "node scripts/factory/status.ts"
   },
   "dependencies": {
     "@astrojs/node": "^11.1.15",

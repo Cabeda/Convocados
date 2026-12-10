@@ -208,6 +208,63 @@ data class PaginatedHistory(
 data class PlayerStats(
     val summary: StatsSummary,
     val events: List<EventStats> = emptyList(),
+    val progress: PlayerProgress? = null,
+)
+
+@Serializable
+data class PlayerProgress(
+    val form: List<String> = emptyList(),
+    val formWins: Int = 0,
+    val streak: Int = 0,
+    val longestStreak: Int = 0,
+    val bestMonthGoals: Int = 0,
+    val badges: List<PlayerBadge> = emptyList(),
+    val quest: PlayerQuest? = null,
+    val milestone: PlayerMilestone? = null,
+    val season: PlayerProgressSeason? = null,
+)
+
+@Serializable
+data class PlayerBadge(
+    val id: String = "",
+    val earned: Boolean = false,
+    val value: Int = 0,
+    val target: Int = 1,
+)
+
+@Serializable
+data class PlayerQuest(
+    val play: QuestLine? = null,
+    val score: QuestLine? = null,
+    val vote: QuestLine? = null,
+)
+
+@Serializable
+data class QuestLine(
+    val value: Int = 0,
+    val target: Int = 1,
+)
+
+@Serializable
+data class PlayerMilestone(
+    val kind: String = "",
+    val remaining: Int = 0,
+    val pct: Int = 0,
+    val toNextRp: Int? = null,
+    val nextTierName: String? = null,
+)
+
+@Serializable
+data class PlayerProgressSeason(
+    val eventId: String = "",
+    val eventTitle: String = "",
+    val rp: Int = 0,
+    val tierName: String? = null,
+    val nextTierName: String? = null,
+    val toNextRp: Int? = null,
+    val pct: Int = 0,
+    val chaseName: String? = null,
+    val chaseGap: Int? = null,
 )
 
 @Serializable
@@ -365,6 +422,35 @@ data class PlayerRating(
     val losses: Int = 0,
     val mvpAwards: Int = 0,
 )
+
+/** One "know this player" pair: names (and photos) only, never a rating. */
+@Serializable
+data class KnowPlayerNext(
+    val done: Boolean = true,
+    val candidateName: String? = null,
+    val anchorName: String? = null,
+    val candidateImageUrl: String? = null,
+    val anchorImageUrl: String? = null,
+    val informativeVotes: Int = 0,
+    val votesNeeded: Int = 5,
+)
+
+@Serializable
+data class KnowPlayerVoteRequest(
+    val candidateName: String,
+    val anchorName: String,
+    /** "candidate" | "anchor" | "tie" | "skip" */
+    val choice: String,
+)
+
+@Serializable
+data class KnowPlayerVoteResponse(
+    val ok: Boolean = true,
+    val next: KnowPlayerNext = KnowPlayerNext(),
+)
+
+@Serializable
+data class KnowPlayerResetRequest(val candidateName: String)
 
 @Serializable
 data class PaginatedRatings(

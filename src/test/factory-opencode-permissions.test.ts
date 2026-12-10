@@ -13,6 +13,11 @@ describe("V2 permission contract", () => {
       const rules = [{ action: "*", resource: "*", effect: "deny" }, { action: "edit", resource: "src/*", effect: agent === "reviewer" ? "deny" : "allow" }];
       expect(verifyCore(agent, rules)).toMatchObject({ agent, status: "passed" });
       expect(() => verifyCore(agent, [...rules, { action: "webfetch", resource: "*", effect: "allow" }])).toThrow("webfetch");
+      // Re-admitting a lens subagent to the Reviewer must trip the contract:
+      // the lens would share the verdict workspace and could forge its files.
+      if (agent === "reviewer") {
+        expect(() => verifyCore(agent, [...rules, { action: "subagent", resource: "daily/ux", effect: "allow" }])).toThrow("daily/ux");
+      }
     }
   });
   it.each(["sweeper", "janitor"])("rejects missing V2 boundaries for %s without blocking its intended effects", agent => {

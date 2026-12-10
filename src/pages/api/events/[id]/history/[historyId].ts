@@ -19,7 +19,7 @@ import { createLogger } from "../../../../../lib/logger.server";
 import { isSettledGameParticipant } from "../../../../../lib/participants.server";
 import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
-import { getGameSettlement, syncGamePaymentsTx, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
+import { getGameSettlement, settlementPaymentsSnapshot, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
 import { perPlayerShare } from "../../../../../lib/gameCost";
 import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
@@ -81,17 +81,6 @@ async function buildSnapshotForGame(eventId: string, game: { id: string; dateTim
     source: "live" as const,
     eloProcessed: false,
   };
-}
-
-/**
- * The legacy-shaped payments list for a tracked game, derived from its durable
- * GamePayment rows. Returns null for untracked games (no per-player tracking).
- */
-function settlementPaymentsSnapshot(settlement: CurrentGameSettlement | null): string | null {
-  if (!settlement || settlement.mode !== "tracked" || settlement.rows.length === 0) return null;
-  return JSON.stringify(
-    settlement.rows.map((r) => ({ playerName: r.name, amount: r.amount, status: r.status })),
-  );
 }
 
 // GET /api/events/[id]/history/[historyId] — single history entry

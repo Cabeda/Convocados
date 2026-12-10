@@ -59,7 +59,7 @@ export const POST: APIRoute = async ({ request }) => {
         // One delivery pipeline for every trigger. A disabled timing is
         // recorded as sent ("intentionally skipped") but emits nothing.
         const outcome = await deliverReminder(r.eventId, type);
-        if (outcome === "already-sent" || outcome === "archived") continue;
+        if (outcome === "already-sent" || outcome === "archived" || outcome === "cancelled") continue;
         if (outcome === "delivered") sent.push(`${r.eventId}:${type}`);
         if (outcome === "delivered-with-failures") emailFailures.push(`${r.eventId}:${type}`);
         // Mark per (event, type) as soon as delivery completes: a later phase
@@ -140,7 +140,7 @@ export const POST: APIRoute = async ({ request }) => {
     for (const r of postGameReminders) {
       try {
         const outcome = await deliverReminder(r.eventId, "post-game");
-        if (outcome === "already-sent" || outcome === "archived") continue;
+        if (outcome === "already-sent" || outcome === "archived" || outcome === "cancelled") continue;
         postGameRemindersSent.push(r.eventId);
         if (outcome === "delivered-with-failures") emailFailures.push(`${r.eventId}:post-game`);
         await markReminderSent(r.eventId, "post-game").catch((err) =>

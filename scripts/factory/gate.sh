@@ -9,15 +9,16 @@
 #
 # Usage:  bash scripts/factory/gate.sh [--base <ref>] [--skip-android] [--skip-e2e]
 #
-# Exit codes: 0 green · 1 a Gate failed · 2 the Change is too big to be
-# reviewable in one sitting (split and hand back — never truncate).
+# Exit codes: 0 green · 1 a Gate failed. An over-cap Change is approved
+# as-is with a warning, never escalated to the owner (owner, 2026-12-10):
+# the factory splits when splitting is coherent, otherwise it proceeds.
 set -euo pipefail
 
 BASE="${FACTORY_BASE_REF:-main}"
 SKIP_ANDROID=0
 SKIP_E2E=0
-MAX_LINES=400   # AGENTS.md: a Change over this fails Gate 1
-MAX_FILES=20    # AGENTS.md: a Change over this fails Gate 1
+MAX_LINES=400   # Advisory cap: over it Gate 1 warns and proceeds (see scope step)
+MAX_FILES=20    # Advisory cap: over it Gate 1 warns and proceeds (see scope step)
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,11 +54,13 @@ run_gate() {
   fi
 }
 
-# ── Scope: split-and-hand-back ───────────────────────────────────────────────
-# Measured before anything else, because a Change too big to read should never
-# spend the Gate's time. Diffed against the working tree, not just HEAD: an
-# agent that forgets to commit must still be measured, or the cap silently
-# measures nothing.
+# ── Scope: advisory cap ──────────────────────────────────────────────────────
+# Measured before anything else, and diffed against the working tree, not just
+# HEAD: an agent that forgets to commit must still be measured. The cap is
+# advisory (owner, 2026-12-10): the factory splits a Change when splitting is
+# coherent and approves it as-is otherwise. It is never recorded as an owner
+# decision, and repair fixes the Reviewer demanded (with their tests) count
+# here exactly like the original slice — which is why this step cannot block.
 git fetch --quiet origin "$BASE" || true
 if git diff --quiet "origin/$BASE" -- . 2>/dev/null; then
   echo "── Gate 1 [0] scope: no diff against origin/$BASE"
@@ -67,15 +70,8 @@ changed_files=$(git diff --name-only "origin/$BASE" -- . | wc -l | tr -d ' ')
 changed_lines=$(git diff --numstat "origin/$BASE" -- . | awk '{a+=$1; d+=$2} END {print a+d+0}')
 echo "── Gate 1 [0] scope: $changed_lines changed lines across $changed_files files (max $MAX_LINES lines / $MAX_FILES files)"
 if [ "$changed_lines" -gt "$MAX_LINES" ] || [ "$changed_files" -gt "$MAX_FILES" ]; then
-  cat >&2 <<EOF
-   RED    scope: $changed_lines lines / $changed_files files exceeds ${MAX_LINES}/${MAX_FILES}.
-
-A Change over that size is not reviewable in one sitting. Split the work and
-hand back: file the sub-issues, or open one Change for the first coherent slice
-and say in the Handoff what the rest is. Never truncate the work to fit a budget,
-and never raise the cap to make this pass.
-EOF
-  exit 2
+  echo "::warning title=Gate 1 scope::Approved as-is over the advisory cap: $changed_lines lines / $changed_files files (cap ${MAX_LINES}/${MAX_FILES}). The factory splits when splitting is coherent; it does not escalate size to the owner."
+  echo "   scope: approved as-is over cap ($changed_lines lines / $changed_files files, cap ${MAX_LINES}/${MAX_FILES})"
 fi
 
 # ── The Gates ───────────────────────────────────────────────────────────────
@@ -107,6 +103,20 @@ if [ "$SKIP_ANDROID" -eq 0 ]; then
   if [ -x android-app/gradlew ]; then
     step=$((step + 1))
     log="$LOG_DIR/$(printf '%02d' "$step")-gradle-assembleDebug.log"
+    # google-services.json is gitignored and absent on a fresh runner, which
+    # failed every Android-touching round at :app:processDebugGoogleServices
+    # (#2233 burned its whole Attempt budget on it). CI writes the same
+    # placeholder (test.yml); Gate 1 writes it when missing. Gitignored, so
+    # it never enters the diff.
+    if [ ! -f android-app/app/google-services.json ]; then
+      cat > android-app/app/google-services.json <<'EOF'
+{
+  "project_info": { "project_number": "000000000000", "project_id": "placeholder", "storage_bucket": "placeholder.appspot.com" },
+  "client": [{ "client_info": { "mobilesdk_app_id": "1:000000000000:android:0000000000000000", "android_client_info": { "package_name": "com.cabeda.Convocados" } }, "api_key": [{ "current_key": "placeholder" }] }],
+  "configuration_version": "1"
+}
+EOF
+    fi
     echo "── Gate 1 [$step] gradle-assembleDebug (:app + :wear) + syncPlayListingText"
     # Both modules, one invocation: assembleDebug builds the whole project.
     # syncPlayListingText stages the listing text Gradle Play Publisher uploads.

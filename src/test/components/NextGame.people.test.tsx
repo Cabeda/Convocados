@@ -159,6 +159,40 @@ describe("Add a friend — the panel", () => {
     expect(screen.getByRole("textbox", { name: "Their name or email" })).toHaveValue("");
   });
 
+  it("offers the ranking deck in-panel for the player just added (ELO on), and answering posts a vote", async () => {
+    const user = userEvent.setup();
+    mockSession.data = OWNER;
+    renderPage({ players: rows(2), eloEnabled: true }, (s) => {
+      s.on("GET", "/know-player", () => ({ done: false, candidateName: "Rui", anchorName: "Player 0", candidateImageUrl: null, anchorImageUrl: null, informativeVotes: 0, votesNeeded: 5 }));
+      s.on("POST", "/know-player", () => ({ ok: true, next: { done: true } }));
+    });
+    await user.type(await openPanel(user), "Rui{Enter}");
+
+    const panel = screen.getByTestId("add-friend-panel");
+    const deck = await within(panel).findByTestId("know-player-card");
+    expect(deck).toBeInTheDocument();
+    // The panel deck asks for Rui by name.
+    expect(server.sent("GET", "/know-player").some((c) => c.url.includes("candidate=Rui"))).toBe(true);
+    // The field cleared for the next name while the deck is showing.
+    expect(screen.getByRole("textbox", { name: "Their name or email" })).toHaveValue("");
+
+    fireEvent.click(within(panel).getByTestId("know-player-candidate"));
+    await waitFor(() => expect(server.sent("POST", "/know-player")).toHaveLength(1));
+    expect(server.sent("POST", "/know-player")[0].body).toEqual({ candidateName: "Rui", anchorName: "Player 0", choice: "candidate" });
+  });
+
+  it("offers no ranking deck in-panel when ELO is off for the event", async () => {
+    const user = userEvent.setup();
+    mockSession.data = OWNER;
+    renderPage({ players: rows(2), eloEnabled: false });
+    await user.type(await openPanel(user), "Rui{Enter}");
+    expect(await screen.findByText("Added Rui ✓")).toBeInTheDocument();
+
+    const panel = screen.getByTestId("add-friend-panel");
+    expect(within(panel).queryByTestId("know-player-card")).not.toBeInTheDocument();
+    expect(server.sent("GET", "/know-player").some((c) => c.url.includes("candidate="))).toBe(false);
+  });
+
   it("tells the viewer who the server matched, not only what they typed", async () => {
     const user = userEvent.setup();
     renderPage({ players: rows(1) }, (s) => s.on("POST", "/players", () => ({ ok: true, resolvedName: "Rui Costa", anonymous: false })));
@@ -925,5 +959,39 @@ describe("Manage lineup — a visible way in for the organizer", () => {
     renderPage({ players: [] });
     await screen.findByTestId("lineup-empty");
     expect(screen.queryByRole("link", { name: "Manage lineup" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Rank again — the organizer entry", () => {
+  beforeEach(() => {
+    mockSession.data = OWNER;
+  });
+
+  it("is absent for a player whose games put him past the re-rank window", async () => {
+    const user = userEvent.setup();
+    renderPage({
+      eloEnabled: true,
+      players: [{ id: "p9", name: "Veteran", userId: null, gamesPlayed: 4 }],
+    });
+    await user.click(await screen.findByRole("button", { name: /Veteran/ }));
+    expect(await screen.findByRole("group", { name: "Options for Veteran" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rank Veteran again" })).not.toBeInTheDocument();
+  });
+
+  it("posts nothing until the organizer confirms, then resets and opens the deck", async () => {
+    const user = userEvent.setup();
+    renderPage({
+      eloEnabled: true,
+      players: [{ id: "p8", name: "Rookie", userId: null, gamesPlayed: 0 }],
+    });
+    await user.click(await screen.findByRole("button", { name: /Rookie/ }));
+    await user.click(await screen.findByRole("button", { name: "Rank Rookie again" }));
+
+    expect(await screen.findByText(/Clear Rookie's ranking reads/)).toBeInTheDocument();
+    expect(server.sent("POST", "/know-player/reset")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Reset ranking reads" }));
+    await waitFor(() => expect(server.sent("POST", "/know-player/reset")).toHaveLength(1));
+    expect(server.sent("POST", "/know-player/reset")[0].body).toMatchObject({ candidateName: "Rookie" });
   });
 });
