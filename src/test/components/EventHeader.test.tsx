@@ -25,8 +25,9 @@ const baseEvent = {
 } as EventData;
 
 type Overrides = Partial<{
-  event: Partial<EventData>; canEditSettings: boolean; isAuthenticated: boolean; isOwnerless: boolean;
+  event: Partial<EventData>; canEditSettings: boolean; isOwner: boolean; isAuthenticated: boolean; isOwnerless: boolean;
   gameStatus: string | null; onSignedIn: () => void; onCancelGame: () => void; onClaimOwnership: () => Promise<void>;
+  onTransferOwnership: (targetUserId: string) => Promise<void>;
   onSaveTitle: (t: string) => Promise<void>; onSaveLocation: (l: string) => Promise<void>;
   onSaveDateTime: (d: string, tz: string) => Promise<void>; onSaveSport: (s: string) => Promise<void>;
 }>;
@@ -34,7 +35,7 @@ type Overrides = Partial<{
 function renderHeader(o: Overrides = {}) {
   const event = { ...baseEvent, ...o.event } as EventData;
   const props = {
-    onCancelGame: vi.fn(), onClaimOwnership: vi.fn(async () => {}),
+    onCancelGame: vi.fn(), onClaimOwnership: vi.fn(async () => {}), onTransferOwnership: vi.fn(async () => {}),
     onSaveTitle: vi.fn(async () => {}), onSaveLocation: vi.fn(async () => {}),
     onSaveDateTime: vi.fn(async () => {}), onSaveSport: vi.fn(async () => {}),
     ...o,
@@ -42,11 +43,11 @@ function renderHeader(o: Overrides = {}) {
   renderWithTheme(
     <EventHeader
       eventId="evt-1" event={event} sport={event.sport} gameDate={new Date(event.dateTime)}
-      canEditSettings={o.canEditSettings ?? false} isAuthenticated={o.isAuthenticated ?? true}
+      canEditSettings={o.canEditSettings ?? false} isOwner={o.isOwner ?? false} isAuthenticated={o.isAuthenticated ?? true}
       isOwnerless={o.isOwnerless ?? false} hasTeams={false} gameStatus={o.gameStatus ?? null}
-      onSignedIn={o.onSignedIn}
       onSaveTitle={props.onSaveTitle} onSaveLocation={props.onSaveLocation} onSaveDateTime={props.onSaveDateTime}
       onSaveSport={props.onSaveSport} onClaimOwnership={props.onClaimOwnership} onCancelGame={props.onCancelGame}
+      onTransferOwnership={props.onTransferOwnership}
     />,
   );
   return props;
@@ -209,6 +210,43 @@ describe("EventHeader — the line-up of actions", () => {
     renderHeader();
     await user.click(screen.getByRole("button", { name: "Share with players" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Couldn't copy the link. Press and hold the address bar to copy it.");
+  });
+});
+
+describe("EventHeader — handing the game over", () => {
+  const players = [
+    { id: "p-me", name: "Sam Owner", userId: "owner-1" },
+    { id: "p-ana", name: "Ana", userId: "ana-1" },
+    { id: "p-guest", name: "Guest", userId: null },
+  ];
+
+  it("shows the row to the owner only", async () => {
+    const user = userEvent.setup();
+    renderHeader({ canEditSettings: true, isOwner: false, event: { players } });
+    let sheet = await openSheet(user);
+    expect(within(sheet).queryByRole("button", { name: "Transfer ownership" })).not.toBeInTheDocument();
+    cleanup();
+    renderHeader({ canEditSettings: true, isOwner: true, event: { players } });
+    sheet = await openSheet(user);
+    expect(within(sheet).getByRole("button", { name: "Transfer ownership" })).toBeInTheDocument();
+  });
+
+  it("lists only players with an account, names the person once, then transfers", async () => {
+    const user = userEvent.setup();
+    const props = renderHeader({ canEditSettings: true, isOwner: true, event: { players } });
+    const sheet = await openSheet(user);
+    await user.click(within(sheet).getByRole("button", { name: "Transfer ownership" }));
+
+    const list = await screen.findByRole("dialog", { name: "Transfer ownership" });
+    expect(within(list).getByRole("button", { name: "Ana" })).toBeInTheDocument();
+    expect(within(list).queryByText("Guest")).not.toBeInTheDocument();
+    expect(within(list).queryByText("Sam Owner")).not.toBeInTheDocument();
+
+    await user.click(within(list).getByRole("button", { name: "Ana" }));
+    expect(within(list).getByText("Ana")).toBeInTheDocument();
+    expect(within(list).getByText("You'll become a regular player.")).toBeInTheDocument();
+    await user.click(within(list).getByRole("button", { name: "Transfer ownership" }));
+    await waitFor(() => expect(props.onTransferOwnership).toHaveBeenCalledWith("ana-1"));
   });
 });
 

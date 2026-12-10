@@ -1443,6 +1443,10 @@ export const openApiSpec = {
         summary: "Transfer event ownership",
         tags: ["Events"],
         parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", required: ["targetUserId"], properties: { targetUserId: { type: "string" } } } } },
+        },
         responses: { "200": { description: "Ownership transferred" }, ...errorResponses },
       },
     },
