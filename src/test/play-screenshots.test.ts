@@ -190,7 +190,8 @@ describe("the rejection this gate prevents", () => {
   }, HEAVY_TIMEOUT_MS);
 
   it("accepts a full-bleed capture on the app background", () => {
-    writeShapes(() => [...appBg(), 255]);
+    const bg = appBg();
+    writeShapes(() => [...bg, 255]);
     expect(check()).toEqual([]);
   }, HEAVY_TIMEOUT_MS);
 
@@ -234,7 +235,8 @@ describe("Play's square requirement", () => {
 
 describe("Play's minimum size", () => {
   it("rejects a Wear screenshot shorter than 384px on a side", () => {
-    writeShapes(() => [...appBg(), 255], 380);
+    const bg = appBg();
+    writeShapes(() => [...bg, 255], 380);
     const errors = check();
     expect(errors).toEqual(
       expect.arrayContaining([expect.stringContaining("384")]),
@@ -283,7 +285,8 @@ describe("the CLI fails closed", () => {
   }, SPAWN_TIMEOUT_MS);
 
   it("accepts --dir pointing at a compliant directory", () => {
-    writeShapes(() => [...appBg(), 255]);
+    const bg = appBg();
+    writeShapes(() => [...bg, 255]);
     const result = spawnSync(
       process.execPath,
       [join(root, "scripts/check-play-screenshots.mjs"), "--dir", dir, "--color", colorFile],

@@ -83,6 +83,14 @@ export async function ensureTrustedClientInDB() {
 export const auth = betterAuth({
   baseURL: baseUrl,
   database: prismaAdapter(prisma, { provider: "sqlite" }),
+  // 30-day sliding session (Better Auth default is 7 days): weekly users kept
+  // landing past the expiry on iOS Safari and had to sign in again. Renewal is
+  // capped to once a day; the cookie Max-Age follows expiresIn. Existing
+  // sessions keep their old expiry and slide to 30 days on their next renewal.
+  session: {
+    expiresIn: 60 * 60 * 24 * 30,
+    updateAge: 60 * 60 * 24,
+  },
   databaseHooks: {
     user: {
       create: {

@@ -80,6 +80,45 @@ backstop.
 repairable by editing our code, so it must fail fast as Blocked instead of burning the CI
 loop.
 
+## Models: provider-agnostic fallback chain
+
+`runtime.modelChain` in `factory.json` is the factory's ordered `provider/model`
+list (currently OpenCode Go's Muse Ember, then DeepSeek V4.1 Flash). It is
+provider-agnostic by construction: an entry is whatever `/models` shows after
+connecting a provider — OpenCode Go, a ChatGPT Plus/Pro sign-in (the Codex
+sign-in methods count against the plan, no API key), or Claude Agent on top of
+a local Claude Code login (`claude auth login` first). Moving the factory to
+another subscription is reordering this list and pointing the `FACTORY_MODEL`
+repo variable at the new head — workflows pass it as `--model`, and it must
+name the chain head.
+
+`.opencode/plugins/model-fallback.js` enforces the chain in every session
+started from this checkout (project plugins load automatically; the pure
+rules live in `scripts/factory/model-chain.mjs` and are unit-tested). On an
+availability failure (429/408/5xx/overload/timeout) it cools the model down
+for five minutes and switches the session to the next healthy entry — any
+provider. Per-request routing back to the head happens only within one
+provider (the resolve hook cannot cross providers), so a cross-provider
+fallback stays selected for that session; the next run starts at the head
+again. A model missing from the catalog fails before any request and cannot
+be rescued by the chain — entries must be models `/models` actually lists.
+
+Configuration precedence, highest first (see `scripts/factory/config.mjs`):
+
+1. **`FACTORY_*` env vars** — includes GitHub repository variables, which
+   workflows bind into the job env (`vars.FACTORY_MODEL` → `FACTORY_MODEL`).
+   Empty values count as unset. Mapped keys: `FACTORY_MODEL_CHAIN` (whole
+   chain, comma-separated), `FACTORY_MODEL` (replaces only the chain head,
+   keeping committed fallbacks), `FACTORY_CONCURRENT_CHANGES`,
+   `FACTORY_ATTEMPTS_PER_TASK`, `FACTORY_ISSUES_PER_DAY`, `FACTORY_OWNER`.
+   Admission knobs (`FACTORY_MAX_IN_FLIGHT`, `FACTORY_ACTIVE_HOURS`, label
+   overrides) and the `FACTORY_PAUSED` kill switch are env-only by design.
+2. **`factory.yaml`** at the project root — the canonical committed policy,
+   parsed by a dependency-free subset parser (`scripts/factory/factory-yaml.mjs`)
+   because several jobs run with no install step.
+3. **`factory.json`** — legacy fallback when no yaml exists, and for
+   `FACTORY_CONFIG` targets that still speak JSON.
+
 ## Roles
 
 Each role is a **primary agent** in `.opencode/agents/` — primary, because the action's
@@ -204,11 +243,19 @@ reads the truth from GitHub.
 
 | Label | Meaning |
 |---|---|
-| `ready-for-agent` | Queued by Cabeda or the validated expert publisher. |
+| `ready-for-agent` | Queued by Cabeda, owner issue intake, or the validated expert publisher. |
 | `factory:review` | Awaiting Cabeda. The Factory's only success state. |
 | `factory:blocked` | Budget spent or target unreachable. Waits for a human. |
 | `factory:explored` | Evidenced finding, awaiting triage or validated promotion; implementation requires `ready-for-agent`. |
 | `wayfinder:grilling` | Spec not yet implementable — needs a grilling session first. **Not** queued. |
+
+New owner-authored issues with an Acceptance Criteria, Testing Decisions, or
+Verification section containing a substantive line (10+ characters) are queued
+on opening. Public submissions, existing human
+holds, and expert findings do not get implementation rights from intake. An approved
+maintainer can still add `ready-for-agent` after triage. The label is the durable queue
+entry; only an admitted issue starts implementation, at the existing FIFO and capacity
+limits. Pause and merge authority are unchanged.
 
 Queue order: oldest first. The `dex:priority-1` → `-2` → `-3` labels still sitting on older
 Issues are legacy and ignored. A Claim is a comment
