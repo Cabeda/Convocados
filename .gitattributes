@@ -1,0 +1,5 @@
+# Device-measured Android baseline profiles are a generated build artifact
+# (~40k lines) committed so the release APK keeps its cold-start optimisation.
+# Keep them tracked, but out of language and LOC statistics: nobody hand-writes
+# these, and counting them made the repository look 13% larger than it is.
+android-app/app/src/release/generated/baselineProfiles/* linguist-generated=true
