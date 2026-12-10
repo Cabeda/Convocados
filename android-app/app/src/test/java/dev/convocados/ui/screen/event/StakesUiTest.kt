@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -47,8 +48,8 @@ class StakesUiTest {
     private fun scenario(outcome: String, ana: Int, bruno: Int) = StakesScenario(
         outcome = outcome,
         players = listOf(
-            StakesPlayer("Ana", "teamOne", "c1", "Reds", contribution = ana, rpDelta = if (ana == 3) 4 else -2),
-            StakesPlayer("Bruno", "teamTwo", "c2", "Blues", contribution = bruno, rpDelta = 1),
+            StakesPlayer("Ana", "teamOne", "c1", "Reds", contribution = ana, rpDelta = ana, rankBefore = 6, rankAfter = 6 + ana, tierAfter = 1, placeAfter = 2),
+            StakesPlayer("Bruno", "teamTwo", "c2", "Blues", contribution = bruno, rpDelta = bruno, rankBefore = 4, rankAfter = 4 + bruno, tierAfter = 1, placeAfter = 3),
         ),
         crews = listOf(
             StakesCrew("c1", "Reds", roundScore = ana, positionBefore = 2, positionAfter = if (ana == 3) 1 else 2, passed = if (ana == 3) 1 else 0),
@@ -75,8 +76,8 @@ class StakesUiTest {
         StakesSheet(
             data = data, scenarioIndex = index, onScenario = onScenario, teamNames = "Lions" to "Tigers",
             crewOf = { mapOf("Ana" to "Reds", "Bruno" to "Blues")[it] },
-            stakes = mapOf("Ana" to PlayerStakeView(3, 4, false), "Bruno" to PlayerStakeView(0, 1, false)),
-            liveCrewScore = emptyMap(), onDismiss = onDismiss,
+            stakes = mapOf("Ana" to PlayerStakeView(3, 3, 9, 2, 2), "Bruno" to PlayerStakeView(0, 0, 4, 1, 3)),
+            liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = onDismiss,
         )
     }
 
@@ -90,6 +91,31 @@ class StakesUiTest {
         composeRule.onNode(hasText("Blues 0 pts #2 of the table ▼1")).assertIsDisplayed()
     }
 
+    @Test fun `the sheet names who counts toward each crew's score, and never a free agent`() {
+        val winner = scenario("teamOne", 3, 0)
+        val withFreeAgent = preview.copy(
+            scenarios = listOf(
+                winner.copy(players = winner.players + StakesPlayer("Zoe", "teamOne", null, null, contribution = 3, rpDelta = 3)),
+            ),
+        )
+        themed(sheet(withFreeAgent))
+        composeRule.onNodeWithTag("stakes-counted-c1").assertIsDisplayed().assertTextEquals("Ana")
+        composeRule.onNodeWithTag("stakes-counted-c2").assertTextEquals("Bruno")
+    }
+
+    @Test fun `the names under a crew follow the same live lineup as its score`() {
+        val answered = preview.copy(scenarios = listOf(scenario("teamOne", 3, 0)))
+        themed {
+            StakesSheet(
+                data = answered, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = emptyMap(),
+                liveCrewScore = mapOf("c1" to 0.0), liveCrewMembers = mapOf("c1" to listOf("Bia")), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("Reds 0 pts #1 of the table ▲1")).assertIsDisplayed()
+        composeRule.onNodeWithTag("stakes-counted-c1").assertTextEquals("Bia")
+    }
+
     @Test fun `choosing a result tells the page which one`() {
         val chosen = mutableListOf<Int>()
         themed(sheet(preview, onScenario = { chosen += it }))
@@ -97,10 +123,33 @@ class StakesUiTest {
         assertEquals(listOf(2), chosen)
     }
 
-    @Test fun `the viewer sees their own Rank movement and their points`() {
+    @Test fun `the viewer sees the exact RP of the result and the Tier and Place it would give`() {
         themed(sheet(preview))
         composeRule.onNodeWithTag("stakes-you").assertIsDisplayed()
-        composeRule.onNode(hasText("+4 RP · 3 pts")).assertIsDisplayed()
+        composeRule.onNode(hasText("+3 RP → 9 RP · Gold · Place 2")).assertIsDisplayed()
+    }
+
+    @Test fun `a loss reads plus zero and never mentions a provisional rank`() {
+        themed {
+            StakesSheet(
+                data = preview, scenarioIndex = 2, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6, 1, 4)),
+                liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("+0 RP → 6 RP · Silver · Place 4")).assertIsDisplayed()
+        composeRule.onAllNodes(hasText("Provisional")).assertCountEquals(0)
+    }
+
+    @Test fun `while the lineup is being confirmed only the RP shows, not a guessed Tier or Place`() {
+        themed {
+            StakesSheet(
+                data = preview, scenarioIndex = 0, onScenario = {}, teamNames = "Lions" to "Tigers",
+                crewOf = { null }, stakes = mapOf("Ana" to PlayerStakeView(0, 0, 6)),
+                liveCrewScore = emptyMap(), liveCrewMembers = emptyMap(), onDismiss = {},
+            )
+        }
+        composeRule.onNode(hasText("+0 RP → 6 RP")).assertIsDisplayed()
     }
 
     @Test fun `a season with no round left says the table cannot change`() {

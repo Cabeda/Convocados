@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,7 +28,9 @@ import dev.convocados.data.api.CrewProposal
 import dev.convocados.data.api.CrewProposalCandidate
 import dev.convocados.data.api.CrewDraftInput
 import dev.convocados.data.api.SeasonDetail
+import dev.convocados.data.api.SeasonRankPayload
 import dev.convocados.data.api.SeasonMemberCandidate
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -39,6 +42,9 @@ class SeasonDetailViewModel @Inject constructor(
 ) : ViewModel() {
     private val _season = MutableStateFlow<SeasonDetail?>(null)
     val season: StateFlow<SeasonDetail?> = _season
+    /** Place, Tier and RP for every member (ungated); the table's stats come from the season's embedded leaderboard. */
+    private val _rank = MutableStateFlow<SeasonRankPayload?>(null)
+    val rank: StateFlow<SeasonRankPayload?> = _rank
     private val _canManage = MutableStateFlow(false)
     val canManage: StateFlow<Boolean> = _canManage
     private val _loading = MutableStateFlow(true)
@@ -74,8 +80,24 @@ class SeasonDetailViewModel @Inject constructor(
             runCatching { api.fetchSeasonDetail(eventId, seasonId) }
                 .onSuccess { _season.value = it.season }
                 .onFailure { _message.value = if (it is ApiException && it.code == 403) null else it.message }
+            runCatching { api.fetchSeasonRank(eventId, seasonId) }.onSuccess { _rank.value = it }
             loadProposals(eventId, seasonId)
             _loading.value = false
+        }
+    }
+
+    private var tableJob: Job? = null
+
+    /**
+     * The 15 s refresh while the screen is resumed: refetches the season (its embedded leaderboard) and its ranks only,
+     * with no spinner, no error toast and no reload of the crew proposals. A tick that lands while the last is in
+     * flight is dropped, and a failure keeps the last good table.
+     */
+    fun refreshTable(eventId: String, seasonId: String) {
+        if (tableJob?.isActive == true) return
+        tableJob = viewModelScope.launch {
+            runCatching { api.fetchSeasonDetail(eventId, seasonId) }.onSuccess { _season.value = it.season }
+            runCatching { api.fetchSeasonRank(eventId, seasonId) }.onSuccess { _rank.value = it }
         }
     }
 
@@ -194,6 +216,7 @@ fun SeasonDetailScreen(
     viewModel: SeasonDetailViewModel = hiltViewModel(),
 ) {
     val season by viewModel.season.collectAsStateWithLifecycle()
+    val seasonRank by viewModel.rank.collectAsStateWithLifecycle()
     val canManage by viewModel.canManage.collectAsStateWithLifecycle()
     val crewDrafts by viewModel.crewDrafts.collectAsStateWithLifecycle()
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
@@ -215,12 +238,15 @@ fun SeasonDetailScreen(
     val showProposals = canPropose || canReview || proposals.isNotEmpty()
     var rejectingId by remember { mutableStateOf<String?>(null) }
     var rejectionReason by remember { mutableStateOf("") }
+    var standingsTab by rememberSaveable { mutableIntStateOf(0) }
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(eventId, seasonId) { viewModel.load(eventId, seasonId) }
+    // A running Season's table follows the games: refetch it every ~15 s while this screen is resumed.
+    PollWhileResumed(enabled = season?.status == "active" || season?.status == "review") { viewModel.refreshTable(eventId, seasonId) }
     LaunchedEffect(message) {
         message?.let { snackbarHostState.showSnackbar(it); viewModel.clearMessage() }
     }
@@ -377,18 +403,20 @@ fun SeasonDetailScreen(
                     }
                 }
 
-                // Crew league
+                // Season standings (ADR 0058): Player and Crew tabs over the same tables.
+                val playerTable = buildSeasonTable(seasonRank, s.leaderboard)
                 val crews = s.leaderboard?.crews ?: emptyList()
-                if (crews.isNotEmpty()) {
-                    item { Text(stringResource(R.string.crew_league), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-                    items(crews, key = { it.crewId }) { crew ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("${crew.rank}", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
-                                Text(crew.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                Text(String.format("%.2f", crew.points), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                val showPlayers = playerTable.rows.isNotEmpty() && s.status != "registration"
+                if (showPlayers || crews.isNotEmpty()) {
+                    item {
+                        SeasonStandingsSection(
+                            playerTable = playerTable,
+                            showPlayers = showPlayers,
+                            crews = crews,
+                            youName = seasonRank?.youName,
+                            selectedTab = standingsTab,
+                            onTabSelected = { standingsTab = it },
+                        )
                     }
                 }
 

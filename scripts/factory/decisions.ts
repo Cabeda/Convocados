@@ -3,13 +3,34 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig, resolveRole } from "./config.mjs";
-import { blockNotice, reportedBlockKind } from "./block-report.ts";
+import { blockNotice, latestBlockedBy, reportedBlockKind } from "./block-report.ts";
 
 interface Comment { body?: string; author?: { login?: string } }
-/** An authenticated owner command explicitly renews the bounded repair budget. */
+// The decide job posts the unblock ack as its role identity (janitor → the
+// login factory.json names), never under a literal this file could drift
+// from. Derive the set from config, like the publishers list in main().
+let unblockPublishersCache: Set<string> | null = null;
+function unblockPublishers(): Set<string> {
+  if (!unblockPublishersCache) {
+    const config = loadConfig();
+    unblockPublishersCache = new Set([
+      "github-actions[bot]",
+      ...Object.keys(config.roles).map(role => resolveRole(config, role).login),
+    ]);
+  }
+  return unblockPublishersCache;
+}
+
+/**
+ * An authenticated owner command explicitly renews the bounded repair budget.
+ * So does a publisher's unblock ack: when the Issue a Change was parked on
+ * closes, the decisions sweep resumes it without the owner, and the rounds
+ * spent before parking must not count against the resumed work.
+ */
 export function activeAttempts<T extends Comment>(comments: T[], owner: string): T[] {
   const resumed = comments.findLastIndex((comment) =>
-    comment.author?.login === owner && comment.body?.trim() === "/factory resume");
+    (comment.author?.login === owner && comment.body?.trim() === "/factory resume") ||
+    (unblockPublishers().has(comment.author?.login ?? "") && (comment.body ?? "").includes("<!-- factory:unblocked:")));
   return comments.slice(resumed + 1);
 }
 
@@ -60,6 +81,46 @@ function main(): void {
     const since = lastBlock?.created_at ?? "";
     const decision = comments.findLast((comment: { body: string; created_at: string; user: { login: string } }) =>
       comment.user.login === owner && comment.body.trim() === "/factory resume" && comment.created_at > since);
+    // Parked on an unrelated blocker: the factory resumes it on its own once
+    // the blocker Issue closes. No owner command, no decision block. A marker
+    // belongs to the current hold iff no hold has ended after it: the park job
+    // comments BEFORE it labels, so the current label event postdates its own
+    // marker, while a stale marker predates the removal that ended its park.
+    // And `--pick`/`--pending` are read-only modes: pick only targets the
+    // Change; the write-capable decide run posts the ack and clears the hold,
+    // wake reads the ack back.
+    const unblocked = comments.some((comment: { body: string; created_at: string; user: { login: string } }) =>
+      publishers.includes(comment.user.login) && comment.body.includes("<!-- factory:unblocked:") && comment.created_at > since);
+    const lastRemoval = events.filter((event: { event: string; label?: { name: string } }) =>
+      event.event === "unlabeled" && heldLabels.includes(event.label?.name ?? "")).at(-1)?.created_at ?? "";
+    if (held && !pending) {
+      const blocker = latestBlockedBy(comments
+        .filter((comment: { created_at: string }) => !lastRemoval || comment.created_at > lastRemoval)
+        .map((comment: { body: string }) => comment.body));
+      if (blocker) {
+        const [blockerIssue] = get(`issues/${blocker}`);
+        if (blockerIssue?.state === "closed") {
+          if (pick) { targets.push(issue.number); continue; }
+          if (!pendingOnly) {
+            // Same durable handoff as an owner resume: wake re-reads this
+            // Change by its pending label after the holds are gone.
+            if (target && !pending) {
+              gh("label", "create", pendingLabel, "--repo", repo, "--color", "d4c5f9", "--force");
+              gh("issue", "edit", String(issue.number), "--repo", repo, "--add-label", pendingLabel);
+            }
+            const ack = `<!-- factory:unblocked:${blocker} -->`;
+            if (!comments.some((comment: { body: string }) => comment.body.includes(ack))) {
+              gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${ack}\nBlocker #${blocker} is closed. Resuming this work with a renewed attempt budget.`);
+            }
+            for (const label of heldLabels) {
+              if (issue.labels.some((current) => current.name === label)) removeLabel(label);
+            }
+            resumed = true;
+          }
+          continue;
+        }
+      }
+    }
     const marker = `<!-- factory:decision:${lastBlock?.id ?? issue.number} -->`;
     let notified = comments.some((comment: { body: string }) => comment.body.includes(marker));
     if (!notified && issue.pull_request && lastBlock?.label?.name === "needs-human") {
@@ -69,7 +130,7 @@ function main(): void {
         { repo, number: issue.number, key: process.env.FACTORY_APP_KEY ?? "" });
     }
     if (pendingOnly) {
-      resumed ||= pending && !held && !!decision;
+      resumed ||= (pending && !held && !!decision) || (!held && unblocked);
       continue;
     }
     if (pick) {
@@ -99,7 +160,16 @@ function main(): void {
     if (held && !notified) {
       const kind = reportedBlockKind(comments.map((comment: { body: string; created_at: string; user: { login: string } }) =>
         ({ body: comment.body, author: comment.user.login, createdAt: comment.created_at })), since, publishers);
-      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n${blockNotice(kind, owner)}`);
+      // A block that does not say which head it is about goes stale silently:
+      // bases move dozens of commits a day here. Name the head when we can.
+      let facts = "";
+      if (issue.pull_request) {
+        try {
+          const [pr] = get(`pulls/${issue.number}`);
+          facts = `head ${String(pr.head?.sha ?? "?").slice(0, 7)} into ${pr.base?.ref ?? "?"}, mergeable=${pr.mergeable ?? "unknown"}`;
+        } catch { facts = ""; }
+      }
+      gh("issue", "comment", String(issue.number), "--repo", repo, "--body", `${marker}\n${blockNotice(kind, owner, undefined, facts)}`);
     }
   }
   const output = pick ? `targets=${JSON.stringify(targets.sort((a, b) => a - b))}` : `resumed=${resumed}`;

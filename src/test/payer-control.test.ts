@@ -5,9 +5,10 @@ const testPrisma = new PrismaClient();
 
 const mockGetSession = vi.fn();
 const mockCheckEventAdmin = vi.fn().mockResolvedValue(false);
+const mockCheckOwnership = vi.fn();
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: (...args: any[]) => mockGetSession(...args),
-  checkOwnership: async () => ({ isOwner: false, isAdmin: false, session: null }),
+  checkOwnership: (...args: any[]) => mockCheckOwnership(...args),
   checkEventAdmin: (...args: any[]) => mockCheckEventAdmin(...args),
 }));
 const mockCanReadFinances = vi.fn().mockResolvedValue(true);
@@ -37,6 +38,7 @@ import { hashPassword, buildAccessCookie } from "~/lib/eventAccess";
 import { POST as claim } from "~/pages/api/events/[id]/payments/payer/claim";
 import { POST as standDown } from "~/pages/api/events/[id]/payments/payer/stand-down";
 import { GET as getPayer } from "~/pages/api/events/[id]/payments/payer/index";
+import { syncGamePayments } from "~/lib/settlement.server";
 import { payerPaymentDetailsPath } from "~/lib/paymentDetailsLink";
 
 const CTX = (id: string, body: unknown = {}) =>
@@ -109,6 +111,8 @@ beforeEach(async () => {
   mockAuthenticate.mockResolvedValue(null);
   mockCheckEventAdmin.mockReset();
   mockCheckEventAdmin.mockResolvedValue(false);
+  mockCheckOwnership.mockReset();
+  mockCheckOwnership.mockResolvedValue({ isOwner: false, isAdmin: false, session: null });
   mockCanReadFinances.mockReset();
   mockCanReadFinances.mockResolvedValue(true);
 });
@@ -277,6 +281,37 @@ describe("POST payer/stand-down", () => {
     expect(job).toBeTruthy();
   });
 
+  it("reverts the auto-settled share and its credit so every reader agrees", async () => {
+    const { event, game, ana, anaPlayer } = await seed();
+    await testPrisma.eventCost.create({
+      data: { eventId: event.id, totalAmount: 20, currency: "EUR" },
+    });
+    await syncGamePayments(game.id, event.id);
+    const before = await testPrisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: anaPlayer.id } },
+    });
+    expect(before).toMatchObject({ status: "paid", method: "payer" });
+    expect(
+      await testPrisma.walletTransaction.count({
+        where: { eventId: event.id, eventInstanceId: game.id, markedById: "payer-auto" },
+      }),
+    ).toBe(1);
+    mockGetSession.mockResolvedValue({ user: { id: ana.id } });
+
+    await standDown(CTX(event.id));
+
+    const after = await testPrisma.gamePayment.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: anaPlayer.id } },
+    });
+    // The share was never fronted: it goes back to owed, and so does the credit.
+    expect(after).toMatchObject({ status: "pending", method: null });
+    expect(
+      await testPrisma.walletTransaction.count({
+        where: { eventId: event.id, eventInstanceId: game.id, markedById: "payer-auto" },
+      }),
+    ).toBe(0);
+  });
+
   it("refuses a roster player who is not the payer", async () => {
     const { event, outsider } = await seed();
     const outsiderPlayer = await testPrisma.eventPlayer.findFirst({
@@ -440,5 +475,59 @@ describe("GET payer/index", () => {
     const res = await getPayer(GET_CTX(event.id));
     expect(res.status).toBe(200);
     expect((await res.json()).payerName).toBe("Ana");
+  });
+});
+
+describe("GET payer/index — manager picker", () => {
+  // Ninjas da Areosa 2026-12-07: the owner stood down, leaving the role Vacant,
+  // and neither the owner nor an admin could put anybody else in it — the only
+  // way to take the role was a player claiming it for themselves.
+  it("gives an owner the roster to choose a payer from", async () => {
+    const { event, game, owner } = await seed();
+    const bruno = await testPrisma.eventPlayer.create({
+      data: { id: `pc-ep-bruno-${Date.now()}`, eventId: event.id, name: "Bruno" },
+    });
+    await testPrisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bruno.id, order: 1 } });
+    mockGetSession.mockResolvedValue({ user: { id: owner.id } });
+    mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: owner.id } } });
+
+    const json = await (await getPayer(GET_CTX(event.id))).json();
+
+    expect(json.canManage).toBe(true);
+    expect(json.candidates.map((c: { name: string }) => c.name)).toEqual(["Ana", "Bruno"]);
+    expect(json.candidates[1].eventPlayerId).toBe(bruno.id);
+  });
+
+  it("offers candidates to an admin who is not on the roster", async () => {
+    const { event, outsider } = await seed();
+    mockGetSession.mockResolvedValue({ user: { id: outsider.id } });
+    mockCheckOwnership.mockResolvedValue({ isOwner: false, isAdmin: true, session: { user: { id: outsider.id } } });
+
+    const json = await (await getPayer(GET_CTX(event.id))).json();
+
+    expect(json.canManage).toBe(true);
+    expect(json.isRosterPlayer).toBe(false);
+    expect(json.candidates).toHaveLength(1);
+  });
+
+  it("keeps the roster away from an ordinary player", async () => {
+    const { event, ana } = await seed();
+    mockGetSession.mockResolvedValue({ user: { id: ana.id } });
+
+    const json = await (await getPayer(GET_CTX(event.id))).json();
+
+    expect(json.canManage).toBe(false);
+    expect(json.candidates).toEqual([]);
+  });
+
+  it("leaves out players who left the roster", async () => {
+    const { event, game, owner } = await seed();
+    await testPrisma.gameParticipant.updateMany({ where: { gameId: game.id }, data: { archivedAt: new Date() } });
+    mockGetSession.mockResolvedValue({ user: { id: owner.id } });
+    mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: owner.id } } });
+
+    const json = await (await getPayer(GET_CTX(event.id))).json();
+
+    expect(json.candidates).toEqual([]);
   });
 });

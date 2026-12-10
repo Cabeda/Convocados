@@ -1,11 +1,10 @@
 import { prisma } from "./db.server";
-import { anchorDayOf, parseRecurrenceRule, serializeRecurrenceRule, nextOccurrence } from "./recurrence";
+import { advanceOccurrenceTx } from "./advanceOccurrence.server";
 import { fireWebhooks } from "./webhook.server";
 import { autoPriorityEnroll } from "./priority.server";
 import { cancelEventJobs, scheduleEventReminders } from "./scheduler.server";
 import { logEvent } from "./eventLog.server";
 import { postLedgerEntry } from "./ledger.server";
-import { seedGamePayer } from "./settlement.server";
 
 export interface CancelActor {
   id: string | null;
@@ -31,7 +30,10 @@ export class CancelError extends Error {
  * tool so both behave identically. Callers are responsible for authorization.
  */
 export async function cancelCurrentGame(eventId: string, actor: CancelActor) {
-  const event = await prisma.event.findUnique({ where: { id: eventId } });
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    include: { teamResults: { include: { members: true } } },
+  });
   if (!event) throw new CancelError("Not found.", 404);
 
   const game = event.currentGameId
@@ -52,8 +54,54 @@ export async function cancelCurrentGame(eventId: string, actor: CancelActor) {
   // Expire this occurrence's pending invites atomically with the status flip:
   // an invite that survives the cancel would still accept onto a game nobody
   // will play, and leave the pending roster ghost behind.
+  let advancedTo: Date | undefined;
   await prisma.$transaction(async (tx) => {
     await tx.game.update({ where: { id: game.id }, data: { status: "cancelled" } });
+
+    // Recurring events roll forward in this same transaction (#1759): the old
+    // path committed the status flip, then claimed the deadline, then threw on
+    // the new Game — leaving the only recovery call answering "Game is already
+    // cancelled" forever.
+    if (event.isRecurring) {
+      const advanced = await advanceOccurrenceTx(tx, event, {
+        // Anchor on the cancelled occurrence, not the wall clock, so cancelling
+        // a future Game moves to the occurrence after it.
+        now: event.dateTime,
+        // The outgoing Game is already cancelled; an advance would mark it played.
+        markOldGameAs: null,
+      });
+      if (advanced.status === "advanced") {
+        advancedTo = advanced.newDateTime;
+        // A cancelled recurring Game advances to a new occurrence; the
+        // per-Event reminder log would otherwise mute the replacement.
+        await tx.reminderLog.deleteMany({ where: { eventId: event.id } });
+
+        const eventCost = await tx.eventCost.findUnique({ where: { eventId: event.id } });
+        if (eventCost) {
+          await tx.playerPayment.deleteMany({ where: { eventCostId: eventCost.id } });
+          await tx.eventCost.update({
+            where: { id: eventCost.id },
+            data: { tempPaymentMethods: null, tempPaymentDetails: null },
+          });
+        }
+
+        const teamResults = await tx.teamResult.findMany({
+          where: { eventId: event.id },
+          select: { id: true },
+        });
+        if (teamResults.length > 0) {
+          await tx.teamMember.deleteMany({
+            where: { teamResultId: { in: teamResults.map((tr) => tr.id) } },
+          });
+        }
+
+        await tx.event.update({
+          where: { id: event.id },
+          data: { dateTime: advanced.newDateTime, rsvpCutoffSent: false, rsvpSummarySent: false, recruitment48hSent: false, recruitment24hSent: false, fewSpotsLeftNotified: false },
+        });
+      }
+    }
+
     const pending = await tx.playerInvite.findMany({
       where: { gameId: game.id, status: "pending" },
       select: { id: true, eventPlayerId: true },
@@ -129,91 +177,23 @@ export async function cancelCurrentGame(eventId: string, actor: CancelActor) {
     },
   });
 
-  // ── For recurring events: advance to next occurrence ─────────────────────
-  if (event.isRecurring) {
-    const rule = parseRecurrenceRule(event.recurrenceRule);
-    if (rule) {
-      // Cancellation is a second advance path: backfill the anchor for legacy
-      // rules before dateTime is replaced, or the next advance anchors on the
-      // clamped day (#1788).
-      const needsAnchor =
-        (rule.freq === "monthly" || rule.freq === "yearly") && rule.anchorDay === undefined;
-      const effectiveRule = needsAnchor
-        ? { ...rule, anchorDay: anchorDayOf(event.dateTime, event.timezone) }
-        : rule;
-      const newDateTime = nextOccurrence(event.dateTime, effectiveRule, event.dateTime, event.timezone);
-      const newNextResetAt = new Date(newDateTime.getTime() + event.durationMinutes * 60 * 1000);
+  // ── Side effects, only after the cancellation committed ──────────────────
+  if (advancedTo) {
+    const nextDateTime = advancedTo;
+    fireWebhooks(event.id, "game_reset", {
+      newDateTime: nextDateTime.toISOString(),
+    }).catch(() => {});
 
-      const claimed = await prisma.event.updateMany({
-        where: { id: event.id, nextResetAt: event.nextResetAt },
-        data: {
-          nextResetAt: newNextResetAt,
-          ...(needsAnchor ? { recurrenceRule: serializeRecurrenceRule(effectiveRule) } : {}),
-        },
-      });
+    autoPriorityEnroll(event.id).catch(() => {});
 
-      if (claimed.count === 1) {
-        // ADR 0055: the replacement Game inherits through the same chain as an
-        // advance — previous Game's payer, then the Event default — and keeps
-        // the cancelled Game's paymentMode.
-        const seed = await seedGamePayer(event, game.id);
-        const newGame = await prisma.game.create({
-          data: {
-            eventId: event.id,
-            dateTime: newDateTime,
-            status: "upcoming",
-            ...seed,
-          },
-        });
+    import("./autoConfirm.server")
+      .then(({ applyAutoConfirm }) => applyAutoConfirm(event.id))
+      .catch(() => {});
 
-        await prisma.event.update({
-          where: { id: event.id },
-          data: { currentGameId: newGame.id },
-        });
-        // A cancelled recurring Game advances to a new occurrence; the
-        // per-Event reminder log would otherwise mute the replacement.
-        await prisma.reminderLog.deleteMany({ where: { eventId: event.id } });
-
-        const eventCost = await prisma.eventCost.findUnique({ where: { eventId: event.id } });
-        if (eventCost) {
-          await prisma.playerPayment.deleteMany({ where: { eventCostId: eventCost.id } });
-          await prisma.eventCost.update({
-            where: { id: eventCost.id },
-            data: { tempPaymentMethods: null, tempPaymentDetails: null },
-          });
-        }
-
-        const teamResults = await prisma.teamResult.findMany({
-          where: { eventId: event.id },
-          select: { id: true },
-        });
-        if (teamResults.length > 0) {
-          await prisma.teamMember.deleteMany({
-            where: { teamResultId: { in: teamResults.map((tr) => tr.id) } },
-          });
-        }
-
-        await prisma.event.update({
-          where: { id: event.id },
-          data: { dateTime: newDateTime, rsvpCutoffSent: false, rsvpSummarySent: false, recruitment48hSent: false, recruitment24hSent: false, fewSpotsLeftNotified: false },
-        });
-
-        fireWebhooks(event.id, "game_reset", {
-          newDateTime: newDateTime.toISOString(),
-        }).catch(() => {});
-
-        autoPriorityEnroll(event.id).catch(() => {});
-
-        import("./autoConfirm.server")
-          .then(({ applyAutoConfirm }) => applyAutoConfirm(event.id))
-          .catch(() => {});
-
-        cancelEventJobs(event.id)
-          .then(() => scheduleEventReminders(event.id, newDateTime, event.durationMinutes))
-          .catch(() => {});
-      }
-    }
-  } else {
+    cancelEventJobs(event.id)
+      .then(() => scheduleEventReminders(event.id, nextDateTime, event.durationMinutes))
+      .catch(() => {});
+  } else if (!event.isRecurring) {
     cancelEventJobs(event.id).catch(() => {});
   }
 

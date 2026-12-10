@@ -1,5 +1,36 @@
 import { describe, it, expect } from "vitest";
-import { formatMoney, formatMoneyCompact, toCents } from "~/lib/money";
+import { formatMoney, formatMoneyCompact, parseMoneyAmount, toCents } from "~/lib/money";
+
+// The contract mirrors Android's `Money.parseAmount` (android-app/app/src/main/
+// java/dev/convocados/util/Money.kt): the same accepted strings, the same
+// rejections. A quick-add amount must mean the same thing on both platforms.
+describe("parseMoneyAmount — the strict amount contract shared with Android", () => {
+  it("reads a dot or comma with one/two trailing digits as cents", () => {
+    for (const raw of ["1.50", "1,50", " 1.50 ", "1.5"]) {
+      expect(parseMoneyAmount(raw)).toBe(1.5);
+    }
+    for (const raw of ["30.50", "30,50"]) expect(parseMoneyAmount(raw)).toBe(30.5);
+    expect(parseMoneyAmount("0,50")).toBe(0.5);
+  });
+
+  it("keeps cents in strictly grouped amounts instead of multiplying them", () => {
+    for (const raw of ["1.234,50", "1,234.50", "1 234,50", "1\u202f234,50", "1\u00a0234.50"]) {
+      expect(parseMoneyAmount(raw)).toBe(1234.5);
+    }
+    for (const raw of ["1234", "1.234", "1,234"]) expect(parseMoneyAmount(raw)).toBe(1234);
+    expect(parseMoneyAmount("1.234.567,89")).toBe(1234567.89);
+    expect(parseMoneyAmount("0")).toBe(0);
+  });
+
+  it("rejects malformed and incomplete values instead of filtering or partially parsing them", () => {
+    for (const raw of [
+      "", " ", "not a number", "1.2.3", "1.234.50", "12,34,567", "1,23.45", "1e3",
+      "1x50", "1,50 EUR", "-1.50", "0.001", "12.3456", "9".repeat(400),
+    ]) {
+      expect(parseMoneyAmount(raw), `must reject ${JSON.stringify(raw)}`).toBeNull();
+    }
+  });
+});
 
 // Seam: `src/lib/money.ts` — the one money format every surface renders through.
 describe("formatMoney — the one money format", () => {

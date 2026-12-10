@@ -656,6 +656,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
   });
 
+  it("always leaves a signed verdict and never posts the same head twice", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
+    // A step-limit kill wrote no body: the publisher synthesizes the honest
+    // one instead of posting nothing and looking unreviewed to every trigger.
+    expect(sign).toContain("did not finish writing its review");
+    expect(sign).toContain('verdict="refuse"');
+    // The check step reads the verdict FILE, so the synthesized refusal must
+    // land there too — otherwise an approve-then-timeout publishes green.
+    expect(sign).toContain("printf 'refuse\\n' > .factory-review/verdict");
+    // One signed verdict per head, whatever raced to post it first.
+    expect(sign).toContain("already carries a signed verdict");
+    expect(sign).toContain("factory:reviewed:");
+    // Event and dispatch picks run the same predicate as the schedule.
+    expect(raw).toContain("next-review.ts --only");
+  });
+
   it("caps the step and serialises rather than cancelling", () => {
     const doc = reviewer();
     // Serialised, not cancelled: the janitor dispatches review twice per tick,
@@ -677,7 +695,20 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("Start from `gh pr diff <number>`");
+    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+  });
+
+  it("re-reviews the delta, not a head it already read", () => {
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    // A later head pays for the whole Change again unless the prompt starts
+    // from the last signed review. The marker is the receipt the picker uses.
+    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
+    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
+    expect(raw).toContain("that head was already read and signed");
+    // A description-only re-review runs on the same head: the delta is empty,
+    // so the body must be judged against the full diff.
+    expect(raw).toContain("only the description changed since it was read");
+    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
   });
 });
 

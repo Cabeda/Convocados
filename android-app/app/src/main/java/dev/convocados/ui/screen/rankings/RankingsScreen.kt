@@ -45,13 +45,17 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.LeaderboardPayload
 import dev.convocados.data.api.Player
 import dev.convocados.data.api.PlayerRating
 import dev.convocados.data.api.SeasonRankPayload
-import dev.convocados.data.api.SeasonRankPlayer
 import dev.convocados.data.api.UserProfile
+import dev.convocados.ui.screen.seasons.PollWhileResumed
+import dev.convocados.ui.screen.seasons.SeasonPlayerTable
+import dev.convocados.ui.screen.seasons.buildSeasonTable
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.openInCustomTab
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -100,6 +104,11 @@ class RankingsViewModel @Inject constructor(
     val seasonRank: StateFlow<SeasonRankPayload?> = _seasonRank
     private val _seasonRankName = MutableStateFlow<String?>(null)
     val seasonRankName: StateFlow<String?> = _seasonRankName
+    /** The Season player table's stats and per-game results (gated: `hidden` when the viewer may not see them). */
+    private val _seasonLeaderboard = MutableStateFlow<LeaderboardPayload?>(null)
+    val seasonLeaderboard: StateFlow<LeaderboardPayload?> = _seasonLeaderboard
+    private var activeSeasonId: String? = null
+    private var tableJob: Job? = null
     private var nextCursor: String? = null
 
     init {
@@ -136,11 +145,27 @@ class RankingsViewModel @Inject constructor(
                 val active = seasons.seasons.firstOrNull { it.status == "active" || it.status == "review" || it.status == "completed" }
                 if (active != null) {
                     _seasonRankName.value = active.name
-                    runCatching { api.fetchSeasonRank(id, active.id) }
-                        .onSuccess { _seasonRank.value = it }
+                    activeSeasonId = active.id
+                    fetchSeasonTable(id, active.id)
                 }
             }
         }
+    }
+
+    /** Both halves of the Season table. Each is non-fatal and keeps the last good answer when it fails. */
+    private suspend fun fetchSeasonTable(eventId: String, seasonId: String) {
+        runCatching { api.fetchSeasonRank(eventId, seasonId) }.onSuccess { _seasonRank.value = it }
+        runCatching { api.fetchLeaderboard(eventId, seasonId) }.onSuccess { _seasonLeaderboard.value = it }
+    }
+
+    /**
+     * The 15 s refresh while the screen is resumed: refetches only the Season table, with no spinner and no reload of
+     * the lifetime ratings. A tick that arrives while the last one is still in flight is dropped.
+     */
+    fun refreshSeasonTable(eventId: String) {
+        val seasonId = activeSeasonId ?: return
+        if (tableJob?.isActive == true) return
+        tableJob = viewModelScope.launch { fetchSeasonTable(eventId, seasonId) }
     }
 
     fun refresh(id: String) {
@@ -266,6 +291,10 @@ fun RankingsScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val seasonRank by viewModel.seasonRank.collectAsStateWithLifecycle()
     val seasonRankName by viewModel.seasonRankName.collectAsStateWithLifecycle()
+    val seasonLeaderboard by viewModel.seasonLeaderboard.collectAsStateWithLifecycle()
+
+    // The Season table follows the games: refetch it every ~15 s while this screen is resumed.
+    PollWhileResumed(enabled = seasonRank != null) { viewModel.refreshSeasonTable(eventId) }
 
     // Season Rank tier transition (ADR 0031): celebrate up (with haptic), calm
     // fresh-start down. Fires once per transition, tracked per Season in prefs.
@@ -275,7 +304,6 @@ fun RankingsScreen(
     LaunchedEffect(seasonRank) {
         val rank = seasonRank ?: return@LaunchedEffect
         val you = rank.youName?.let { name -> rank.players.firstOrNull { it.name == name } } ?: return@LaunchedEffect
-        if (you.provisional) return@LaunchedEffect
         val prefs = context.getSharedPreferences("season_rank", Context.MODE_PRIVATE)
         val key = "tier_${rank.seasonId}_${you.name}"
         val prev = prefs.getInt(key, -1)
@@ -346,7 +374,7 @@ fun RankingsScreen(
                 if (!hidden && !loading && seasonRank?.players?.isNotEmpty() == true) {
                     val rank = requireNotNull(seasonRank)
                     item {
-                        SeasonRankCard(rank, seasonRankName, onHowItWorks = {
+                        SeasonRankCard(rank, seasonLeaderboard, seasonRankName, onHowItWorks = {
                             context.openInCustomTab(
                                 buildRankExplainerUrl(
                                     serverUrl = viewModel.serverUrl(),
@@ -494,9 +522,14 @@ enum class TierTransitionKind { UP, DOWN }
 
 data class TierTransition(val kind: TierTransitionKind, val from: Int, val to: Int)
 
-/** Season Rank ladder (ADR 0031), Variant A: tier + numeric rank + progress. */
-@Composable private fun SeasonRankCard(rank: SeasonRankPayload, seasonName: String?, onHowItWorks: () -> Unit = {}) {
-    val sorted = rank.players.sortedWith(compareBy({ it.provisional }, { -it.display }))
+/** Season Rank ladder (ADR 0031, ADR 0058): the shared player table, with the Season's cut-offs and per-game results. */
+@Composable private fun SeasonRankCard(
+    rank: SeasonRankPayload,
+    leaderboard: LeaderboardPayload?,
+    seasonName: String?,
+    onHowItWorks: () -> Unit = {},
+) {
+    val table = buildSeasonTable(rank, leaderboard)
     val howItWorksAria = stringResource(R.string.rank_explainer_link_desc)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
@@ -513,45 +546,7 @@ data class TierTransition(val kind: TierTransitionKind, val from: Int, val to: I
             }
             Text(stringResource(R.string.season_rank_subtitle, rank.gamesCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            sorted.forEach { player -> SeasonRankRow(player, rank.edges, highlight = player.name == rank.youName) }
-        }
-    }
-}
-
-@Composable private fun SeasonRankRow(player: SeasonRankPlayer, edges: List<Double>, highlight: Boolean) {
-    val tierColor = if (player.provisional) MaterialTheme.colorScheme.outline else RankTierColors.getOrElse(player.tier) { MaterialTheme.colorScheme.primary }
-    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (player.provisional) "—" else RankTierNames.getOrElse(player.tier) { "" },
-                color = tierColor,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(82.dp),
-            )
-            Text(
-                player.name + if (highlight) stringResource(R.string.you_suffix) else "",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (player.provisional) {
-                Text(stringResource(R.string.season_rank_provisional), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-            } else {
-                Text("${player.display.toInt()}", color = tierColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-        if (!player.provisional) {
-            val lo = edges.getOrNull(player.tier) ?: 0.0
-            val hi = edges.getOrNull(player.tier + 1)
-            val progress = if (hi == null) 1f else (((player.display - lo) / (hi - lo)).coerceIn(0.0, 1.0)).toFloat()
-            LinearProgressIndicator(
-                progress = { progress },
-                color = tierColor,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp).height(5.dp),
-            )
+            SeasonPlayerTable(table = table, youName = rank.youName)
         }
     }
 }

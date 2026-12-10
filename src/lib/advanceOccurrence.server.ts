@@ -23,36 +23,86 @@ export type EventForAdvance = Prisma.EventGetPayload<{
   include: { teamResults: { include: { members: true } } };
 }>;
 
+export type OccurrenceEvent = {
+  id: string;
+  isRecurring: boolean;
+  dateTime: Date;
+  durationMinutes: number;
+  currentGameId?: string | null;
+};
+
+export type OccurrenceTimeData = {
+  dateTime?: Date;
+  durationMinutes?: number;
+  timezone?: string;
+  recurrenceRule?: string | null;
+  title?: string;
+  location?: string;
+  sport?: string;
+  maxPlayers?: number;
+  isPublic?: boolean;
+};
+
 /**
- * Keep a moved occurrence's stored deadline and reminder jobs in step.
+ * Persist an occurrence-time edit and the deadline the advance sweep reads in
+ * one UPDATE (#1798), then move the current Game and re-arm reminders.
  *
- * `nextResetAt` is a stored copy of `dateTime + durationMinutes` and the only
- * deadline the advance sweep reads. Rescheduling or re-timing an occurrence
- * without recomputing it leaves the old deadline live, so the sweep advances
- * the occurrence the organizer just moved (phantom history, cleared teams).
- * Recurring Events own a deadline; every occurrence-time edit must call this.
+ * `nextResetAt` is a stored copy of `dateTime + durationMinutes`. Writing it in
+ * a second statement leaves a window where the sweep reads the new `dateTime`
+ * with the old, already-due deadline and advances the occurrence the organizer
+ * just moved — the phantom game this issue is about. Recurring Events own a
+ * deadline; every occurrence-time edit goes through here.
+ */
+export async function updateOccurrenceTime(
+  event: OccurrenceEvent,
+  data: OccurrenceTimeData,
+): Promise<void> {
+  const dateTime = data.dateTime ?? event.dateTime;
+  const durationMinutes = data.durationMinutes ?? event.durationMinutes;
+  // Only an occurrence-time edit owns the deadline. A title or timezone edit
+  // must not arm a legacy recurring Event whose nextResetAt is still null: the
+  // sweep would treat it as due and advance an occurrence nobody moved.
+  const occurrenceChanged =
+    data.dateTime !== undefined || data.durationMinutes !== undefined;
+  const nextResetAt =
+    event.isRecurring && occurrenceChanged
+      ? new Date(dateTime.getTime() + durationMinutes * 60_000)
+      : null;
+
+  await prisma.event.update({
+    where: { id: event.id },
+    data: { ...data, ...(nextResetAt ? { nextResetAt } : {}) },
+  });
+
+  await syncOccurrenceTime(event, {
+    dateTime: data.dateTime,
+    durationMinutes: data.durationMinutes,
+  });
+}
+
+/**
+ * Move a moved occurrence's reminder jobs and current Game with it.
+ *
+ * Call after `updateOccurrenceTime` has stored the Event's new time and
+ * deadline. The current Game row is the live instant for the home pay prompt,
+ * the invitation inbox, invite expiry, payer instructions and the history
+ * mirror, so a moved occurrence must move it too. Played is revivable — an
+ * explicit edit re-times the Game and derives its phase from the new clock
+ * (#2002) — but a cancellation is terminal: the cancelled Game and the
+ * GameHistory snapshot taken at cancel time record a skipped occurrence, so
+ * neither date moves.
  */
 export async function syncOccurrenceTime(
-  event: {
-    id: string;
-    isRecurring: boolean;
-    dateTime: Date;
-    durationMinutes: number;
-    currentGameId?: string | null;
-  },
+  event: OccurrenceEvent,
   changes: { dateTime?: Date; durationMinutes?: number },
 ): Promise<void> {
   const dateTime = changes.dateTime ?? event.dateTime;
   const durationMinutes = changes.durationMinutes ?? event.durationMinutes;
 
-  if (event.isRecurring) {
-    const nextResetAt = new Date(dateTime.getTime() + durationMinutes * 60_000);
-    await prisma.event.update({ where: { id: event.id }, data: { nextResetAt } });
-  }
-
   const timeChanged =
     dateTime.getTime() !== event.dateTime.getTime() ||
     durationMinutes !== event.durationMinutes;
+
   if (timeChanged) {
     // The occurrence the organizer just moved is the clock the phase reads, so
     // an explicit move may reset the current Game backwards.
@@ -61,15 +111,14 @@ export async function syncOccurrenceTime(
         where: { id: event.currentGameId },
         select: { id: true, status: true },
       });
-      if (game) {
+      // A cancelled Game records the occurrence that was skipped: re-timing it
+      // would detach the GameHistory snapshot taken at cancel time from its
+      // mirror match and rewrite a result nobody can play. Leave it alone.
+      if (game && game.status !== "cancelled") {
         // An explicit edit re-times the Game, so classify from the new clock
         // rather than the reader's sticky "played": a Game moved into the live
-        // window (or extended past now) must become visible again. Only a
-        // cancellation is terminal.
-        const phase =
-          game.status === "cancelled"
-            ? "cancelled"
-            : gamePhase({ dateTime, status: null }, durationMinutes);
+        // window (or extended past now) must become visible again.
+        const phase = gamePhase({ dateTime, status: null }, durationMinutes);
         await prisma.game.update({
           where: { id: game.id },
           data: { dateTime, status: phase },
@@ -83,6 +132,80 @@ export async function syncOccurrenceTime(
       // A scheduling failure must not fail the edit itself.
     }
   }
+}
+
+export type AdvanceOccurrenceTxResult =
+  | { status: "advanced"; newDateTime: Date; newGameId: string; oldGameId: string | null }
+  | { status: "concurrent" | "not-due" };
+
+/**
+ * The one write boundary for rolling an occurrence forward (#1759): claim the
+ * deadline with a CAS, create the replacement Game, mark the outgoing Game and
+ * swap the pointer, all on the caller's transaction client. A throw between
+ * them rolls the claim back instead of spending it.
+ *
+ * `markOldGameAs: null` leaves the outgoing Game alone (the cancel path has
+ * already marked it cancelled); the default marks it played (ADR 0016).
+ */
+export async function advanceOccurrenceTx(
+  tx: Prisma.TransactionClient,
+  event: EventForAdvance,
+  options: { now?: Date; markOldGameAs?: "played" | null } = {},
+): Promise<AdvanceOccurrenceTxResult> {
+  if (!event.isRecurring) return { status: "not-due" };
+  // The lazy/cron advance path guards nextResetAt before calling here; the
+  // cancel path can legitimately carry null (a legacy recurring Event) and
+  // claims it exactly as before.
+  const rule = parseRecurrenceRule(event.recurrenceRule);
+  if (!rule) return { status: "not-due" };
+
+  const now = options.now ?? new Date();
+  // Rules created before #1788 carry no anchorDay. Backfill it from the current
+  // occurrence before the write-back below replaces that date, so a month-end
+  // series keeps its day instead of drifting onto the clamped one forever.
+  const needsAnchor =
+    (rule.freq === "monthly" || rule.freq === "yearly") && rule.anchorDay === undefined;
+  const effectiveRule = needsAnchor
+    ? { ...rule, anchorDay: anchorDayOf(event.dateTime, event.timezone) }
+    : rule;
+  const newDateTime = nextOccurrence(event.dateTime, effectiveRule, now, event.timezone);
+  const newNextResetAt = new Date(newDateTime.getTime() + event.durationMinutes * 60 * 1000);
+
+  // Atomically claim the reset — only one concurrent caller gets count=1.
+  const claimed = await tx.event.updateMany({
+    where: { id: event.id, nextResetAt: event.nextResetAt },
+    data: {
+      nextResetAt: newNextResetAt,
+      ...(needsAnchor ? { recurrenceRule: serializeRecurrenceRule(effectiveRule) } : {}),
+    },
+  });
+  if (claimed.count === 0) return { status: "concurrent" };
+
+  // ADR 0016: create the replacement Game, mark the outgoing Game and swap the
+  // pointer. ADR 0055: one shared seed decides the payer/mode for a new Game —
+  // the previous occurrence first, then the Event default.
+  const oldGameId = event.currentGameId;
+  const seed = await seedGamePayer(event, oldGameId, tx);
+  const newGame = await tx.game.create({
+    data: {
+      eventId: event.id,
+      dateTime: newDateTime,
+      status: "upcoming",
+      ...seed,
+    },
+  });
+  if (oldGameId && options.markOldGameAs !== null) {
+    await tx.game.update({
+      where: { id: oldGameId },
+      data: { status: options.markOldGameAs ?? "played" },
+    });
+  }
+  await tx.event.update({
+    where: { id: event.id },
+    data: { currentGameId: newGame.id },
+  });
+
+  return { status: "advanced", newDateTime, newGameId: newGame.id, oldGameId };
 }
 
 /**
@@ -113,27 +236,13 @@ export async function advanceDueRecurringEvent(
   const rule = parseRecurrenceRule(event.recurrenceRule);
   if (!rule) return "not-due";
 
-  const currentNextResetAt = event.nextResetAt;
-  // Rules created before #1788 carry no anchorDay. Backfill it from the current
-  // occurrence before the write-back below replaces that date, so a month-end
-  // series keeps its day instead of drifting onto the clamped one forever.
-  const needsAnchor =
-    (rule.freq === "monthly" || rule.freq === "yearly") && rule.anchorDay === undefined;
-  const effectiveRule = needsAnchor
-    ? { ...rule, anchorDay: anchorDayOf(event.dateTime, event.timezone) }
-    : rule;
-  const newDateTime = nextOccurrence(event.dateTime, effectiveRule, now, event.timezone);
-  const newNextResetAt = new Date(newDateTime.getTime() + event.durationMinutes * 60 * 1000);
-
-  // Atomically claim the reset — only one concurrent caller gets count=1.
-  const claimed = await prisma.event.updateMany({
-    where: { id: event.id, nextResetAt: currentNextResetAt },
-    data: {
-      nextResetAt: newNextResetAt,
-      ...(needsAnchor ? { recurrenceRule: serializeRecurrenceRule(effectiveRule) } : {}),
-    },
-  });
-  if (claimed.count === 0) return "concurrent";
+  // Claim, create, mark-old and swap share one transaction (#1759): a throw
+  // during the roll-back would otherwise spend the claim and skip the week.
+  const advanced = await prisma.$transaction((tx) =>
+    advanceOccurrenceTx(tx, event, { now }),
+  );
+  if (advanced.status !== "advanced") return advanced.status;
+  const { newDateTime, newGameId, oldGameId } = advanced;
 
   const teamsSnapshot =
     event.teamResults.length > 0
@@ -163,35 +272,13 @@ export async function advanceDueRecurringEvent(
         )
       : null;
 
-  // ADR 0016: mark old Game as played + create new Game + swap pointer.
-  // ADR 0055: one shared seed decides the payer/mode for a new Game — the
-  // previous occurrence first, then the Event default.
-  const oldGameId = event.currentGameId;
+  // The outgoing Game's live score is frozen into the history snapshot below.
   const oldGame = oldGameId ? await prisma.game.findUnique({ where: { id: oldGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } }) : null;
   const liveScore = oldGame && (oldGame.scoreOne !== null || oldGame.scoreTwo !== null || oldGame.scoreSets !== null) ? { scoreOne: oldGame.scoreOne ?? 0, scoreTwo: oldGame.scoreTwo ?? 0, ...(oldGame.scoreSets ? { scoreSets: oldGame.scoreSets } : {}) } : null;
-  const seed = await seedGamePayer(event, oldGameId);
-  const newGame = await prisma.game.create({
-    data: {
-      eventId: event.id,
-      dateTime: newDateTime,
-      status: "upcoming",
-      ...seed,
-    },
-  });
-  if (oldGameId) {
-    await prisma.game.update({
-      where: { id: oldGameId },
-      data: { status: "played" },
-    });
-  }
-  await prisma.event.update({
-    where: { id: event.id },
-    data: { currentGameId: newGame.id },
-  });
 
   // Payment overhaul: reconcile the new game's payment rows (no-op until
   // the roster is populated, but keeps carried-over payments in sync).
-  syncGamePayments(newGame.id, event.id).catch(() => {});
+  syncGamePayments(newGameId, event.id).catch(() => {});
 
   // ADR 0016: keep GameHistory for backward compat (read-only fallback),
   // but NO destructive deletes. Players/Teams/RSVPs stay intact on the old Game.

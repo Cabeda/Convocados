@@ -240,3 +240,115 @@ describe("the advance sweep refuses an occurrence that has not happened", () => 
     expect(await prisma.teamMember.count({ where: { teamResultId: team.id } })).toBe(1);
   });
 });
+
+describe("the rescheduled time and its deadline are one write (#1798)", () => {
+  it("persists dateTime and nextResetAt in the same Event update", async () => {
+    const start = new Date(Date.now() + 86400_000);
+    const { event } = await seedWeekly({ dateTime: start, durationMinutes: 75 });
+    const moved = new Date(start.getTime() + 3600_000);
+
+    const realUpdate = prisma.event.update.bind(prisma.event);
+    const spy = vi.spyOn(prisma.event, "update").mockImplementation(((args: any) =>
+      realUpdate(args)) as any);
+    try {
+      const res = await updateDateTime(putCtx(event.id, { dateTime: moved.toISOString() }));
+      expect(res.status).toBe(200);
+
+      const writes = spy.mock.calls
+        .map(([args]) => args as any)
+        .filter((args) => args.where?.id === event.id)
+        .map((args) => args.data);
+      const timeWrite = writes.find((data) => data.dateTime instanceof Date);
+      expect(timeWrite, "the write that moves the occurrence").toBeDefined();
+      // A second write for the deadline is the window the sweep can observe.
+      expect(timeWrite.nextResetAt).toBeInstanceOf(Date);
+      expect(timeWrite.nextResetAt.getTime()).toBe(moved.getTime() + 75 * 60_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("leaves the stored occurrence untouched when the single write fails", async () => {
+    const start = new Date(Date.now() + 86400_000);
+    const { event } = await seedWeekly({ dateTime: start, durationMinutes: 60 });
+    const moved = new Date(start.getTime() + 86400_000);
+
+    const realUpdate = prisma.event.update.bind(prisma.event);
+    const spy = vi.spyOn(prisma.event, "update").mockImplementation(((args: any) => {
+      if (args?.data?.nextResetAt instanceof Date) {
+        return Promise.reject(new Error("injected write failure"));
+      }
+      return realUpdate(args);
+    }) as any);
+    try {
+      await expect(
+        updateDateTime(putCtx(event.id, { dateTime: moved.toISOString() })),
+      ).rejects.toThrow("injected write failure");
+    } finally {
+      spy.mockRestore();
+    }
+
+    // A half-applied edit would leave the new time with the old deadline.
+    const stored = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(stored.dateTime.getTime()).toBe(start.getTime());
+    expect(stored.nextResetAt!.getTime()).toBe(start.getTime() + 60 * 60_000);
+  });
+
+  it("does not arm a legacy recurring deadline on a non-time edit", async () => {
+    const start = new Date(Date.now() + 86400_000);
+    const { event } = await seedWeekly({ dateTime: start, durationMinutes: 60 });
+    // A legacy recurring Event with no stored deadline must stay unarmed: a
+    // timezone-only edit must not make the sweep treat it as due.
+    await prisma.event.update({ where: { id: event.id }, data: { nextResetAt: null } });
+
+    const res = await updateDateTime(putCtx(event.id, { timezone: "Europe/Lisbon" }));
+    expect(res.status).toBe(200);
+
+    const stored = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(stored.timezone).toBe("Europe/Lisbon");
+    expect(stored.nextResetAt).toBeNull();
+  });
+
+  it("cannot advance a just-moved live occurrence between the time and its deadline", async () => {
+    // The game started two hours ago and its stored deadline has passed, so the
+    // sweep would consider it due.
+    const started = new Date(Date.now() - 2 * 3600_000);
+    const { event, game } = await seedWeekly({ dateTime: started, durationMinutes: 60 });
+
+    const realUpdate = prisma.event.update.bind(prisma.event);
+    let sweeping = false;
+    let sweeps = 0;
+    const spy = vi.spyOn(prisma.event, "update").mockImplementation(((args: any) => {
+      const result = realUpdate(args);
+      if (sweeping || args?.where?.id !== event.id || !args.data?.dateTime) return result;
+      // A concurrent sweep runs as soon as the time write is visible.
+      return result.then(async (value: unknown) => {
+        sweeping = true;
+        sweeps++;
+        try {
+          await advanceDueRecurringEvent((await load(event.id))!);
+        } finally {
+          sweeping = false;
+        }
+        return value;
+      });
+    }) as any);
+    // The organizer delays the kickoff of the live game by 50 minutes.
+    const delayed = new Date(Date.now() - 10 * 60_000);
+    try {
+      const res = await updateDateTime(putCtx(event.id, { dateTime: delayed.toISOString() }));
+      expect(res.status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(sweeps).toBe(1);
+    // No phantom: one Game, no history, pointer unchanged, deadline moved.
+    expect(await prisma.game.count({ where: { eventId: event.id } })).toBe(1);
+    expect(await prisma.gameHistory.count({ where: { eventId: event.id } })).toBe(0);
+    const stored = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(stored.currentGameId).toBe(game.id);
+    expect(stored.dateTime.getTime()).toBe(delayed.getTime());
+    expect(stored.nextResetAt!.getTime()).toBe(delayed.getTime() + 60 * 60_000);
+  });
+});

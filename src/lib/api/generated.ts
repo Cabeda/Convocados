@@ -170,6 +170,14 @@ export interface ApiOperations {
       registrationClosesAt: string;
     };
   };
+  "PUT /api/events/{id}/season-cadence": {
+    params: {
+      id: string;
+    };
+    body: {
+      cadence: "quarterly" | "yearly" | "portuguese-league" | null;
+    };
+  };
   "GET /api/events/{id}/seasons/{seasonId}/rank": {
     params: {
       id: string;
@@ -177,12 +185,29 @@ export interface ApiOperations {
     };
     response: {
       seasonId: string;
-      players: { name: string; hidden: number; display: number; tier: number; tierName?: string | null; games: number; provisional: boolean; seeded?: boolean }[];
+      players: { name: string; hidden: number; display: number; tier: number; tierName: string; games: number; provisional: false; seeded?: true; place: number; decidedBy: "rp" | "games" | "goalDifference" | "goalsFor" | "wins" | null }[];
       edges: number[];
-      anchor: number;
+      expectedGames: number;
+      maxPoints: number;
+      anchor: 0;
       gamesCount: number;
       enabled: boolean;
       youName?: string | null;
+    };
+  };
+  "GET /api/events/{id}/history/leaderboard": {
+    params: {
+      id: string;
+    };
+    query: {
+      seasonId?: string;
+    };
+    response: {
+      scope: { type?: "event" | "season"; seasonId?: string | null; name?: string | null; startsAt?: string | null; endsAt?: string | null };
+      players: { rank: number; name: string; crewName?: string | null; points: number; played: number; wins: number; draws: number; losses: number; goalsFor: number; goalsAgainst: number; goalDifference: number; decidedBy: "rp" | "games" | "goalDifference" | "goalsFor" | "wins" | null; goals: number; assists: number; mvp: number; games: { gameId: string; dateTime: string; side: 1 | 2; ownScore: number; opponentScore: number; result: "W" | "D" | "L"; rp: 3 | 1 | 0; goals: number; assists: number; mvp: boolean }[] }[];
+      crews: Record<string, unknown>[];
+      gamesCount: number;
+      hidden?: boolean;
     };
   };
   "GET /api/events/{id}/seasons/{seasonId}": {
@@ -576,6 +601,12 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    response: {
+      mutePlayerActivity?: boolean;
+      muteReminders?: boolean;
+      mutePostGame?: boolean;
+      muteEventDetails?: boolean;
+    };
   };
   "PUT /api/events/{id}/notification-defaults": {
     params: {
@@ -586,6 +617,12 @@ export interface ApiOperations {
       muteReminders?: boolean | null;
       mutePostGame?: boolean | null;
       muteEventDetails?: boolean | null;
+    };
+    response: {
+      mutePlayerActivity?: boolean;
+      muteReminders?: boolean;
+      mutePostGame?: boolean;
+      muteEventDetails?: boolean;
     };
   };
   "GET /api/events/{id}/attendance": {
@@ -1052,6 +1089,9 @@ export interface ApiOperations {
     params: {
       id: string;
     };
+    query: {
+      token?: string;
+    };
   };
   "GET /api/events/{id}/calendar.ics": {
     params: {
@@ -1202,13 +1242,47 @@ export interface ApiOperations {
       limit?: number;
       cursor?: string;
     };
+    response: {
+      notifications: { id: string; type: string; title: string; body: string; url: string | null; eventId: string | null; readAt: string | null; createdAt: string }[];
+      unreadCount: number;
+      nextCursor: string | null;
+      hasMore: boolean;
+    };
   };
   "POST /api/me/notifications": {
     body: {
       ids?: string[];
     };
+    response: {
+      ok: boolean;
+    };
   };
-  "GET /api/me/notification-preferences": Record<string, never>;
+  "GET /api/me/notification-preferences": {
+    response: {
+      id?: string;
+      userId: string;
+      emailEnabled: boolean;
+      pushEnabled: boolean;
+      gameInviteEmail: boolean;
+      gameInvitePush: boolean;
+      gameReminderEmail: boolean;
+      gameReminderPush: boolean;
+      playerActivityPush: boolean;
+      eventDetailsPush: boolean;
+      postGamePush: boolean;
+      weeklySummaryEmail: boolean;
+      paymentReminderEmail: boolean;
+      paymentReminderPush: boolean;
+      invitesEnabled: boolean;
+      reminder24h: boolean;
+      reminder2h: boolean;
+      reminder1h: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
+      createdAt?: string;
+      updatedAt?: string;
+    };
+  };
   "PUT /api/me/notification-preferences": {
     body: {
       emailEnabled?: boolean;
@@ -1227,6 +1301,30 @@ export interface ApiOperations {
       reminder24h?: boolean;
       reminder2h?: boolean;
       reminder1h?: boolean;
+    };
+    response: {
+      id?: string;
+      userId: string;
+      emailEnabled: boolean;
+      pushEnabled: boolean;
+      gameInviteEmail: boolean;
+      gameInvitePush: boolean;
+      gameReminderEmail: boolean;
+      gameReminderPush: boolean;
+      playerActivityPush: boolean;
+      eventDetailsPush: boolean;
+      postGamePush: boolean;
+      weeklySummaryEmail: boolean;
+      paymentReminderEmail: boolean;
+      paymentReminderPush: boolean;
+      invitesEnabled: boolean;
+      reminder24h: boolean;
+      reminder2h: boolean;
+      reminder1h: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
+      createdAt?: string;
+      updatedAt?: string;
     };
   };
   "GET /api/me/payment-details": Record<string, never>;

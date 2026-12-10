@@ -187,5 +187,4 @@ data class SeasonRankMovement(
     val counted: Boolean = false,
     val tierBefore: Int = 0,
     val tierAfter: Int = 0,
-    val provisional: Boolean = false,
 )

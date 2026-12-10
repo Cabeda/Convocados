@@ -5,7 +5,7 @@ only the findings that clear the bar. Validated reversible findings enter the fa
 ready queue automatically; findings needing a decision remain available for owner triage.
 
 ```
-factory-daily.yml (scheduled Actions or manual dispatch)
+factory-daily.yml (scheduled Actions, manual dispatch, or scripts/daily-review/run.sh)
   → discover: read-only orchestrator
       → six read-only subagents (UX, architecture, QA, security, SRE, product)
       → orchestrator applies the bar, dedupes, caps
@@ -55,12 +55,18 @@ reporting are tracked separately in #2117.
 The shared contract lives in [`.opencode/skills/daily-review/SKILL.md`](../.opencode/skills/daily-review/SKILL.md);
 the role playbooks are in `references/`.
 
-## Optional local runner
+## Optional local dispatcher
 
-The older Pi timer and local command remain available for an operator-run session.
-They use that machine's `gh` identity, provider authentication and installed skills.
-Disable a duplicate timer when Actions is the daily scheduler; dedupe and caps still
-apply, but duplicate discovery wastes model time. To install locally:
+The local entrypoint is a thin dispatcher, not a second model path. It starts the
+same `factory-daily.yml` run the schedule uses, waits for it and reports its exit
+status, so the review consumes the workflow's pinned runtime, configured lenses,
+policy preflight, trusted publisher and completion contract. It never selects a
+global `opencode` and never publishes an Issue itself.
+
+Actions is the recommended daily scheduler. Do not run both for the same day: the
+dispatcher skips when a run already exists that UTC day, and the publisher
+deduplicates fingerprints and caps, but two entrypoints can still spend two model
+runs. To install locally:
 
 ```bash
 scripts/daily-review/install.sh
@@ -86,28 +92,32 @@ The units, the env file and the logs are left in place on uninstall.
 ### Run locally
 
 ```bash
-scripts/daily-review/run.sh            # one full run
-scripts/daily-review/run.sh --dry-run  # preflight + command, no model call
+scripts/daily-review/run.sh            # dispatch one workflow run and wait
+scripts/daily-review/run.sh --dry-run  # print the command, mutate nothing
+scripts/daily-review/run.sh --status   # today's runs + installed timer
 ```
 
-The runner is `flock`-guarded, so a manual run and the timer cannot overlap. It logs to
-`~/.local/state/convocados/daily-review/<date>.log`, writes `last-run.txt` / `last-failure.txt`,
-and keeps 30 days of logs. The digest is the durable record.
+The runner is `flock`-guarded, so a manual run and the timer cannot overlap. It logs the dispatch
+and the watched run to `~/.local/state/convocados/daily-review/<date>.log`, writes
+`last-run.txt` / `last-failure.txt`, keeps 30 days of logs, and exits non-zero when dispatch or the
+watched run fails. The workflow run is the durable record.
 
 ### Local configuration
 
-`~/.config/convocados/daily-review.env`:
+The dispatcher takes no model or cap settings. Those live in repository configuration:
+`FACTORY_MODEL`, `factory.json` (`experts.lenses`, `runtime.opencode`,
+`limits.issuesPerDay`) and the workflow's publish step. `DAILY_REVIEW_REPO` and
+`DAILY_REVIEW_REF` override the target; both default to what `gh` infers from the
+checkout. `--status` and `--dry-run` never call a model.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `DAILY_REVIEW_MODEL` | `opencode-go/deepseek-v4.1-flash` | Model for the session (subagents inherit). Use a stronger model for deeper judgment; the caps bound the cost. |
-| `DAILY_REVIEW_MAX_ISSUES` | `6` | Hard cap per run, enforced by `file-issue.mjs`. |
-| `DAILY_REVIEW_MAX_PER_ROLE` | `2` | Hard cap per lens per run. |
-| `DAILY_REVIEW_DIGEST` | `discussion` | `discussion` or `off`. |
-| `DAILY_REVIEW_DISCUSSION_CATEGORY` | `General` | Discussion category for the rolling log. |
-| `DAILY_REVIEW_OWNER` / `DAILY_REVIEW_REPO` | `Cabeda` / `Convocados` | Repository for the digest. |
+### Migrating an installed timer
 
-`opencode run --standalone` is used so the daily session does not share a server with the TUI.
+The unit runs the checkout's script, so it picks up the dispatcher after an update; re-run
+`install.sh` only after moving the repo. Verify what is installed before claiming migration
+or retirement with `systemctl --user list-timers convocados-daily-review.timer` and
+`scripts/daily-review/run.sh --status`. Rollback: `install.sh --uninstall`, then run
+`gh workflow run factory-daily.yml --ref main`; or revert this Change, which restores the
+previous `run.sh`. The workflow and published digests are unaffected.
 
 ## What it files
 
@@ -122,8 +132,8 @@ and keeps 30 days of logs. The digest is the durable record.
 Severity:
 
 - **P0** — data loss, auth bypass, payment error, secret exposure, outage: prioritise the
-  evidence for trusted publication and mention `@Cabeda` in the digest. The local runner
-  may file/comment immediately; the Actions model records evidence in artifacts.
+  evidence for trusted publication and mention `@Cabeda` in the digest. The model records
+  evidence in artifacts; the trusted publisher files and comments.
 - **P1** — a core journey blocked/unreliable, or a plausible security exploit: file.
 - **P2** — measured friction, waste, or maintenance risk: file within the cap.
 - **P3** — polish/taste: digest only, no issue.
@@ -140,28 +150,25 @@ invented or relabelled merely to demonstrate admission.
 
 ## Skills
 
-On a local machine, OpenCode discovers skills from `~/.agents/skills` and `~/.config/opencode/skills`, so the
-skills installed by `dotfiles/install-skills.sh` are available to every lens. The runner writes a
-preflight to `~/.local/state/convocados/daily-review/preflight.txt` listing the roots, the count,
-and any lock-file skill that is missing. A missing skill degrades the run; the digest says so.
-
-The repo also carries the review contract at `.opencode/skills/daily-review/`, so the agents work
-even on a machine without the personal skills.
+The workflow's discover job loads the pinned runtime and verifies the effective permission
+profiles before inference; the local dispatcher only checks `gh` authentication.
 
 ## Logs and troubleshooting
 
-For Actions, read the workflow jobs and downloaded `factory-daily` artifact. For a local timer:
+For Actions, read the workflow jobs and downloaded `factory-daily` artifact. For a local dispatcher:
 
 ```bash
 systemctl --user list-timers convocados-daily-review.timer
 systemctl --user status convocados-daily-review.service
 journalctl --user -u convocados-daily-review.service -n 100
 cat ~/.local/state/convocados/daily-review/last-failure.txt
+gh run list --workflow factory-daily.yml --limit 5
+gh run view <run-id>
 ```
 
 Common causes:
 
-- **`gh auth` failed** — re-run `gh auth login`; the runner records `gh_auth=FAILED` in preflight.
+- **`gh auth` failed** — re-run `gh auth login`; the dispatcher records `gh_auth=FAILED` in preflight.
 - **Fly token expired** — the SRE lens falls back to `/api/health` and the code; the digest notes it.
 - **No issues filed** — a successful run when nothing cleared the bar. Read the digest for what was
   checked and deferred.

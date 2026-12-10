@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, apiErrorMessage } from "~/lib/api/client";
 import type { Imatch } from "~/lib/random";
 import { showRatings } from "~/lib/teamsView";
-import { crewMapFromLineup, liveContribution, liveCrewRoundScore } from "~/lib/stakesPreview";
+import { crewMapFromLineup, liveContribution, liveCrewMembers, liveCrewRoundScore } from "~/lib/stakesPreview";
 import { useStakes } from "~/lib/useStakes";
 import type { CrewHeaderChip, PlayerStake } from "../../team/types";
 import type { EventData } from "../types";
@@ -117,18 +117,21 @@ export function useTeamsState({ event, refetch, notify, failed }: Input) {
   const crewMap = useMemo(() => crewMapFromLineup(stakes.data?.lineup ?? []), [stakes.data]);
   const scenario = stakes.scenario;
   const livePoints = useMemo(() => (lineups && scenario ? liveContribution(lineups.teamOne, lineups.teamTwo, scenario.outcome) : null), [lineups, scenario]);
-  const liveCrewScore = useMemo(() => {
-    if (!lineups || !livePoints) return {};
-    const roster = [
-      ...lineups.teamOne.map((name) => ({ name, side: "teamOne" as const })),
-      ...lineups.teamTwo.map((name) => ({ name, side: "teamTwo" as const })),
-    ];
-    return liveCrewRoundScore(roster, crewMap, livePoints);
-  }, [lineups, livePoints, crewMap]);
+  const liveRoster = useMemo(() => lineups ? [
+    ...lineups.teamOne.map((name) => ({ name, side: "teamOne" as const })),
+    ...lineups.teamTwo.map((name) => ({ name, side: "teamTwo" as const })),
+  ] : null, [lineups]);
+  const liveCrewScore = useMemo(() => (liveRoster && livePoints ? liveCrewRoundScore(liveRoster, crewMap, livePoints) : {}), [liveRoster, livePoints, crewMap]);
+  const liveMembers = useMemo(() => (liveRoster ? liveCrewMembers(liveRoster, crewMap) : {}), [liveRoster, crewMap]);
   const stakeMap = useMemo(() => {
     if (!scenario) return undefined;
     const map: Record<string, PlayerStake> = {};
-    for (const p of scenario.players) map[p.name] = { contribution: livePoints?.[p.name] ?? p.contribution, rpDelta: p.rpDelta, passed: p.passed, provisional: p.provisional };
+    for (const p of scenario.players) {
+      map[p.name] = {
+        contribution: livePoints?.[p.name] ?? p.contribution, rpDelta: p.rpDelta, rankAfter: p.rankAfter,
+        placeAfter: p.placeAfter, tierBefore: p.tierBefore, tierAfter: p.tierAfter,
+      };
+    }
     return map;
   }, [scenario, livePoints]);
   const crewChips = useMemo<CrewHeaderChip[][] | undefined>(() => {
@@ -144,6 +147,6 @@ export function useTeamsState({ event, refetch, notify, failed }: Input) {
 
   return {
     matches: shown, names, ratings, isDrawing, shuffleVersion, save, draw, rename,
-    stakes: { ...stakes, crewMap, stakeMap, crewChips, liveCrewScore, hasLineups: !!lineups },
+    stakes: { ...stakes, crewMap, stakeMap, crewChips, liveCrewScore, liveMembers, hasLineups: !!lineups },
   };
 }

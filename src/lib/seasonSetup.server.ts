@@ -1,4 +1,5 @@
 import { prisma } from "~/lib/db.server";
+import type { Prisma } from "~/lib/db.server";
 import { checkEventAdmin } from "~/lib/auth.helpers.server";
 import type { getSession } from "~/lib/auth.helpers.server";
 import { checkAccess } from "~/lib/eventAccess";
@@ -57,6 +58,29 @@ export function seasonWindowByDay(season: SeasonWindow): { startsAt: Date; endsA
 }
 
 /**
+ * Prisma filter for Seasons whose day-granular window covers the UTC calendar
+ * day containing `dateTime`. Both boundary days count in full
+ * (`seasonWindowByDay`), so the rank reveal, the viewer's leaderboard card and
+ * the Stakes Preview resolve the same Season the table replayed.
+ *
+ * Each caller passes its own status filter. The caller keeps the
+ * `registrationOpensAt` desc tie-break, because two Seasons can share a
+ * boundary day (ADR 0033 treats that as adjacency).
+ */
+export function seasonCoveringDayWhere(
+  eventId: string,
+  dateTime: Date,
+  status: Prisma.SeasonWhereInput["status"],
+): Prisma.SeasonWhereInput {
+  return {
+    eventId,
+    status,
+    registrationOpensAt: { lt: seasonDayEndExclusive(dateTime) },
+    registrationClosesAt: { gte: seasonDayStart(dateTime) },
+  };
+}
+
+/**
  * The Season's competitive window: its day-granular registration window, capped
  * by completion/cancellation when the Season was ended early.
  */
@@ -90,6 +114,34 @@ export function isSeasonCurrent(season: { status: string } & SeasonWindow, now =
   if (season.status === "cancelled") return false;
   const today = seasonDayKey(now);
   return seasonDayKey(season.registrationOpensAt) <= today && today < seasonDayKey(season.registrationClosesAt);
+}
+
+/**
+ * The Season covering `at`: active, with today inside its window (date-only,
+ * the same rule `isCurrent` displays). Null when the Event has none.
+ */
+export async function findActiveSeason(eventId: string, at = new Date()): Promise<{ id: string; name: string } | null> {
+  const seasons = await prisma.season.findMany({
+    where: { eventId, status: "active" },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, name: true, status: true, registrationOpensAt: true, registrationClosesAt: true },
+  });
+  const season = seasons.find((candidate) => isSeasonCurrent(candidate, at));
+  return season ? { id: season.id, name: season.name } : null;
+}
+
+/**
+ * The Season that locks competition settings: any active or under-review
+ * Season, regardless of today's date (ADR 0031 §12). This is the same
+ * predicate `PUT /api/events/:id/competition` enforces with its 409, so the
+ * UI can reflect the lock before attempting a doomed write.
+ */
+export async function findCompetitionLock(eventId: string): Promise<{ id: string; name: string; status: string } | null> {
+  return prisma.season.findFirst({
+    where: { eventId, status: { in: ["active", "review"] } },
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true, name: true, status: true },
+  });
 }
 
 /**

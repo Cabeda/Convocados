@@ -11,6 +11,7 @@ import {
 } from "../../../../../../lib/matchEvents";
 import { isSettledGameParticipant } from "../../../../../../lib/participants.server";
 import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../../../lib/eventAuthz.server";
+import { resolveCompetitiveDataAccess } from "../../../../../../lib/eventReadAccess.server";
 
 const EVENT_TYPES: MatchEventType[] = ["goal", "assist"];
 const TEAMS: MatchEventTeam[] = ["one", "two", "unknown"];
@@ -63,7 +64,11 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!history) return Response.json({ error: "Game not found." }, { status: 404 });
 
   const session = await getSession(request);
-  if (!event.showCompetitiveData && event.ownerId && session?.user?.id !== event.ownerId) {
+  // The same competitive-data verdict as /history, /history/[historyId] and
+  // /match-stats: owner and admin see the timeline, everyone else gets a 403
+  // while showCompetitiveData is off.
+  const competitive = await resolveCompetitiveDataAccess(event, session?.user?.id ?? null);
+  if (!competitive.visible) {
     return Response.json({ error: "Forbidden." }, { status: 403 });
   }
 

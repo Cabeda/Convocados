@@ -12,7 +12,6 @@ paths = [
   '''e2e/.*''',
   '''src/test/.*''',
   '''\.env\.example$''',
-  '''bruno/.*''',
   '''android-app/app/google-services\.json''',
   '''android-app/wear/google-services\.json''',
 ]

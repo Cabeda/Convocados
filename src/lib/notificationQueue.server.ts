@@ -43,12 +43,14 @@ export type NotificationJobType =
   | "payment_payer_check_in"
   | "payer_assigned"
   | "payer_changed"
+  | "payer_collecting"
   | "payer_vacant"
   | "recruitment"
   | "few_spots_left"
   | "player_invited"
   | "crew_captain_nominated"
-  | "crew_captain_accepted";
+  | "crew_captain_accepted"
+  | "season_prep";
 
 export interface NotificationJobPayload {
   title: string;
@@ -63,6 +65,8 @@ export interface NotificationJobPayload {
    * "who follows the event", so the drain must not re-derive its audience.
    */
   recipientUserIds?: string[];
+  /** With `recipientUserIds`: apply each person's mutes and the Event's defaults instead of delivering to all of them. */
+  applyMutes?: boolean;
   /** Recruitment pings: deliver only to users off the current Game's Roster (#1750). */
   nonPlayingOnly?: boolean;
   /** Remove the owner even when they follow; a companion push covers them (#1750). */
@@ -172,10 +176,16 @@ function groupPlayerActivityJobs(jobs: Array<{ id: string; eventId: string; type
  * After the running drain finishes, we do one more pass to pick up any jobs
  * that were enqueued while the drain was in progress.
  */
-let _drainInFlight: Promise<number> | null = null;
+let _drainInFlight: Promise<DrainResult> | null = null;
 let _drainAgain = false;
 
-export function drainNotificationQueue(): Promise<number> {
+/** What one drain did, split so a dead-lettered batch cannot read as clean (#1775). */
+export interface DrainResult {
+  delivered: number;
+  deadLettered: number;
+}
+
+export function drainNotificationQueue(): Promise<DrainResult> {
   if (_drainInFlight) {
     // A drain is already running — flag that we need another pass when it finishes
     _drainAgain = true;
@@ -188,7 +198,10 @@ export function drainNotificationQueue(): Promise<number> {
       if (_drainAgain) {
         _drainAgain = false;
         const extra = await _doDrain();
-        return count + extra;
+        return {
+          delivered: count.delivered + extra.delivered,
+          deadLettered: count.deadLettered + extra.deadLettered,
+        };
       }
       return count;
     })
@@ -320,7 +333,7 @@ async function releaseClaim(job: ClaimedJob, data: { failedAt?: Date; retryCount
     .catch((err: unknown) => log.error({ jobId: job.id, err }, "Failed to release notification claim"));
 }
 
-async function _doDrain(): Promise<number> {
+async function _doDrain(): Promise<DrainResult> {
   // Lazy import to avoid circular dependency
   const { sendPushToEvent } = await import("./push.server");
 
@@ -331,7 +344,8 @@ async function _doDrain(): Promise<number> {
     .catch((err: unknown) => log.error({ err }, "Failed to prune dead-letter jobs"));
 
   const limit = pLimit(JOB_CONCURRENCY);
-  let totalProcessed = 0;
+  let delivered = 0;
+  let deadLettered = 0;
 
   while (true) {
     // Atomically claim a batch inside a transaction.
@@ -343,7 +357,7 @@ async function _doDrain(): Promise<number> {
     // pending, and the next drain takes them. Throwing here instead failed the
     // *caller's* job — a reminder dead-lettered because a concurrent drain was
     // writing (#1346). Ending the pass is the whole recovery.
-    if (jobs === null) return totalProcessed;
+    if (jobs === null) return { delivered, deadLettered };
     if (jobs.length === 0) break;
 
     const { grouped, individual } = groupPlayerActivityJobs(jobs);
@@ -360,7 +374,11 @@ async function _doDrain(): Promise<number> {
             const audience = await resolveJobAudience(group.eventId, group.type, {
               excludeUserIds: group.senderClientId ? [group.senderClientId] : [],
             });
-            await sendPushToEvent(
+            // Idempotent: write the inbox before the sent verdict (#1775); the
+            // group's own enqueue time bounds dedupe so later identical content still writes.
+            const enqueuedAt = new Date(Math.min(...group.jobs.map((job) => job.createdAt.getTime())));
+            await createInAppNotifications(audience, group.type, group.payload, enqueuedAt);
+            const pushResult = await sendPushToEvent(
               group.eventId,
               group.payload.title,
               group.payload.key,
@@ -372,10 +390,11 @@ async function _doDrain(): Promise<number> {
               undefined,
               audience,
             );
-            await createInAppNotifications(audience, group.type, group.payload);
+            if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
             for (const job of group.jobs) {
               await markDelivered(job);
             }
+            delivered += group.jobs.length;
           } catch (err: unknown) {
             log.error({ eventId: group.eventId, err }, "Failed to process grouped notification");
             // Spend the same retry budget as the individual branch: a failed
@@ -385,6 +404,7 @@ async function _doDrain(): Promise<number> {
               const nextRetry = job.retryCount + 1;
               if (nextRetry >= MAX_RETRIES) {
                 await releaseClaim(job, { failedAt: new Date() });
+                deadLettered += 1;
               } else {
                 await releaseClaim(job, { retryCount: nextRetry });
               }
@@ -410,10 +430,13 @@ async function _doDrain(): Promise<number> {
             const audience = await resolveJobAudience(job.eventId, type, {
               excludeUserIds: job.senderClientId ? [job.senderClientId] : [],
               ...(payload.recipientUserIds ? { onlyUserIds: payload.recipientUserIds } : {}),
+              ...(payload.applyMutes ? { applyMutes: true } : {}),
               ...(payload.nonPlayingOnly ? { nonPlayingOnly: true } : {}),
               ...(payload.excludeOwner ? { excludeOwner: true } : {}),
             });
-            await sendPushToEvent(
+            // Idempotent: write the inbox before the sent verdict (#1775).
+            await createInAppNotifications(audience, type, payload, job.createdAt);
+            const pushResult = await sendPushToEvent(
               job.eventId,
               payload.title,
               payload.key,
@@ -425,13 +448,15 @@ async function _doDrain(): Promise<number> {
               payload.reminderType,
               audience,
             );
-            await createInAppNotifications(audience, type, payload);
+            if (pushResult?.ok === false) throw new Error("push provider rejected every attempted send");
             await markDelivered(job);
+            delivered += 1;
           } catch (err: unknown) {
             log.error({ jobId: job.id, eventId: job.eventId, type: job.type, err }, "Failed to process notification job");
             const nextRetry = job.retryCount + 1;
             if (nextRetry >= MAX_RETRIES) {
               await releaseClaim(job, { failedAt: new Date() });
+              deadLettered += 1;
               log.error({ jobId: job.id }, "Notification job moved to dead-letter after max retries");
             } else {
               await releaseClaim(job, { retryCount: nextRetry });
@@ -441,11 +466,10 @@ async function _doDrain(): Promise<number> {
       ),
     );
 
-    totalProcessed += jobs.length;
     if (jobs.length < BATCH_SIZE) break;
   }
 
-  return totalProcessed;
+  return { delivered, deadLettered };
 }
 
 /**
@@ -474,22 +498,24 @@ async function createInAppNotifications(
   audience: JobAudience,
   type: NotificationJobType,
   payload: NotificationJobPayload,
+  enqueuedAt: Date,
 ) {
   const { eventId } = audience;
   try {
     const recipients = audience.userIds.filter((userId) => audience.decisions.get(userId) !== "vetoed");
     if (recipients.length === 0) return;
 
-    await prisma.inAppNotification.createMany({
-      data: recipients.map((userId) => ({
-        userId,
-        eventId,
-        type,
-        title: payload.title,
-        body: `${payload.key}:${JSON.stringify(payload.params)}`,
-        url: payload.url,
-      })),
+    const body = `${payload.key}:${JSON.stringify(payload.params)}`;
+    // Idempotent on a retry: only rows this job's own attempts could have written count (#1775).
+    const existing = await prisma.inAppNotification.findMany({
+      where: { eventId, type, userId: { in: recipients }, createdAt: { gte: enqueuedAt } },
+      select: { userId: true, body: true },
     });
+    const written = new Set(existing.map((row) => `${row.userId}\u0000${row.body}`));
+    const data = recipients
+      .filter((userId) => !written.has(`${userId}\u0000${body}`))
+      .map((userId) => ({ userId, eventId, type, title: payload.title, body, url: payload.url }));
+    if (data.length > 0) await prisma.inAppNotification.createMany({ data });
   } catch (err) {
     log.error({ eventId, type, err }, "Failed to create in-app notifications");
   }

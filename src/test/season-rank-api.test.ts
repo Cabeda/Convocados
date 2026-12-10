@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { APIContext } from "astro";
+import type * as SeasonSetup from "~/lib/seasonSetup.server";
 import { prisma } from "~/lib/db.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { getLifetimeSkill } from "~/lib/skill.server";
@@ -15,10 +16,14 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 
 const mockGetSeasonForEvent = vi.fn();
 const mockAuthorize = vi.fn();
-vi.mock("~/lib/seasonSetup.server", () => ({
-  getSeasonForEvent: (...args: unknown[]) => mockGetSeasonForEvent(...args),
-  authorizeSeasonRequest: (...args: unknown[]) => mockAuthorize(...args),
-}));
+vi.mock("~/lib/seasonSetup.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof SeasonSetup>();
+  return {
+    ...actual,
+    getSeasonForEvent: (...args: unknown[]) => mockGetSeasonForEvent(...args),
+    authorizeSeasonRequest: (...args: unknown[]) => mockAuthorize(...args),
+  };
+});
 
 const mockGetSeasonRankPayload = vi.fn();
 vi.mock("~/lib/seasonRank.server", () => ({
@@ -90,6 +95,22 @@ describe("PUT /api/events/:id/competition", () => {
     expect(res.status).toBe(409);
   });
 
+  it("locks while a Season is under review", async () => {
+    const event = await seedEvent();
+    await prisma.season.create({ data: { eventId: event.id, name: "S", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-02-01"), status: "review" } });
+    mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false });
+    const res = await putCompetition(context({ id: event.id }, "PUT", { enabled: false }));
+    expect(res.status).toBe(409);
+  });
+
+  it("allows the change again once the Season is completed", async () => {
+    const event = await seedEvent();
+    await prisma.season.create({ data: { eventId: event.id, name: "S", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-02-01"), status: "completed" } });
+    mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false });
+    const res = await putCompetition(context({ id: event.id }, "PUT", { enabled: false }));
+    expect(res.status).toBe(200);
+  });
+
   it("rejects invalid JSON and empty updates", async () => {
     const event = await seedEvent();
     mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false });
@@ -127,11 +148,45 @@ describe("GET /api/events/:id/seasons/:seasonId/rank", () => {
     mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
     mockAuthorize.mockResolvedValue({ allowed: true });
     mockGetSession.mockResolvedValue({ user: { id: user.id } });
-    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [], edges: [0], anchor: 0, gamesCount: 0, enabled: true });
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [], edges: [0], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 0, enabled: true });
     const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.youName).toBe("Viewer");
+  });
+
+  it("serves the Season-points contract: Place, decidedBy, Tier name, scaled edges, expected games", async () => {
+    const event = await seedEvent();
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue(null);
+    const player = { name: "Ana", hidden: 6, display: 6, tier: 2, tierName: "Gold", games: 2, provisional: false, seeded: true, place: 1, decidedBy: "rp" };
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [player], edges: [0, 2, 5, 8, 11, 14], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 2, enabled: true });
+
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    const body = await res.json();
+
+    expect(body).toEqual({
+      seasonId: "s",
+      players: [player],
+      edges: [0, 2, 5, 8, 11, 14],
+      expectedGames: 8,
+      maxPoints: 24,
+      anchor: 0,
+      gamesCount: 2,
+      enabled: true,
+      youName: null,
+    });
+  });
+
+  it("404s when the Season has no Rank payload", async () => {
+    const event = await seedEvent();
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue(null);
+    mockGetSeasonRankPayload.mockResolvedValue(null);
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    expect(res.status).toBe(404);
   });
 });
 

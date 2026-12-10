@@ -40,15 +40,27 @@ fun liveContribution(teamOne: List<String>, teamTwo: List<String>, outcome: Stri
     return map
 }
 
-/** A Crew's round score: the mean of its members in the lineup. */
-fun liveCrewRoundScore(roster: List<String>, crewByPlayer: Map<String, CrewRef?>, contributionByPlayer: Map<String, Int>): Map<String, Double> {
-    val points = LinkedHashMap<String, MutableList<Int>>()
+/** The roster names behind each Crew's live score, from the same roster and Crew map. */
+fun liveCrewMembers(roster: List<String>, crewByPlayer: Map<String, CrewRef?>): Map<String, List<String>> {
+    val members = LinkedHashMap<String, MutableList<String>>()
     for (name in roster) {
         val crew = crewByPlayer[name] ?: continue
-        points.getOrPut(crew.crewId) { mutableListOf() }.add(contributionByPlayer[name] ?: 0)
+        members.getOrPut(crew.crewId) { mutableListOf() }.add(name)
     }
-    return points.mapValues { (_, list) -> list.sum().toDouble() / list.size }
+    return members
 }
+
+/** A Crew's round score: the mean of its members in the lineup. */
+fun liveCrewRoundScore(roster: List<String>, crewByPlayer: Map<String, CrewRef?>, contributionByPlayer: Map<String, Int>): Map<String, Double> =
+    liveCrewMembers(roster, crewByPlayer).mapValues { (_, names) -> names.sumOf { contributionByPlayer[it] ?: 0 }.toDouble() / names.size }
+
+/**
+ * The lineup players whose points make up a Crew's projected round score, in lineup order. A guest,
+ * a withdrawn member and a free agent carry no Crew id in the scenario, so their name never appears
+ * here — and the projected score and place are exactly what the server computed from these rows.
+ */
+fun countedMembers(scenario: StakesScenario, crewId: String): List<String> =
+    scenario.players.filter { it.crewId == crewId }.map { it.name }
 
 /** A Crew's projected bottom line for one team's header chip. */
 data class CrewChip(val crewId: String, val name: String, val roundScore: Double, val positionAfter: Int, val passed: Int) {
@@ -71,12 +83,32 @@ fun crewChips(scenario: StakesScenario, liveScore: Map<String, Double>): List<Li
         }
     }
 
-/** What the selected result means for one person: their points, and (theirs alone) the Rank movement. */
-data class PlayerStakeView(val contribution: Int, val rpDelta: Int, val provisional: Boolean)
+/**
+ * What the selected result means for one person (theirs alone): their points and the exact RP it pays (+3 win, +1 draw,
+ * +0 loss, ADR 0058), the RP they would have then, and the Tier and shared Place that RP would give. [tierAfter] and
+ * [placeAfter] are null while the lineup has moved since the server's answer: the delta and the RP are known at once,
+ * the Tier and Place wait for the next answer rather than guessing.
+ */
+data class PlayerStakeView(
+    val contribution: Int,
+    val rpDelta: Int,
+    val rankAfter: Int? = null,
+    val tierAfter: Int? = null,
+    val placeAfter: Int? = null,
+)
 
 /** Per-name stakes for the selected result, with the live contribution where the lineup moved since the answer. */
 fun stakeMap(scenario: StakesScenario, livePoints: Map<String, Int>): Map<String, PlayerStakeView> =
-    scenario.players.associate { p -> p.name to PlayerStakeView(livePoints[p.name] ?: p.contribution, p.rpDelta, p.provisional) }
+    scenario.players.associate { p ->
+        val live = livePoints[p.name] ?: p.contribution
+        // RP is the Season's points, so the delta of a result IS the contribution of the side the person is on now.
+        val answered = live == p.contribution
+        p.name to if (answered) {
+            PlayerStakeView(live, p.rpDelta, p.rankAfter, p.tierAfter, p.placeAfter.takeIf { it > 0 })
+        } else {
+            PlayerStakeView(live, live, p.rankBefore + live, null, null)
+        }
+    }
 
 /** The lineups that go to the server: both sides need someone, in the order shown. */
 fun stakesLineups(teamOne: List<String>, teamTwo: List<String>): Pair<List<String>, List<String>>? =

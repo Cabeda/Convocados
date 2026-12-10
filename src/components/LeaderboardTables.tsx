@@ -1,6 +1,7 @@
+import { useState } from "react";
 import {
   Alert, Box, Chip, FormControl, InputLabel, MenuItem, Paper, Select,
-  Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
+  Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, Typography,
   useMediaQuery, useTheme,
 } from "@mui/material";
 import { EmojiEvents } from "@mui/icons-material";
@@ -17,6 +18,8 @@ export interface LeaderboardScope {
 
 export interface LeaderboardPayload extends LeaderboardResult {
   scope: LeaderboardScope;
+  /** The Season's scoring rule, so full and half rounds are labelled correctly. */
+  ruleVersion?: string;
   hidden?: boolean;
 }
 
@@ -33,9 +36,9 @@ interface LeaderboardTablesProps {
   seasonOptions: LeaderboardSeasonOption[];
   onScopeChange: (scopeId: string) => void;
   eventId?: string;
-  /** Hide the individual Player league (e.g. when Season Rank replaces it). */
+  /** Hide the Players tab (e.g. when Season Rank replaces it). */
   showPlayers?: boolean;
-  /** Hide the Crew league. */
+  /** Hide the Crews tab. */
   showCrews?: boolean;
 }
 
@@ -50,16 +53,16 @@ function PlayerStandingsTable({ rows, label }: { rows: PlayerStanding[]; label: 
       <Table size="small" aria-label={label}>
         <TableHead>
           <TableRow>
-            <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
+            <TableCell sx={{ fontWeight: 700 }} title={t("seasonRankColPlace")}>#</TableCell>
             <TableCell sx={{ fontWeight: 700, minWidth: 140 }}>{label}</TableCell>
             <StatHeader label={t("leaderboardPoints")} title={t("leaderboardPoints")} />
             <StatHeader label={t("leaderboardPlayed")} title={t("leaderboardPlayed")} />
             <StatHeader label={t("leaderboardWins")} title={t("leaderboardWins")} />
             <StatHeader label={t("leaderboardDraws")} title={t("leaderboardDraws")} />
             <StatHeader label={t("leaderboardLosses")} title={t("leaderboardLosses")} />
-            <StatHeader label={t("leaderboardGoalsFor")} title={t("leaderboardGoalsFor")} />
-            <StatHeader label={t("leaderboardGoalsAgainst")} title={t("leaderboardGoalsAgainst")} />
-            <StatHeader label={t("leaderboardGoalDifference")} title={t("leaderboardGoalDifference")} />
+            <StatHeader label={t("leaderboardGoalsFor")} title={t("seasonRankTeamGoalsTitle", { name: t("seasonRankColGoalsFor") })} />
+            <StatHeader label={t("leaderboardGoalsAgainst")} title={t("seasonRankTeamGoalsTitle", { name: t("seasonRankColGoalsAgainst") })} />
+            <StatHeader label={t("leaderboardGoalDifference")} title={t("seasonRankTeamGoalsTitle", { name: t("seasonRankColGoalDifference") })} />
           </TableRow>
         </TableHead>
         <TableBody>
@@ -107,7 +110,7 @@ function CrewScoreChips({ row, eventId }: { row: CrewStanding; eventId?: string 
           <Box
             key={entry.gameId}
             {...(href ? { component: "a" as const, href } : {})}
-            title={entry.counted ? t("crewScoreCounted") : t("crewScoreDropped")}
+            title={entry.credit === 1 ? t("crewScoreCounted") : entry.credit > 0 ? t("crewScoreHalf") : t("crewScoreDropped")}
             aria-label={`${t("crewGameScores")} ${index + 1}: ${Math.round(entry.score)}`}
             sx={{
               width: 44,
@@ -132,7 +135,13 @@ function CrewScoreChips({ row, eventId }: { row: CrewStanding; eventId?: string 
   );
 }
 
-function CrewStandingsList({ rows, label, eventId }: { rows: CrewStanding[]; label: string; eventId?: string }) {
+/** Rounds that reached the Season total: a fraction for v1, one number for v2. */
+function roundsLabel(row: CrewStanding, ruleVersion?: string): string {
+  if (ruleVersion !== "season-v2") return `${row.roundsCounted}/${row.roundsRepresented}`;
+  return String(row.gameScores.filter((entry) => entry.credit > 0).length);
+}
+
+function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string }) {
   const t = useT();
   return (
     <Stack spacing={1} sx={{ p: 1.5 }} data-testid="crew-standings-mobile" aria-label={label}>
@@ -157,14 +166,14 @@ function CrewStandingsList({ rows, label, eventId }: { rows: CrewStanding[]; lab
             <Typography
               variant="h6"
               fontWeight={700}
-              title={t("crewBestSixTitle")}
+              title={ruleVersion === "season-v2" ? t("crewPointsTitleV2") : t("crewBestSixTitle")}
               sx={{ fontVariantNumeric: "tabular-nums" }}
             >
               {Math.round(row.points)}
             </Typography>
           </Stack>
-          <Typography variant="caption" color="text.secondary" title={t("crewRoundsTitle")}>
-            {row.roundsCounted}/{row.roundsRepresented} {t("leaderboardRounds")}
+          <Typography variant="caption" color="text.secondary" title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")}>
+            {roundsLabel(row, ruleVersion)} {t("leaderboardRounds")}
           </Typography>
           <Box sx={{ mt: 1 }}>
             <CrewScoreChips row={row} eventId={eventId} />
@@ -175,11 +184,11 @@ function CrewStandingsList({ rows, label, eventId }: { rows: CrewStanding[]; lab
   );
 }
 
-function CrewStandingsTable({ rows, label, eventId }: { rows: CrewStanding[]; label: string; eventId?: string }) {
+function CrewStandingsTable({ rows, label, eventId, ruleVersion }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string }) {
   const t = useT();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"), { noSsr: true });
-  if (isMobile) return <CrewStandingsList rows={rows} label={label} eventId={eventId} />;
+  if (isMobile) return <CrewStandingsList rows={rows} label={label} eventId={eventId} ruleVersion={ruleVersion} />;
   return (
     <TableContainer sx={{ overflowX: "auto" }}>
       <Table size="small" aria-label={label}>
@@ -187,8 +196,8 @@ function CrewStandingsTable({ rows, label, eventId }: { rows: CrewStanding[]; la
           <TableRow>
             <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
             <TableCell sx={{ fontWeight: 700, minWidth: 140 }}>{label}</TableCell>
-            <StatHeader label={t("leaderboardPoints")} title={t("crewBestSixTitle")} />
-            <StatHeader label={t("leaderboardRounds")} title={t("crewRoundsTitle")} />
+            <StatHeader label={t("leaderboardPoints")} title={ruleVersion === "season-v2" ? t("crewPointsTitleV2") : t("crewBestSixTitle")} />
+            <StatHeader label={t("leaderboardRounds")} title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")} />
             <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{t("crewGameScores")}</TableCell>
           </TableRow>
         </TableHead>
@@ -200,7 +209,7 @@ function CrewStandingsTable({ rows, label, eventId }: { rows: CrewStanding[]; la
               <TableCell align="right" sx={{ fontWeight: 700 }} title={t("crewTieBreakTotal", { total: Math.round(row.tieBreakTotal) })}>
                 {Math.round(row.points)}
               </TableCell>
-              <TableCell align="right">{row.roundsCounted}/{row.roundsRepresented}</TableCell>
+              <TableCell align="right">{roundsLabel(row, ruleVersion)}</TableCell>
               <TableCell sx={{ minWidth: 160 }}>
                 <Box sx={{ maxWidth: 220 }}>
                   <CrewScoreChips row={row} eventId={eventId} />
@@ -214,47 +223,40 @@ function CrewStandingsTable({ rows, label, eventId }: { rows: CrewStanding[]; la
   );
 }
 
-function PlayerStandingsCard({ title, rows, label, emptyMessage }: {
-  title: string;
+function PlayerStandingsPanel({ rows, label, emptyMessage }: {
   rows: PlayerStanding[];
   label: string;
   emptyMessage?: string;
 }) {
-  return (
-    <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
-      <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
-        <Typography variant="h6" fontWeight={700}>{title}</Typography>
-      </Box>
-      {rows.length > 0 ? <PlayerStandingsTable rows={rows} label={label} /> : <Alert severity="info" sx={{ m: 2 }}>{emptyMessage}</Alert>}
-    </Paper>
-  );
+  return rows.length > 0
+    ? <PlayerStandingsTable rows={rows} label={label} />
+    : <Alert severity="info" sx={{ m: 2 }}>{emptyMessage}</Alert>;
 }
 
-function CrewStandingsCard({ title, rows, label, emptyMessage, eventId }: {
-  title: string;
+function CrewStandingsPanel({ rows, label, emptyMessage, eventId, ruleVersion }: {
   rows: CrewStanding[];
   label: string;
   emptyMessage?: string;
   eventId?: string;
+  ruleVersion?: string;
 }) {
-  return (
-    <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
-      <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
-        <Typography variant="h6" fontWeight={700}>{title}</Typography>
-      </Box>
-      {rows.length > 0 ? <CrewStandingsTable rows={rows} label={label} eventId={eventId} /> : <Alert severity="info" sx={{ m: 2 }}>{emptyMessage}</Alert>}
-    </Paper>
-  );
+  return rows.length > 0
+    ? <CrewStandingsTable rows={rows} label={label} eventId={eventId} ruleVersion={ruleVersion} />
+    : <Alert severity="info" sx={{ m: 2 }}>{emptyMessage}</Alert>;
 }
 
 export function LeaderboardTables({ data, loading, selectedScopeId, seasonOptions, onScopeChange, eventId, showPlayers = true, showCrews = true }: LeaderboardTablesProps) {
   const t = useT();
+  const [tab, setTab] = useState(0);
   if (loading && !data) return <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><Typography color="text.secondary">{t("loading")}</Typography></Paper>;
   if (!data) return null;
   if (data.hidden) return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
 
   const scopeLabel = data.scope.type === "season" ? data.scope.name ?? t("season") : t("allGames");
   const availableSeasonOptions = seasonOptions.filter((season) => season.status !== "cancelled");
+  const bothTabs = showPlayers && showCrews;
+  const playerTabActive = showPlayers && (!bothTabs || tab === 0);
+  const crewTabActive = showCrews && (!bothTabs || tab === 1);
   return (
     <Stack spacing={2}>
       <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3 }}>
@@ -282,14 +284,23 @@ export function LeaderboardTables({ data, loading, selectedScopeId, seasonOption
       {data.gamesCount === 0 ? (
         <Alert severity="info">{t("leaderboardNoGames")}</Alert>
       ) : (
-        <Stack spacing={2}>
-          {showPlayers && (
-            <PlayerStandingsCard title={t("playerLeague")} rows={data.players} label={t("leaderboardPlayer")} emptyMessage={t("leaderboardNoGames")} />
+        <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
+          <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
+            <Typography variant="h6" fontWeight={700}>{t("seasonStandings")}</Typography>
+          </Box>
+          {bothTabs && (
+            <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label={t("seasonStandings")}>
+              <Tab label={t("seasonStandingsPlayers")} />
+              <Tab label={t("seasonStandingsCrews")} />
+            </Tabs>
           )}
-          {showCrews && (
-            <CrewStandingsCard title={t("crewLeague")} rows={data.crews} label={t("leaderboardCrew")} emptyMessage={t("leaderboardNoCrews")} eventId={eventId} />
+          {playerTabActive && (
+            <PlayerStandingsPanel rows={data.players} label={t("leaderboardPlayer")} emptyMessage={t("leaderboardNoGames")} />
           )}
-        </Stack>
+          {crewTabActive && (
+            <CrewStandingsPanel rows={data.crews} label={t("leaderboardCrew")} emptyMessage={t("leaderboardNoCrews")} eventId={eventId} ruleVersion={data.ruleVersion} />
+          )}
+        </Paper>
       )}
     </Stack>
   );

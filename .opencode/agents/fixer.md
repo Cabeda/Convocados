@@ -87,7 +87,9 @@ The prompt that started you says which mode you are in.
 5. **Read the code that will change**, and the modules around it. The smallest fix at the right
    seam beats a new helper next to the call site.
 6. **Fix it.** No unrelated cleanup, no refactor the Issue did not ask for, no new option nobody
-   needs. Keep the diff inside the cap (400 changed lines / 20 files).
+   needs. Keep the diff inside the cap (400 changed lines / 20 files) when you can;
+   over it, Gate 1 approves as-is with a warning — split only when splitting is coherent,
+   and never hand size back as an owner decision.
 7. **Gate 1**: `timeout 3600 bash scripts/factory/gate.sh --skip-e2e`. Add `--skip-android` only
    when the diff cannot touch Kotlin. Playwright and the Android builds are CI's job: they cost
    ten minutes here and the Change's checks run them anyway. It is sequential and it is the single
@@ -135,7 +137,7 @@ a test that passes on `main`; that is worse than none.
 
 ## Budgets are hard stops
 
-3 Attempts per Gate, 6 per Issue, 500k tokens per Issue. Exceeding any of them ends the run as
+10 Attempts per Gate, 6 per Issue, 500k tokens per Issue. Exceeding any of them ends the run as
 **Blocked** with the failing command, its exit code, the log tail, and what you tried. A Budget is
 not a hint to wrap up.
 

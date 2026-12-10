@@ -8,7 +8,7 @@ import { roleLogin } from "../../scripts/factory/config.mjs";
  */
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type FixCandidate, needsFix, pickFix, restrictTo, repairReason } from "../../scripts/factory/next-fix";
+import { type FixCandidate, needsFix, pickFix, restrictTo, repairReason, ROUND_BUDGET } from "../../scripts/factory/next-fix";
 
 const HEAD = "aaaa1111bbbb2222";
 const KEY = "test-key";
@@ -95,9 +95,8 @@ describe("needsFix", () => {
     const spent = pr({
       entries: [
         entry(`${FINDINGS}\n${reviewed(HEAD)}`),
-        entry("factory: attempt <review> (1/3)"),
-        entry("factory: attempt <review> (2/3)"),
-        entry("factory: attempt <review> (3/3)"),
+        ...Array.from({ length: ROUND_BUDGET }, (_, i) =>
+          entry(`factory: attempt <review> (${i + 1}/${ROUND_BUDGET})`)),
       ],
     });
     expect(needsFix(spent)).toBe(false);
