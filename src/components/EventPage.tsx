@@ -31,6 +31,7 @@ import { useConnection } from "./event/story/useConnection";
 import { OfflineNotice } from "./event/story/OfflineNotice";
 import type { NextGameHint } from "~/lib/nextGame";
 import { PushPromptBanner } from "./PushPromptBanner";
+import { KnowPlayerCard } from "./KnowPlayerCard";
 import { deriveEventPermissions } from "~/lib/eventView";
 
 
@@ -392,6 +393,7 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
               />
               <OfflineNotice since={offlineSince} />
               {cancelled && <Box sx={{ mt: 3 }}><CancelledBanner canManage={canEditSettings} /></Box>}
+              <Box sx={{ mt: 2, "&:empty": { display: "none" } }}><KnowPlayerCard eventId={eventId} /></Box>
             </Box>
 
             {/* Last game recap — for everyone (signed-out and non-players get the result).

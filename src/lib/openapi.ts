@@ -1760,6 +1760,51 @@ export const openApiSpec = {
         responses: { "200": { description: "Ratings recalculated" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/know-player": {
+      get: {
+        summary: "Next 'know this player' comparison for the signed-in participant (names only, no ratings)",
+        tags: ["Ratings"],
+        parameters: [
+          eventIdParam,
+          { name: "candidate", in: "query", required: false, schema: { type: "string" }, description: "Serve this candidate first (the post-add deck); done when they are not rankable by this voter" },
+        ],
+        responses: { "200": { description: "Next comparison or { done: true }" }, ...errorResponses },
+      },
+      post: {
+        summary: "Record one 'know this player' answer (candidate | anchor | tie | skip)",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" }, anchorName: { type: "string" }, choice: { type: "string", enum: ["candidate", "anchor", "tie", "skip"] } }, required: ["candidateName", "anchorName", "choice"] } } },
+        },
+        responses: { "200": { description: "Answer recorded; next comparison returned" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/know-player/dismiss": {
+      post: {
+        summary: "One-tap 'don't know him' from a notification: retire a candidate for this voter",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
+        },
+        responses: { "200": { description: "Candidate dismissed for this voter" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/know-player/reset": {
+      post: {
+        summary: "Admin-only: clear a pre-debut player's ranking reads so the group ranks them again",
+        tags: ["Ratings"],
+        parameters: [eventIdParam],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { candidateName: { type: "string" } }, required: ["candidateName"] } } },
+        },
+        responses: { "200": { description: "Seed reset" }, ...errorResponses },
+      },
+    },
     "/api/events/{id}/purge-player": {
       delete: {
         summary: "Delete a player and their rating history",

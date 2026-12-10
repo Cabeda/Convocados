@@ -60,6 +60,7 @@ const EXPECTED_CHANNEL: Record<NotificationJobType, AndroidChannel> = {
   event_details: "CHANNEL_EVENT_UPDATES",
   recruitment: "CHANNEL_EVENT_UPDATES",
   few_spots_left: "CHANNEL_EVENT_UPDATES",
+  know_player: "CHANNEL_EVENT_UPDATES",
 };
 
 /** Pre-job-type aliases the client still maps while old payloads drain. */
