@@ -148,8 +148,13 @@ export async function loadReplayGames(
   const gameByTime = new Map<number, (typeof games)[number]>();
   for (const game of games) if (!gameByTime.has(game.dateTime.getTime())) gameByTime.set(game.dateTime.getTime(), game);
   const snapshotById = new Map(histories.map((h) => [h.id, h.teamsSnapshot]));
-  const snapshotByTime = new Map<number, string | null>();
-  for (const h of histories) if (!snapshotByTime.has(h.dateTime.getTime())) snapshotByTime.set(h.dateTime.getTime(), h.teamsSnapshot);
+  // Every sibling snapshot at a dateTime (newest first), not just one: a newer
+  // malformed/null sibling must not poison the time slot ahead of a valid one.
+  const snapshotsByTime = new Map<number, Array<string | null>>();
+  for (const h of histories) {
+    const time = h.dateTime.getTime();
+    snapshotsByTime.set(time, [...(snapshotsByTime.get(time) ?? []), h.teamsSnapshot]);
+  }
 
   // Collapse duplicate histories onto their one Game: the reset/PATCH siblings
   // that share a dateTime are one occurrence, not two replays. Prefer the
@@ -160,8 +165,19 @@ export async function loadReplayGames(
   const replay = new Map<string, LeaderboardGame>();
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
-    const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
-    const teams = parseTeamsSnapshot(frozen) ?? (game ? lineupFromGame(game) : null);
+    // Frozen resolution: this occurrence's snapshot if parseable, else any
+    // parseable snapshot among same-dateTime siblings, else the Game lineup.
+    // A malformed by-id string is non-null, so a plain ?? chain would never
+    // reach a valid sibling — including on the single-occurrence path
+    // (`loadReplayLineup`), where the dedupe below cannot rescue it.
+    let teams = parseTeamsSnapshot(snapshotById.get(o.id) ?? null);
+    if (!teams) {
+      for (const sibling of snapshotsByTime.get(o.dateTime.getTime()) ?? []) {
+        teams = parseTeamsSnapshot(sibling);
+        if (teams) break;
+      }
+    }
+    teams ??= game ? lineupFromGame(game) : null;
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);

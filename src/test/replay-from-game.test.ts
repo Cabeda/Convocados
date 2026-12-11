@@ -4,7 +4,7 @@ import { computeLeaderboardPayload } from "~/lib/leaderboard.server";
 import { deriveSeasonRank } from "~/lib/seasonRank.server";
 import { recalculateAllRatings } from "~/lib/elo.server";
 import { resolveGameLineups } from "~/lib/settlement.server";
-import { loadReplayGames } from "~/lib/gameRoster.server";
+import { loadReplayGames, loadReplayLineup } from "~/lib/gameRoster.server";
 
 const SNAPSHOT = JSON.stringify([{ team: "T1", players: [{ name: "SnapOne", order: 0 }] }, { team: "T2", players: [{ name: "SnapTwo", order: 0 }] }]);
 
@@ -145,6 +145,24 @@ describe("replay reads the frozen snapshot, not the drawn Game lineup", () => {
       expect(replayed[0].scoreTwo).toBe(0);
       expect(replayed[0].teams[0].players).toEqual(["SnapOne"]);
       expect(replayed[0].teams[1].players).toEqual(["SnapTwo"]);
+    }
+  });
+
+  it.each([
+    ["malformed", "not json"],
+    ["null", null],
+  ])("loadReplayLineup finds the valid sibling snapshot behind a newer %s sibling", async (_label, badSnapshot) => {
+    const { event, game } = await seed();
+    const bad = await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: game.dateTime, status: "played", scoreOne: 9, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: badSnapshot },
+    });
+
+    // By the bad sibling's own id, and by dateTime alone: the valid snapshot sibling wins
+    // over both the poisoned time slot and the drawn Game lineup.
+    for (const occurrence of [{ id: bad.id, dateTime: game.dateTime }, { id: null, dateTime: game.dateTime }]) {
+      const teams = await loadReplayLineup(event.id, occurrence);
+      expect(teams?.[0].players).toEqual(["SnapOne"]);
+      expect(teams?.[1].players).toEqual(["SnapTwo"]);
     }
   });
 
