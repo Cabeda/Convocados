@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createLogger } from "./logger.server";
 import { ensureSystemUserId, movePlayerLedger, systemUserId } from "./payerIdentity.server";
+import { backfillUnifiedModel } from "./backfillUnified.server";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -33,15 +34,13 @@ export function shouldKeepSourcePayment(
 
 /**
  * Collapse one player name into another *within a single event* (ADR 0016:
- * player identity is keyed by `(eventId, name)`, not by user).
+ * player identity is keyed by `(eventId, name)`, not by user). Repoints the
+ * durable occurrence rows and denormalized names, then deletes the source
+ * rows. The expand step runs first, so any pre-backfill occurrence gains its
+ * durable roll from the frozen snapshot; after that the snapshots are residue:
+ * this module never reads or rewrites them.
  *
- * Rewrites historical `GameHistory.teamsSnapshot` JSON, the denormalized
- * `MvpVote` / `TeamMember` names, reassigns game-scoped children
- * (`GameParticipant`, `Rsvp`, `GamePayment`, payer), then deletes the source
- * `PlayerRating` / `Player` / `EventPlayer` rows.
- *
- * Does NOT recalculate ELO — callers decide whether to (the merge-player route
- * and the cross-account merge recalc after committing; tests skip it).
+ * Does NOT recalculate ELO — callers decide whether to (tests skip it).
  */
 export async function mergePlayerIdentity(
   tx: Tx,
@@ -52,11 +51,13 @@ export async function mergePlayerIdentity(
 ): Promise<void> {
   if (!sourceName || !targetName || sourceName === targetName) return;
 
-  const [histories, sourceEp, targetEp] = await Promise.all([
-    tx.gameHistory.findMany({
-      where: { eventId, teamsSnapshot: { contains: sourceName } },
-      select: { id: true, teamsSnapshot: true },
-    }),
+  // Materialise the frozen lineups into durable occurrence rows before the
+  // collapse: every reader below (and any ELO replay after it) then sees one
+  // identity source. Idempotent expand step — a pre-backfill occurrence only
+  // had its snapshot.
+  await backfillUnifiedModel({ eventId }, tx);
+
+  const [sourceEp, targetEp] = await Promise.all([
     tx.eventPlayer.findUnique({ where: { eventId_name: { eventId, name: sourceName } } }),
     tx.eventPlayer.findUnique({ where: { eventId_name: { eventId, name: targetName } } }),
   ]);
@@ -80,73 +81,47 @@ export async function mergePlayerIdentity(
     }
   }
 
-  // 1. Rewrite teamsSnapshot history.
-  for (const h of histories) {
-    if (!h.teamsSnapshot) continue;
-    try {
-      const teams = JSON.parse(h.teamsSnapshot) as {
-        team: string;
-        players: { name: string; order: number }[];
-      }[];
-      let changed = false;
-      for (const team of teams) {
-        for (const p of team.players) {
-          if (p.name === sourceName) {
-            p.name = targetName;
-            changed = true;
-          }
-        }
-      }
-      if (changed) {
-        await tx.gameHistory.update({ where: { id: h.id }, data: { teamsSnapshot: JSON.stringify(teams) } });
-      }
-    } catch {
-      // Malformed snapshot — leave it untouched rather than corrupt it.
-    }
-  }
-
-  // 2. Denormalized names.
   await tx.mvpVote.updateMany({
-    where: { voterName: sourceName, gameHistory: { eventId } },
+    where: { voterName: sourceName, game: { eventId } },
     data: { voterName: targetName },
   });
   await tx.mvpVote.updateMany({
-    where: { votedForName: sourceName, gameHistory: { eventId } },
+    where: { votedForName: sourceName, game: { eventId } },
     data: { votedForName: targetName },
+  });
+  // Name-derived vote ids (`name:<old>`) rewrite too, mirroring claim:
+  // rows colliding with an existing `name:<new>` vote on the same history
+  // are dropped first so the unique (gameHistoryId, voterPlayerId) holds.
+  // Without this a re-vote after merge keys a second row and double-counts.
+  const collapsing = await tx.mvpVote.findMany({
+    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    select: { id: true, gameHistoryId: true },
+  });
+  for (const vote of collapsing) {
+    const clash = await tx.mvpVote.findFirst({
+      where: { gameHistoryId: vote.gameHistoryId, voterPlayerId: `name:${targetName}` },
+      select: { id: true },
+    });
+    if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
+  }
+  await tx.mvpVote.updateMany({
+    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    data: { voterPlayerId: `name:${targetName}` },
+  });
+  await tx.mvpVote.updateMany({
+    where: { votedForPlayerId: `name:${sourceName}`, game: { eventId } },
+    data: { votedForPlayerId: `name:${targetName}` },
   });
   await tx.teamMember.updateMany({
     where: { name: sourceName, team: { eventId } },
     data: { name: targetName },
   });
 
-  // 2b. Denormalized payment names (GamePayment rows + the frozen
-  // paymentsSnapshot JSON) — mirrors what purge-player scrubs.
+  // 1b. Denormalized payment names on the durable roll (snapshot copy is residue).
   await tx.gamePayment.updateMany({
     where: { playerName: sourceName, game: { eventId } },
     data: { playerName: targetName },
   });
-  const payHistories = await tx.gameHistory.findMany({
-    where: { eventId, paymentsSnapshot: { contains: sourceName } },
-    select: { id: true, paymentsSnapshot: true },
-  });
-  for (const h of payHistories) {
-    if (!h.paymentsSnapshot) continue;
-    try {
-      const entries = JSON.parse(h.paymentsSnapshot) as { playerName: string }[];
-      let changed = false;
-      for (const e of entries) {
-        if (e.playerName === sourceName) {
-          e.playerName = targetName;
-          changed = true;
-        }
-      }
-      if (changed) {
-        await tx.gameHistory.update({ where: { id: h.id }, data: { paymentsSnapshot: JSON.stringify(entries) } });
-      }
-    } catch {
-      // Malformed snapshot — leave it untouched.
-    }
-  }
 
   // 3. Drop source legacy rows; ensure the target rating carries the user id.
   await tx.playerRating.deleteMany({ where: { eventId, name: sourceName } });
@@ -164,7 +139,7 @@ export async function mergePlayerIdentity(
       data: { name: targetName, ...(mergedUserId ? { userId: mergedUserId } : {}) },
     });
   } else if (sourceEp && targetEp) {
-    await reassignEventPlayerChildren(tx, sourceEp.id, targetEp.id, mergedUserId);
+    await reassignEventPlayerChildren(tx, sourceEp.id, targetEp.id, targetName, mergedUserId);
     await tx.eventPlayer.delete({ where: { id: sourceEp.id } });
   }
 }
@@ -177,17 +152,18 @@ async function reassignEventPlayerChildren(
   tx: Tx,
   sourceId: string,
   targetId: string,
+  targetName: string,
   mergedUserId: string | null,
 ): Promise<void> {
   const [sourceParticipants, sourceRsvps, sourcePayments, targetParticipantGameIds, targetRsvpRows, targetPayments] =
     await Promise.all([
-      tx.gameParticipant.findMany({ where: { eventPlayerId: sourceId }, select: { id: true, gameId: true } }),
+      tx.gameParticipant.findMany({ where: { eventPlayerId: sourceId }, select: { id: true, gameId: true, team: true, slot: true, order: true } }),
       tx.rsvp.findMany({ where: { eventPlayerId: sourceId }, select: { id: true, gameId: true } }),
       tx.gamePayment.findMany({
         where: { eventPlayerId: sourceId },
         select: { id: true, gameId: true, amount: true, status: true },
       }),
-      tx.gameParticipant.findMany({ where: { eventPlayerId: targetId }, select: { gameId: true } }),
+      tx.gameParticipant.findMany({ where: { eventPlayerId: targetId }, select: { id: true, gameId: true, team: true } }),
       tx.rsvp.findMany({ where: { eventPlayerId: targetId }, select: { gameId: true } }),
       tx.gamePayment.findMany({
         where: { eventPlayerId: targetId },
@@ -195,12 +171,22 @@ async function reassignEventPlayerChildren(
       }),
     ]);
 
-  const targetGameIds = new Set(targetParticipantGameIds.map((g) => g.gameId));
+  const targetGameIds = new Map(targetParticipantGameIds.map((g) => [g.gameId, g]));
   const targetRsvpGameIds = new Set(targetRsvpRows.map((r) => r.gameId));
   const targetPaymentByGame = new Map(targetPayments.map((p) => [p.gameId, p]));
 
   for (const p of sourceParticipants) {
-    if (targetGameIds.has(p.gameId)) {
+    const targetRow = targetGameIds.get(p.gameId);
+    if (targetRow) {
+      // Overlap: the target row survives, but a drawn source spot must not
+      // vanish into a bench target — carry team/slot/order when the target
+      // has no side (target's own draw wins when both are drawn).
+      if (p.team?.trim() && !targetRow.team?.trim()) {
+        await tx.gameParticipant.update({
+          where: { id: targetRow.id },
+          data: { team: p.team, slot: p.slot, order: p.order },
+        });
+      }
       await tx.gameParticipant.delete({ where: { id: p.id } });
     } else {
       await tx.gameParticipant.update({ where: { id: p.id }, data: { eventPlayerId: targetId } });
@@ -216,7 +202,10 @@ async function reassignEventPlayerChildren(
   for (const p of sourcePayments) {
     const existing = targetPaymentByGame.get(p.gameId);
     if (!existing) {
-      await tx.gamePayment.update({ where: { id: p.id }, data: { eventPlayerId: targetId } });
+      await tx.gamePayment.update({
+        where: { id: p.id },
+        data: { eventPlayerId: targetId, playerName: targetName },
+      });
       continue;
     }
     // Both names already own a row for this game. unique(gameId, eventPlayerId)
@@ -225,7 +214,10 @@ async function reassignEventPlayerChildren(
     const keepSource = shouldKeepSourcePayment(p, existing);
     if (keepSource) {
       await tx.gamePayment.delete({ where: { id: existing.id } });
-      await tx.gamePayment.update({ where: { id: p.id }, data: { eventPlayerId: targetId } });
+      await tx.gamePayment.update({
+        where: { id: p.id },
+        data: { eventPlayerId: targetId, playerName: targetName },
+      });
     } else {
       await tx.gamePayment.delete({ where: { id: p.id } });
     }

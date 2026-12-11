@@ -32,6 +32,7 @@ model User {
   updatedAt      DateTime        @updatedAt
   sessions       Session[]
   accounts       Account[]
+  passkeys       Passkey[]
   ownedEvents    Event[]         @relation("EventOwner")
   players        Player[]        @relation("PlayerUser")
   calendarTokens CalendarToken[]
@@ -108,6 +109,25 @@ model Verification {
   expiresAt  DateTime
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+}
+
+// @better-auth/passkey table (#2311). A passkey is NOT an Account row (ADR 0040):
+// it is keyed by userId FK, credentialID unique per RP.
+model Passkey {
+  id           String   @id
+  name         String?
+  publicKey    String
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialID String   @unique
+  counter      Int      @default(0)
+  deviceType   String
+  backedUp     Boolean  @default(false)
+  transports   String?
+  createdAt    DateTime @default(now())
+  aaguid       String?
+
+  @@index([userId])
 }
 
 // ── App tables ────────────────────────────────────────────────────────────────
@@ -958,6 +978,8 @@ model NotificationPreferences {
   // ADR 0018: Organizer daily digest mode
   digestMode           Boolean  @default(false)
   digestTime           String   @default("09:00") // HH:MM in user's timezone
+  // When the daily digest last went out; the cron's once-a-day claim.
+  digestLastSentAt     DateTime?
 
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt

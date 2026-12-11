@@ -737,7 +737,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(cap).toBeLessThanOrEqual(65);
   });
 
-  it("every job invoking scripts/factory materializes Mordecai @v1.3.14 (factory-runtime action, no submodule)", () => {
+  it("every job invoking scripts/factory materializes Mordecai @v1.4.1 (factory-runtime action, no submodule)", () => {
     for (const file of workflowFiles) {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
@@ -753,8 +753,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "0502e3c2d30567ed2ef137ff36a68e74d31af1bd";
-    const PIN_TAG = "v1.3.14";
+    const PIN_SHA = "1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500";
+    const PIN_TAG = "v1.4.1";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -819,11 +819,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.3.14");
+    expect(script).toContain("MORDECAI_REF=v1.4.1");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.3.14");
+    expect(hooks).toContain("MORDECAI_REF=v1.4.1");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -835,20 +835,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    // The reviewer's bash is `git show` only, so the diff is captured before the
+    // run: an instruction to `gh pr diff` inside the prompt could never execute.
+    expect(raw).toContain(".factory-context/diff.patch");
   });
 
-  it("re-reviews the delta, not a head it already read", () => {
+  it("judges the whole Change rather than a scope it cannot verify", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    // A later head pays for the whole Change again unless the prompt starts
-    // from the last signed review. The marker is the receipt the picker uses.
-    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
-    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
-    expect(raw).toContain("that head was already read and signed");
-    // A description-only re-review runs on the same head: the delta is empty,
+    // The marker is the receipt the picker verifies with the signing key. The
+    // reviewer holds no key, so a prior-head hint may not narrow what it reads.
+    expect(raw).toContain("factory:reviewed:$head:");
+    expect(raw).toContain("unverified hint");
+    expect(raw).toContain("Judge the whole");
+    expect(raw).toContain(".factory-context/diff.patch");
+    // A description-only re-review runs on the same head: the code is unchanged,
     // so the body must be judged against the full diff.
-    expect(raw).toContain("only the description changed since it was read");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    expect(raw).toContain("A description-only re-review");
+    // An empty delta would read as "nothing changed"; the input is gone instead.
+    expect(raw).not.toContain("delta.patch");
   });
 });
 
@@ -1147,7 +1151,7 @@ describe("only the offer takes an Issue's lock", () => {
   });
 });
 
-describe("admission parity and reviewer publish tolerance (v1.3.14 pin)", () => {
+describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
   const loadWf = (file: string) =>
     parse(readFileSync(join(workflowsDir, file), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;

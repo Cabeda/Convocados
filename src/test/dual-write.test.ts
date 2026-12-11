@@ -747,6 +747,13 @@ describe("ELO approval dual-write to Game", () => {
     const event = await seedEvent();
     const history = await seedHistory(event.id, { source: "historical", eloProcessed: false, scoreOne: 3, scoreTwo: 1 });
     const game = await seedGame(event.id, { id: history.id, source: "historical", eloProcessed: false, scoreOne: 3, scoreTwo: 1 });
+    // The occurrence carries its durable lineup: approval reads that roll.
+    for (const [name, team, order] of [
+      ["Alice", "Reds", 0], ["Bob", "Reds", 1], ["Cara", "Blues", 0], ["Dan", "Blues", 1],
+    ] as const) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, team, order } });
+    }
 
     const res = await POST_APPROVE_ELO(ctx({ id: event.id, historyId: history.id }, {}, "POST"));
     expect(res.status).toBe(200);

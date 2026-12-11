@@ -107,6 +107,15 @@ export interface ApiOperations {
       allowManualRating?: boolean;
     };
   };
+  "PUT /api/events/{id}/auto-confirm": {
+    params: {
+      id: string;
+    };
+    body: {
+      autoConfirmEnabled?: boolean;
+      autoConfirmThreshold?: number;
+    };
+  };
   "PUT /api/events/{id}/mvp-enabled": {
     params: {
       id: string;
@@ -949,6 +958,11 @@ export interface ApiOperations {
       inviteToken?: string;
     };
   };
+  "POST /api/events/{id}/share": {
+    params: {
+      id: string;
+    };
+  };
   "POST /api/events/{id}/merge-player": {
     params: {
       id: string;
@@ -1314,8 +1328,8 @@ export interface ApiOperations {
       reminder24h: boolean;
       reminder2h: boolean;
       reminder1h: boolean;
-      digestMode?: boolean;
-      digestTime?: string;
+      digestMode: boolean;
+      digestTime: string;
       createdAt?: string;
       updatedAt?: string;
     };
@@ -1338,6 +1352,8 @@ export interface ApiOperations {
       reminder24h?: boolean;
       reminder2h?: boolean;
       reminder1h?: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
     };
     response: {
       id?: string;
@@ -1358,8 +1374,8 @@ export interface ApiOperations {
       reminder24h: boolean;
       reminder2h: boolean;
       reminder1h: boolean;
-      digestMode?: boolean;
-      digestTime?: string;
+      digestMode: boolean;
+      digestTime: string;
       createdAt?: string;
       updatedAt?: string;
     };

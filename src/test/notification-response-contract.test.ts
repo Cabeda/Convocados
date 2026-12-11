@@ -97,7 +97,9 @@ describe("notification response contracts", () => {
     const defaultsBody = await read.json();
     const get = schema("/api/me/notification-preferences", "get");
 
-    expect(Object.keys(defaultsBody).sort()).toEqual([...Object.keys(DEFAULTS), "userId"].sort());
+    // ADR 0018: the no-row branch answers the digest time column default too,
+    // so both branches return the same shape.
+    expect(Object.keys(defaultsBody).sort()).toEqual([...Object.keys(DEFAULTS), "userId", "digestTime"].sort());
     for (const field of Object.keys(defaultsBody)) expect(get.properties?.[field], `GET schema must declare ${field}`).toBeDefined();
     for (const field of required(get)) expect(defaultsBody).toHaveProperty(field);
     for (const field of Object.keys(DEFAULTS)) expect(required(get)).toContain(field);

@@ -418,7 +418,8 @@ export function TeamField({
                         key={c.crewId} data-testid={`field-crew-chip-${c.crewId}`} icon={<GroupsIcon />} size="small"
                         label={`${c.name} ${t("stakesPreviewPts", { n: Math.round(c.roundScore) })}${up ? ` ▲${c.passed}` : down ? ` ▼${Math.abs(c.passed)}` : ""} · #${c.positionAfter}`}
                         sx={{
-                          display: { xs: "none", sm: "inline-flex" }, bgcolor: alpha(crewColor(c.crewId), 0.25), color: "text.primary", ...typo.fine, fontWeight: 700, height: 24,
+                          // Visible on phones too: the field view is where the crew race is read aloud.
+                          display: "inline-flex", bgcolor: alpha(crewColor(c.crewId), 0.25), color: "text.primary", ...typo.fine, fontWeight: 700, height: 24,
                           "& .MuiChip-icon": { color: "inherit", ...icon.sm },
                         }}
                       />

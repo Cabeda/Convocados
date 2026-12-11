@@ -1256,6 +1256,11 @@ class EventDetailViewModel @Inject constructor(
         }
     }
 
+    /** Fire-and-forget: the admin loop counts this share; the share sheet must not wait on it. */
+    fun recordResultShare(eventId: String) {
+        viewModelScope.launch { runCatching { api.recordResultShare(eventId) } }
+    }
+
     fun voteMvp(eventId: String, historyId: String, playerId: String) {
         _state.value = _state.value.copy(mvpLoading = true)
         viewModelScope.launch {

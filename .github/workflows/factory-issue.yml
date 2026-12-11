@@ -56,9 +56,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -93,9 +93,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -155,9 +155,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -230,9 +230,9 @@ jobs:
           # merge needs real history; the agent then pays for one run instead of
           # re-deriving work that is already committed.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -256,6 +256,22 @@ jobs:
         env:
           DATABASE_URL: file:./prisma/dev.db
 
+      # The pinned agent instructions open with "Read the issue snapshot at
+      # `.factory-context/issue.json`", and that agent has no bash: without this
+      # step it cannot fetch the Issue it was told to implement, and every run
+      # reports Blocked with no retained work (run 48788536363, Issue #2339).
+      # The file is excluded rather than ignored so the packaging step's
+      # `git add -A` never commits it.
+      - name: Fetch the issue snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          mkdir -p .factory-context
+          gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" \
+            --json number,title,body,comments,labels > .factory-context/issue.json
+          printf '%s\n' '.factory-context/' >> .git/info/exclude
+
       - name: Implement the ready issue
         id: agent
         timeout-minutes: 45
@@ -276,7 +292,8 @@ jobs:
 
             Issue: ${{ github.event.issue.number || inputs.issue }}
 
-            Follow `.opencode/agents/factory.md`. If a `factory/<issue-number>-*` branch
+            Read `.factory-context/issue.json` first — it carries the Issue body, its
+            comments, and its labels. Follow `.opencode/agents/factory.md`. If a `factory/<issue-number>-*` branch
             already exists, continue it and merge `origin/main`; otherwise branch
             `factory/<issue-number>-<slug>` from origin/main. Read the Issue's comments first:
             a previous attempt's handoff is the map, and re-deriving it is what this run
@@ -370,9 +387,9 @@ jobs:
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -387,7 +404,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
           role: implementer
           identities: ${{ secrets.FACTORY_IDENTITIES }}

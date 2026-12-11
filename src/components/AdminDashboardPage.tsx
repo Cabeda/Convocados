@@ -12,6 +12,7 @@ import PeopleIcon from "@mui/icons-material/People";
 import EventIcon from "@mui/icons-material/Event";
 import SportsScoreIcon from "@mui/icons-material/SportsScore";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
+import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import SearchIcon from "@mui/icons-material/Search";
 import DeleteIcon from "@mui/icons-material/Delete";
 import PhoneAndroidIcon from "@mui/icons-material/PhoneAndroid";
@@ -40,6 +41,27 @@ interface AdminStats {
   oneOffEvents: number;
   sportDistribution: Record<string, number>;
   jobFailures: JobFailure[];
+  loop: LoopMetrics;
+}
+
+/** The growth loop (see getAdminStats): balanced adoption, season uptake, invite outcomes, claims, chain. */
+interface LoopMetrics {
+  balancedEvents: number;
+  balancedSharePct: number;
+  activeSeasons: number;
+  totalCrews: number;
+  seasonMembers: number;
+  invitesAccepted: number;
+  invitesDeclined: number;
+  invitesPending: number;
+  inviteAcceptRatePct: number;
+  inviteClaimRatePct: number;
+  claimedPlayers: number;
+  anonymousPlayers: number;
+  claimRatePct: number;
+  multiGroupUsers: number;
+  resultShares: number;
+  resultShareRatePct: number;
 }
 
 interface JobFailure {
@@ -398,6 +420,29 @@ export default function AdminDashboardPage() {
                     <StatCard label={t("adminOneOffEvents")} value={stats.oneOffEvents} icon={<EventIcon fontSize="small" />} />
                   </Grid>
                 </Grid>
+
+                {/* Growth loop: balanced teams -> season competition -> invites/claims -> second groups */}
+                {stats.loop && (
+                  <Paper elevation={1} sx={{ p: 3 }}>
+                    <Typography variant="h6" fontWeight={600} gutterBottom>{t("adminLoopTitle")}</Typography>
+                    <Grid container spacing={2}>
+                      {([
+                        { label: `${t("adminLoopBalanced")} (${stats.loop.balancedEvents})`, value: `${stats.loop.balancedSharePct}%`, icon: <SportsScoreIcon fontSize="small" /> },
+                        { label: t("adminLoopSeasons"), value: stats.loop.activeSeasons, icon: <EmojiEventsIcon fontSize="small" /> },
+                        { label: `${t("adminLoopCrews")} · ${stats.loop.seasonMembers}`, value: stats.loop.totalCrews, icon: <PeopleIcon fontSize="small" /> },
+                        { label: `${t("adminLoopShares")} (${stats.loop.resultShares})`, value: `${stats.loop.resultShareRatePct}%`, icon: <TrendingUpIcon fontSize="small" /> },
+                        { label: `${t("adminLoopInviteAccept")} (${stats.loop.invitesAccepted}/${stats.loop.invitesAccepted + stats.loop.invitesDeclined} · ${stats.loop.invitesPending})`, value: `${stats.loop.inviteAcceptRatePct}% → ${stats.loop.inviteClaimRatePct}%`, icon: <TrendingUpIcon fontSize="small" /> },
+                        { label: `${t("adminLoopClaimRate")} (${stats.loop.claimedPlayers}/${stats.loop.claimedPlayers + stats.loop.anonymousPlayers})`, value: `${stats.loop.claimRatePct}%`, icon: <PeopleIcon fontSize="small" /> },
+                        { label: t("adminLoopMultiGroup"), value: stats.loop.multiGroupUsers, icon: <TrendingUpIcon fontSize="small" /> },
+                      ] as const).map((card) => (
+                        <Grid key={card.label} size={{ xs: 6, sm: 4, md: 2 }}>
+                          <StatCard label={card.label} value={card.value} icon={card.icon} />
+                        </Grid>
+                      ))}
+                    </Grid>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>{t("adminLoopHint")}</Typography>
+                  </Paper>
+                )}
 
                 {/* Sport distribution */}
                 {Object.keys(stats.sportDistribution).length > 0 && (
