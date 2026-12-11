@@ -139,7 +139,11 @@ export function FeaturedGameCard({ game, locale, t }: { game: UpNextGame; locale
   const date = new Date(game.dateTime);
   const isLive = game.status === "in_progress";
   const rule = parseRecurrenceRule(game.recurrenceRule ?? null);
-  const displayDate = rule && date < new Date() ? nextOccurrence(date, rule, new Date(), game.timezone || "UTC") : date;
+  // A live game's featured date is its own kickoff, never next occurrence:
+  // the card labels it "Live now" above the date, so advancing would show
+  // next week's date as the largest element (the secondary cards keep the
+  // advance because they label it "Next game:").
+  const displayDate = rule && !isLive && date < new Date() ? nextOccurrence(date, rule, new Date(), game.timezone || "UTC") : date;
   const timezone = game.timezone || "UTC";
   const spots = Math.max(0, game.maxPlayers - game.playerCount);
   return (

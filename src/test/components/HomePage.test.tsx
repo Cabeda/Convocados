@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
-import HomePage from "~/components/HomePage";
+import HomePage, { FeaturedGameCard } from "~/components/HomePage";
 
 // Mock __APP_VERSION__
 (globalThis as any).__APP_VERSION__ = "0.0.0-test";
@@ -160,6 +160,33 @@ function buildFetch(home: unknown = homePayload) {
 }
 
 afterEach(() => cleanup());
+
+describe("FeaturedGameCard live date", () => {
+  const t = (key: string) => key;
+  const base = {
+    id: "evt-live-1", title: "Weekly Run", location: "Park", timezone: "UTC",
+    sport: "football-5v5", maxPlayers: 10, playerCount: 5, isRecurring: true,
+    recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1 }),
+  };
+
+  it("shows today's kickoff for a live recurring game, not next week's", () => {
+    const kickoff = new Date(Date.now() - 20 * 60 * 1000);
+    const { container } = renderWithTheme(
+      <FeaturedGameCard game={{ ...base, dateTime: kickoff.toISOString(), status: "in_progress" }} locale={"en" as never} t={t as never} />,
+    );
+    expect(container.querySelector("time")?.getAttribute("dateTime")).toBe(kickoff.toISOString());
+  });
+
+  it("still advances a past recurring upcoming game to its next occurrence", () => {
+    const kickoff = new Date(Date.now() - 20 * 60 * 1000);
+    const { container } = renderWithTheme(
+      <FeaturedGameCard game={{ ...base, dateTime: kickoff.toISOString(), status: "upcoming" }} locale={"en" as never} t={t as never} />,
+    );
+    const shown = container.querySelector("time")?.getAttribute("dateTime");
+    expect(shown).toBeTruthy();
+    expect(new Date(shown!).getTime()).toBe(kickoff.getTime() + 7 * DAY);
+  });
+});
 
 describe("HomePage — Up next + Discover (ADR 0041)", () => {
   beforeEach(() => {

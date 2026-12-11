@@ -1352,6 +1352,14 @@ internal fun shouldShowAutoPaymentPrompt(
     balance: BalanceResponse?,
 ): Boolean = autoOpenPay && balance?.callerBalance != null
 
+/** Recap renders above the next-game block when the roster is closed, or a
+ *  payment deep link wants the pay row in view. Pure, truth-table tested. */
+internal fun showRecapFirst(
+    rosterOpen: Boolean,
+    autoOpenPay: Boolean,
+    payHighlight: Boolean,
+): Boolean = !rosterOpen || autoOpenPay || payHighlight
+
 @Composable
 internal fun phaseColors(phase: EventPhase): Pair<Color, Color> {
     val base = MaterialTheme.colorScheme.surface
@@ -1709,7 +1717,7 @@ fun EventDetailScreen(
                         )
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            val showRecapFirst = !rosterOpen || autoOpenPay || payHighlight
+                            val recapFirst = showRecapFirst(rosterOpen, autoOpenPay, payHighlight)
                             val recap: @Composable () -> Unit = {
                                 EventRecap(
                                     eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
@@ -1720,7 +1728,7 @@ fun EventDetailScreen(
                                     highlightPay = payHighlight,
                                 )
                             }
-                            if (showRecapFirst) recap()
+                            if (recapFirst) key("event-recap") { recap() }
 
                             // The next game: its date and time said once, then the viewer's answer.
                             if (gamePhase != NextGamePhase.None) {
@@ -1735,7 +1743,7 @@ fun EventDetailScreen(
                                         ui = NextGameUi(
                                             phase = gamePhase, startMs = startMs, endMs = endMs,
                                             displayStartMs = if (gamePhase == NextGamePhase.SignupsSoon) ev.nextResetAt?.let { parseInstant(it)?.toEpochMilli() } ?: startMs else startMs,
-                                            timezone = ev.timezone, showLabel = !showRecapFirst || nextGameLabelShown(recapVisible, ev.hasLastGame, ds.postGame != null),
+                                            timezone = ev.timezone, showLabel = !recapFirst || nextGameLabelShown(recapVisible, ev.hasLastGame, ds.postGame != null),
                                             repeat = repeatLabelOf(ev.recurrenceRule.takeIf { ev.isRecurring }), durationMinutes = ev.durationMinutes,
                                             priceEach = priceEach, priceTotal = priceTotal,
                                             askForPrice = canEdit && ds.costLoaded && share == null,
@@ -1811,7 +1819,7 @@ fun EventDetailScreen(
                                     },
                                 )
                             }
-                            if (!showRecapFirst) recap()
+                            if (!recapFirst) key("event-recap") { recap() }
 
                             // Match events (ADR 0039): logged only once the game is settled.
                             val settledHistoryId = ds.postGame?.latestHistoryId

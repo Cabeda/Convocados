@@ -22,6 +22,23 @@ class EventPhaseSemanticRoleTest {
         assertEquals(ExpressiveSemanticRole.Offline, phaseSemanticRole(EventPhase.PAST))
     }
     @Test
+    fun `recap comes first when roster closed or a payment deep link is active`() {
+        // Truth table: only (rosterOpen && !autoOpenPay && !payHighlight) is false.
+        for (rosterOpen in listOf(false, true)) {
+            for (autoOpenPay in listOf(false, true)) {
+                for (payHighlight in listOf(false, true)) {
+                    val expected = !rosterOpen || autoOpenPay || payHighlight
+                    assertEquals(
+                        "showRecapFirst($rosterOpen, $autoOpenPay, $payHighlight)",
+                        expected,
+                        showRecapFirst(rosterOpen, autoOpenPay, payHighlight),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun `payment deep links open the prompt when balance is known even at zero`() {
         assertTrue(
             shouldShowAutoPaymentPrompt(
