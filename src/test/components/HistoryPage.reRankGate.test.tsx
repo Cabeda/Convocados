@@ -79,6 +79,28 @@ afterEach(() => {
 });
 
 describe("HistoryPage — ratings load failure", () => {
+  it("renders no re-rank control while the ratings request is still in flight", async () => {
+    // The page paints the cards before /ratings settles (loading=false at :393,
+    // the fetch at :398). A pending list is unknown, not "0 games".
+    globalThis.fetch = vi.fn(async (url: string) => {
+      const u = String(url);
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (u.includes("/ratings")) return new Promise<Response>(() => {}); // never settles
+      if (u.includes("/known-players")) return json({ players: [] });
+      if (u.includes("/history")) return json({ data: [entry], nextCursor: null, hasMore: false });
+      if (u.includes("/cost")) return json(null);
+      if (u.includes("/api/events/evt-1")) return json(eventPayload);
+      return json({});
+    }) as unknown as typeof fetch;
+
+    renderWithTheme(<HistoryPage eventId="evt-1" />);
+
+    expect(await screen.findByText("Veteran")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rank Veteran again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rank One Game again/i })).not.toBeInTheDocument();
+  });
+
   it("renders no re-rank control when the ratings fetch fails", async () => {
     globalThis.fetch = pageFetch() as unknown as typeof fetch;
     renderWithTheme(<HistoryPage eventId="evt-1" />);

@@ -345,7 +345,9 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [knownPlayers, setKnownPlayers] = useState<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }[]>([]);
   const [playerRatings, setPlayerRatings] = useState<{ name: string; rating: number; gamesPlayed: number }[]>([]);
-  const [ratingsUnavailable, setRatingsUnavailable] = useState(false);
+  // Unknown until the ratings request settles: an empty list during the fetch
+  // reads as "0 games" and would offer the destructive reset on every row.
+  const [ratingsUnavailable, setRatingsUnavailable] = useState(true);
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPublic, setIsPublic] = useState(false);

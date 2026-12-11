@@ -44,7 +44,9 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
   const [cost, setCost] = useState<{ totalAmount: number; currency: string; payments: Array<{ playerName: string; amount: number; status: "paid" | "pending" }> } | null>(null);
   const [knownPlayers, setKnownPlayers] = useState<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }[]>([]);
   const [playerRatings, setPlayerRatings] = useState<{ name: string; rating: number; gamesPlayed: number }[]>([]);
-  const [ratingsUnavailable, setRatingsUnavailable] = useState(false);
+  // Unknown until the ratings request settles: an empty list during the fetch
+  // reads as "0 games" and would offer the destructive reset on every row.
+  const [ratingsUnavailable, setRatingsUnavailable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [matchEvents, setMatchEvents] = useState<MatchEventSummary[]>([]);
