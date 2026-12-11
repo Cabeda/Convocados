@@ -363,7 +363,14 @@ fun LastGameRecap(
                     }
                     if (state.role == RecapRole.SignedOut) RecapTaskRow(stringResource(R.string.story_sign_in_row))
                     if ((state.hasCost && state.role != RecapRole.SignedOut) || rankingLink != null || shareLink != null) {
-                        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // FlowRow, mirroring SeasonRankReveal: three long localized
+                        // labels (Pagamentos/Classificação/Partilhar resultado)
+                        // do not fit one row at phone width — wrap, never crush.
+                        FlowRow(
+                            Modifier.padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             if (state.hasCost && state.role != RecapRole.SignedOut) TextButton(onClick = onOpenPayments, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(stringResource(R.string.story_link_payments), style = StoryTextRole.Label.style())
                             }

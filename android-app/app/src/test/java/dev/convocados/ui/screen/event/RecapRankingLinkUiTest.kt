@@ -6,7 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.convocados.ui.screen.event.story.LastGameRecap
@@ -74,6 +76,33 @@ class RecapRankingLinkUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Share result").assertIsDisplayed().performClick()
         assertTrue(shared)
+    }
+
+    @Test fun `with payments and ranking present, share stays whole inside the card at phone width`() {
+        // The pt combination (Pagamentos + Classificação + Partilhar resultado)
+        // needs ~500dp in one row against ~366dp: the links row must wrap.
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                Surface {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LastGameRecap(
+                            state = state.copy(hasCost = true), expanded = true, onToggle = {},
+                            formatMoney = { "€%.2f".format(it) },
+                            onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {},
+                            rankingLink = RecapLink("Classificação") {}, shareLink = RecapLink("Partilhar resultado") {},
+                            onOpenHistory = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        val card = composeRule.onNodeWithTag("last-game-recap").getBoundsInRoot()
+        val share = composeRule.onNodeWithTag("recap_share_link").getBoundsInRoot()
+        assertTrue("share right ${share.right} beyond card right ${card.right}", share.right <= card.right)
+        assertTrue("share bottom ${share.bottom} beyond card bottom ${card.bottom}", share.bottom <= card.bottom)
+        composeRule.onNodeWithTag("recap_share_link").assertIsDisplayed()
     }
 
     @Test fun `no share link means no Share result row`() {
