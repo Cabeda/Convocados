@@ -20,14 +20,14 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
         with:
           ref: v1.5.2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200
-      - uses: Cabeda/mordecai/.github/actions/factory-token@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-token@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
         id: app-token
         with:
           role: operator

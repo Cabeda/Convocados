@@ -753,7 +753,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "bea7c113298fb18399bbfb006aa504e43cccbd34";
+    const PIN_SHA = "79c202314f9b0ed6c8af51299f6a206d46527ee4";
     const PIN_TAG = "v1.5.2";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
@@ -835,20 +835,36 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    // The change is staged for the agent as files; the prompt never asks it
+    // to re-fetch or re-run anything.
+    expect(raw).toContain(".factory-context/diff.patch");
   });
 
   it("re-reviews the delta, not a head it already read", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    // A later head pays for the whole Change again unless the prompt starts
-    // from the last signed review. The marker is the receipt the picker uses.
-    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
-    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
-    expect(raw).toContain("that head was already read and signed");
+    // A later head pays for the whole Change again unless the review starts
+    // from the last signed review. The plan carries that head; the runner
+    // stages the delta from the compare API (unresolvable in a shallow tree).
+    expect(raw).toContain("review-plan.ts");
+    expect(raw).toContain("priorReview?.head");
+    expect(raw).toContain('compare/$prior...$expected');
+    expect(raw).toContain("was already read and signed");
     // A description-only re-review runs on the same head: the delta is empty,
     // so the body must be judged against the full diff.
-    expect(raw).toContain("only the description changed since it was read");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    expect(raw).toContain("full diff is the subject");
+  });
+
+  it("stages the review inputs the reviewer agent is told to read", () => {
+    // The agent reads .factory-context/review-plan.json first and may only run
+    // git show. If the workflow does not create that directory, every review
+    // has no input and can only refuse "unread" (issue #2344).
+    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    expect(raw).toContain("mkdir -p .factory-context");
+    expect(raw).toContain(".factory-context/pr.json");
+    expect(raw).toContain(".factory-context/review-plan.json");
+    expect(raw).toContain(".factory-context/delta.patch");
+    // And the prompt must not send the agent at tools its agent file denies.
+    expect(raw).not.toContain("gh pr view ${{ needs.pick.outputs.pr }} --json comments");
   });
 });
 

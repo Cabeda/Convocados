@@ -119,6 +119,7 @@ src/lib/__generated__/
 # an untracked file makes it commit and push, and a pull_request checkout has no
 # credentials for that push ("could not read Username for 'https://github.com'").
 .factory-review/
+.factory-context/
 .factory-daily/
 
 # Demo recording output (local only)
