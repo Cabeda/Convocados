@@ -789,6 +789,75 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(player?.name).toBe("Test User");
   });
 
+  it("refuses a password-only claim when the only settled-game row is archived but drawn", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: new Date(), status: "played", scoreOne: 2, scoreTwo: 0, isFriendly: true },
+    });
+    const anon = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Anon" } });
+    // Drawn (team set) into a scored friendly game, then removed while the
+    // game was current: archived with its team intact, and no rating row
+    // (friendly games leave none). This identity DID play — event-level
+    // access may not adopt it; only the per-player invite token may.
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: anon.id, order: 0, team: "Ninjas", archivedAt: new Date() },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+    expect((await testPrisma.player.findUnique({ where: { id: p.id } }))?.userId).toBeNull();
+    expect((await testPrisma.eventPlayer.findUnique({ where: { id: anon.id } }))?.userId).toBeNull();
+  });
+
+  it("lets a locked-event claim proceed when the only settled-game row is an active bench row", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: new Date(), status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    const anon = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Anon" } });
+    // Bench: on the roster but never drawn (team null while teammates were).
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: anon.id, order: 2, team: null },
+    });
+    for (const [name, team] of [["Alice", "Ninjas"], ["Bob", "Gunas"]] as const) {
+      const ep = await testPrisma.eventPlayer.create({ data: { eventId: id, name } });
+      await testPrisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep.id, order: team === "Ninjas" ? 0 : 1, team },
+      });
+    }
+    // The frozen snapshot still lists the bench name as drawn; the claim's
+    // expand must not promote the durable row, and the guard must not count
+    // a teamless row whose teammates were drawn.
+    await testPrisma.gameHistory.create({
+      data: {
+        eventId: id,
+        dateTime: game.dateTime,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        scoreOne: 2,
+        scoreTwo: 0,
+        teamsSnapshot: JSON.stringify([
+          { team: "Ninjas", players: [{ name: "Alice", order: 0 }, { name: "Anon", order: 2 }] },
+          { team: "Gunas", players: [{ name: "Bob", order: 1 }] },
+        ]),
+      },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(200);
+    const player = await testPrisma.player.findUnique({ where: { id: p.id } });
+    expect(player?.userId).toBe(user.id);
+    expect(player?.name).toBe("Test User");
+  });
+
   it("refuses to move a settled PlayerRating for event-level access on a locked event", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);

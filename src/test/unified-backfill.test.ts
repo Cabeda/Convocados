@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
+import { servedTeamsSnapshot } from "~/lib/gameRoster.server";
 
 const DATE = new Date("2025-03-01T18:00:00.000Z");
 
@@ -293,6 +294,76 @@ describe("backfillUnifiedModel — an existing Game owns the durable roll", () =
     expect(result.gamesReused).toBe(1);
     expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayerId: alice.id } })).toBe(0);
     expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Alice" } })).toBe(0);
+  });
+
+  it("does not promote a durable bench row to drawn from the frozen snapshot", async () => {
+    const event = await seedEvent();
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: DATE, status: "played", teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0 },
+    });
+    const dana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Drawn Dana" } });
+    const drew = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Drawn Drew" } });
+    const bench = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bench Ben" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: dana.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: drew.id, order: 1, team: "B" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bench.id, order: 2, team: null } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Drawn Dana", order: 0 }, { name: "Bench Ben", order: 1 }] },
+      { team: "B", players: [{ name: "Drawn Drew", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot, scoreOne: 2, scoreTwo: 0,
+      },
+    });
+
+    await backfillUnifiedModel({ eventId: event.id });
+
+    const benchRow = await prisma.gameParticipant.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: bench.id } },
+    });
+    expect(benchRow.team).toBeNull();
+    const served = await servedTeamsSnapshot(event.id, { gameId: game.id, dateTime: DATE, teamsSnapshot: snapshot });
+    const names = (JSON.parse(served ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+      .flatMap((team) => team.players.map((p) => p.name));
+    expect(names).toEqual(["Drawn Dana", "Drawn Drew"]);
+  });
+
+  it("still refreshes teams onto an all-teamless durable roll (pre-sync draw)", async () => {
+    const event = await seedEvent();
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: DATE, status: "played", teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0 },
+    });
+    const ana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana" } });
+    const bruno = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bruno" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ana.id, order: 0, team: null } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bruno.id, order: 1, team: null } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0,
+        teamsSnapshot: JSON.stringify([
+          { team: "A", players: [{ name: "Ana", order: 0 }] },
+          { team: "B", players: [{ name: "Bruno", order: 1 }] },
+        ]),
+      },
+    });
+
+    await backfillUnifiedModel({ eventId: event.id });
+
+    const anaRow = await prisma.gameParticipant.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: ana.id } },
+    });
+    const brunoRow = await prisma.gameParticipant.findUniqueOrThrow({
+      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: bruno.id } },
+    });
+    // No durable row carried a team when the expand started, so the frozen
+    // grouping still materialises onto the roll (the pre-sync draw case the
+    // borrowed-grouping read relies on) — Bruno is not stranded teamless
+    // just because Ana was refreshed first.
+    expect(anaRow.team).toBe("A");
+    expect(brunoRow.team).toBe("B");
   });
 });
 

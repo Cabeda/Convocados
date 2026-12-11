@@ -189,6 +189,19 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
 
   // 2. Roster: teamsSnapshot → GameParticipant(team, slot, order).
   if (teams.length > 0) {
+    // Whether the durable roll already has a drawn lineup, judged BEFORE this
+    // expand refreshes anything: a team-null row there is bench, and the
+    // frozen snapshot must not promote it to drawn (the read seams exclude
+    // bench exactly this way). An all-teamless roll is the pre-sync draw and
+    // still takes its teams from the snapshot.
+    let durableHasDrawn = false;
+    if (gameExisted) {
+      const durableRows = await db.gameParticipant.findMany({
+        where: { gameId: game.id, archivedAt: null, status: { not: "pending" } },
+        select: { team: true },
+      });
+      durableHasDrawn = durableRows.some((row) => row.team?.trim());
+    }
     let fallbackOrder = 0;
     for (const team of teams) {
       for (const player of team.players ?? []) {
@@ -202,9 +215,13 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
         if (!eventPlayerId) continue;
         const existing = await db.gameParticipant.findUnique({
           where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
-          select: { id: true },
+          select: { id: true, team: true },
         });
         if (!existing && hasDurableRoster) continue;
+        // Bench stays bench: never refresh a team onto an existing team-null
+        // row when the durable roll already drew its teammates.
+        const preserveBenchTeam =
+          !!existing && !existing.team?.trim() && durableHasDrawn;
         await db.gameParticipant.upsert({
           where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId } },
           create: {
@@ -216,7 +233,7 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
             status: "active",
           },
           update: {
-            team: team.team ?? null,
+            ...(preserveBenchTeam ? {} : { team: team.team ?? null }),
             slot: player.slot ?? null,
             ...(!isNil(player.order) ? { order: player.order } : {}),
           },

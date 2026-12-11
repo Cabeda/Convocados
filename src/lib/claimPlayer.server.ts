@@ -90,24 +90,35 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
   });
   if (rating && rating.gamesPlayed > 0) return true;
 
-  // Same active-row definition as activeParticipantsWhere: a pending row is
-  // an invite ghost that never joined the roster or draw, and an archived
-  // row is off the roster — neither is settled history. Counting either
-  // would refuse a claim for a guest who never played (their rating above
-  // already covers anyone with actual settled results).
-  const settled = await prisma.gameParticipant.findFirst({
+  // Settled history means actually drawn into a scored game, judged row by
+  // row — the same drawn rule the roster reads apply:
+  // - a team assignment proves drawn, even when the row was archived after
+  //   playing (removed mid-game; a friendly game leaves no rating above);
+  // - a pending row is an invite ghost that never joined the roster or draw;
+  // - a teamless archived row was removed before ever playing;
+  // - a teamless active row is bench when its teammates were drawn, and only
+  //   counts when no teammate was drawn (a never-drawn roll settled as-is).
+  const rows = await prisma.gameParticipant.findMany({
     where: {
-      archivedAt: null,
-      status: { not: "pending" },
       eventPlayer: { eventId, name },
       game: {
         eventId,
         OR: [{ scoreOne: { not: null } }, { scoreTwo: { not: null } }, { eloProcessed: true }],
       },
     },
-    select: { id: true },
+    select: { gameId: true, team: true, archivedAt: true, status: true },
   });
-  return settled !== null;
+  for (const row of rows) {
+    if (row.status === "pending") continue;
+    if (row.team?.trim()) return true;
+    if (row.archivedAt) continue;
+    const teammates = await prisma.gameParticipant.findMany({
+      where: { gameId: row.gameId, archivedAt: null, status: { not: "pending" }, team: { not: null } },
+      select: { team: true },
+    });
+    if (!teammates.some((teammate) => teammate.team?.trim())) return true;
+  }
+  return false;
 }
 
 export async function claimPlayer(
