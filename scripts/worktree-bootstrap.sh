@@ -40,7 +40,7 @@ echo "▶ bootstrapping worktree: $ROOT (source: $SOURCE)"
 #    presence alone is not version — a tree cloned at the previous pin must
 #    refresh when MORDECAI_REF moves, or the pre-push gate silently runs the
 #    old runtime while CI runs the new one.
-MORDECAI_REF=v1.5.2
+MORDECAI_REF=v1.6.0
 current_ref=""
 if [ -f .factory-runtime/.mordecai-ref ]; then
   current_ref=$(cat .factory-runtime/.mordecai-ref)
