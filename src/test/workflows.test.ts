@@ -1141,7 +1141,10 @@ describe("only the offer takes an Issue's lock", () => {
   const doc = () =>
     parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as {
       concurrency?: { group?: string; "cancel-in-progress"?: boolean };
-      jobs?: Record<string, { if?: string }>;
+      jobs?: Record<string, {
+        if?: string;
+        steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string }>;
+      }>;
     };
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
@@ -1155,17 +1158,44 @@ describe("only the offer takes an Issue's lock", () => {
     expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
-  it("holds the lock under the predicate the work jobs run under", () => {
-    // Work jobs no longer repeat the event predicate: they run only when the
-    // admit job — the one place the offer predicate lives — says so.
-    for (const job of ["factory", "deliver"]) {
-      expect(squash(doc().jobs?.[job]?.if), `${job} must gate on admit`).toContain(
-        "needs.admit.outputs.run == 'true'",
-      );
-    }
+  it("holds the lock under the predicate delivery runs under", () => {
+    // Delivery still takes the admit job's decision: it must never push work
+    // the offer predicate did not admit.
+    expect(squash(doc().jobs?.deliver?.if), "deliver must gate on admit").toContain(
+      "needs.admit.outputs.run == 'true'",
+    );
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
+  });
+
+  it("has the work job re-read admission instead of trusting admit's output (#2347)", () => {
+    // #2347: on run 48864667075 admit logged `run=true` and leased the Issue,
+    // and `deliver` — reading that same output — ran, while `factory` skipped.
+    // A worker that takes its own execution from that channel can be held off
+    // by a value another consumer reads as true, so it may not depend on it.
+    const factory = doc().jobs?.factory;
+    expect(factory).toBeTruthy();
+    expect(squash(factory?.if), "the work job cannot gate on admit's output").not.toContain(
+      "needs.admit.outputs.run",
+    );
+
+    // It decides for itself: the same script the admit job runs, under the
+    // same forced-mode rule, publishing a step output for the rest to gate on.
+    const steps = factory?.steps ?? [];
+    const at = steps.findIndex((step) => step.id === "admission");
+    expect(at, "the work job must re-check admission").toBeGreaterThan(-1);
+    expect(steps[at].run).toContain("node scripts/factory/admission.ts");
+    expect(steps[at].run).toContain("--issue");
+    expect(steps[at].run).toContain(`if [ "\${{ github.event_name }}" = "workflow_dispatch" ]`);
+
+    // Nothing after the decision may run ungated: a job that starts and then
+    // ignores the re-check is the silent no-op this bug was.
+    for (const step of steps.slice(at + 1)) {
+      expect(squash(step.if), `${step.name ?? step.uses} must run only on admission`).toContain(
+        "steps.admission.outputs.run == 'true'",
+      );
+    }
   });
 });
 
@@ -1210,6 +1240,11 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
       expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
     }
+    // The work job's own re-check (#2347) must decide from the same inputs in
+    // the same form, or it can refuse an Issue admission has just leased.
+    const recheck = issue.jobs?.factory?.steps?.find((s) => s.id === "admission");
+    expect(recheck, "the work job must re-check admission").toBeTruthy();
+    expect(new Map(factoryEntries(recheck!))).toEqual(new Map(factoryEntries(admitStep!)));
   });
 
   it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {

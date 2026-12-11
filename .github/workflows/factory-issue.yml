@@ -203,8 +203,14 @@ jobs:
     # The factory is inert until its identity exists: no App id and no model
     # means step 2 is not finished, and an unconfigured run is a red run that
     # teaches nobody anything. The wizard sets both, and that is the activation.
+    #
+    # Deliberately NOT gated on `needs.admit.outputs.run`: #2347 saw that value
+    # read as true by `deliver` and as false here on the same run (48864667075,
+    # admit logged `run=true` and leased the Issue), so the work job skipped
+    # while delivery ran. The job decides for itself in `Re-check admission`
+    # below, with the same script and inputs the admit job used; every step that
+    # costs or produces is gated on that decision.
     if: >-
-      needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -250,8 +256,33 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile --prefer-offline
+
+      # #2347: the job-level gate on admit's output skipped the work while the
+      # same output let `deliver` run. Re-derive the decision here instead of
+      # trusting that channel. `admission.ts` treats this run's own lease (same
+      # GITHUB_RUN_ID) as not self-blocking, so the claim `admit` just wrote
+      # does not refuse this step; `--force` mirrors admission's dispatch rule.
+      - name: Re-check admission
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
+          FACTORY_ACTIVE_HOURS: ${{ vars.FACTORY_ACTIVE_HOURS }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        run: |
+          args=(--issue "$ISSUE_NUMBER")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi
+          node scripts/factory/admission.ts "${args[@]}"
+
+      - name: Install dependencies
+        if: steps.admission.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Generate Prisma client
+        if: steps.admission.outputs.run == 'true'
         run: pnpm prisma generate
         env:
           DATABASE_URL: file:./prisma/dev.db
@@ -263,6 +294,7 @@ jobs:
       # The file is excluded rather than ignored so the packaging step's
       # `git add -A` never commits it.
       - name: Fetch the issue snapshot
+        if: steps.admission.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
@@ -274,6 +306,7 @@ jobs:
 
       - name: Implement the ready issue
         id: agent
+        if: steps.admission.outputs.run == 'true'
         timeout-minutes: 45
         continue-on-error: true
         env:
@@ -318,7 +351,7 @@ jobs:
       # `continue-on-error` hides how the agent step ended; `deliver` quotes the
       # real result in the Blocked comment (see factory-fix.yml).
       - name: Record how the agent step ended
-        if: always()
+        if: always() && steps.admission.outputs.run == 'true'
         run: |
           mkdir -p .factory-handoff
           printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
@@ -326,7 +359,7 @@ jobs:
       # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
       # commit on the agent's branch and rides the same bundle.
       - name: Package the work for delivery
-        if: always()
+        if: always() && steps.admission.outputs.run == 'true'
         run: |
           set -euo pipefail
           mkdir -p .factory-handoff
@@ -352,7 +385,7 @@ jobs:
           git bundle create .factory-handoff/change.bundle "origin/main..$branch"
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.admission.outputs.run == 'true'
         with:
           name: factory-handoff
           path: .factory-handoff/
