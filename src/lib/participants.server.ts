@@ -227,7 +227,7 @@ function playedNamesFromDurableRoster<T extends { team: string | null; eventPlay
   roster: T[],
   teamsSnapshot: string | null | undefined,
 ): Set<string> {
-  const drawn = roster.filter((p) => p.team !== null);
+  const drawn = roster.filter((p) => !!p.team?.trim());
   if (drawn.length > 0) return new Set(drawn.map((p) => normalizeName(p.eventPlayer.name)));
   const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
   if (names.size > 0) return names;

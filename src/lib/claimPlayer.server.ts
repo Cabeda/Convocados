@@ -4,6 +4,7 @@ import { checkAccess } from "./eventAccess";
 import { movePlayerLedger, systemUserId } from "./payerIdentity.server";
 import { enqueuePushSetupHintSafe } from "./pushSetupHint";
 import { backfillUnifiedModel } from "./backfillUnified.server";
+import { parseTeamsSnapshot } from "./gameSnapshot";
 
 export interface ClaimPlayerInput {
   playerId: string;
@@ -118,6 +119,33 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
     });
     if (!teammates.some((teammate) => teammate.team?.trim())) return true;
   }
+
+  // Snapshot-only settled occurrence: the frozen lineup names this identity
+  // as drawn, but the expand never seeds a row onto a pre-existing Game, so
+  // the durable-row checks above see nothing. The snapshot is blocking
+  // evidence only here (never served as a roster): a password-only claim
+  // must not adopt it. Fail-safe: a same-name identity re-created after a
+  // purge waits for the invite-token or unlocked claim path.
+  const histories = await prisma.gameHistory.findMany({
+    where: { eventId, OR: [{ scoreOne: { not: null } }, { scoreTwo: { not: null } }] },
+    select: { teamsSnapshot: true, dateTime: true },
+  });
+  for (const h of histories) {
+    const teams = parseTeamsSnapshot(h.teamsSnapshot);
+    if (!teams?.some((t) => t.players.some((p) => p.name === name))) continue;
+    const game = await prisma.game.findFirst({
+      where: { eventId, dateTime: h.dateTime },
+      select: { id: true },
+    });
+    if (game) {
+      const durableRow = await prisma.gameParticipant.findFirst({
+        where: { gameId: game.id, eventPlayer: { eventId, name } },
+        select: { id: true },
+      });
+      if (durableRow) continue; // already judged by the durable-row rules above
+    }
+    return true;
+  }
   return false;
 }
 
@@ -224,6 +252,40 @@ export async function claimPlayer(
       await tx.teamMember.updateMany({
         where: { name: oldName, team: { eventId } },
         data: { name: userName },
+      });
+
+      // Votes cast for/against the guest name before the claim must tally
+      // under the claimed identity (merge already renames; claim is the one
+      // identity path that stranded them, bonus included). Name-derived
+      // voter ids (`name:<old>`) rewrite too — rows colliding with an
+      // existing `name:<new>` vote on the same history are dropped first
+      // so the unique (gameHistoryId, voterPlayerId) constraint holds.
+      await tx.mvpVote.updateMany({
+        where: { voterName: oldName, game: { eventId } },
+        data: { voterName: userName },
+      });
+      await tx.mvpVote.updateMany({
+        where: { votedForName: oldName, game: { eventId } },
+        data: { votedForName: userName },
+      });
+      const collapsing = await tx.mvpVote.findMany({
+        where: { voterPlayerId: `name:${oldName}`, game: { eventId } },
+        select: { id: true, gameHistoryId: true },
+      });
+      for (const vote of collapsing) {
+        const clash = await tx.mvpVote.findFirst({
+          where: { gameHistoryId: vote.gameHistoryId, voterPlayerId: `name:${userName}` },
+          select: { id: true },
+        });
+        if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
+      }
+      await tx.mvpVote.updateMany({
+        where: { voterPlayerId: `name:${oldName}`, game: { eventId } },
+        data: { voterPlayerId: `name:${userName}` },
+      });
+      await tx.mvpVote.updateMany({
+        where: { votedForPlayerId: `name:${oldName}`, game: { eventId } },
+        data: { votedForPlayerId: `name:${userName}` },
       });
 
       const anonRating = await tx.playerRating.findUnique({

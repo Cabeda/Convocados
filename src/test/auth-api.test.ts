@@ -725,6 +725,42 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect(player?.name).toBe("Anon");
   });
 
+  it("refuses a snapshot-only settled identity when the Game already exists with a durable roll of others", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+
+    const kickoff = new Date();
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: kickoff, status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    for (const [name, team] of [["Alice", "Ninjas"], ["Bob", "Gunas"]] as const) {
+      const ep = await testPrisma.eventPlayer.create({ data: { eventId: id, name } });
+      await testPrisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep.id, team, order: 0 },
+      });
+    }
+    // Frozen lineup names Anon as drawn, but no durable row exists for Anon
+    // on this pre-existing Game (the expand never seeds rows onto it), and
+    // a friendly game left no rating: only the snapshot proves he played.
+    const h = await testPrisma.gameHistory.create({
+      data: {
+        eventId: id, dateTime: kickoff, teamOneName: "Ninjas", teamTwoName: "Gunas",
+        teamsSnapshot: JSON.stringify([
+          { team: "Ninjas", players: [{ name: "Anon", order: 0 }, { name: "Alice", order: 1 }] },
+          { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
+        ]),
+        scoreOne: 2, scoreTwo: 0, eloProcessed: true,
+      },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+    expect((await testPrisma.player.findUnique({ where: { id: p.id } }))?.userId).toBeNull();
+    expect((await testPrisma.gameHistory.findUnique({ where: { id: h.id } }))?.teamsSnapshot).toContain("Anon");
+  });
+
   it("refuses to claim an identity whose durable roll is settled, even with no rating row", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);
