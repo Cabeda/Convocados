@@ -70,6 +70,18 @@ describe("POST /api/events/[id]/share", () => {
     expect(await prisma.eventLog.count()).toBe(0);
   });
 
+  it("still rejects a stranger who minted a follow first (the follow-then-share forge)", async () => {
+    await seed();
+    // The exact state POST /follow leaves behind for any signed-in stranger:
+    // a self-created EventFollow row, no other link to the game.
+    await prisma.eventFollow.create({ data: { eventId: "e1", userId: "u2" } });
+    mockGetSession.mockResolvedValue({ user: { id: "u2", name: "Stranger" } } as any);
+
+    const res = await POST(ctx("e1"));
+    expect(res.status).toBe(403);
+    expect(await prisma.eventLog.count()).toBe(0);
+  });
+
   it("rejects a read-only token even for an eligible viewer", async () => {
     await seed();
     mockGetSession.mockResolvedValue({ user: { id: "u1", name: "Ana" } } as any);

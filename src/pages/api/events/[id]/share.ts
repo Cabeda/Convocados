@@ -11,11 +11,12 @@ import { denyMissingEventWriteScope } from "~/lib/eventAuthz.server";
  * played game.
  *
  * Who may mint a counted share (chosen audience, stated deliberately): only
- * an account linked to the event — its owner, an admin, a roster player, or
- * a follower — under a write-capable credential, rate-limited like every
- * sibling mutation. Anyone else may still share from the client; their tap
- * is simply not counted, so a free account cannot forge the metric for
- * games it has no part in.
+ * an account with a part in the event — its owner, an admin, or a roster
+ * player — under a write-capable credential, rate-limited like every sibling
+ * mutation. A follow does NOT count: POST /follow is self-minted with no
+ * involvement check, so trusting it would let any stranger follow-then-share
+ * and forge the metric (regression-tested). Anyone else may still share from
+ * the client; their tap is simply not counted.
  *
  * Dedupe: the route skips inserting a second row for the same user/event/day
  * (best-effort), but parallel POSTs can still race two rows in — so the
@@ -41,8 +42,7 @@ export const POST: APIRoute = async ({ params, request }) => {
 
   const eligible = event.ownerId === userId
     || await prisma.eventAdmin.findFirst({ where: { eventId: event.id, userId }, select: { id: true } }).then(Boolean)
-    || await prisma.eventPlayer.findFirst({ where: { eventId: event.id, userId }, select: { id: true } }).then(Boolean)
-    || await prisma.eventFollow.findFirst({ where: { eventId: event.id, userId }, select: { id: true } }).then(Boolean);
+    || await prisma.eventPlayer.findFirst({ where: { eventId: event.id, userId }, select: { id: true } }).then(Boolean);
   if (!eligible) return new Response("Only people involved in this game can record a share.", { status: 403 });
 
   const dayStart = new Date();
