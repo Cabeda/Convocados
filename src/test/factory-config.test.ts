@@ -44,15 +44,92 @@ describe("current-head review result", () => {
     const { parse } = await import("yaml");
     const workflow = parse(readFileSync(".github/workflows/factory-reviewer.yml", "utf8"));
     const script = workflow.jobs.publish.steps.find((step: { name?: string }) => step.name === "Publish current-head review check").with.script;
-    const files = new Map<string, unknown>([[".factory-review/verdict", verdict]]);
+    const files = new Map<string, unknown>([[".factory-review/verdict", verdict], [".factory-review/publish-outcome", "posted"]]);
     if (body !== undefined) files.set(".factory-review/review.md", body);
     if (superseded) files.set(".factory-review/superseded", "true");
     const create = vi.fn();
     const run = new Function("require", "github", "context", "process", `return (async () => { ${script} })()`);
     await run(() => ({ existsSync: (path: string) => files.has(path), readFileSync: (path: string) => files.get(path) }),
-      { rest: { checks: { create } } }, { repo: { owner: "owner", repo: "repo" } },
-      { env: { EXPECTED_HEAD: "captured-head", SIGN_RESULT: signed } });
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ head_sha: "captured-head", conclusion: expected }));
+      { rest: { checks: { create }, issues: { listComments: vi.fn() } }, paginate: async () => [] },
+      { repo: { owner: "owner", repo: "repo" } },
+      { env: { EXPECTED_HEAD: "captured-head", SIGN_RESULT: signed, PR: "123" } });
+    if (superseded) {
+      // Head-moved stand-down: superseded marker alone means the newer run
+      // owns the verdict — this run publishes no check at all.
+      expect(create).not.toHaveBeenCalled();
+    } else {
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ head_sha: "captured-head", conclusion: expected }));
+    }
+  });
+
+  it("does not publish a check when the sign step stood down (head-moved superseded state)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { parse } = await import("yaml");
+    const workflow = parse(readFileSync(".github/workflows/factory-reviewer.yml", "utf8"));
+    const script = workflow.jobs.publish.steps.find((step: { name?: string }) => step.name === "Publish current-head review check").with.script;
+    const create = vi.fn();
+    const run = new Function("require", "github", "context", "process", `return (async () => { ${script} })()`);
+    // Real head-moved state: verdict file says approve, superseded marker
+    // present, no publish-outcome. The check step must not create anything.
+    const files = new Map<string, unknown>([
+      [".factory-review/verdict", "approve"],
+      [".factory-review/review.md", "Complete independent review"],
+      [".factory-review/superseded", "superseded"],
+    ]);
+    await run(
+      () => ({
+        existsSync: (path: string) => files.has(path),
+        readFileSync: (path: string) => files.get(path),
+      }),
+      { rest: { checks: { create } } },
+      { repo: { owner: "owner", repo: "repo" } },
+      { env: { EXPECTED_HEAD: "captured-head", SIGN_RESULT: "success", PR: "123" } },
+    );
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("adopts the existing verdict's check when a later run stands down", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { parse } = await import("yaml");
+    const workflow = parse(readFileSync(".github/workflows/factory-reviewer.yml", "utf8"));
+    const script = workflow.jobs.publish.steps.find((step: { name?: string }) => step.name === "Publish current-head review check").with.script;
+    const create = vi.fn();
+    const run = new Function("require", "github", "context", "process", `return (async () => { ${script} })()`);
+    const files = new Map<string, unknown>([
+      [".factory-review/publish-outcome", "superseded"],
+      [".factory-review/superseded", "superseded"],
+      [".factory-review/covered-verdict", "approve"],
+    ]);
+    await run(
+      () => ({
+        existsSync: (path: string) => files.has(path),
+        readFileSync: (path: string) => files.get(path),
+      }),
+      { rest: { checks: { create } } },
+      { repo: { owner: "owner", repo: "repo" } },
+      { env: { EXPECTED_HEAD: "captured-head", SIGN_RESULT: "success", PR: "123" } },
+    );
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ head_sha: "captured-head", conclusion: "success" }));
+  });
+
+  it("does not publish a check when the guard outcome is indeterminate", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { parse } = await import("yaml");
+    const workflow = parse(readFileSync(".github/workflows/factory-reviewer.yml", "utf8"));
+    const script = workflow.jobs.publish.steps.find((step: { name?: string }) => step.name === "Publish current-head review check").with.script;
+    const create = vi.fn();
+    const run = new Function("require", "github", "context", "process", `return (async () => { ${script} })()`);
+    const files = new Map<string, unknown>([[".factory-review/publish-outcome", "indeterminate"]]);
+    await run(
+      () => ({
+        existsSync: (path: string) => files.has(path),
+        readFileSync: (path: string) => files.get(path),
+      }),
+      { rest: { checks: { create } } },
+      { repo: { owner: "owner", repo: "repo" } },
+      { env: { EXPECTED_HEAD: "captured-head", SIGN_RESULT: "success", PR: "123" } },
+    );
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

@@ -15,13 +15,11 @@ import {
   explain,
   type FactoryFacts,
   isTwoWayDoor,
-  latestReview,
   REQUIRED_CHECKS,
-  signedVerifier,
   type Check,
   type PullRequestFacts,
-  type ReviewEntry,
 } from "../../scripts/factory/automerge-eligibility";
+import { latestSignedVerdict, signedVerifier, type ReviewEntry } from "../../scripts/factory/verdict-ledger";
 
 const GREEN: Check[] = [
   { name: "CI", conclusion: "success" },
@@ -295,10 +293,10 @@ describe("a two-way door", () => {
 describe("the review a merge reads", () => {
   it("takes the newest review and its verdict", () => {
     expect(
-      latestReview([
+      latestSignedVerdict([
         review({ body: `<!-- factory:verdict:refuse -->\n${signed()}` }),
         review({ body: `<!-- factory:verdict:approve -->\n${signed()}`, createdAt: "2026-11-26T10:00:00Z" }),
-      ]),
+      ], { verify: null }),
     ).toMatchObject({ head: HEAD, signature: SIG, verdict: "approve" });
   });
 
@@ -306,36 +304,36 @@ describe("the review a merge reads", () => {
     // The bug: comments and reviews arrive in two lists, and concatenating them
     // read an older approval as the current word.
     expect(
-      latestReview([
+      latestSignedVerdict([
         review({ body: `<!-- factory:verdict:approve -->\n${signed()}`, createdAt: "2026-11-26T09:00:00Z" }),
         review({ body: `<!-- factory:verdict:refuse -->\n${signed()}`, createdAt: "2026-11-26T09:05:00Z" }),
-      ])?.verdict,
+      ], { verify: null })?.verdict,
     ).toBe("refuse");
   });
 
   it("takes the last marker in a body, so quoting refuse does not approve", () => {
     expect(
-      latestReview([
+      latestSignedVerdict([
         review({
           body: `I considered <!-- factory:verdict:approve --> and rejected it.\n<!-- factory:verdict:refuse -->\n${signed()}`,
         }),
-      ])?.verdict,
+      ], { verify: null })?.verdict,
     ).toBe("refuse");
   });
 
   it("ignores a marker from anyone but the factory App", () => {
     // Any GitHub user could comment the markers; the gate merged on the text.
     expect(
-      latestReview([review({ author: "random-user" })]),
+      latestSignedVerdict([review({ author: "random-user" })], { verify: null }),
     ).toBeNull();
-    expect(latestReview([review({ author: "Cabeda" })])).toBeNull();
+    expect(latestSignedVerdict([review({ author: "Cabeda" })], { verify: null })).toBeNull();
   });
 
   it("ignores a marker whose signature does not verify", () => {
     // The Fixer shares the App's identity; the signature is the only thing it
     // cannot produce. An unverifiable approval must not merge.
-    expect(latestReview([review()], () => false)).toBeNull();
-    expect(latestReview([review()], () => true)?.verdict).toBe("approve");
+    expect(latestSignedVerdict([review()], { verify: () => false })).toBeNull();
+    expect(latestSignedVerdict([review()], { verify: () => true })?.verdict).toBe("approve");
   });
 
   it("rejects a refusal's signature replayed as an approval", () => {
@@ -346,22 +344,22 @@ describe("the review a merge reads", () => {
     const replayed = review({
       body: `<!-- factory:verdict:approve -->\n<!-- factory:reviewed:${HEAD}:${sigOf("refuse")} -->`,
     });
-    expect(latestReview([replayed], signedVerifier(key))).toBeNull();
+    expect(latestSignedVerdict([replayed], { verify: signedVerifier(key) })).toBeNull();
 
     const honest = review({
       body: `<!-- factory:verdict:approve -->\n<!-- factory:reviewed:${HEAD}:${sigOf("approve")} -->`,
     });
-    expect(latestReview([honest], signedVerifier(key))?.verdict).toBe("approve");
+    expect(latestSignedVerdict([honest], { verify: signedVerifier(key) })?.verdict).toBe("approve");
   });
 
   it("returns null when nothing reviewed this Change", () => {
-    expect(latestReview([review({ body: "just a comment" })])).toBeNull();
+    expect(latestSignedVerdict([review({ body: "just a comment" })], { verify: null })).toBeNull();
   });
 });
 
 describe("decideFactoryMerge", () => {
   it("rejects the retired App even when its review signature is valid", () => {
-    expect(latestReview([review({ author: "convocarados-factory[bot]" })], verify)).toBeNull();
+    expect(latestSignedVerdict([review({ author: "convocarados-factory[bot]" })], { verify })).toBeNull();
     expect(decideFactoryMerge(factoryPr({ author: "convocarados-factory[bot]" })).eligible).toBe(false);
   });
   it("merges a green, approved, two-way factory Change", () => {

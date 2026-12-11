@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { REQUIRED_CHECKS, decideFactoryMerge, signedVerifier, type FactoryFacts } from "../../scripts/factory/automerge-eligibility.ts";
+import { REQUIRED_CHECKS, decideFactoryMerge, type FactoryFacts } from "../../scripts/factory/automerge-eligibility.ts";
+import { signedVerifier } from "../../scripts/factory/verdict-ledger.ts";
 import { roleLogin } from "../../scripts/factory/config.mjs";
 import { decideAdmission } from "../../scripts/factory/admission.ts";
 import { handoffOwnerMerge, hasOwnerMergeNotice, signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";

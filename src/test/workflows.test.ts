@@ -324,9 +324,9 @@ describe("the reviewer check is the gate, not a comment", () => {
 
   it("fails the check on refuse and on a missing verdict", () => {
     const run = verdictStep();
-    // Two `exit 1`: one for `refuse`, one for the empty verdict. An approval is
-    // the only path that leaves the check green.
-    expect([...run.matchAll(/exit 1/g)]).toHaveLength(2);
+    // Three `exit 1`: `refuse`, an indeterminate listing, and an empty
+    // verdict. An approval is the only path that leaves the check green.
+    expect([...run.matchAll(/exit 1/g)]).toHaveLength(3);
     expect(run).toContain("approve) echo");
   });
 });
@@ -698,6 +698,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
   });
 
+  it("asks the verified guard before synthesizing or posting a verdict", () => {
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
+    // The guard must run before the synthesized refusal and before the post:
+    // a racing run that has not seen the prior verdict must stand down, not
+    // overwrite the check the signed verdict already owns.
+    const firstGuard = sign.indexOf('node "$guard"');
+    expect(firstGuard).toBeGreaterThan(-1);
+    expect(sign.indexOf("did not finish writing its review")).toBeGreaterThan(firstGuard);
+    expect(sign.indexOf("gh pr review")).toBeGreaterThan(firstGuard);
+    // A second guard immediately before posting closes the remaining window.
+    expect(sign.indexOf('node "$guard"', firstGuard + 1)).toBeGreaterThan(firstGuard);
+    // Invoked from the pinned runtime, because this job checks out the default
+    // branch and cannot rely on a consumer symlink the Change itself adds.
+    expect(sign).toContain('.factory-runtime/scripts/factory/publish-guard.mjs');
+    expect(sign).not.toContain("node scripts/factory/publish-guard.mjs");
+  });
+
   it("always leaves a signed verdict and never posts the same head twice", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     const published = reviewer().jobs?.publish?.steps ?? [];
@@ -753,8 +771,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500";
-    const PIN_TAG = "v1.4.1";
+    const PIN_SHA = "79c202314f9b0ed6c8af51299f6a206d46527ee4";
+    const PIN_TAG = "v1.5.2";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -819,11 +837,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.4.1");
+    expect(script).toContain("MORDECAI_REF=v1.5.2");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.4.1");
+    expect(hooks).toContain("MORDECAI_REF=v1.5.2");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime

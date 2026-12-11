@@ -4,7 +4,7 @@
 # carries the command list below. Sibling files in this directory are
 # per-file symlinks into .factory-runtime (the pinned Mordecai runtime);
 # only gate.sh is a real file. Restored from the v1.1.0 runtime gate when
-# the pin moved to v1.4.1 and the runtime gate was slimmed (Mordecai #23).
+# the pin moved to v1.5.2 and the runtime gate was slimmed (Mordecai #23).
 #
 # Gate 1 — the local Gate, in one sequential script.
 #
