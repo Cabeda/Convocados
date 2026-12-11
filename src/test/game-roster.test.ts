@@ -80,6 +80,22 @@ describe("occurrenceRoster", () => {
     expect(roster.playedNames).toEqual(["Drawn Dana", "Drawn Dev"]);
   });
 
+  it("treats any assigned side as drawn for playedNames on a one-sided draw", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A", 0);
+    await addParticipant(game.id, event.id, "Drawn Dev", 1, "active", "A", 1);
+    await addParticipant(game.id, event.id, "Bench Bea", 2, "active", null, 2);
+    await addParticipant(game.id, event.id, "Bench Ben", 3, "active", null, 3);
+
+    const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
+
+    // `names` still counts the whole recorded roster; who played is the side
+    // that was assigned, matching the batched drawn-participants rule.
+    expect(roster.names).toEqual(["Drawn Dana", "Drawn Dev", "Bench Bea", "Bench Ben"]);
+    expect(roster.playedNames).toEqual(["Drawn Dana", "Drawn Dev"]);
+  });
+
   it("falls back to the snapshot when no GameParticipant rows exist", async () => {
     const event = await seedEvent();
     const game = await seedGame(event.id, event.dateTime);

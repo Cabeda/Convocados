@@ -81,6 +81,16 @@ export async function occurrenceRoster(eventId: string, occurrence: Occurrence):
       const rosterNames = participants.map((p) => p.eventPlayer.name);
       const drawn = lineupFromGame({ ...game, participants });
       const frozenTeams = parseTeamsSnapshot(frozen);
+      // Any assigned side is a draw, even a one-sided one: the participants
+      // carrying a team are who played. This is the same predicate the
+      // batched drawn-participants lookup uses, so the ballot, the voter
+      // count and the edit seat cannot disagree on a partial draw.
+      const assignedNames = [...new Set(
+        participants
+          .filter((p) => p.team?.trim())
+          .map((p) => p.eventPlayer.name?.trim())
+          .filter((name): name is string => !!name),
+      )];
       return {
         gameId: game.id,
         teams: drawn ?? frozenTeams,
@@ -92,9 +102,11 @@ export async function occurrenceRoster(eventId: string, occurrence: Occurrence):
         // durable roster wins over its residue (mrcokrf9).
         playedNames: drawn
           ? lineupNames(drawn, [])
-          : frozenTeams
-            ? lineupNames(frozenTeams, [])
-            : rosterNames,
+          : assignedNames.length > 0
+            ? assignedNames
+            : frozenTeams
+              ? lineupNames(frozenTeams, [])
+              : rosterNames,
         fromGame: true,
       };
     }
