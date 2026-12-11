@@ -39,9 +39,21 @@ export function parseTeamsSnapshot(value: string | null): SnapshotTeams | null {
       return null;
     }
     const teams = parsed.map((team) => ({
-      name: team.team,
-      players: team.players.map((player) => player.name),
+      name: team.team.trim(),
+      players: team.players.map((player) => player.name.trim()),
     }));
+    // A player listed twice (within or across teams, case/space variants aside)
+    // makes the snapshot ambiguous: standings would drop the game while ELO
+    // double-counted her. Treat it as unparseable so replay falls back to the
+    // single-assignment Game lineup instead.
+    const seen = new Set<string>();
+    for (const team of teams) {
+      for (const name of team.players) {
+        const key = name.toLocaleLowerCase();
+        if (seen.has(key)) return null;
+        seen.add(key);
+      }
+    }
     return teams as SnapshotTeams;
   } catch {
     return null;

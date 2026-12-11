@@ -4,6 +4,7 @@ import { computeLeaderboardPayload } from "~/lib/leaderboard.server";
 import { deriveSeasonRank } from "~/lib/seasonRank.server";
 import { recalculateAllRatings } from "~/lib/elo.server";
 import { resolveGameLineups } from "~/lib/settlement.server";
+import { loadReplayGames } from "~/lib/gameRoster.server";
 
 const SNAPSHOT = JSON.stringify([{ team: "T1", players: [{ name: "SnapOne", order: 0 }] }, { team: "T2", players: [{ name: "SnapTwo", order: 0 }] }]);
 
@@ -63,6 +64,58 @@ describe("replay reads the frozen snapshot, not the drawn Game lineup", () => {
     expect((await computeLeaderboardPayload(event.id, null, new Request("http://localhost")))?.gamesCount).toBe(1);
     expect(await recalculateAllRatings(event.id)).toBe(1);
     expect((await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => r.gamesPlayed)).toEqual([1, 1]);
+  });
+
+  it("falls back to the Game lineup when the snapshot lists a player twice, counting her once everywhere", async () => {
+    const { event } = await seed();
+    await prisma.gameHistory.updateMany({
+      where: { eventId: event.id },
+      data: {
+        teamsSnapshot: JSON.stringify([
+          { team: "T1", players: [{ name: "LiveOne" }, { name: "LiveTwo" }] },
+          { team: "T2", players: [{ name: "LiveTwo" }] },
+        ]),
+      },
+    });
+    const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
+    expect(board?.gamesCount).toBe(1);
+    expect(board!.players.find((p) => p.name === "LiveOne")).toMatchObject({ played: 1, wins: 1, losses: 0 });
+    expect(board!.players.find((p) => p.name === "LiveTwo")).toMatchObject({ played: 1, wins: 0, losses: 1 });
+    await recalculateAllRatings(event.id);
+    const rated = (await prisma.playerRating.findMany({ where: { eventId: event.id } })).sort((a, b) => a.name.localeCompare(b.name));
+    expect(rated.map((r) => [r.name, r.gamesPlayed])).toEqual([
+      ["LiveOne", 1],
+      ["LiveTwo", 1],
+    ]);
+  });
+
+  it("prefers the snapshot sibling when a null-snapshot sibling comes first", async () => {
+    const { event, game } = await seed();
+    const snapshotSibling = (await prisma.gameHistory.findFirst({ where: { eventId: event.id } }))!;
+    const nullSibling = await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: game.dateTime, status: "played", scoreOne: 9, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2" },
+    });
+
+    // Occurrence order at one dateTime is not guaranteed (callers order by dateTime only),
+    // so pin the dedupe directly in reversed order: teams, score and id from the snapshot sibling.
+    const replayed = await loadReplayGames(event.id, [nullSibling, snapshotSibling]);
+    expect(replayed).toHaveLength(1);
+    expect(replayed[0].id).toBe(snapshotSibling.id);
+    expect(replayed[0].scoreOne).toBe(1);
+    expect(replayed[0].scoreTwo).toBe(0);
+    expect(replayed[0].teams[0].players).toEqual(["SnapOne"]);
+    expect(replayed[0].teams[1].players).toEqual(["SnapTwo"]);
+
+    const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
+    expect(board?.gamesCount).toBe(1);
+    expect(board!.players.find((p) => p.name === "SnapOne")).toMatchObject({ played: 1, wins: 1 });
+    expect(board!.players.find((p) => p.name === "LiveOne")!.played).toBe(0);
+    await recalculateAllRatings(event.id);
+    const rated = (await prisma.playerRating.findMany({ where: { eventId: event.id } })).sort((a, b) => a.name.localeCompare(b.name));
+    expect(rated.map((r) => [r.name, r.gamesPlayed])).toEqual([
+      ["SnapOne", 1],
+      ["SnapTwo", 1],
+    ]);
   });
 
   it("keeps a Game with no team assignment when a snapshot exists", async () => {

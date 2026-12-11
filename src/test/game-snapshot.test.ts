@@ -40,6 +40,42 @@ describe("gameSnapshot", () => {
       ).toBeNull();
     });
 
+    it("trims team and player names", () => {
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: " Ninjas ", players: [{ name: " Alice " }, { name: "Bob" }] },
+            { team: "Gunas", players: [{ name: " Cara" }, { name: "Dan " }] },
+          ]),
+        ),
+      ).toEqual([
+        { name: "Ninjas", players: ["Alice", "Bob"] },
+        { name: "Gunas", players: ["Cara", "Dan"] },
+      ]);
+    });
+
+    it("rejects a player listed twice within one team", () => {
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }, { name: "Alice" }] },
+            { team: "Gunas", players: [{ name: "Cara" }] },
+          ]),
+        ),
+      ).toBeNull();
+    });
+
+    it("rejects a player listed on both teams, including case/space variants", () => {
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }] },
+            { team: "Gunas", players: [{ name: " alice " }] },
+          ]),
+        ),
+      ).toBeNull();
+    });
+
     it("rejects a team with no players", () => {
       expect(
         parseTeamsSnapshot(
