@@ -116,9 +116,13 @@ const LINEUP_SELECT = {
 };
 
 /**
- * Replay games from the Game lineup; a Game whose teams were never drawn is
- * omitted. Only an occurrence with no Game falls back to the frozen snapshot.
- * `id` stays the GameHistory id: Match Events, MVP votes and ELO key off it.
+ * Replay games from the frozen GameHistory snapshot — the single history
+ * source of truth (teams and score from the same record, so standings can
+ * never contradict the match history pages). The Game lineup is only a
+ * fallback for occurrences with no parseable snapshot (pre-backfill rows);
+ * mixing snapshot scores with drawn sides produced flipped results when the
+ * two stores diverged. `id` stays the GameHistory-authored occurrence id:
+ * Match Events, MVP votes and ELO key off it.
  */
 export async function loadReplayGames(
   eventId: string,
@@ -155,7 +159,7 @@ export async function loadReplayGames(
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
     const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
-    const teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    const teams = parseTeamsSnapshot(frozen) ?? (game ? lineupFromGame(game) : null);
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);
@@ -165,7 +169,7 @@ export async function loadReplayGames(
   return [...replay.values()];
 }
 
-/** The durable lineup for one occurrence, with the same no-Game fallback. */
+/** The replay lineup for one occurrence: frozen snapshot first, Game lineup as fallback. */
 export async function loadReplayLineup(
   eventId: string,
   occurrence: { id?: string | null; dateTime: Date },

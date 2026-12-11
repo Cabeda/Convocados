@@ -217,8 +217,8 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     });
   }
 
-  // Replay the Game lineups; the history row still keys Match Events, MVP votes
-  // and the processed flags, but who played comes from the Game.
+  // Replay the frozen history lineups (see `loadReplayGames`); the history row
+  // also keys Match Events, MVP votes and the processed flags.
   const games = await prisma.gameHistory.findMany({
     where: {
       eventId,

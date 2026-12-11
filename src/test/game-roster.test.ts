@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
-import { occurrenceRoster, occurrenceRosterNamesMap, withRosterNames } from "~/lib/gameRoster.server";
+import { loadReplayGames, occurrenceRoster, occurrenceRosterNamesMap, withRosterNames } from "~/lib/gameRoster.server";
 import { calculateAttendance } from "~/lib/attendance";
 
 async function seedEvent() {
@@ -18,16 +18,22 @@ async function seedGame(eventId: string, at: Date, status = "played") {
   return prisma.game.create({ data: { eventId, dateTime: at, status } });
 }
 
-async function addParticipant(gameId: string, eventId: string, name: string, order: number, status = "active") {
+async function addParticipant(gameId: string, eventId: string, name: string, order: number, status = "active", team?: string, slot?: number) {
   const ep = await prisma.eventPlayer.upsert({
     where: { eventId_name: { eventId, name } },
     create: { eventId, name },
     update: {},
   });
   return prisma.gameParticipant.create({
-    data: { gameId, eventPlayerId: ep.id, order, status },
+    data: { gameId, eventPlayerId: ep.id, order, status, team: team ?? null, slot: slot ?? null },
   });
 }
+
+const SNAPSHOT = (one: string[], two: string[]) =>
+  JSON.stringify([
+    { team: "Ninjas", players: one.map((name, order) => ({ name, order })) },
+    { team: "Gunas", players: two.map((name, order) => ({ name, order })) },
+  ]);
 
 beforeEach(async () => {
   await prisma.gameParticipant.deleteMany();
@@ -108,6 +114,85 @@ describe("occurrenceRoster", () => {
 
     const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
     expect(roster.names).toEqual([]);
+  });
+});
+
+describe("loadReplayGames — single history source of truth", () => {
+  async function seedHistory(eventId: string, at: Date, teamsSnapshot: string | null) {
+    return prisma.gameHistory.create({
+      data: {
+        eventId,
+        dateTime: at,
+        status: "played",
+        scoreOne: 5,
+        scoreTwo: 10,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        teamsSnapshot,
+      },
+    });
+  }
+
+  it("replays the frozen snapshot sides when the Game draw disagrees (9 Nov regression)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    // Drawn teams: Sue on Ninjas. Frozen snapshot: Sue on Gunas — the snapshot is the history record.
+    await addParticipant(game.id, event.id, "Ana", 0, "active", "Ninjas", 0);
+    await addParticipant(game.id, event.id, "Sue", 1, "active", "Ninjas", 1);
+    await addParticipant(game.id, event.id, "Bea", 2, "active", "Gunas", 0);
+    const history = await seedHistory(event.id, event.dateTime, SNAPSHOT(["Ana"], ["Sue", "Bea"]));
+
+    const [replayed] = await loadReplayGames(event.id, [history]);
+    expect(replayed.teams[0].players).toEqual(["Ana"]);
+    expect(replayed.teams[1].players).toEqual(["Sue", "Bea"]);
+  });
+
+  it("keeps a game whose Game teams were never drawn when a snapshot exists (23 Nov regression)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bea", 1);
+    const history = await seedHistory(event.id, event.dateTime, SNAPSHOT(["Ana"], ["Bea"]));
+
+    const replayed = await loadReplayGames(event.id, [history]);
+    expect(replayed).toHaveLength(1);
+    expect(replayed[0].teams[0].players).toEqual(["Ana"]);
+    expect(replayed[0].teams[1].players).toEqual(["Bea"]);
+  });
+
+  it("falls back to the Game lineup when the history row has no snapshot", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await prisma.game.update({ where: { id: game.id }, data: { teamOneName: "Ninjas", teamTwoName: "Gunas" } });
+    await addParticipant(game.id, event.id, "Ana", 0, "active", "Ninjas", 0);
+    await addParticipant(game.id, event.id, "Bea", 1, "active", "Gunas", 0);
+    const history = await seedHistory(event.id, event.dateTime, null);
+
+    const [replayed] = await loadReplayGames(event.id, [history]);
+    expect(replayed.teams[0].players).toEqual(["Ana"]);
+    expect(replayed.teams[1].players).toEqual(["Bea"]);
+  });
+
+  it("falls back to the Game lineup when the snapshot is malformed", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await prisma.game.update({ where: { id: game.id }, data: { teamOneName: "Ninjas", teamTwoName: "Gunas" } });
+    await addParticipant(game.id, event.id, "Ana", 0, "active", "Ninjas", 0);
+    await addParticipant(game.id, event.id, "Bea", 1, "active", "Gunas", 0);
+    const history = await seedHistory(event.id, event.dateTime, "not json");
+
+    const [replayed] = await loadReplayGames(event.id, [history]);
+    expect(replayed.teams[0].players).toEqual(["Ana"]);
+    expect(replayed.teams[1].players).toEqual(["Bea"]);
+  });
+
+  it("omits the game when neither snapshot nor Game lineup exists", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Ana", 0);
+    const history = await seedHistory(event.id, event.dateTime, null);
+
+    expect(await loadReplayGames(event.id, [history])).toEqual([]);
   });
 });
 
