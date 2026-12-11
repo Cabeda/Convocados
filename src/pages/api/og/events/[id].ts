@@ -15,19 +15,24 @@ import { activeParticipantsWhere } from "~/lib/activeParticipants.server";
 
 type OgLocale = "en" | "pt" | "es" | "fr" | "de" | "it";
 const STRINGS: Record<OgLocale, { tagline: string; spots: (n: number) => string; balanced: string; genericSub: string }> = {
-  en: { tagline: "Organize your game in 30 seconds", spots: (n) => `${n} spot(s) left`, balanced: "balanced teams", genericSub: "A game is waiting for you" },
-  pt: { tagline: "Organiza o teu jogo em 30 segundos", spots: (n) => `${n} lugar(es) livre(s)`, balanced: "equipas equilibradas", genericSub: "Um jogo espera por ti" },
-  es: { tagline: "Organiza tu partido en 30 segundos", spots: (n) => `${n} plaza(s) libre(s)`, balanced: "equipos equilibrados", genericSub: "Un partido te espera" },
-  fr: { tagline: "Organise ton match en 30 secondes", spots: (n) => `${n} place(s) libre(s)`, balanced: "équipes équilibrées", genericSub: "Un match t'attend" },
-  de: { tagline: "Organisiere dein Spiel in 30 Sekunden", spots: (n) => `${n} Platz/Plätze frei`, balanced: "ausgeglichene Teams", genericSub: "Ein Spiel wartet auf dich" },
-  it: { tagline: "Organizza la tua partita in 30 secondi", spots: (n) => `${n} posto/i libero/i`, balanced: "squadre equilibrate", genericSub: "Una partita ti aspetta" },
+  en: { tagline: "Organize your game in 30 seconds", spots: (n) => (n === 1 ? "1 spot left" : `${n} spots left`), balanced: "balanced teams", genericSub: "A game is waiting for you" },
+  pt: { tagline: "Organiza o teu jogo em 30 segundos", spots: (n) => (n === 1 ? "1 lugar livre" : `${n} lugares livres`), balanced: "equipas equilibradas", genericSub: "Um jogo espera por ti" },
+  es: { tagline: "Organiza tu partido en 30 segundos", spots: (n) => (n === 1 ? "1 plaza libre" : `${n} plazas libres`), balanced: "equipos equilibrados", genericSub: "Un partido te espera" },
+  fr: { tagline: "Organise ton match en 30 secondes", spots: (n) => (n === 1 ? "1 place libre" : `${n} places libres`), balanced: "équipes équilibrées", genericSub: "Un match t'attend" },
+  de: { tagline: "Organisiere dein Spiel in 30 Sekunden", spots: (n) => (n === 1 ? "1 Platz frei" : `${n} Plätze frei`), balanced: "ausgeglichene Teams", genericSub: "Ein Spiel wartet auf dich" },
+  it: { tagline: "Organizza la tua partita in 30 secondi", spots: (n) => (n === 1 ? "1 posto libero" : `${n} posti liberi`), balanced: "squadre equilibrate", genericSub: "Una partita ti aspetta" },
 };
 const LOCALE_TAGS: Record<OgLocale, string> = { en: "en-GB", pt: "pt-PT", es: "es-ES", fr: "fr-FR", de: "de-DE", it: "it-IT" };
 
 function pickLocale(request: Request): OgLocale {
-  const head = (request.headers.get("accept-language") ?? "").toLowerCase();
-  for (const loc of Object.keys(STRINGS) as OgLocale[]) {
-    if (head.startsWith(loc) || head.includes(`,${loc}`) || head.includes(`;${loc}`)) return loc;
+  // Honour the client's stated order: walk the header's language ranges in
+  // order and take the first we support — English only as the fallback, never
+  // matched early just because it appears later as someone's fallback.
+  const ranges = (request.headers.get("accept-language") ?? "")
+    .split(",")
+    .map((part) => part.split(";")[0].trim().toLowerCase().split("-")[0]);
+  for (const range of ranges) {
+    if (range in STRINGS) return range as OgLocale;
   }
   return "en";
 }

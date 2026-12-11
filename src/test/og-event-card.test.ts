@@ -32,7 +32,7 @@ describe("GET /api/og/events/[id]", () => {
     expect(res.headers.get("content-type")).toContain("image/svg+xml");
     const body = await res.text();
     expect(body).toContain("Tuesday &lt;Futsal&gt; &amp; Friends");
-    expect(body).toContain("10 spot(s) left");
+    expect(body).toContain("10 spots left");
     expect(body).toContain("balanced teams");
     expect(body).not.toContain("<Futsal>");
   });
@@ -48,11 +48,11 @@ describe("GET /api/og/events/[id]", () => {
 
     const body = await (await GET(ctx("og-3"))).text();
     // The conversion suffix always survives…
-    expect(body).toContain("10 spot(s) left");
+    expect(body).toContain("10 spots left");
     expect(body).toContain("balanced teams");
     // …and every rendered line fits its budget instead of clipping mid-word.
     const texts = [...body.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
-    const sub = texts.find((t) => t.includes("spot(s) left"))!;
+    const sub = texts.find((t) => t.includes("spots left"))!;
     expect(sub.length).toBeLessThanOrEqual(64);
     expect(sub.endsWith("balanced teams")).toBe(true); // suffix survives intact
     for (const line of texts.filter((t) => t.includes("Wednesday") || t.includes("Neighbourhood"))) {
@@ -76,6 +76,31 @@ describe("GET /api/og/events/[id]", () => {
     const sub = subLine(body);
     expect(sub.length).toBeLessThanOrEqual(64);
     expect(sub.endsWith(balancedTail)).toBe(true);
+  });
+
+  it("honours the client's preferred language over its English fallback", async () => {
+    await prisma.event.create({
+      data: {
+        id: "og-pt-real", title: "Jogo semanal", location: "Court 1",
+        dateTime: new Date("2026-06-09T18:00:00Z"), maxPlayers: 3, balanced: true,
+      },
+    });
+    const body = await (await GET(ctx("og-pt-real", "pt-PT,pt;q=0.9,en;q=0.8"))).text();
+    expect(body).toContain("equipas equilibradas");
+    expect(body).toContain("3 lugares livres");
+    expect(body).not.toContain("balanced teams");
+  });
+
+  it("uses singular spot wording when exactly one spot is left", async () => {
+    await prisma.event.create({
+      data: {
+        id: "og-one", title: "Almost full", location: "Court 1",
+        dateTime: new Date("2026-06-09T18:00:00Z"), maxPlayers: 1,
+      },
+    });
+    const body = await (await GET(ctx("og-one"))).text();
+    expect(body).toContain("1 spot left");
+    expect(body).not.toContain("spot(s)");
   });
 
   it("counts spots from the current game's active roster, not legacy rows", async () => {
@@ -105,8 +130,8 @@ describe("GET /api/og/events/[id]", () => {
     }
 
     const body = await (await GET(ctx("og-roster"))).text();
-    expect(body).toContain("2 spot(s) left");
-    expect(body).not.toContain("10 spot(s) left");
+    expect(body).toContain("2 spots left");
+    expect(body).not.toContain("10 spots left");
   });
 
   it("withholds a locked event's details behind the generic card", async () => {
