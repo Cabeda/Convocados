@@ -197,9 +197,12 @@ describe("every agent that cannot fetch reads a snapshot instead", () => {
     const steps = workflow("factory-reviewer.yml").reviewer?.steps ?? [];
     const names = steps.map((s) => s.name ?? "");
     const context = steps.find((s) => s.name === "Capture the review context")?.run ?? "";
-    for (const file of ["review-plan.json", "pr.json", "diff.patch", "delta.patch"]) {
+    for (const file of ["review-plan.json", "pr.json", "diff.patch"]) {
       expect(context, `the reviewer reads .factory-context/${file}`).toContain(file);
     }
+    // An empty delta is indistinguishable from "nothing changed"; the reviewer
+    // reads the whole Change instead.
+    expect(context).not.toContain("delta.patch");
     expect(names.indexOf("Capture the review context")).toBeLessThan(
       names.indexOf("Review the Change"),
     );

@@ -840,18 +840,19 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(raw).toContain(".factory-context/diff.patch");
   });
 
-  it("re-reviews the delta, not a head it already read", () => {
+  it("judges the whole Change rather than a scope it cannot verify", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    // A later head pays for the whole Change again unless the prompt starts
-    // from the last signed review. The marker is the receipt the picker uses.
+    // The marker is the receipt the picker verifies with the signing key. The
+    // reviewer holds no key, so a prior-head hint may not narrow what it reads.
     expect(raw).toContain("factory:reviewed:$head:");
-    expect(raw).toContain("priorReview.head");
-    expect(raw).toContain("delta.patch");
-    expect(raw).toContain("that head was already read and signed");
-    // A description-only re-review runs on the same head: the delta is empty,
-    // so the body must be judged against the full diff.
-    expect(raw).toContain("only the description changed since it was read");
+    expect(raw).toContain("unverified hint");
+    expect(raw).toContain("Judge the whole");
     expect(raw).toContain(".factory-context/diff.patch");
+    // A description-only re-review runs on the same head: the code is unchanged,
+    // so the body must be judged against the full diff.
+    expect(raw).toContain("A description-only re-review");
+    // An empty delta would read as "nothing changed"; the input is gone instead.
+    expect(raw).not.toContain("delta.patch");
   });
 });
 

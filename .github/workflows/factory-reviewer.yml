@@ -361,7 +361,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR: ${{ needs.pick.outputs.pr }}
-          HEAD: ${{ steps.current.outputs.expected }}
         run: |
           set -euo pipefail
           mkdir -p .factory-context
@@ -371,13 +370,6 @@ jobs:
           test "$(wc -c < .factory-context/pr.json)" -le 262144
           test "$(wc -c < .factory-context/diff.patch)" -le 524288
           node scripts/factory/review-plan.ts .factory-context/pr.json .factory-context/diff.patch .factory-context/review-plan.json
-          # Delta since the prior reviewed head, so a re-review judges only what moved.
-          : > .factory-context/delta.patch
-          prior="$(jq -r '.priorReview.head // ""' .factory-context/review-plan.json)"
-          if [[ "$prior" =~ ^[0-9a-f]{40}$ && "$prior" != "$HEAD" ]] && git fetch --depth=1 origin "$prior" 2>/dev/null; then
-            git diff "$prior" "$HEAD" > .factory-context/delta.patch || true
-            if [ "$(wc -c < .factory-context/delta.patch)" -gt 524288 ]; then : > .factory-context/delta.patch; fi
-          fi
           printf '%s\n' '.factory-context/' >> .git/info/exclude
       # Lens findings arrive as an artifact from the isolated lenses job
       # (discarded filesystem there; only JSON findings cross over). Absence
@@ -428,15 +420,13 @@ jobs:
             This checkout holds trusted main instructions. The fetched commit is the review target.
 
             Your inputs are the files the workflow captured in `.factory-context/`:
-            `review-plan.json` (changed paths, lens picks, prior review — unverified here, the
-            publishing job is the authority — checks, patch-id), `pr.json` (body, comments,
-            reviews, checks), `diff.patch`, and `delta.patch` (only what moved since the prior
-            reviewed head, when one exists).
-            - Earlier head: start from `delta.patch` — that head was already read and signed;
-              judge what changed since.
-            - This exact head: only the description changed since it was read; judge the
-              new body against the full `diff.patch`.
-            - No prior review: start from `diff.patch`.
+            `review-plan.json` (changed paths, lens picks, a prior review that is an
+            unverified hint — this job holds no signing key — and the checks), `pr.json`
+            (body, comments, reviews, checks) and `diff.patch`, the full Change.
+            Judge the whole `diff.patch` every round; never treat a hint as a scope.
+            When `pr.json` carries an earlier review of this Change, state whether each of
+            its findings is answered. A description-only re-review runs on the same head:
+            the code is unchanged, so judge the new body against the same full diff.
 
             Inspect only the files the diff names, one read each. At most six reads in total, and
             every read must answer a question the diff raised. Do not survey the repository: the
