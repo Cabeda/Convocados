@@ -11,6 +11,8 @@ import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
 import dev.convocados.ui.screen.event.story.nextGameLabelShown
+import dev.convocados.ui.screen.event.story.featuredBoundary
+import dev.convocados.ui.screen.event.story.featuredDisplayInstant
 import dev.convocados.ui.screen.event.story.nextOccurrenceInstant
 import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.countdownOf
@@ -271,6 +273,30 @@ class NextGameLogicTest {
         assertEquals("04:30", tokyo.time)
         assertEquals("11", tokyo.day)
         assertEquals("Mar", gameDateParts(start, "UTC", Locale("pt", "PT")).month.take(3))
+    }
+
+    @Test fun `featured display stays served while live and advances once kickoff passes`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z")
+        val rule = """{"freq":"weekly","interval":1}"""
+        val before = Instant.parse("2026-03-10T19:00:00Z")
+        val after = Instant.parse("2026-03-10T20:00:00Z")
+        // Before kickoff and live: served kickoff, boundary at kickoff / never.
+        assertEquals(start, featuredDisplayInstant(start, rule, false, before, "UTC"))
+        assertEquals(start, featuredDisplayInstant(start, rule, true, after, "UTC"))
+        assertEquals(start, featuredBoundary(start, rule, false, before, "UTC"))
+        assertNull(featuredBoundary(start, rule, true, after, "UTC"))
+        // Retained screen after kickoff: advances; boundary is that occurrence.
+        assertEquals(
+            Instant.parse("2026-03-17T19:30:00Z"),
+            featuredDisplayInstant(start, rule, false, after, "UTC"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-17T19:30:00Z"),
+            featuredBoundary(start, rule, false, after, "UTC"),
+        )
+        // No recurrence: past kickoff stays served, no boundary.
+        assertEquals(start, featuredDisplayInstant(start, null, false, after, "UTC"))
+        assertNull(featuredBoundary(start, null, false, after, "UTC"))
     }
 
     @Test fun `next occurrence advances a past weekly kickoff by whole interval weeks`() {

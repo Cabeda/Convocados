@@ -50,7 +50,9 @@ import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.RecentlyViewedEvent
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.ui.screen.event.story.gameDateParts
-import dev.convocados.ui.screen.event.story.nextOccurrenceInstant
+import dev.convocados.ui.screen.event.story.featuredBoundary
+import dev.convocados.ui.screen.event.story.featuredDisplayInstant
+import kotlinx.coroutines.delay
 import dev.convocados.ui.theme.MatchDaySurface
 import dev.convocados.ui.theme.style
 import dev.convocados.ui.theme.contentMaxWidthDp
@@ -803,17 +805,28 @@ internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
     val live = game.status == "in_progress"
     // Mirror web FeaturedGameCard: a live game shows its served kickoff; a
     // retained upcoming screen past kickoff advances to the next occurrence
-    // instead of presenting yesterday's time as the next game.
-    val date = remember(game.dateTime, game.timezone, locale, game.recurrenceRule, live) {
-        runCatching {
-            val start = Instant.parse(game.dateTime)
-            val display = if (!live && start.isBefore(Instant.now())) {
-                nextOccurrenceInstant(start, game.recurrenceRule, Instant.now(), game.timezone)
-            } else {
-                start
-            }
-            gameDateParts(display.toEpochMilli(), game.timezone, locale)
-        }.getOrNull()
+    // instead of presenting yesterday's time as the next game. The clock
+    // wakes at the next display boundary so a retained screen advances
+    // without a refresh (web recomputes on its 30s poll).
+    val start = remember(game.dateTime) { runCatching { Instant.parse(game.dateTime) }.getOrNull() }
+    val now by produceState(Instant.now(), game.dateTime, game.recurrenceRule, live) {
+        var current = Instant.now()
+        value = current
+        val s = start ?: return@produceState
+        while (true) {
+            val boundary = featuredBoundary(s, game.recurrenceRule, live, current, game.timezone) ?: break
+            delay((boundary.toEpochMilli() - current.toEpochMilli()).coerceAtLeast(0))
+            current = Instant.now()
+            value = current
+        }
+    }
+    val date = remember(game.dateTime, game.timezone, locale, game.recurrenceRule, live, now) {
+        start?.let {
+            gameDateParts(
+                featuredDisplayInstant(it, game.recurrenceRule, live, now, game.timezone).toEpochMilli(),
+                game.timezone, locale,
+            )
+        }
     }
     val spots = (game.maxPlayers - game.playerCount).coerceAtLeast(0)
     MatchDaySurface(Modifier.testTag("featured-game")) {

@@ -178,6 +178,39 @@ fun nextOccurrenceInstant(start: Instant, recurrenceRule: String?, after: Instan
     }
 }
 
+/**
+ * What the featured card shows for an upcoming game as of [now]: the served
+ * kickoff while it is still ahead (or the game is live), else the next
+ * occurrence after [now]. Pure — the composable re-derives it on a boundary
+ * wake so a retained screen advances past kickoff without a refresh.
+ */
+fun featuredDisplayInstant(
+    start: Instant,
+    recurrenceRule: String?,
+    live: Boolean,
+    now: Instant,
+    timezone: String,
+): Instant =
+    if (live || !start.isBefore(now) || recurrenceRule.isNullOrBlank()) {
+        start
+    } else {
+        nextOccurrenceInstant(start, recurrenceRule, now, timezone)
+    }
+
+/** The next instant at which the featured display can change, or null when it never does. */
+fun featuredBoundary(
+    start: Instant,
+    recurrenceRule: String?,
+    live: Boolean,
+    now: Instant,
+    timezone: String,
+): Instant? {
+    if (live) return null
+    if (start.isAfter(now)) return start
+    if (recurrenceRule.isNullOrBlank()) return null
+    return nextOccurrenceInstant(start, recurrenceRule, now, timezone)
+}
+
 /** Per-player share in whole cents, rounded to the nearest cent; 0 when there are no playing slots. */
 fun perPlayerShare(total: Double, maxPlayers: Int): Double {
     if (maxPlayers <= 0) return 0.0
