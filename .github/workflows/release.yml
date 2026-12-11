@@ -244,9 +244,9 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -340,9 +340,9 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -441,9 +441,9 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -544,9 +544,9 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -712,9 +712,9 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
       - name: Deploy scheduler worker to Fly.io
