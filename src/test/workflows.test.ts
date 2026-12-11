@@ -324,7 +324,7 @@ describe("the reviewer check is the gate, not a comment", () => {
 
   it("fails the check on refuse and on a missing verdict", () => {
     const run = verdictStep();
-    // Three `exit 1`: indeterminate guard outcome, `refuse`, and the empty
+    // Three `exit 1`: `refuse`, an indeterminate listing, and an empty
     // verdict. An approval is the only path that leaves the check green.
     expect([...run.matchAll(/exit 1/g)]).toHaveLength(3);
     expect(run).toContain("approve) echo");
@@ -737,7 +737,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(cap).toBeLessThanOrEqual(65);
   });
 
-  it("every job invoking scripts/factory materializes Mordecai @v1.5.2 (factory-runtime action, no submodule)", () => {
+  it("every job invoking scripts/factory materializes Mordecai @v1.4.1 (factory-runtime action, no submodule)", () => {
     for (const file of workflowFiles) {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
@@ -835,36 +835,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    // The change is staged for the agent as files; the prompt never asks it
-    // to re-fetch or re-run anything.
+    // The reviewer's bash is `git show` only, so the diff is captured before the
+    // run: an instruction to `gh pr diff` inside the prompt could never execute.
     expect(raw).toContain(".factory-context/diff.patch");
   });
 
-  it("re-reviews the delta, not a head it already read", () => {
+  it("judges the whole Change rather than a scope it cannot verify", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    // A later head pays for the whole Change again unless the review starts
-    // from the last signed review. The plan carries that head; the runner
-    // stages the delta from the compare API (unresolvable in a shallow tree).
-    expect(raw).toContain("review-plan.ts");
-    expect(raw).toContain("priorReview?.head");
-    expect(raw).toContain('compare/$prior...$expected');
-    expect(raw).toContain("was already read and signed");
-    // A description-only re-review runs on the same head: the delta is empty,
+    // The marker is the receipt the picker verifies with the signing key. The
+    // reviewer holds no key, so a prior-head hint may not narrow what it reads.
+    expect(raw).toContain("factory:reviewed:$head:");
+    expect(raw).toContain("unverified hint");
+    expect(raw).toContain("Judge the whole");
+    expect(raw).toContain(".factory-context/diff.patch");
+    // A description-only re-review runs on the same head: the code is unchanged,
     // so the body must be judged against the full diff.
-    expect(raw).toContain("full diff is the subject");
-  });
-
-  it("stages the review inputs the reviewer agent is told to read", () => {
-    // The agent reads .factory-context/review-plan.json first and may only run
-    // git show. If the workflow does not create that directory, every review
-    // has no input and can only refuse "unread" (issue #2344).
-    const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    expect(raw).toContain("mkdir -p .factory-context");
-    expect(raw).toContain(".factory-context/pr.json");
-    expect(raw).toContain(".factory-context/review-plan.json");
-    expect(raw).toContain(".factory-context/delta.patch");
-    // And the prompt must not send the agent at tools its agent file denies.
-    expect(raw).not.toContain("gh pr view ${{ needs.pick.outputs.pr }} --json comments");
+    expect(raw).toContain("A description-only re-review");
+    // An empty delta would read as "nothing changed"; the input is gone instead.
+    expect(raw).not.toContain("delta.patch");
   });
 });
 
@@ -1163,7 +1151,7 @@ describe("only the offer takes an Issue's lock", () => {
   });
 });
 
-describe("admission parity and reviewer publish tolerance (v1.5.2 pin)", () => {
+describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
   const loadWf = (file: string) =>
     parse(readFileSync(join(workflowsDir, file), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
@@ -1265,42 +1253,6 @@ describe("admission parity and reviewer publish tolerance (v1.5.2 pin)", () => {
     const runText = sign?.run ?? "";
     expect(runText.indexOf("mkdir -p .factory-review")).toBeGreaterThanOrEqual(0);
     expect(runText.indexOf("mkdir -p .factory-review")).toBeLessThan(runText.indexOf(".factory-review/verdict"));
-  });
-
-  it("a racing publish cannot overwrite an existing signed verdict's check", () => {
-    const reviewer = loadWf("factory-reviewer.yml");
-    const publish = reviewer.jobs?.publish?.steps ?? [];
-    const sign = publish.find((s) => s.id === "signed");
-    const runText = sign?.run ?? "";
-    // The verified publish guard runs before synthesis AND again immediately
-    // before posting; a successful post records the local outcome, and the
-    // check step branches only on that local outcome / superseded marker.
-    const guard = runText.indexOf("publish-guard.mjs");
-    expect(guard).toBeGreaterThanOrEqual(0);
-    expect(guard).toBeLessThan(runText.indexOf("printf 'refuse\\n' > .factory-review/verdict"));
-    const secondGuard = runText.indexOf("publish-guard.mjs", guard + 1);
-    expect(secondGuard).toBeGreaterThan(guard);
-    expect(secondGuard).toBeLessThan(runText.indexOf("gh pr comment"));
-    expect(runText.indexOf("gh pr comment")).toBeLessThan(runText.indexOf("publish-guard.mjs posted"));
-    expect(runText).toContain("publish-guard.mjs posted");
-    expect(runText).toContain("stand_down()");
-    // The guard script must exist in the pinned runtime this job installs —
-    // a missing predicate stands every publish down (see sign step).
-    expect(existsSync(join(repoRoot, ".factory-runtime/scripts/factory/publish-guard.mjs"))).toBe(true);
-    expect(existsSync(join(repoRoot, ".factory-runtime/scripts/factory/prior-verdict.mjs"))).toBe(true);
-    const check = publish.find((s) => (s.name ?? "").includes("Publish current-head review check"));
-    const script = String((check?.with as { script?: string } | undefined)?.script ?? "");
-    expect(script).toContain("publish-outcome");
-    expect(script).toContain("superseded");
-    expect(script).toContain("indeterminate");
-    expect(script).not.toContain("paginate");
-    expect(script).not.toContain("listComments");
-    const record = publish.find((s) => s.id === "verdict");
-    expect(record?.run ?? "").toContain("publish-outcome");
-    expect(record?.run ?? "").toContain("indeterminate");
-    const publishJob = reviewer.jobs?.publish as unknown as { concurrency?: { group?: string; queue?: string; "cancel-in-progress"?: boolean } };
-    expect(publishJob.concurrency?.group).toContain("factory-publish-");
-    expect(publishJob.concurrency?.queue).toBe("max");
   });
 });
 

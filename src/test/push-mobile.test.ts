@@ -508,6 +508,27 @@ describe("sendPushToEvent — notification preferences", () => {
     const tokens = getAllFcmTokens();
     expect(tokens).not.toContain("fcm-token-optout-1");
   });
+
+  it("applies digest mode only to the game's organizer, never to a player", async () => {
+    const ownerId = await seedUser("digest-owner", "Owner");
+    const playerId = await seedUser("digest-player", "Player");
+    const eventId = await seedEvent(ownerId, "evt-digest");
+    await prisma.player.create({ data: { name: "Owner", eventId, userId: ownerId, order: 0 } });
+    await prisma.player.create({ data: { name: "Player", eventId, userId: playerId, order: 1 } });
+    await followEvent(ownerId, eventId);
+    await followEvent(playerId, eventId);
+    await prisma.appPushToken.create({ data: { userId: ownerId, token: "fcm-digest-owner", platform: "android" } });
+    await prisma.appPushToken.create({ data: { userId: playerId, token: "fcm-digest-player", platform: "android" } });
+    await prisma.notificationPreferences.create({ data: { userId: ownerId, digestMode: true } });
+    await prisma.notificationPreferences.create({ data: { userId: playerId, digestMode: true } });
+
+    const { sendPushToEvent } = await import("~/lib/push.server");
+    await sendPushToEvent(eventId, "Push Test Game", "notifyPlayerJoined", { name: "Someone" }, `/events/${eventId}`, 5, undefined, "player_joined");
+
+    const tokens = getAllFcmTokens();
+    expect(tokens).not.toContain("fcm-digest-owner");
+    expect(tokens).toContain("fcm-digest-player");
+  });
 });
 
 describe("sendPushToEvent — capacity suffix (#1725)", () => {

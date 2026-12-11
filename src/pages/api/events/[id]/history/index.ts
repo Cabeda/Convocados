@@ -10,7 +10,7 @@ import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
+import { occurrenceRosterNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
@@ -120,7 +120,26 @@ export const GET: APIRoute = async ({ params, request }) => {
     orderBy: { dateTime: "asc" },
     select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true },
   });
-  const eloMap = computeHistoryDeltas(allHistory);
+  // The replay deltas are derived from the same durable lineups the card
+  // serves, so a purged/merged name cannot survive in eloUpdates.
+  const servedTeamsByHistoryId = await servedTeamsSnapshots(
+    event.id,
+    allHistory.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+  );
+  const eloMap = computeHistoryDeltas(
+    allHistory.map((h) => ({ ...h, teamsSnapshot: servedTeamsByHistoryId.get(h.id) ?? null })),
+  );
+
+  // Dates with ANY source Game (played or not): their frozen payments
+  // snapshot must never be served raw — a purge/merge would resurrect
+  // erased names through the fallback below.
+  const existingGameDates = new Set([
+    ...(await prisma.game.findMany({
+      where: { eventId: params.id, ...dateFilter },
+      select: { dateTime: true },
+      take: limit + 500,
+    })).map((g) => g.dateTime.toISOString()),
+  ]);
 
   // Merge legacy GameHistory + new Game rows into a unified response
   // ADR 0016 / 5rhgs71k: when the occurrence's Game exists, its GamePayment
@@ -151,6 +170,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     paymentsSnapshotByDate.set(g.dateTime.toISOString(), projected ?? durable);
   }
 
+  // Past lineups are served from the durable roll whenever the occurrence has a
+  // Game; the frozen GameHistory snapshot is residue and is returned only for a
+  // pre-Game (pre-backfill) row. Without this, a purge/merge that stopped
+  // scrubbing the blob would still render the removed name on the card.
+
   const legacyMapped = history.map((h) => ({
     id: h.id,
     dateTime: h.dateTime.toISOString(),
@@ -166,7 +190,9 @@ export const GET: APIRoute = async ({ params, request }) => {
       ? null
       : paymentsSnapshotByDate.has(h.dateTime.toISOString())
         ? (paymentsSnapshotByDate.get(h.dateTime.toISOString()) ?? null)
-        : h.paymentsSnapshot,
+        : existingGameDates.has(h.dateTime.toISOString())
+          ? null
+          : h.paymentsSnapshot,
     createdAt: h.createdAt.toISOString(),
     source: h.source,
     eloUpdates: hideCompetitive ? null : (eloMap.get(h.id) ?? null),
@@ -278,16 +304,29 @@ export const GET: APIRoute = async ({ params, request }) => {
         paginated.data.map((entry) => ({
           key: entry.id,
           event,
-          latestHistory: { teamsSnapshot: entry.teamsSnapshot, dateTime: new Date(entry.dateTime) },
+          // A history-backed entry is a settled occurrence (its id makes the
+          // frozen-name bridge off-limits); a bare live Game is not.
+          latestHistory: {
+            id: gameHistoryIds.has(entry.id) ? entry.id : undefined,
+            teamsSnapshot: entry.teamsSnapshot,
+            dateTime: new Date(entry.dateTime),
+          },
           allowLiveRoster: liveGameIds.has(entry.id),
         })),
         viewer.id ?? "",
       )
     : null;
-  const data = paginated.data.map((entry) => ({
-    ...entry,
-    viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
-  }));
+  const data = paginated.data.map((entry) => {
+    // Only GameHistory-backed entries are overridden: a bare live Game's
+    // teamsSnapshot already comes from the current draw (teamResults), not the
+    // frozen row this rule governs.
+    const served = gameHistoryIds.has(entry.id) ? servedTeamsByHistoryId.get(entry.id) : undefined;
+    return {
+      ...entry,
+      ...(served !== undefined ? { teamsSnapshot: served } : {}),
+      viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
+    };
+  });
 
   return Response.json({ ...paginated, data });
 };

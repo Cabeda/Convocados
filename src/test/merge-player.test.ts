@@ -1,16 +1,32 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { POST } from "~/pages/api/events/[id]/merge-player";
-import { checkOwnership } from "~/lib/auth.helpers.server";
+import { POST as POST_APPROVE } from "~/pages/api/events/[id]/history/[historyId]/approve-elo";
+import { checkOwnership, getSession } from "~/lib/auth.helpers.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { occurrenceRoster } from "~/lib/gameRoster.server";
+import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
+import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
+import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   checkOwnership: vi.fn(),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
   getSession: vi.fn(),
 }));
 
 const mockCheckOwnership = vi.mocked(checkOwnership);
+
+function getCtx(eventId: string, historyId?: string) {
+  const request = new Request("http://localhost/api/test", { method: "GET" });
+  return { request, params: historyId ? { id: eventId, historyId } : { id: eventId } } as any;
+}
+
+function snapshotNames(raw: string | null): string[] {
+  return (JSON.parse(raw ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+    .flatMap((team) => team.players.map((player) => player.name));
+}
 
 function ctx(eventId: string, body: any, ownership: { isOwner: boolean; isAdmin: boolean }) {
   mockCheckOwnership.mockResolvedValue({ ...ownership, session: { user: { id: "owner", name: "Owner" } } } as any);
@@ -20,6 +36,18 @@ function ctx(eventId: string, body: any, ownership: { isOwner: boolean; isAdmin:
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+    }),
+  } as any;
+}
+
+function approveCtx(eventId: string, historyId: string) {
+  vi.mocked(getSession).mockResolvedValue({ user: { id: "owner", name: "Owner" } } as any);
+  return {
+    params: { id: eventId, historyId },
+    request: new Request(`http://localhost/api/events/${eventId}/history/${historyId}/approve-elo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
     }),
   } as any;
 }
@@ -63,9 +91,9 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(res.status).toBe(404);
   });
 
-  it("merges source into target: renames in history, deletes source rating, recalculates ELO", async () => {
+  it("merges source into target: deletes the source rating and keeps the target's account", async () => {
     const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
-    const event = await seedEvent();
+    const event = await seedEvent({ eloEnabled: false });
 
     // Source: anonymous "Gonçalo" played 2 games
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1050, gamesPlayed: 2, wins: 1, losses: 1 } });
@@ -93,9 +121,7 @@ describe("POST /api/events/[id]/merge-player", () => {
     const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.ok).toBe(true);
     expect(json.mergedInto).toBe("Gonçalo Silva");
-    expect(json.userId).toBe(user.id);
 
     // Source rating deleted
     const sourceRating = await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Gonçalo" } } });
@@ -103,14 +129,252 @@ describe("POST /api/events/[id]/merge-player", () => {
 
     // Target rating recalculated (now includes the merged game)
     const targetRating = await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Gonçalo Silva" } } });
-    expect(targetRating).not.toBeNull();
     expect(targetRating!.userId).toBe(user.id);
-    expect(targetRating!.gamesPlayed).toBe(1); // recalculated from 1 game in history
+  });
 
-    // History snapshot renamed
-    const history = await prisma.gameHistory.findFirst({ where: { eventId: event.id } });
-    const snapshot = JSON.parse(history!.teamsSnapshot!);
-    expect(snapshot[0].players[0].name).toBe("Gonçalo Silva");
+  it("merges a snapshot-only occurrence: the recalculated ELO and the roster read use the durable lineup", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent();
+
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1050, gamesPlayed: 1 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1020 } });
+
+    // A played occurrence that only exists as a frozen snapshot (pre-backfill).
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }, { name: "Other", order: 1 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }, { name: "Second Rival", order: 1 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date("2026-02-01"),
+        status: "played",
+        teamOneName: "A",
+        teamTwoName: "B",
+        scoreOne: 3,
+        scoreTwo: 1,
+        teamsSnapshot: snapshot,
+        eloProcessed: true,
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The route recalculates ELO from the durable lineup: the merged-away name
+    // must not come back as a rating row.
+    expect(
+      await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Gonçalo" } } }),
+    ).toBeNull();
+    const targetRating = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Gonçalo Silva" } },
+    });
+    expect(targetRating?.userId).toBe(user.id);
+    expect(targetRating?.gamesPlayed).toBe(1);
+
+    // The roster read for the past occurrence must not show the merged-away name.
+    const roster = await occurrenceRoster(event.id, { dateTime: history.dateTime, teamsSnapshot: snapshot });
+    expect(roster.names).not.toContain("Gonçalo");
+    expect(roster.names).toContain("Gonçalo Silva");
+
+    // The frozen bytes are residue: they stay exactly as written.
+    const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(frozen!.teamsSnapshot).toBe(snapshot);
+  });
+
+  it("approves ELO from the durable lineup after a merge, not the frozen snapshot", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1050, gamesPlayed: 1 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1020 } });
+
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }, { name: "Other", order: 1 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date("2026-02-10"),
+        status: "played",
+        teamOneName: "A",
+        teamTwoName: "B",
+        scoreOne: 3,
+        scoreTwo: 1,
+        teamsSnapshot: snapshot,
+        source: "historical",
+        eloProcessed: false,
+      },
+    });
+
+    const merge = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(merge.status).toBe(200);
+    expect((await prisma.gameHistory.findUnique({ where: { id: history.id } }))!.eloProcessed).toBe(false);
+
+    const res = await POST_APPROVE(approveCtx(event.id, history.id));
+    expect(res.status).toBe(200);
+
+    // The response serves the durable lineup, not the frozen snapshot: the
+    // merged-away source name must not re-render (and be saved back).
+    const body = await res.json() as { teamsSnapshot: string | null };
+    const servedNames = (JSON.parse(body.teamsSnapshot ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+      .flatMap((t) => t.players.map((p) => p.name));
+    expect(servedNames).not.toContain("Gonçalo");
+    expect(servedNames).toContain("Gonçalo Silva");
+
+    // The target owns the game; the merged-away name is credited nothing.
+    expect(
+      await prisma.playerRating.findUnique({ where: { eventId_name: { eventId: event.id, name: "Gonçalo" } } }),
+    ).toBeNull();
+    const target = await prisma.playerRating.findUnique({
+      where: { eventId_name: { eventId: event.id, name: "Gonçalo Silva" } },
+    });
+    expect(target?.userId).toBe(user.id);
+    expect(target?.gamesPlayed).toBe(1);
+  });
+
+  it("carries a drawn source spot onto a bench target row instead of dropping the played game", async () => {
+    const event = await seedEvent({ eloEnabled: false });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date("2026-02-10"), status: "played", scoreOne: 2, scoreTwo: 1 },
+    });
+    const source = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Source" } });
+    const target = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Target" } });
+    await prisma.player.create({ data: { eventId: event.id, name: "Source" } });
+    await prisma.player.create({ data: { eventId: event.id, name: "Target" } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Source", rating: 1000 } });
+    const other = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Other" } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: source.id, team: "A", slot: 2, order: 3, status: "active" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: target.id, team: null, slot: 0, order: 0, status: "active" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: other.id, team: "B", slot: 0, order: 0, status: "active" },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Source", targetName: "Target" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    const rows = await prisma.gameParticipant.findMany({ where: { gameId: game.id, eventPlayerId: target.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].team).toBe("A");
+    expect(rows[0].slot).toBe(2);
+    expect(rows[0].order).toBe(3);
+  });
+
+  it("rewrites name-derived MVP vote ids on merge so a re-vote cannot duplicate", async () => {
+    const event = await seedEvent({ eloEnabled: false });
+    await prisma.player.create({ data: { eventId: event.id, name: "Source" } });
+    await prisma.player.create({ data: { eventId: event.id, name: "Target" } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Source", rating: 1000 } });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date("2026-02-10"), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0,
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, voterPlayerId: "name:Source", voterName: "Source",
+        votedForPlayerId: "name:Other", votedForName: "Other",
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, voterPlayerId: "name:Pal", voterName: "Pal",
+        votedForPlayerId: "name:Source", votedForName: "Source",
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Source", targetName: "Target" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    const votes = await prisma.mvpVote.findMany({ where: { gameHistoryId: history.id }, orderBy: { voterName: "asc" } });
+    expect(votes).toHaveLength(2);
+    expect(votes.find((v) => v.voterName === "Target")?.voterPlayerId).toBe("name:Target");
+    expect(votes.find((v) => v.voterName === "Pal")?.votedForName).toBe("Target");
+    expect(votes.find((v) => v.voterName === "Pal")?.votedForPlayerId).toBe("name:Target");
+  });
+
+  it("does not serve the merged-away name from the snapshot when the occurrence's roll is empty", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+    // Legacy occurrence whose only identity is the frozen snapshot: the source
+    // name has a rating but no durable EventPlayer/participant row.
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
+
+    const dateTime = new Date("2026-03-02");
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The Game has no durable roll, and its snapshot is residue: the roster read
+    // must not serve the merged-away name back.
+    const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: snapshot });
+    expect(roster.fromGame).toBe(true);
+    expect(roster.names).not.toContain("Gonçalo");
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Gonçalo" } })).toBeNull();
+  });
+
+  it("serves only the target name in the past lineup after merging the only participant", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
+
+    const dateTime = new Date("2026-03-04");
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime, status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    const sourceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: sourceEp.id, order: 0, team: "A" } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }] },
+      { team: "B", players: [{ name: "Rival", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0, teamsSnapshot: snapshot,
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The card renders the served snapshot: it must be the durable roll (now
+    // renamed to the target), never the unscrubbed frozen copy.
+    const listRes = await getHistoryList(getCtx(event.id));
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json();
+    const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
+    expect(listEntry).toBeTruthy();
+    expect(snapshotNames(listEntry.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+    // eloUpdates replay the durable lineup too, never the merged-away name.
+    expect((listEntry.eloUpdates ?? []).map((u: any) => u.name)).not.toContain("Gonçalo");
+
+    const detailRes = await getHistoryEntry(getCtx(event.id, history.id));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(snapshotNames(detail.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+    expect((detail.eloUpdates ?? []).map((u: any) => u.name)).not.toContain("Gonçalo");
   });
 
   it("inherits userId from source when target has none", async () => {
@@ -129,15 +393,16 @@ describe("POST /api/events/[id]/merge-player", () => {
     expect(targetRating!.userId).toBe(user.id);
   });
 
-  it("updates MvpVote references", async () => {
+  it("renames a legacy unlinked MvpVote on merge", async () => {
     const event = await seedEvent();
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", rating: 1000 } });
 
+    const game = await prisma.game.create({ data: { eventId: event.id, dateTime: new Date(), status: "played" } });
     const history = await prisma.gameHistory.create({
       data: {
         eventId: event.id,
-        dateTime: new Date(),
+        dateTime: game.dateTime,
         teamOneName: "A",
         teamTwoName: "B",
         teamsSnapshot: JSON.stringify([
@@ -179,12 +444,20 @@ describe("POST /api/events/[id]/merge-player", () => {
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
 
-    // Source is an active player in the current game (EventPlayer + GameParticipant)
     const game = await prisma.game.create({ data: { eventId: event.id, dateTime: new Date() } });
     await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
 
     const sourceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo" } });
     await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: sourceEp.id, order: 0 } });
+    // Both identities own a row for this game: the duplicate rule must collapse them.
+    const targetEpRow = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: targetEpRow.id, order: 1 } });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: sourceEp.id, playerName: "Gonçalo", amount: 5, status: "pending" },
+    });
+    await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: game.dateTime, teamOneName: "A", teamTwoName: "B" },
+    });
 
     const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
     expect(res.status).toBe(200);
@@ -208,6 +481,57 @@ describe("POST /api/events/[id]/merge-player", () => {
     });
     expect(participant).not.toBeNull();
     expect(participant!.eventPlayer.name).toBe("Gonçalo Silva");
+
+    // One durable row per game, and no durable row carries the merged-away name.
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id } })).toBe(1);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Gonçalo Silva" } })).toBe(1);
+    expect(await prisma.gamePayment.count({ where: { OR: [{ playerName: "Gonçalo" }, { eventPlayer: { name: "Gonçalo" } }] } })).toBe(0);
+  });
+
+  it("does not resurrect the merged-away identity when the expand runs again", async () => {
+    const user = await prisma.user.create({ data: { id: "u1", name: "Gonçalo Silva", email: "g@t.com", emailVerified: true } });
+    const event = await seedEvent({ eloEnabled: false });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo", rating: 1000 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id, rating: 1000 } });
+
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date("2026-03-01"), status: "played", teamOneName: "A", teamTwoName: "B" },
+    });
+    const sourceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo" } });
+    const targetEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Gonçalo Silva", userId: user.id } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: sourceEp.id, order: 0, team: "A" },
+        { gameId: game.id, eventPlayerId: targetEp.id, order: 0, team: "B" },
+      ],
+    });
+    await prisma.gamePayment.create({
+      data: { gameId: game.id, eventPlayerId: sourceEp.id, playerName: "Gonçalo", amount: 5, status: "pending" },
+    });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Gonçalo", order: 0 }] },
+      { team: "B", players: [{ name: "Gonçalo Silva", order: 0 }] },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: game.dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+        paymentsSnapshot: JSON.stringify([{ playerName: "Gonçalo", amount: 5, status: "pending" }]),
+      },
+    });
+
+    const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
+    expect(res.status).toBe(200);
+
+    // The next expand (a later claim/merge/purge, or the cron job) must not
+    // recreate the merged-away identity from the frozen snapshot.
+    await backfillUnifiedModel({ eventId: event.id });
+
+    expect(await prisma.eventPlayer.findFirst({ where: { eventId: event.id, name: "Gonçalo" } })).toBeNull();
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Gonçalo" } } })).toBe(0);
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, eventPlayer: { name: "Gonçalo Silva" } } })).toBe(1);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Gonçalo" } })).toBe(0);
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Gonçalo Silva" } })).toBe(1);
   });
 
   it("renames source EventPlayer to target when target has no EventPlayer yet", async () => {

@@ -5,7 +5,6 @@ import { verifyGoogleIdToken } from "../../../lib/googleToken.server";
 import { backfillGoogleProfileImageFromLogin } from "../../../lib/syncGoogleImage.server";
 import { installMergeCapture, captureDuring } from "../../../lib/mergeCapture.server";
 import { prisma } from "../../../lib/db.server";
-import { getSession } from "../../../lib/auth.helpers.server";
 
 /**
  * Sole-method guard for passkey deletion (#2311, ADR 0040): the plugin's
@@ -25,8 +24,14 @@ async function passkeyDeleteGuard(request: Request): Promise<Response | null> {
   }
   const id = typeof body.id === "string" ? body.id : null;
   if (!id) return null;
-  const session = await getSession(request);
-  const userId = session?.user?.id;
+  // Identity source must be the one the plugin acts on: the session cookie.
+  // getSession() enters its Bearer branch for any non-cvk_ Authorization
+  // header and returns null for an invalid token WITHOUT reaching the cookie
+  // fallback — so a valid cookie plus a garbage Bearer header would fall
+  // through this guard and delete via cookie (reviewer, #2323).
+  await ensureAuthKeysHealthy();
+  const cookieSession = await auth.api.getSession({ headers: request.headers }).catch(() => null);
+  const userId = cookieSession?.user?.id;
   if (!userId) return null;
   const passkey = await prisma.passkey.findFirst({ where: { id, userId } });
   if (!passkey) return null;

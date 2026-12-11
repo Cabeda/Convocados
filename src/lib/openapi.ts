@@ -58,7 +58,8 @@ const notificationPreferenceToggleNames = [
 /** GET answers defaults-only when no row exists, so row metadata is optional. */
 const notificationPreferencesResponseSchema = {
   type: "object",
-  required: ["userId", ...notificationPreferenceToggleNames],
+  // Both branches always answer the digest pair (a stored row, or the column default).
+  required: ["userId", ...notificationPreferenceToggleNames, "digestMode", "digestTime"],
   properties: {
     id: { type: "string" },
     userId: { type: "string" },
@@ -269,6 +270,15 @@ export const openApiSpec = {
         parameters: [eventIdParam],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { allowManualRating: { type: "boolean" } } } } } },
         responses: { "200": { description: "Manual rating updated" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/auto-confirm": {
+      put: {
+        summary: "Toggle auto-confirm for regulars",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { autoConfirmEnabled: { type: "boolean" }, autoConfirmThreshold: { type: "integer", minimum: 2, maximum: 5 } } } } } },
+        responses: { "200": { description: "Auto-confirm updated" }, ...errorResponses },
       },
     },
     "/api/events/{id}/mvp-enabled": {
@@ -2268,9 +2278,13 @@ export const openApiSpec = {
             "application/json": {
               schema: {
                 type: "object",
-                properties: Object.fromEntries(
-                  notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }]),
-                ),
+                properties: {
+                  ...Object.fromEntries(
+                    notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }]),
+                  ),
+                  digestMode: { type: "boolean" },
+                  digestTime: { type: "string", description: "Digest time, HH:MM" },
+                },
               },
             },
           },
