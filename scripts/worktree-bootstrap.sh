@@ -34,13 +34,13 @@ echo "▶ bootstrapping worktree: $ROOT (source: $SOURCE)"
 
 # 0. Materialize the Mordecai runtime at the pinned version: scripts/factory,
 #    .opencode, and factory-kit are symlinks into .factory-runtime and dangle
-#    until it exists. CI does the same via the factory-runtime@v1.5.1 action;
-#    bump MORDECAI_REF together with the @v1.5.1 refs in .github/workflows/.
+#    until it exists. CI does the same via the factory-runtime@v1.5.2 action;
+#    bump MORDECAI_REF together with the @v1.5.2 refs in .github/workflows/.
 #    The materialized ref is recorded in .factory-runtime/.mordecai-ref:
 #    presence alone is not version — a tree cloned at the previous pin must
 #    refresh when MORDECAI_REF moves, or the pre-push gate silently runs the
 #    old runtime while CI runs the new one.
-MORDECAI_REF=v1.5.1
+MORDECAI_REF=v1.5.2
 current_ref=""
 if [ -f .factory-runtime/.mordecai-ref ]; then
   current_ref=$(cat .factory-runtime/.mordecai-ref)
