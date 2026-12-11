@@ -14,8 +14,8 @@ async function seedEvent() {
   });
 }
 
-async function seedGame(eventId: string, at: Date, status = "played") {
-  return prisma.game.create({ data: { eventId, dateTime: at, status } });
+async function seedGame(eventId: string, at: Date, status = "played", teamNames: { teamOneName?: string; teamTwoName?: string } = {}) {
+  return prisma.game.create({ data: { eventId, dateTime: at, status, ...teamNames } });
 }
 
 async function addParticipant(gameId: string, eventId: string, name: string, order: number, status = "active", team: string | null = null) {
@@ -153,6 +153,54 @@ describe("servedTeamsSnapshot", () => {
       .flatMap((team) => team.players.map((p) => p.name));
     expect(names).toEqual(["Drawn Dana", "Drawn Drew"]);
     expect(names).not.toContain("Bench Ben");
+  });
+
+  it("serves teamOne first even when teamTwoName sorts first alphabetically (Zebras/Ants)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Zebras", teamTwoName: "Ants" });
+    await addParticipant(game.id, event.id, "Zebra Zoe", 0, "active", "Zebras");
+    await addParticipant(game.id, event.id, "Zebra Zak", 1, "active", "Zebras");
+    await addParticipant(game.id, event.id, "Ant Andy", 0, "active", "Ants");
+    await addParticipant(game.id, event.id, "Ant Anna", 1, "active", "Ants");
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Zebras", players: [{ name: "Zebra Zoe", order: 0 }, { name: "Zebra Zak", order: 1 }] },
+        { team: "Ants", players: [{ name: "Ant Andy", order: 0 }, { name: "Ant Anna", order: 1 }] },
+      ]),
+    });
+
+    // teams[0] is the scoreOne side for computeHistoryDeltas: alphabetical
+    // group order would credit the losing Ants with the win.
+    expect(JSON.parse(served ?? "null")).toEqual([
+      { team: "Zebras", players: [{ name: "Zebra Zoe", order: 0, slot: null }, { name: "Zebra Zak", order: 1, slot: null }] },
+      { team: "Ants", players: [{ name: "Ant Andy", order: 0, slot: null }, { name: "Ant Anna", order: 1, slot: null }] },
+    ]);
+  });
+
+  it("borrows the frozen grouping in frozen order when no durable row carries a team (Zebras/Ants)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    // Ants inserted first: insertion/alphabetical order must not win over the
+    // frozen draw order, whose first side is teamOne.
+    await addParticipant(game.id, event.id, "Ant Andy", 0);
+    await addParticipant(game.id, event.id, "Zebra Zoe", 1);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Zebras", players: [{ name: "Zebra Zoe", order: 1 }] },
+        { team: "Ants", players: [{ name: "Ant Andy", order: 0 }] },
+      ]),
+    });
+
+    expect(JSON.parse(served ?? "null")).toEqual([
+      { team: "Zebras", players: [{ name: "Zebra Zoe", order: 1, slot: null }] },
+      { team: "Ants", players: [{ name: "Ant Andy", order: 0, slot: null }] },
+    ]);
   });
 
   it("borrows the frozen grouping when no durable row carries a team (pre-sync draw)", async () => {

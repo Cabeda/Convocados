@@ -90,8 +90,15 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
   });
   if (rating && rating.gamesPlayed > 0) return true;
 
+  // Same active-row definition as activeParticipantsWhere: a pending row is
+  // an invite ghost that never joined the roster or draw, and an archived
+  // row is off the roster — neither is settled history. Counting either
+  // would refuse a claim for a guest who never played (their rating above
+  // already covers anyone with actual settled results).
   const settled = await prisma.gameParticipant.findFirst({
     where: {
+      archivedAt: null,
+      status: { not: "pending" },
       eventPlayer: { eventId, name },
       game: {
         eventId,

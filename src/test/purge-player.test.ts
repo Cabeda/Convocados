@@ -482,6 +482,52 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     expect(JSON.stringify(list)).not.toContain("Bench Ben");
   });
 
+  it("credits the winning side in eloUpdates when teamOneName sorts after teamTwoName (Zebras/Ants)", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-11");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 2, scoreTwo: 0, teamOneName: "Zebras", teamTwoName: "Ants" },
+    });
+    for (const [name, order, team] of [["Zebra Zoe", 0, "Zebras"], ["Zebra Zak", 1, "Zebras"], ["Ant Andy", 0, "Ants"], ["Ant Anna", 1, "Ants"]] as const) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order, team } });
+    }
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "Zebras", teamTwoName: "Ants", scoreOne: 2, scoreTwo: 0,
+        teamsSnapshot: JSON.stringify([
+          { team: "Zebras", players: [{ name: "Zebra Zoe", order: 0 }, { name: "Zebra Zak", order: 1 }] },
+          { team: "Ants", players: [{ name: "Ant Andy", order: 0 }, { name: "Ant Anna", order: 1 }] },
+        ]),
+      },
+    });
+
+    // Zebras (teamOne) won 2-0: they are teams[0] and their deltas are positive.
+    const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    const servedTeams = JSON.parse(detail.teamsSnapshot) as Array<{ team: string }>;
+    expect(servedTeams.map((t) => t.team)).toEqual(["Zebras", "Ants"]);
+    const deltaByName = new Map((detail.eloUpdates ?? []).map((u: any) => [u.name, u.delta]));
+    expect(deltaByName.get("Zebra Zoe")).toBeGreaterThan(0);
+    expect(deltaByName.get("Zebra Zak")).toBeGreaterThan(0);
+    expect(deltaByName.get("Ant Andy")).toBeLessThan(0);
+    expect(deltaByName.get("Ant Anna")).toBeLessThan(0);
+
+    const listRes = await getHistoryList(getCtx("e-purge"));
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json();
+    const entry = list.data.find((e: any) => e.id === history.id);
+    expect(entry).toBeTruthy();
+    expect(JSON.parse(entry.teamsSnapshot).map((t: any) => t.team)).toEqual(["Zebras", "Ants"]);
+    const listDeltaByName = new Map((entry.eloUpdates ?? []).map((u: any) => [u.name, u.delta]));
+    expect(listDeltaByName.get("Zebra Zoe")).toBeGreaterThan(0);
+    expect(listDeltaByName.get("Ant Andy")).toBeLessThan(0);
+  });
+
   it("deletes the purged player's MVP votes (as voter and voted-for) only in that event", async () => {
     await seedOwnerAndEvent();
     await prisma.player.create({ data: { name: "Alice", eventId: "e-purge", createdAt: new Date() } });
@@ -589,6 +635,17 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const patchBody = await patchRes.json();
     expect(snapshotNames(patchBody.teamsSnapshot)).toEqual(["Charlie", "Bob"]);
     expect(JSON.stringify(patchBody)).not.toContain("Alice");
+
+    // The cost edit is the third PATCH return: its served response and its
+    // legacy PlayerPayment upserts must also stay off the purged name.
+    const eventCost = await prisma.eventCost.create({
+      data: { eventId: "e-purge", totalAmount: 15, currency: "EUR" },
+    });
+    const costRes = await patchHistoryEntry(patchCtx("e-purge", history.id, { costTotalAmount: 20 }));
+    expect(costRes.status).toBe(200);
+    expect(await costRes.text()).not.toContain("Alice");
+    const legacyPayments = await prisma.playerPayment.findMany({ where: { eventCostId: eventCost.id } });
+    expect(legacyPayments.map((p) => p.playerName).sort()).toEqual(["Bob", "Charlie"]);
 
     // The frozen row itself is still residue: projecting the response must
     // not rewrite it.

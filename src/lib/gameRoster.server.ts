@@ -109,9 +109,12 @@ const SERVED_SNAPSHOT_SELECT = {
   dateTime: true,
   createdAt: true,
   teamOneName: true,
+  teamTwoName: true,
   participants: {
     where: { archivedAt: null, status: { not: "pending" } },
-    orderBy: [{ team: "asc" as const }, { slot: "asc" as const }, { order: "asc" as const }],
+    // Not team asc: group order is decided in teamsSnapshotFromGame from the
+    // Game's teamOne/teamTwo names, never alphabetically (see there).
+    orderBy: [{ slot: "asc" as const }, { order: "asc" as const }],
     select: { team: true, slot: true, order: true, eventPlayer: { select: { name: true } } },
   },
 };
@@ -126,6 +129,7 @@ const SERVED_SNAPSHOT_SELECT = {
 export function teamsSnapshotFromGame(
   game: {
     teamOneName: string | null;
+    teamTwoName?: string | null;
     participants: DurableParticipant[];
   },
   frozenSnapshot?: string | null,
@@ -135,6 +139,7 @@ export function teamsSnapshotFromGame(
   // snapshot's team per name, still restricted to durable rows so a purged
   // or merged-away name cannot come back through it.
   const frozenTeamByName = new Map<string, string>();
+  const frozenTeamOrder: string[] = [];
   if (frozenSnapshot) {
     try {
       const teams = JSON.parse(frozenSnapshot) as Array<{ team?: string; players?: Array<{ name?: string }> }>;
@@ -142,6 +147,7 @@ export function teamsSnapshotFromGame(
         for (const team of teams) {
           const teamName = team.team?.trim();
           if (!teamName) continue;
+          if (!frozenTeamOrder.includes(teamName)) frozenTeamOrder.push(teamName);
           for (const player of team.players ?? []) {
             const key = normalizeName(player.name);
             if (key && !frozenTeamByName.has(key)) frozenTeamByName.set(key, teamName);
@@ -172,7 +178,29 @@ export function teamsSnapshotFromGame(
     groups.set(team, rows);
   }
   if (groups.size === 0) return null;
-  return JSON.stringify([...groups.entries()].map(([team, players]) => ({ team, players })));
+  // teams[0] is the scoreOne side for computeHistoryDeltas, so group order is
+  // score order, never alphabetical or insertion order: teamOne first, then
+  // teamTwo (mirror lineupFromGame), then the frozen draw order for a roll
+  // that borrowed its grouping, then whatever remains in roll order.
+  const orderedTeams: string[] = [];
+  const pushTeam = (team: string | null | undefined) => {
+    const key = team?.trim();
+    if (key && groups.has(key) && !orderedTeams.includes(key)) orderedTeams.push(key);
+  };
+  const oneName = game.teamOneName?.trim() ?? null;
+  const twoName = game.teamTwoName?.trim() ?? null;
+  if (oneName && groups.has(oneName)) {
+    pushTeam(oneName);
+    pushTeam(twoName);
+  } else if (twoName && groups.has(twoName) && groups.size === 2) {
+    // Only teamTwo is recorded: the other side is teamOne.
+    for (const key of groups.keys()) if (key !== twoName) pushTeam(key);
+    pushTeam(twoName);
+  }
+  for (const team of frozenTeamOrder) pushTeam(team);
+  pushTeam(twoName);
+  for (const key of groups.keys()) pushTeam(key);
+  return JSON.stringify(orderedTeams.map((team) => ({ team, players: groups.get(team)! })));
 }
 
 /**

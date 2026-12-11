@@ -744,6 +744,51 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect((await testPrisma.eventPlayer.findUnique({ where: { id: anon.id } }))?.userId).toBeNull();
   });
 
+  it("lets a locked-event claim proceed when the only settled-game row is a pending invite ghost", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: new Date(), status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    const anon = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Anon" } });
+    // A pending invite ghost was never part of the roster or the draw, and
+    // there is no rating row: this identity never played (gamesPlayed 0).
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: anon.id, order: 0, status: "pending" },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(200);
+    const player = await testPrisma.player.findUnique({ where: { id: p.id } });
+    expect(player?.userId).toBe(user.id);
+    expect(player?.name).toBe("Test User");
+  });
+
+  it("lets a locked-event claim proceed when the only settled-game row is archived", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: new Date(), status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    const anon = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Anon" } });
+    // An archived row is off the roster (a pre-game removal): never played.
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: anon.id, order: 0, archivedAt: new Date() },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(200);
+    const player = await testPrisma.player.findUnique({ where: { id: p.id } });
+    expect(player?.userId).toBe(user.id);
+    expect(player?.name).toBe("Test User");
+  });
+
   it("refuses to move a settled PlayerRating for event-level access on a locked event", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);
