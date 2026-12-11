@@ -41,9 +41,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -76,14 +76,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -121,9 +121,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24

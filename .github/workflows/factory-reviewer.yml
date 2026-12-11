@@ -59,9 +59,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -146,15 +146,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -287,9 +287,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       - name: Set the committer identity
         # The action commits whatever the agent leaves in the tree — now
         # including the Reviewer's verdict file — so every agent workflow needs
@@ -314,7 +314,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -449,9 +449,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
-          ref: v1.3.14
+          ref: v1.4.1
       # continue-on-error mirrors the lenses download: a dead reviewer leaves
       # no artifact, and publishing must still mint and synthesize the refuse.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -461,7 +461,7 @@ jobs:
           path: .factory-review
       - name: Mint review publishing token
         id: publisher
-        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
