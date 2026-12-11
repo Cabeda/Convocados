@@ -351,6 +351,34 @@ jobs:
             echo "current=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Reviewer::superseded — a newer push ($latest) owns this review"
           fi
+      # The pinned reviewer reads its inputs from `.factory-context/` and has no
+      # bash beyond `git show`: without this step it cannot see the diff, the PR
+      # body, or which paths changed — Issue #2339's implementer run blocked for
+      # the same reason. The diff comes from `gh pr diff` because the shallow
+      # checkout has no merge base to compute `base...head` locally.
+      - name: Capture the review context
+        if: steps.current.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ needs.pick.outputs.pr }}
+          HEAD: ${{ steps.current.outputs.expected }}
+        run: |
+          set -euo pipefail
+          mkdir -p .factory-context
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json number,headRefOid,baseRefOid,title,body,comments,reviews,statusCheckRollup,closingIssuesReferences > .factory-context/pr.json
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > .factory-context/diff.patch
+          test "$(wc -c < .factory-context/pr.json)" -le 262144
+          test "$(wc -c < .factory-context/diff.patch)" -le 524288
+          node scripts/factory/review-plan.ts .factory-context/pr.json .factory-context/diff.patch .factory-context/review-plan.json
+          # Delta since the prior reviewed head, so a re-review judges only what moved.
+          : > .factory-context/delta.patch
+          prior="$(jq -r '.priorReview.head // ""' .factory-context/review-plan.json)"
+          if [[ "$prior" =~ ^[0-9a-f]{40}$ && "$prior" != "$HEAD" ]] && git fetch --depth=1 origin "$prior" 2>/dev/null; then
+            git diff "$prior" "$HEAD" > .factory-context/delta.patch || true
+            if [ "$(wc -c < .factory-context/delta.patch)" -gt 524288 ]; then : > .factory-context/delta.patch; fi
+          fi
+          printf '%s\n' '.factory-context/' >> .git/info/exclude
       # Lens findings arrive as an artifact from the isolated lenses job
       # (discarded filesystem there; only JSON findings cross over). Absence
       # is normal: no lens picked, a lens failed, or the pre-picker bootstrap.
@@ -385,7 +413,8 @@ jobs:
             failure each one causes. Review one-way changes for correctness and identify the
             owner-controlled merge decision. Refuse concrete defects or unresolved owner decisions;
             a one-way classification alone is not a defect. The merge controller enforces that boundary.
-            Read the PR body and owner-authored decision comments with their author metadata.
+            Read the PR body and owner-authored decision comments, with their author
+            metadata, in `.factory-context/pr.json`.
 
             Expert lens findings, when present, are JSON files at `.factory-lenses/<lens>.json`,
             produced before this step by isolated lens runs the workflow picked from the diff's
@@ -398,14 +427,15 @@ jobs:
             Read candidate files with `git show ${{ steps.current.outputs.expected }}:<path>`.
             This checkout holds trusted main instructions. The fetched commit is the review target.
 
-            Find the last signed review marker in the Change's comments:
-            `gh pr view ${{ needs.pick.outputs.pr }} --json comments --jq '.comments[].body' | grep -o 'factory:reviewed:[0-9a-f]*' | tail -1`.
-            - Earlier head: start from the delta since it —
-              `gh api -H "Accept: application/vnd.github.v3.diff" repos/${{ github.repository }}/compare/<sha>...${{ steps.current.outputs.expected }}`
-              — because that head was already read and signed; judge what changed since.
-            - This exact head: only the description changed since it was read; judge the new body
-              against the full diff (`gh pr diff ${{ needs.pick.outputs.pr }}`).
-            - No marker: start from `gh pr diff ${{ needs.pick.outputs.pr }}`.
+            Your inputs are the files the workflow captured in `.factory-context/`:
+            `review-plan.json` (changed paths, lens picks, prior signed review, checks,
+            patch-id), `pr.json` (body, comments, reviews, checks), `diff.patch`, and
+            `delta.patch` (only what moved since the prior reviewed head, when one exists).
+            - Earlier head: start from `delta.patch` — that head was already read and
+              signed; judge what changed since.
+            - This exact head: only the description changed since it was read; judge the
+              new body against the full `diff.patch`.
+            - No prior review: start from `diff.patch`.
 
             Inspect only the files the diff names, one read each. At most six reads in total, and
             every read must answer a question the diff raised. Do not survey the repository: the
