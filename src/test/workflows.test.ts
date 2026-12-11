@@ -12,7 +12,7 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -32,7 +32,7 @@ interface Workflow {
 interface WorkflowJob {
   uses?: string;
   permissions?: Record<string, unknown> | string;
-  steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
+  steps?: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }>;
 }
 
 const workflowFiles = readdirSync(workflowsDir)
@@ -211,7 +211,6 @@ describe("master-bot action references are immutable", () => {
     ".github/workflows/factory-daily.yml", ".github/workflows/factory-operations.yml",
     ".github/workflows/factory-reviewer.yml", ".github/workflows/factory-setup.yml",
     ".github/workflows/factory-decisions.yml",
-    ".github/actions/factory-token/action.yml",
   ];
   it.each(files)("%s requires full commit SHAs for every remote action", file => {
     const doc = parse(readFileSync(join(repoRoot, file), "utf8")) as Workflow & {
@@ -379,8 +378,12 @@ describe("a run never leaves the checkout", () => {
   for (const agent of ["reviewer", "fixer"]) {
     it(`tells the ${agent} not to write outside the repository`, () => {
       const prompt = readFileSync(join(repoRoot, ".opencode", "agents", `${agent}.md`), "utf8");
-      expect(prompt).toContain("Never touch a path outside this checkout");
-      expect(prompt).toContain("/tmp");
+      // Prose instruction, or the stronger frontmatter form: external
+      // directories (including /tmp scratch) are denied outright.
+      const guarded =
+        prompt.includes("Never touch a path outside this checkout") ||
+        prompt.includes("external_directory: deny");
+      expect(guarded).toBe(true);
     });
   }
 });
@@ -514,7 +517,7 @@ describe("the merge gate and the Reviewer's verdict", () => {
 
   it("lets the Reviewer write the verdict file and nothing else", () => {
     const raw = readFileSync(join(process.cwd(), ".opencode/agents/reviewer.md"), "utf8");
-    expect(raw).toContain('".factory-review/**": allow');
+    expect(raw).toContain('".factory-review/*": allow');
   });
 });
 
@@ -556,7 +559,7 @@ describe("the retired explored-Issue worker cannot bypass ready admission", () =
 
   it("feeds the validated queue from the heartbeat, as workflow_dispatch", () => {
     const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
-    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).toContain('gh workflow run factory-issue.yml --repo "$repo" --ref "$ref" -f issue="$ready_issue"');
     expect(wake).not.toContain("dispatch factory-fix.yml");
     expect(wake).toContain("dispatch factory-reviewer.yml 1");
     expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
@@ -725,29 +728,131 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     });
     const step = doc.jobs?.reviewer?.steps?.find((s) => s.name === "Review the Change");
     // 12 was fitted to docs-only diffs and killed real code reviews mid-read;
-    // 20 still halves the old 25.
+    // 20 still halves the old 25. The Mordecai migration diff (a whole vendored
+    // factory tree deleted for the runtime extraction) killed two reviews mid-read at
+    // 20 as well; 60 buys a verdict on migration-scale diffs, still bounded
+    // by the reviewer job's 75-minute backstop.
     const cap = step?.["timeout-minutes"] ?? 0;
     expect(cap).toBeGreaterThanOrEqual(15);
-    expect(cap).toBeLessThanOrEqual(20);
+    expect(cap).toBeLessThanOrEqual(65);
+  });
+
+  it("every job invoking scripts/factory materializes Mordecai @v1.4.1 (factory-runtime action, no submodule)", () => {
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const steps = job.steps ?? [];
+        const invokesFactory = steps.some(
+          (s) => typeof s.run === "string" && /(scripts\/factory\/|pnpm test|vitest)/.test(s.run),
+        );
+        if (!invokesFactory) continue;
+        const hasRuntime = steps.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@"));
+        expect(hasRuntime, `${file} job ${jobName} invokes scripts/factory without the factory-runtime action`).toBe(true);
+      }
+    }
+  });
+
+  it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
+    const PIN_SHA = "1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500";
+    const PIN_TAG = "v1.4.1";
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      // Raw scan: YAML comments are not parsed values, so pin comments are
+      // checked textually — every Mordecai pin carries this SHA, and any
+      // version comment present names this tag.
+      for (const match of raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@([0-9a-f]{40})(?:\s+#\s+(v[\d.]+))?/g)) {
+        expect(match[1], `${file} pin sha`).toBe(PIN_SHA);
+        if (match[2]) expect(match[2], `${file} pin comment`).toBe(PIN_TAG);
+      }
+      const doc = parse(raw) as Workflow;
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.startsWith("Cabeda/mordecai/")) continue;
+          expect(step.uses, `${file} ${jobName} pin`).toBe(
+            `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
+          );
+          const ref = step.with?.ref;
+          if (ref !== undefined) {
+            expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
+          }
+        }
+      }
+    }
+    for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
+      expect(readFileSync(join(repoRoot, script), "utf8"), script).toContain(`MORDECAI_REF=${PIN_TAG}`);
+    }
+  });
+
+  it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      expect(raw, `${file} still references git submodules`).not.toContain("submodules:");
+      expect(raw, `${file} still references git submodules`).not.toContain("git submodule");
+      expect(raw, `${file} still references git submodules`).not.toContain("--recurse-submodules");
+    }
+    expect(existsSync(join(repoRoot, ".gitmodules")), ".gitmodules must not exist once Mordecai is consumed by ref").toBe(false);
+  });
+
+  it("no step carries an empty `with:` mapping (GitHub rejects the file at load time)", () => {
+    // A `with:` left childless by scripted edits parses as null in YAML — and
+    // GitHub refuses the whole workflow file, so no `CI` check is ever
+    // created for the head. The yaml package cannot see this; assert shape.
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
+      const steps = Object.values(doc.jobs ?? {}).flatMap((job) => job.steps ?? []);
+      for (const [index, step] of steps.entries()) {
+        if (!("with" in step)) continue;
+        const withValue = (step as { with?: unknown }).with;
+        expect(
+          withValue !== null && typeof withValue === "object" && Object.keys(withValue).length > 0,
+          `${file} step ${index} (${String(step.uses ?? step.run ?? "?")}) has an empty with: mapping`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("the closing-keyword helper copies agree (runtime vs required check)", () => {
+    const consumer = readFileSync(join(repoRoot, "scripts/check-pr-closing-keyword.mjs"), "utf8");
+    const runtime = readFileSync(join(repoRoot, ".factory-runtime/scripts/check-pr-closing-keyword.mjs"), "utf8");
+    expect(runtime, "Mordecai copy diverged from scripts/check-pr-closing-keyword.mjs — sync them").toBe(consumer);
+  });
+
+  it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
+    const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
+    expect(script).toContain("MORDECAI_REF=v1.4.1");
+    expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
+    expect(hooks).toContain("MORDECAI_REF=v1.4.1");
+    expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    // Presence is not version: both scripts record the materialized ref and
+    // re-clone when it differs, so a pin bump cannot leave a stale runtime
+    // silently serving the pre-push gate.
+    expect(script).toContain(".factory-runtime/.mordecai-ref");
+    expect(hooks).toContain(".factory-runtime/.mordecai-ref");
   });
 
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    // The reviewer's bash is `git show` only, so the diff is captured before the
+    // run: an instruction to `gh pr diff` inside the prompt could never execute.
+    expect(raw).toContain(".factory-context/diff.patch");
   });
 
-  it("re-reviews the delta, not a head it already read", () => {
+  it("judges the whole Change rather than a scope it cannot verify", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    // A later head pays for the whole Change again unless the prompt starts
-    // from the last signed review. The marker is the receipt the picker uses.
-    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
-    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
-    expect(raw).toContain("that head was already read and signed");
-    // A description-only re-review runs on the same head: the delta is empty,
+    // The marker is the receipt the picker verifies with the signing key. The
+    // reviewer holds no key, so a prior-head hint may not narrow what it reads.
+    expect(raw).toContain("factory:reviewed:$head:");
+    expect(raw).toContain("unverified hint");
+    expect(raw).toContain("Judge the whole");
+    expect(raw).toContain(".factory-context/diff.patch");
+    // A description-only re-review runs on the same head: the code is unchanged,
     // so the body must be judged against the full diff.
-    expect(raw).toContain("only the description changed since it was read");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    expect(raw).toContain("A description-only re-review");
+    // An empty delta would read as "nothing changed"; the input is gone instead.
+    expect(raw).not.toContain("delta.patch");
   });
 });
 
@@ -1023,21 +1128,131 @@ describe("only the offer takes an Issue's lock", () => {
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
   it("keys the lock on the Issue for the offer and on the run for any other label", () => {
+    // The offer is dispatch, a ready-label event, or an owner issue opened
+    // and queued by intake. The label comparison is exact equality against
+    // the configured label, not a substring match.
     expect(squash(doc().concurrency?.group)).toBe(
-      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.label.name, 'ready-for-agent')) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
+      "factory-issue-${{ (github.event_name == 'workflow_dispatch' || github.event.action == 'opened' || (github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent'))) && (github.event.issue.number || inputs.issue) || format('noise-{0}', github.run_id) }}",
     );
     expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
   it("holds the lock under the predicate the work jobs run under", () => {
-    const predicate = "(github.event_name == 'workflow_dispatch') || contains(github.event.label.name, 'ready-for-agent')";
+    // Work jobs no longer repeat the event predicate: they run only when the
+    // admit job — the one place the offer predicate lives — says so.
     for (const job of ["factory", "deliver"]) {
-      // The jobs wrap the dispatch clause in its own parentheses; compare the
-      // meaning, not the bracketing.
-      expect(squash(doc().jobs?.[job]?.if).replace(/[()]/g, "")).toContain(
-        predicate.replace(/[()]/g, ""),
+      expect(squash(doc().jobs?.[job]?.if), `${job} must gate on admit`).toContain(
+        "needs.admit.outputs.run == 'true'",
       );
     }
+    const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
+    expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
+    expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
+  });
+});
+
+describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
+  const loadWf = (file: string) =>
+    parse(readFileSync(join(workflowsDir, file), "utf8")) as {
+      jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
+    };
+  const factoryEntries = (step: { env?: Record<string, string> }) =>
+    Object.entries(step.env ?? {}).filter(([k]) => k.startsWith("FACTORY_"));
+
+  it("binds the same FACTORY_* admission inputs, with the same values, in every wake caller and admit", () => {
+    const issue = loadWf("factory-issue.yml");
+    const admitStep = issue.jobs?.admit?.steps?.find((s) => s.id === "admit");
+    const claimStep = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    expect(admitStep).toBeTruthy();
+    // The admission env set is pinned by name: adding a knob means binding it
+    // everywhere (FACTORY_CONCURRENT_CHANGES is not one — FACTORY_MAX_IN_FLIGHT
+    // is the admission cap knob; the loader maps the former into the same
+    // config field only as a fallback when the latter is unset).
+    expect(factoryEntries(admitStep!).map(([k]) => k).sort()).toEqual([
+      "FACTORY_ACTIVE_HOURS", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS",
+      "FACTORY_MAX_IN_FLIGHT", "FACTORY_READY_LABEL", "FACTORY_RISK_LABELS",
+    ]);
+    let wakeCallers = 0;
+    for (const file of workflowFiles) {
+      const wf = loadWf(file);
+      for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (!(step.run ?? "").includes("wake.sh")) continue;
+          wakeCallers++;
+          const wakeEntries = new Map(factoryEntries(step));
+          for (const [key, value] of factoryEntries(admitStep!)) {
+            expect(wakeEntries.get(key), `${file} job ${jobName} must bind ${key} to the admit value`).toBe(value);
+          }
+        }
+      }
+    }
+    expect(wakeCallers).toBeGreaterThanOrEqual(2);
+    // The claim step reads the same queue admission decided from: its
+    // queue-shaping vars must match admit's values exactly.
+    for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
+      expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+    }
+  });
+
+  it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {
+    const consumer = readdirSync(join(repoRoot, "scripts/factory")).sort();
+    const runtime = readdirSync(join(repoRoot, ".factory-runtime/scripts/factory")).sort();
+    expect(consumer).toEqual(runtime);
+    // gate.sh is the one real consumer file; every sibling is a symlink
+    // into the materialized runtime (a dangling/missing link fails here).
+    expect(lstatSync(join(repoRoot, "scripts/factory/gate.sh")).isSymbolicLink()).toBe(false);
+    for (const name of consumer) {
+      if (name === "gate.sh") continue;
+      expect(lstatSync(join(repoRoot, "scripts/factory", name)).isSymbolicLink(), name).toBe(true);
+    }
+  });
+
+  it("every config-resolving job sparse-checks-out factory.yaml", () => {
+    // loadConfig falls back to the runtime's own factory.yaml when the
+    // consumer file is absent from a sparse checkout — the CLA allowlist
+    // would exempt the wrong bot identity. Pin the checkout shape.
+    for (const file of workflowFiles) {
+      const wf = loadWf(file);
+      for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
+        const runs = (job.steps ?? []).map((s) => s.run ?? "").join("\n");
+        if (!/wake\.sh|admission\.ts|claAllowlist|config\.mjs|doctor\.mjs/.test(runs)) continue;
+        for (const step of job.steps ?? []) {
+          const sparse = step.with?.["sparse-checkout"];
+          if (sparse === undefined) continue;
+          expect(String(sparse).split("\n").map((l) => l.trim()), `${file} job ${jobName}`)
+            .toContain("factory.yaml");
+        }
+      }
+    }
+  });
+
+  it("serialises admit decide+claim across issues", () => {
+    const issue = loadWf("factory-issue.yml") as unknown as {
+      jobs?: Record<string, { concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string } }>;
+    };
+    expect(issue.jobs?.admit?.concurrency?.group).toBe("factory-admit");
+    expect(issue.jobs?.admit?.concurrency?.["cancel-in-progress"]).toBe(false);
+    // queue:max lets a whole heartbeat batch pend serially; the default
+    // one-pending slot would cancel the middle admit of a 3-issue batch.
+    expect(issue.jobs?.admit?.concurrency?.queue).toBe("max");
+  });
+
+  it("leases the issue only after admission says run", () => {
+    const issue = loadWf("factory-issue.yml");
+    const claim = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    expect(claim).toBeTruthy();
+    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+  });
+
+  it("tolerates a missing review artifact so publishing can synthesize the refuse", () => {
+    const reviewer = loadWf("factory-reviewer.yml");
+    const publish = reviewer.jobs?.publish?.steps ?? [];
+    const download = publish.find((s) => (s.uses ?? "").includes("download-artifact"));
+    expect(download?.["continue-on-error"]).toBe(true);
+    const sign = publish.find((s) => s.id === "signed");
+    const runText = sign?.run ?? "";
+    expect(runText.indexOf("mkdir -p .factory-review")).toBeGreaterThanOrEqual(0);
+    expect(runText.indexOf("mkdir -p .factory-review")).toBeLessThan(runText.indexOf(".factory-review/verdict"));
   });
 });
 

@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -58,6 +59,17 @@ import dev.convocados.util.openInCustomTab
 
 data class BottomNavItem(val route: String, val label: String, val icon: @Composable () -> Unit)
 
+/**
+ * Back that always moves somewhere: pop when there is somewhere to pop to, else go to the fallback.
+ * A signed-out event link is the graph root (#2182), where a plain `popBackStack()` returns false and
+ * the header arrow would be a dead control — there, the fallback is Login (Games needs a session).
+ */
+fun backOrFallback(navController: NavController, fallbackRoute: String) {
+    if (!navController.popBackStack()) {
+        navController.navigate(fallbackRoute) { launchSingleTop = true }
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppNavigation(
@@ -76,11 +88,7 @@ fun AppNavigation(
     // opened while signed out died here after sign-in. Post-auth navigation is
     // owned by the effects below, not by replumbing the graph (ADR-0012).
     val startDestination = remember {
-        when {
-            processingAuth -> Route.Login.route // stay on login but don't re-navigate
-            isAuthenticated -> Route.Games.route
-            else -> Route.Login.route
-        }
+        DeepLink.startRoute(isAuthenticated, processingAuth, deepLink)
     }
 
     val initialOpenPayment = DeepLink.shouldAutoOpenPayment(deepLink ?: "")
@@ -91,7 +99,16 @@ fun AppNavigation(
     // Handle deep link navigation
     LaunchedEffect(deepLink, isAuthenticated) {
         if (deepLink == null) return@LaunchedEffect
-        if (!isAuthenticated && !(dev.convocados.BuildConfig.DEBUG && deepLink.contains("/demo"))) return@LaunchedEffect
+        if (!isAuthenticated) {
+            // A signed-out event link is the guest entry itself, not a login wall (#2182).
+            val guestRoute = DeepLink.guestEventRoute(deepLink)
+            if (guestRoute != null) {
+                navController.navigate(guestRoute) { launchSingleTop = true }
+                return@LaunchedEffect
+            }
+            // Keep the debug demo entry that existed before the guest path.
+            if (!(dev.convocados.BuildConfig.DEBUG && deepLink.contains("/demo"))) return@LaunchedEffect
+        }
         // Arriving from sign-in: replace the Login wall with Games first, so
         // Back from the deep-linked screen returns to the app, not sign-in.
         // This runs before the payment branch, which leaves the nav graph —
@@ -224,6 +241,7 @@ fun AppNavigation(
                                 ),
                                 onAutoOpenShareConsumed = { pendingAutoOpenShare = false },
                                 onBack = onClose,
+                                onSignIn = { navController.navigate(Route.Login.route) },
                                 onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                                 onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
                                 onRankings = { navController.navigate(Route.EventRankings.create(eventId)) },
@@ -333,7 +351,15 @@ fun AppNavigation(
                         },
                         autoOpenShare = routeAutoOpenShare,
                         onAutoOpenShareConsumed = { routeAutoOpenShare = false },
-                        onBack = { navController.popBackStack() },
+                        // At the graph root (a signed-out guest link) popBackStack() has nowhere to go:
+                        // fall back to Login signed-out / Games signed-in instead of a dead arrow (#2182).
+                        onBack = {
+                            backOrFallback(
+                                navController,
+                                if (isAuthenticated) Route.Games.route else Route.Login.route,
+                            )
+                        },
+                        onSignIn = { navController.navigate(Route.Login.route) },
                         onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                         onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
                         onRankings = { navController.navigate(Route.EventRankings.create(eventId)) },
@@ -348,7 +374,9 @@ fun AppNavigation(
                         onAllHistory = { navController.navigate(Route.EventHistory.create(eventId)) },
                         onBackToGames = {
                             if (!navController.popBackStack(Route.Games.route, inclusive = false)) {
-                                navController.navigate(Route.Games.route) { launchSingleTop = true }
+                                navController.navigate(
+                                    if (isAuthenticated) Route.Games.route else Route.Login.route,
+                                ) { launchSingleTop = true }
                             }
                         },
                         sharedTransitionScope = this@SharedTransitionLayout,

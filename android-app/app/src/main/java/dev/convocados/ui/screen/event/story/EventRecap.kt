@@ -1,5 +1,6 @@
 package dev.convocados.ui.screen.event.story
 
+import android.content.Intent
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.UserProfile
 import dev.convocados.ui.screen.event.EventDetailViewModel
 import dev.convocados.ui.screen.event.EventScreenState
+import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.formatMoney
@@ -188,6 +190,37 @@ fun EventRecap(
         RecapRankingTarget.Rankings -> RecapLink(res.getString(R.string.story_link_ranking), onClick = onOpenRanking)
         null -> null
     }
+    // One share action, two entry points (the recap links row and the rank
+    // card): any scored game can be shared — web parity — and the season line
+    // joins the text only when this game counted for the viewer. Living
+    // outside the rank card means dismissing that card never strands it.
+    val countedRank = pg.seasonRank?.takeIf { it.counted }
+    val shareAction: (() -> Unit)? = if (pg.scoreOne != null && pg.scoreTwo != null) {
+        {
+            val seasonLine = countedRank?.let { r ->
+                val tier = RankTierNames.getOrElse(r.tierAfter) { "" }
+                val delta = r.delta.roundToInt()
+                if (delta > 0) res.getString(R.string.share_result_season, r.seasonName, delta, tier, r.place)
+                else res.getString(R.string.share_result_season_flat, r.seasonName, delta, tier, r.place)
+            }
+            val url = "${serverUrl.trimEnd('/')}/events/$eventId"
+            val text = buildResultShareText(
+                summaryInput.teamOneName, pg.scoreOne, summaryInput.teamTwoName, pg.scoreTwo, seasonLine, url,
+            )
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, text.lineSequence().first())
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            // Counting semantics (mirrors web): ACTION_SEND gives no completion
+            // signal, so a share is counted when the chooser actually launches —
+            // never before, and not when the launch itself fails. The admin
+            // label says "taps" because a cancelled sheet still counts here.
+            runCatching { context.startActivity(Intent.createChooser(send, res.getString(R.string.share_result_chooser))) }
+                .onSuccess { viewModel.recordResultShare(eventId) }
+        }
+    } else null
+    val shareLink = shareAction?.let { RecapLink(res.getString(R.string.share_result), onClick = it) }
 
     LastGameRecap(
         state = LastGameRecapState(
@@ -205,7 +238,7 @@ fun EventRecap(
         onSaveScore = onSaveScore,
         onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); justCompleted = true } },
         onPaid = onPaid,
-        onOpenPayments = onOpenPayments, rankingLink = rankingLink, onOpenHistory = onOpenHistory,
+        onOpenPayments = onOpenPayments, rankingLink = rankingLink, shareLink = shareLink, onOpenHistory = onOpenHistory,
         modifier = modifier.testTag("event-recap"),
         rankContent = {
             if (rankVisible) {

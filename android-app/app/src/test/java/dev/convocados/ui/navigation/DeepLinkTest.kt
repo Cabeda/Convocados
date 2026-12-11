@@ -361,6 +361,64 @@ class DeepLinkTest {
         )
     }
 
+    // ── signed-out start destination (#2182) ─────────────────────────────────
+
+    @Test
+    fun `a signed-out event link starts on the event page for guest entry`() {
+        assertEquals(
+            "event/evt-abc",
+            DeepLink.startRoute(
+                isAuthenticated = false,
+                processingAuth = false,
+                deepLink = "https://convocados.cabeda.dev/events/evt-abc",
+            ),
+        )
+        assertEquals(
+            "event/evt-abc?action=share",
+            DeepLink.startRoute(
+                isAuthenticated = false,
+                processingAuth = false,
+                deepLink = "convocados://events/evt-abc?action=share",
+            ),
+        )
+    }
+
+    @Test
+    fun `a signed-out non-event link still starts on Login`() {
+        assertEquals(
+            Route.Login.route,
+            DeepLink.startRoute(isAuthenticated = false, processingAuth = false, deepLink = null),
+        )
+        assertEquals(
+            Route.Login.route,
+            DeepLink.startRoute(
+                isAuthenticated = false,
+                processingAuth = false,
+                deepLink = "convocados://games",
+            ),
+        )
+    }
+
+    @Test
+    fun `signed-in and auth-processing starts are unchanged`() {
+        assertEquals(
+            Route.Games.route,
+            DeepLink.startRoute(
+                isAuthenticated = true,
+                processingAuth = false,
+                deepLink = "https://convocados.cabeda.dev/events/evt-abc",
+            ),
+        )
+        assertEquals(
+            Route.Login.route,
+            DeepLink.startRoute(
+                isAuthenticated = false,
+                processingAuth = true,
+                deepLink = "https://convocados.cabeda.dev/events/evt-abc",
+            ),
+        )
+    }
+
     // ── post-create destination (#1171) ──────────────────────────────────────
 
     @Test

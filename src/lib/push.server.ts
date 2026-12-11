@@ -332,6 +332,14 @@ export interface PushText {
 }
 
 /**
+ * A push whose whole copy may differ per device: `title`/`body` stay the English
+ * fallback, and this says both in the device's own language. `PushText` covers
+ * one translated body key; the organizer digest composes a multi-line summary
+ * from several keys, so it needs the whole title and body.
+ */
+export type PushLocalize = (locale: Locale) => { title: string; body: string };
+
+/**
  * Send a push notification to a user's mobile devices via FCM.
  * `extras` are merged into the FCM data payload so the Android app can build
  * quick actions (e.g. inviteToken for ADR 0025 accept/decline).
@@ -343,16 +351,21 @@ async function sendAppPushToUser(
   url: string,
   extras?: Record<string, string>,
   i18n?: PushText,
+  localize?: PushLocalize,
 ): Promise<void> {
   const tokens = await prisma.appPushToken.findMany({ where: { userId, platform: { in: FCM_PLATFORMS } } });
   if (tokens.length === 0) return;
 
-  const fcmMessages = tokens.map((t) => ({
-    token: t.token,
-    title,
-    body: i18n ? createT((t.locale as Locale) ?? "en")(i18n.key, i18n.params) : body,
-    data: { url, ...(extras ?? {}) },
-  }));
+  const fcmMessages = tokens.map((t) => {
+    const locale = (t.locale as Locale) ?? "en";
+    const local = localize?.(locale);
+    return {
+      token: t.token,
+      title: local?.title ?? title,
+      body: local?.body ?? (i18n ? createT(locale)(i18n.key, i18n.params) : body),
+      data: { url, ...(extras ?? {}) },
+    };
+  });
   await sendFcmBatch(fcmMessages);
 }
 
@@ -372,6 +385,7 @@ async function sendAppPushToEventUsers(
   spotsLeft: number,
   jobType?: NotificationJobType,
   reminderType?: "24h" | "2h" | "1h",
+  digestOrganizers: Set<string> = new Set(),
 ): Promise<{ attempted: number; accepted: number }> {
   if (userIds.length === 0) return { attempted: 0, accepted: 0 };
 
@@ -385,7 +399,7 @@ async function sendAppPushToEventUsers(
   for (const token of tokens) {
     if (jobType) {
       const prefs = prefsMap.get(token.userId) ?? DEFAULTS;
-      if (!wantsPushWithDecision(prefs, jobType, decisions.get(token.userId) ?? "open")) continue;
+      if (!wantsPushWithDecision(prefs, jobType, decisions.get(token.userId) ?? "open", digestOrganizers.has(token.userId))) continue;
       if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) continue;
     }
     const t = createT((token.locale as Locale) ?? "en");
@@ -432,8 +446,20 @@ export async function sendPushToEvent(
   });
   const prefsMap = new Map(prefsRows.map((p) => [p.userId, { ...DEFAULTS, ...p }]));
 
+  // ADR 0018: the digest only summarizes Events the user organizes, so digest
+  // mode may replace live Tier 2 pushes only for this Event's organizers.
+  const digestOrganizers = new Set<string>();
+  if ([...prefsMap.values()].some((p) => p.digestMode)) {
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { ownerId: true, admins: { select: { userId: true } } },
+    });
+    if (event?.ownerId) digestOrganizers.add(event.ownerId);
+    for (const admin of event?.admins ?? []) digestOrganizers.add(admin.userId);
+  }
+
   // App push (FCM)
-  const appPush = sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType);
+  const appPush = sendAppPushToEventUsers(recipientList, decisions, prefsMap, title, key, params, url, spotsLeft, jobType, reminderType, digestOrganizers);
   const webPushAttempts: Promise<{ attempted: boolean; accepted: boolean }>[] = [];
 
   // Web push
@@ -456,7 +482,7 @@ export async function sendPushToEvent(
             if (!sub.userId) return { attempted: false, accepted: false };
             if (jobType) {
               const prefs = prefsMap.get(sub.userId) ?? DEFAULTS;
-              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open")) return { attempted: false, accepted: false };
+              if (!wantsPushWithDecision(prefs, jobType, decisions.get(sub.userId) ?? "open", digestOrganizers.has(sub.userId))) return { attempted: false, accepted: false };
               if (jobType === "reminder" && reminderType && !wantsPushReminder(prefs, reminderType)) return { attempted: false, accepted: false };
             }
 
@@ -531,9 +557,11 @@ export async function sendPushToUser(
   extras?: Record<string, string>,
   /** Say the body in each device's own language. `body` stays the English fallback. */
   i18n?: PushText,
+  /** Say the whole title and body per device, for copy built from more than one key. */
+  localize?: PushLocalize,
 ) {
   // Send to mobile app tokens via FCM
-  const appPushPromise = sendAppPushToUser(userId, title, body, url, extras, i18n);
+  const appPushPromise = sendAppPushToUser(userId, title, body, url, extras, i18n, localize);
 
   // Send to web push subscriptions — requires VAPID keys
   let webPushPromise: Promise<void> = Promise.resolve();
@@ -560,8 +588,10 @@ export async function sendPushToUser(
       await Promise.allSettled(
         subs.map((sub) =>
           limit(async () => {
-            const localBody = i18n ? createT((sub.locale as Locale) ?? "en")(i18n.key, i18n.params) : body;
-            const pushPayload = JSON.stringify({ title, body: localBody, url });
+            const locale = (sub.locale as Locale) ?? "en";
+            const local = localize?.(locale);
+            const localBody = local?.body ?? (i18n ? createT(locale)(i18n.key, i18n.params) : body);
+            const pushPayload = JSON.stringify({ title: local?.title ?? title, body: localBody, url });
             try {
               await webpush.sendNotification(
                 { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },

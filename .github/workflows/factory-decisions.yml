@@ -41,6 +41,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+        with:
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -73,11 +76,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+        with:
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - id: app-token
-        uses: ./.github/actions/factory-token
+        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -115,6 +121,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+        with:
+          ref: v1.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -129,6 +138,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
           FACTORY_REF: ${{ github.event.repository.default_branch }}
+          # Same admission inputs as the admit job (parity-tested): the
+          # picker must resolve identical rules whichever caller wakes it.
+          FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
+          FACTORY_ACTIVE_HOURS: ${{ vars.FACTORY_ACTIVE_HOURS }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
       - name: Complete the successful wake
         if: steps.decisions.outputs.resumed == 'true'

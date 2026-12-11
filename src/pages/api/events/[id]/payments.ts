@@ -7,6 +7,7 @@ import { canReadEventFinances } from "../../../../lib/eventReadAccess.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { enqueueNotification, drainNotificationQueue } from "../../../../lib/notificationQueue.server";
 import { recordSelfReported, recordReceived } from "../../../../lib/payments.server";
+import { findCurrentGamePayment, listCurrentGamePayments } from "../../../../lib/eventPayments.server";
 import { summarizePayments } from "../../../../lib/paymentSummary";
 
 const VALID_STATUSES = ["pending", "sent", "paid"];
@@ -24,10 +25,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Only event participants can view payments." }, { status: 403 });
   }
 
-  const eventCost = await prisma.eventCost.findUnique({
-    where: { eventId },
-    include: { payments: { orderBy: { playerName: "asc" } } },
-  });
+  const eventCost = await prisma.eventCost.findUnique({ where: { eventId } });
 
   if (!eventCost) {
     return Response.json({
@@ -36,12 +34,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     });
   }
 
-  const payments = eventCost.payments;
+  // #2173: a current-Game Event serves that Game's roll; a pre-Game Event
+  // keeps the legacy rows until #1987.
+  const payments = (await listCurrentGamePayments(eventId)) ?? await prisma.playerPayment.findMany({
+    where: { eventCostId: eventCost.id },
+    orderBy: { playerName: "asc" },
+  });
   const { paidCount, pendingCount, totalCount, paidAmount } = summarizePayments(payments);
 
   return Response.json({
     payments: payments.map((p) => ({
       ...p,
+      eventCostId: eventCost.id,
       paidAt: p.paidAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
@@ -110,31 +114,40 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return Response.json({ error: `Invalid status. Must be one of: ${VALID_STATUSES.join(", ")}` }, { status: 400 });
   }
 
-  const payment = await prisma.playerPayment.findUnique({
-    where: { eventCostId_playerName: { eventCostId: eventCost.id, playerName } },
-  });
-  if (!payment) return Response.json({ error: "Player payment not found." }, { status: 404 });
-
-  // Self-report can only move pending → sent
-  if (isSelfReport && payment.status !== "pending") {
-    return Response.json({ error: "Can only mark as sent when status is pending." }, { status: 400 });
-  }
-
-  const updated = await prisma.playerPayment.update({
-    where: { id: payment.id },
-    data: {
-      status,
-      paidAt: status === "paid" ? new Date() : null,
-      ...(method !== undefined && { method }),
-    },
-  });
-
-  // ADR 0016 dual-write (5rhgs71k): readers consume the occurrence GamePayment
-  // roll, so the legacy writer must mirror status/method/paidAt onto the live
-  // game's row. Contract 756nurms removes the PlayerPayment side.
+  // #2173: with a current Game, the only live row is that Game's GamePayment.
+  // Pre-Game Events keep the legacy row until #1987.
+  let updated: {
+    id: string; playerName: string; amount: number; status: string;
+    method: string | null; paidAt: Date | null; createdAt: Date; updatedAt: Date;
+  };
+  // The roll row's share is the amount a "paid" credit must match; a per-game
+  // override routinely differs from the EventCost template's derived share.
+  let settledAmount: number | undefined;
   if (event.currentGameId) {
-    await prisma.gamePayment.updateMany({
-      where: { gameId: event.currentGameId, playerName },
+    const live = await findCurrentGamePayment(eventId, playerName);
+    if (!live) return Response.json({ error: "Player payment not found." }, { status: 404 });
+    if (isSelfReport && live.status !== "pending") {
+      return Response.json({ error: "Can only mark as sent when status is pending." }, { status: 400 });
+    }
+    updated = await prisma.gamePayment.update({
+      where: { id: live.id },
+      data: {
+        status,
+        paidAt: status === "paid" ? new Date() : null,
+        ...(method !== undefined && { method }),
+      },
+    });
+    settledAmount = updated.amount;
+  } else {
+    const payment = await prisma.playerPayment.findUnique({
+      where: { eventCostId_playerName: { eventCostId: eventCost.id, playerName } },
+    });
+    if (!payment) return Response.json({ error: "Player payment not found." }, { status: 404 });
+    if (isSelfReport && payment.status !== "pending") {
+      return Response.json({ error: "Can only mark as sent when status is pending." }, { status: 400 });
+    }
+    updated = await prisma.playerPayment.update({
+      where: { id: payment.id },
       data: {
         status,
         paidAt: status === "paid" ? new Date() : null,
@@ -145,10 +158,10 @@ export const PUT: APIRoute = async ({ params, request }) => {
 
   // ADR 0019: Write ledger row alongside PlayerPayment update
   if (isSelfReport && status === "sent" && session?.user) {
-    await recordSelfReported({ eventId, userId: session.user.id, playerName });
+    await recordSelfReported({ eventId, userId: session.user.id, playerName, amount: settledAmount });
   } else if (status === "paid" && !isSelfReport) {
     const markedById = session?.user?.id ?? event.ownerId ?? "unknown";
-    await recordReceived({ eventId, playerName, markedById });
+    await recordReceived({ eventId, playerName, markedById, amount: settledAmount });
   }
 
   // ADR 0017: Notify the player when their payment is confirmed (via queue, addressed to the payer)

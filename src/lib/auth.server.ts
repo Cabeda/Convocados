@@ -4,6 +4,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { jwt } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
+import { passkey } from "@better-auth/passkey";
 import { prisma } from "./db.server";
 import { sendVerificationEmail, sendChangeEmailVerification, sendMagicLinkEmail } from "./email.server";
 import { OAUTH_SCOPES } from "./scopes";
@@ -11,6 +12,39 @@ import { hashTrustedClientSecret } from "./trustedClient.server";
 import { repairStaleJwks } from "./jwksRepair.server";
 
 const baseUrl = process.env.BETTER_AUTH_URL ?? "http://localhost:4321";
+
+// Passkey RP (#2311): derived from the canonical base URL so local dev keeps
+// working (localhost is a valid RP ID). Production origin only — the legacy
+// fly.dev alias in trustedOrigins can never satisfy RP ID
+// convocados.cabeda.dev (RP ID must be a registrable suffix of the host).
+export const passkeyRpName = "Convocados";
+export function passkeyOrigin(url: string): string {
+  return new URL(url).origin;
+}
+export function passkeyRpId(url: string): string {
+  return new URL(url).hostname;
+}
+
+// Android app origin for passkey assertions (#2311 PR-2): Credential Manager
+// reports `android:apk-key-hash:<base64url-unpadded SHA-256 of the signing
+// certificate>`. Fingerprints mirror public/.well-known/assetlinks.json —
+// keep the two in sync; passkey-auth.test.ts asserts they agree.
+const ANDROID_CERT_FINGERPRINTS = [
+  "E0:96:0B:6E:DC:E1:02:F0:BB:A5:A5:3B:F9:51:C1:D1:1D:8B:AF:D1:6F:90:55:4F:FE:74:A4:E7:C0:C7:96:A4",
+];
+
+export function androidApkKeyHashOrigin(fingerprint: string): string {
+  const bytes = Buffer.from(fingerprint.replace(/:/g, ""), "hex");
+  return `android:apk-key-hash:${bytes.toString("base64url")}`;
+}
+
+export const passkeyOrigins: string[] = [
+  passkeyOrigin(baseUrl),
+  ...ANDROID_CERT_FINGERPRINTS.map(androidApkKeyHashOrigin),
+];
+
+/** Canonical web origin — the Origin sent on internal bridge requests. */
+export const passkeySiteOrigin: string = passkeyOrigin(baseUrl);
 
 // Ensure the trusted client DB row exists on first request (lazy init)
 let _trustedClientInitialized = false;
@@ -49,6 +83,14 @@ export async function ensureTrustedClientInDB() {
 export const auth = betterAuth({
   baseURL: baseUrl,
   database: prismaAdapter(prisma, { provider: "sqlite" }),
+  // 30-day sliding session (Better Auth default is 7 days): weekly users kept
+  // landing past the expiry on iOS Safari and had to sign in again. Renewal is
+  // capped to once a day; the cookie Max-Age follows expiresIn. Existing
+  // sessions keep their old expiry and slide to 30 days on their next renewal.
+  session: {
+    expiresIn: 60 * 60 * 24 * 30,
+    updateAge: 60 * 60 * 24,
+  },
   databaseHooks: {
     user: {
       create: {
@@ -131,6 +173,12 @@ export const auth = betterAuth({
       "/magic-link/send": { window: 3600, max: 5 },
       "/sign-in/social": { window: 60, max: 10 },
       "/callback/google": { window: 60, max: 20 },
+      // Passkey ceremony (#2311): options generation is the cheap probe,
+      // verify is the sign-in/registration act — both at the sign-in tier.
+      "/passkey/generate-authenticate-options": { window: 60, max: 10 },
+      "/passkey/generate-register-options": { window: 60, max: 10 },
+      "/passkey/verify-authentication": { window: 60, max: 10 },
+      "/passkey/verify-registration": { window: 60, max: 10 },
     },
   },
   emailAndPassword: {
@@ -163,6 +211,17 @@ export const auth = betterAuth({
       sendMagicLink: async ({ email, url }) => {
         await sendMagicLinkEmail(email, url);
       },
+    }),
+    // Passkeys (#2311): registration requires the current session (plugin
+    // default), so a passkey only ever attaches to its signed-in owner —
+    // never linked by email/name (ADR 0040). userVerification "required"
+    // makes sign-in mean Face ID/fingerprint/PIN, not mere possession.
+    // Attestation stays the plugin's hardcoded "none" (no allowlist here).
+    passkey({
+      rpID: passkeyRpId(baseUrl),
+      rpName: passkeyRpName,
+      origin: passkeyOrigins,
+      authenticatorSelection: { userVerification: "required" },
     }),
     // One issuer everywhere (#1501). The oauth-provider plugin derives the
     // issuer from this plugin's option, else from its own baseURL, which ends

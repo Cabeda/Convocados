@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# CONSUMER-OWNED (Mordecai consumer contract): this file is Convocados', not
+# the runtime's. The runtime ships a dependency-free generic gate; this one
+# carries the command list below. Sibling files in this directory are
+# per-file symlinks into .factory-runtime (the pinned Mordecai runtime);
+# only gate.sh is a real file. Restored from the v1.1.0 runtime gate when
+# the pin moved to v1.4.1 and the runtime gate was slimmed (Mordecai #23).
+#
 # Gate 1 — the local Gate, in one sequential script.
 #
 # This script is the single source of truth for what a Change must clear before
@@ -62,12 +69,31 @@ run_gate() {
 # decision, and repair fixes the Reviewer demanded (with their tests) count
 # here exactly like the original slice — which is why this step cannot block.
 git fetch --quiet origin "$BASE" || true
-if git diff --quiet "origin/$BASE" -- . 2>/dev/null; then
+# The no-diff exit below is only honest against a verified base: in a
+# shallow/single-branch clone the fetch may land only in FETCH_HEAD, leaving
+# origin/$BASE unresolvable — fail loudly instead of exiting green having
+# run zero checks.
+if ! git rev-parse --verify --quiet "origin/$BASE" >/dev/null 2>&1; then
+  echo "Gate 1 scope: base ref origin/$BASE does not resolve (fetch failed or shallow clone?) — cannot measure the diff" >&2
+  exit 1
+fi
+# Tracked diff PLUS untracked (non-ignored) files: factory agents run Gate 1
+# before `git add`, so an untracked-only change must still be measured and
+# gated — never a green exit that ran zero checks.
+changed_list=$( { git diff --name-only "origin/$BASE" -- . 2>/dev/null; git ls-files --others --exclude-standard -- .; } | sort -u )
+if [ -z "$changed_list" ]; then
   echo "── Gate 1 [0] scope: no diff against origin/$BASE"
   exit 0
 fi
-changed_files=$(git diff --name-only "origin/$BASE" -- . | wc -l | tr -d ' ')
-changed_lines=$(git diff --numstat "origin/$BASE" -- . | awk '{a+=$1; d+=$2} END {print a+d+0}')
+changed_files=$(printf '%s\n' "$changed_list" | wc -l | tr -d ' ')
+tracked_lines=$(git diff --numstat "origin/$BASE" -- . 2>/dev/null | awk '{a+=$1; d+=$2} END {print a+d+0}')
+untracked_lines=0
+while IFS= read -r f; do
+  [ -f "$f" ] && untracked_lines=$((untracked_lines + $(wc -l < "$f" 2>/dev/null || echo 0)))
+done <<EOF_UNTracked
+$(git ls-files --others --exclude-standard -- .)
+EOF_UNTracked
+changed_lines=$((tracked_lines + untracked_lines))
 echo "── Gate 1 [0] scope: $changed_lines changed lines across $changed_files files (max $MAX_LINES lines / $MAX_FILES files)"
 if [ "$changed_lines" -gt "$MAX_LINES" ] || [ "$changed_files" -gt "$MAX_FILES" ]; then
   echo "::warning title=Gate 1 scope::Approved as-is over the advisory cap: $changed_lines lines / $changed_files files (cap ${MAX_LINES}/${MAX_FILES}). The factory splits when splitting is coherent; it does not escalate size to the owner."
@@ -84,10 +110,20 @@ run_gate api-client pnpm check:api-client || exit 1
 run_gate play-listing pnpm check:play-listing || exit 1
 run_gate play-screenshots pnpm check:play-screenshots || exit 1
 run_gate audit pnpm audit --audit-level high || exit 1
+# Guarded: fixture runs invoke this script by absolute path from a temp cwd
+# without the runtime siblings; in a real checkout the guard always runs.
+# A dangling symlink (runtime not materialised, or a renamed upstream file)
+# must fail loudly, not silently skip.
+if [ -f scripts/factory/check-workflows.mjs ]; then
+  run_gate workflow-guard node scripts/factory/check-workflows.mjs --consumer || exit 1
+elif [ -L scripts/factory/check-workflows.mjs ]; then
+  echo "workflow-guard: scripts/factory/check-workflows.mjs is a dangling symlink (runtime not materialised?)" >&2
+  exit 1
+fi
 
 # Playwright only when the diff can change a page: running it otherwise wastes
 # minutes and teaches nothing.
-if [ "$SKIP_E2E" -eq 0 ] && git diff --name-only "origin/$BASE" -- . | grep -qE '^(src/pages/|e2e/)'; then
+if [ "$SKIP_E2E" -eq 0 ] && printf '%s\n' "$changed_list" | grep -qE '^(src/pages/|e2e/)'; then
   # A fresh repair runner has neither CI's build artifact nor its browser
   # installation. Build this source before starting Playwright's server.
   run_gate build pnpm build || exit 1

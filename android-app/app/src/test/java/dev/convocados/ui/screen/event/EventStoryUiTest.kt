@@ -3,6 +3,9 @@ package dev.convocados.ui.screen.event
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -11,12 +14,14 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.Player
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
+import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
 import dev.convocados.ui.screen.event.story.LiveScore
@@ -32,6 +37,8 @@ import dev.convocados.ui.theme.ConvocadosTheme
 import dev.convocados.ui.theme.ThemeMode
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -170,6 +177,75 @@ class EventStoryUiTest {
         themed { RsvpRow(RsvpView.Choose(full = true), join, busy = false, onJoin = {}, onLeave = {}) }
         composeRule.onNode(hasText("Join the bench")).assertIsDisplayed()
         composeRule.onNodeWithTag("full-helper").assertIsDisplayed()
+    }
+
+    @Test fun `a signed-out viewer keeps a way to sign in and can add just their name`() {
+        var added: String? = null
+        var signedIn = false
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(rosterOpen = true, busy = false, onSignIn = { signedIn = true }, onSubmit = { added = it })
+        }
+        // The quiet entry exists, the panel does not open until it is asked for.
+        composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-add-just-name").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-name-field").assertDoesNotExist()
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/story_guest_entry_before.png")
+
+        composeRule.onNodeWithTag("guest-sign-in").performClick()
+        assertTrue("The account holder must be able to leave the guest path for sign-in", signedIn)
+
+        composeRule.onNodeWithTag("guest-add-just-name").performClick()
+        composeRule.onNodeWithTag("guest-name-field").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-name-field").performTextInput("Ana Lopes")
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/story_guest_entry_after.png")
+        composeRule.onNodeWithTag("guest-add-me").performClick()
+
+        assertEquals("Ana Lopes", added)
+    }
+
+    @Test fun `a closed roster still offers sign-in but not a guest add`() {
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(rosterOpen = false, busy = false, onSignIn = {}, onSubmit = {})
+        }
+        composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
+        composeRule.onNodeWithTag("guest-add-just-name").assertDoesNotExist()
+    }
+
+    @Test fun `after the guest add succeeds the entry is gone, so there is no second submit to make`() {
+        var added by mutableStateOf(false)
+        var posted: String? = null
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(
+                rosterOpen = !added,
+                busy = false,
+                onSignIn = {},
+                onSubmit = { posted = it; added = true },
+            )
+        }
+        composeRule.onNodeWithTag("guest-add-just-name").performClick()
+        composeRule.onNodeWithTag("guest-name-field").performTextInput("Ana Lopes")
+        composeRule.onNodeWithTag("guest-add-me").performClick()
+        assertEquals("Ana Lopes", posted)
+        // The name is on the list now: no open panel and no entry to tap again (the web's `anonName` behaviour).
+        composeRule.onNodeWithTag("guest-add-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("guest-add-just-name").assertDoesNotExist()
+        // Leaving the guest path for sign-in is still offered.
+        composeRule.onNodeWithTag("guest-sign-in").assertIsDisplayed()
+    }
+
+    @Test fun `the guest add cannot be submitted twice while the first one is in flight`() {
+        var added: String? = null
+        themed {
+            NextGameHeader(nextGame(), nowMs = kickoff - 3 * 60 * minute, onSetPrice = {})
+            SignedOutEntry(rosterOpen = true, busy = true, onSignIn = {}, onSubmit = { added = it })
+        }
+        composeRule.onNodeWithTag("guest-add-just-name").performClick()
+        composeRule.onNodeWithTag("guest-name-field").performTextInput("Ana Lopes")
+        composeRule.onNodeWithTag("guest-add-me").assertIsNotEnabled().performClick()
+        assertNull("A tap while the add is in flight must not post a second name", added)
     }
 
     // ── roster ─────────────────────────────────────────────────────────

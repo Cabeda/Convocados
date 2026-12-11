@@ -232,3 +232,22 @@ fun scoreSummary(i: ScoreSummaryInput, words: RecapWords): String {
 
 /** "You won" etc. only when it concerns the viewer, for the one-line strip. */
 fun stripOutcome(viewerTeam: Int?, outcome: String): String? = if (viewerTeam != null) outcome else null
+
+/**
+ * The text the recap's share action sends to the group chat: the score line
+ * first, then the season payout line — but only once the score exists, so a
+ * scoreless game never claims points it has not paid yet. Mirrors the web
+ * `buildResultShareText` in shareEvent.ts.
+ */
+fun buildResultShareText(
+    teamOneName: String,
+    scoreOne: Int?,
+    teamTwoName: String,
+    scoreTwo: Int?,
+    seasonLine: String?,
+    url: String,
+): String = listOfNotNull(
+    "$teamOneName ${scoreOne ?: "\u2013"}\u2013${scoreTwo ?: "\u2013"} $teamTwoName",
+    seasonLine?.takeIf { scoreOne != null && scoreTwo != null },
+    url,
+).joinToString("\n")

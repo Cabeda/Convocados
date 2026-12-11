@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideAdmission,
   nextReadyIssue,
+  pickReadyIssues,
   type AdmissionInput,
   type IssueRef,
   type OpenChange,
@@ -29,12 +30,15 @@ describe("factory admission", () => {
       issues: [issue(12, day(3)), issue(10, day(1))],
       openChanges: [],
     });
-    expect(decision).toEqual({ run: true, reason: expect.stringContaining("oldest") });
+    expect(decision).toEqual({ run: true, reason: expect.stringContaining("free slots") });
   });
 
   it("skips a younger issue so the queue cannot starve", () => {
+    // At cap 4 the younger issue runs too (rank-within-slots); at cap 1 the
+    // single slot belongs to the oldest ready issue.
     const decision = decideAdmission({
       ...base,
+      maxInFlight: 1,
       candidate: 12,
       issues: [issue(12, day(3)), issue(10, day(1))],
       openChanges: [],
@@ -107,6 +111,12 @@ describe("factory admission", () => {
     ).toBe(false);
   });
 
+  it("never forces an unqueued or held issue into implementation", () => {
+    const input = { ...base, candidate: 99, force: true, openChanges: [] };
+    expect(decideAdmission({ ...input, issues: [] }).run).toBe(false);
+    expect(decideAdmission({ ...input, issues: [issue(99, day(9), ["factory:blocked"])] }).run).toBe(false);
+  });
+
   it("honours the repo's own label vocabulary", () => {
     const decision = decideAdmission({
       ...base,
@@ -131,6 +141,44 @@ describe("factory admission", () => {
   });
 
   it("says why when nothing is ready", () => {
-    expect(decideAdmission({ ...base, candidate: 10, issues: [], openChanges: [] }).reason).toContain("no ready issue");
+    expect(decideAdmission({ ...base, candidate: 10, issues: [], openChanges: [] }).reason).toContain("unoffered");
+  });
+
+  it("runs at most one risk-lane issue at a time", () => {
+    const issues = [
+      issue(10, day(1), ["database"]),
+      issue(11, day(2), ["database"]),
+      issue(12, day(3)),
+    ];
+    const openChanges = [change(90, "factory/10-schema")];
+    const lane = { ...base, riskLabels: ["database"], issues, openChanges };
+    expect(decideAdmission({ ...lane, candidate: 11 }).reason).toContain("risk lane busy");
+    expect(decideAdmission({ ...lane, candidate: 12 }).run).toBe(true);
+    // Force (the heartbeat's dispatch mode) bypasses FIFO rank only: a busy
+    // lane still refuses, a free lane still admits past older ready issues.
+    expect(decideAdmission({ ...lane, candidate: 11, force: true }).reason).toContain("risk lane busy");
+    expect(decideAdmission({ ...lane, candidate: 12, force: true }).run).toBe(true);
+  });
+
+  it("picked by the heartbeat implies admitted by label admission", () => {
+    // Two live leases consume two of three slots; a lane-blocked database
+    // issue ahead of a plain one must not make the picker/admission disagree.
+    const leasedDb: IssueRef = { ...issue(10, day(1), ["database"]), leaseAt: NOW, leaseRun: "1" };
+    const leasedPlain: IssueRef = { ...issue(11, day(2)), leaseAt: NOW, leaseRun: "2" };
+    const issues = [leasedDb, leasedPlain, issue(12, day(3), ["database"]), issue(13, day(4))];
+    const input = { ...base, maxInFlight: 3, riskLabels: ["database"], issues, openChanges: [] };
+    const picked = pickReadyIssues(input).map((i) => i.number);
+    expect(picked).toEqual([13]);
+    expect(decideAdmission({ ...input, candidate: 13 }).run).toBe(true);
+  });
+
+  it("a live lease blocks its issue and consumes the slot; expiry frees both", () => {
+    const leased: IssueRef = { ...issue(10, day(1)), leaseAt: hoursAgo(0.5), leaseRun: "42" };
+    const issues = [leased, issue(11, day(2))];
+    const capOne = { ...base, maxInFlight: 1, issues, openChanges: [] };
+    expect(decideAdmission({ ...capOne, candidate: 10 }).reason).toContain("leased by run 42");
+    expect(decideAdmission({ ...capOne, candidate: 11 }).run).toBe(false);
+    const expired: IssueRef = { ...issue(10, day(1)), leaseAt: hoursAgo(3), leaseRun: "42" };
+    expect(decideAdmission({ ...capOne, issues: [expired, issue(11, day(2))], candidate: 10 }).run).toBe(true);
   });
 });

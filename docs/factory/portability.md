@@ -5,8 +5,12 @@ is a versioned factory runtime with a GitHub integration; a consumer supplies po
 agent instructions and validation commands. A separate factory repository is not
 required to test these interfaces here.
 
-The current configuration entry point is `factory.json`. `FACTORY_CONFIG` can point
-to another JSON policy file, including from a consuming checkout after extraction.
+The current configuration entry point is `factory.yaml` at the project root
+(legacy `factory.json` still loads when no yaml exists). Precedence, highest
+first: `FACTORY_*` env vars — GitHub repository variables bound into the job
+env by the workflows, which is how deployment overrides arrive — then the
+committed yaml. `FACTORY_CONFIG` can point the loader at another policy file
+(yaml or JSON), including from a consuming checkout after extraction.
 GitHub operations use `GITHUB_REPOSITORY`; the Attempt CLI can also resolve the local
 repository through `gh repo view`. Bot roles remain mapped in that policy file.
 

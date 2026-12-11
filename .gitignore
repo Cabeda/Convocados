@@ -123,3 +123,6 @@ src/lib/__generated__/
 
 # Demo recording output (local only)
 tmp/demo-video/
+
+# Mordecai runtime, materialized at the pinned ref by the factory-runtime action in CI / worktree-bootstrap locally
+.factory-runtime/
