@@ -70,10 +70,46 @@ describe("setup validation", () => {
   it("reports the single-bot approval deadlock before activating delivery", async () => {
     const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
     const single = { ...config, roles: { ...config.roles, reviewer: {} } };
-    expect(setupProblems(single, [{ type: "pull_request", parameters: { required_approving_review_count: 1 } }])).toHaveLength(2);
-    expect(setupProblems(single, [{ type: "required_status_checks", parameters: {
-      required_status_checks: [{ context: "Factory Review", integration_id: 123 }],
-    } }])).toEqual([]);
+    const problems = setupProblems(single, [{ type: "pull_request", parameters: { required_approving_review_count: 1 } }], 123);
+    expect(problems).toContainEqual(expect.stringContaining("Single-bot operation"));
+  });
+
+  it("requires Factory Review from the configured Reviewer App integration", async () => {
+    const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
+    const bootstrap = {
+      ...config,
+      autonomy: { mergeTwoWayDoors: false },
+      limits: { concurrentChanges: 1 },
+    };
+    const rules = (integrationId: number) => [
+      { type: "pull_request", parameters: { required_approving_review_count: 0 } },
+      { type: "update" },
+      { type: "required_status_checks", parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Factory Review", integration_id: integrationId },
+      ] } },
+    ];
+    // Wrong App binding: the check would never satisfy the ruleset.
+    expect(setupProblems(bootstrap, rules(999), 123))
+      .toContainEqual(expect.stringContaining("Require Factory Review from the configured Reviewer App"));
+    expect(setupProblems(bootstrap, rules(123), 123)).toEqual([]);
+  });
+
+  it("accepts a complete bootstrap configuration", async () => {
+    const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
+    const bootstrap = {
+      ...config,
+      autonomy: { mergeTwoWayDoors: false },
+      limits: { concurrentChanges: 1 },
+    };
+    expect(setupProblems(bootstrap, [
+      { type: "pull_request", parameters: { required_approving_review_count: 0 } },
+      { type: "update" },
+      { type: "required_status_checks", parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } },
+    ], 123)).toEqual([]);
   });
 });
 

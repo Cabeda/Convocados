@@ -75,7 +75,7 @@ class EventSettingsScreenshotTest {
             composeRule.onAllNodesWithText("Monday Football").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Competition").performScrollTo()
-        composeRule.onRoot().captureRoboImage("build/screenshots/2186-lock/$name.png")
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/2186-lock/$name.png")
     }
 
     @Test

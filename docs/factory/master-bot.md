@@ -7,7 +7,7 @@ gh variable set FACTORY_PAUSED --body true
 ```
 
 The Factory starts with one GitHub App. Logical roles use the default identity in
-`factory.json`. An individual role can select another identity later.
+`factory.yaml`. An individual role can select another identity later.
 The CLA workflow resolves active App accounts from that same registry. Changing
 a role's identity needs no separate CLA allowlist entry or signature by the bot.
 
@@ -34,7 +34,7 @@ The App uses repository-scoped installation tokens with a permission subset per 
 
 6. When reusing an App, approve the new permissions on its installation as well as saving the registration.
 7. Copy the App's client ID and generate a private key on its settings page.
-8. Set `identities.master.login` in `factory.json` to the App slug followed by `[bot]`.
+8. Set `identities.master.login` in `factory.yaml` to the App slug followed by `[bot]`.
 9. For the existing single App, store its ID and key using the compatibility settings.
 
 ```sh
@@ -130,7 +130,7 @@ gh secret set FACTORY_IDENTITIES < /absolute/path/to/identities.json
 ```
 
 Add `identities.reviewer.login` and set `roles.reviewer.identity` to `reviewer` in
-`factory.json`. Other roles inherit the master identity. Re-run setup validation and
+`factory.yaml`. Other roles inherit the master identity. Re-run setup validation and
 change the required check's source App. Native approvals can then be required too.
 Keep role attribution in workflow logs even while several roles share one App.
 

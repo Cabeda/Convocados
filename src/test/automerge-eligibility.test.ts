@@ -481,6 +481,13 @@ describe("the findings a re-run leaves", () => {
       "src/pages/api/events/[id]/invites.ts",
       "src/lib/apiKey.server.ts",
       "src/pages/api/admin/audit.ts",
+      ".factory-runtime",
+      ".gitmodules",
+      "factory-kit/src/config.ts",
+      "factory.yaml",
+      ".opencode",
+      "scripts/factory",
+      "factory-kit",
     ]) {
       expect(isTwoWayDoor([file]).eligible, file).toBe(false);
     }
