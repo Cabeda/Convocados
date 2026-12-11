@@ -304,7 +304,13 @@ export const GET: APIRoute = async ({ params, request }) => {
         paginated.data.map((entry) => ({
           key: entry.id,
           event,
-          latestHistory: { teamsSnapshot: entry.teamsSnapshot, dateTime: new Date(entry.dateTime) },
+          // A history-backed entry is a settled occurrence (its id makes the
+          // frozen-name bridge off-limits); a bare live Game is not.
+          latestHistory: {
+            id: gameHistoryIds.has(entry.id) ? entry.id : undefined,
+            teamsSnapshot: entry.teamsSnapshot,
+            dateTime: new Date(entry.dateTime),
+          },
           allowLiveRoster: liveGameIds.has(entry.id),
         })),
         viewer.id ?? "",

@@ -6,6 +6,8 @@ export interface SettledGameParticipantContext {
   sessionUser: { id?: string; name?: string | null } | null;
   event: { id: string; dateTime: Date; currentGameId?: string | null };
   latestHistory: {
+    /** The history row's id: present once the occurrence is settled. */
+    id?: string;
     teamsSnapshot: string | null;
     dateTime: Date;
   } | null;
@@ -92,12 +94,14 @@ async function settledGameEventPlayer(
     }
   }
 
-  // Only a legacy occurrence with NO Game row may bridge through the frozen
-  // names. A Game that exists — even with an emptied roll after a purge — is
-  // the durable truth: its absent player is absent, not re-authorized by a
-  // stale snapshot name. Matching "no durable rows" instead let a purge hand
-  // the erased identity back its edit seat via the preserved snapshot.
-  if (game) return null;
+  // A settled occurrence is durable truth: no frozen-name bridge (a purge
+  // would hand the erased identity its seat back through the preserved
+  // names). A first save with no history row yet still bridges, so the
+  // recap's first-score path keeps working on a Game whose live roster lives
+  // in teamResults rather than participant rows.
+  const settled = !!latestHistory?.id;
+  if (game && settled) return null;
+
 
   // Legacy rows with no durable link: match the frozen roster names to a row
   // this account is linked to (EventPlayer, or the legacy roster Player), then
@@ -215,17 +219,53 @@ function playedNamesFromDurableRoster<T extends { team: string | null; eventPlay
 
 
 /**
- * Who played, for AUTHORIZATION, from durable rows only. A Game that exists is
- * the durable truth even with an emptied or side-less roll: the frozen
- * snapshot must never grant a seat (a purge would otherwise hand the erased
- * identity its seat back through the preserved names). Sides win when drawn;
- * a roll with no side at all is the whole roster.
+ * The participants actually drawn into the settled teams. Being on the roster
+ * is not the same as having played: a settled lineup is the authority, and the
+ * single and batched lookups must apply that rule identically.
  */
-function durableDrawnParticipants(
+function drawnParticipants(
   roster: SettledOccurrenceRoster,
+  teamsSnapshot: string | null | undefined,
 ): SettledOccurrenceRoster["participants"] {
+  // A Game's durable roll is the lineup, including a roll renamed by a claim
+  // or merge; the frozen snapshot is residue and only bridges a pre-durable
+  // occurrence that has no roster rows at all.
+  if (roster.gameId && roster.durable) {
+    return drawnFromDurableRoster(roster.participants, teamsSnapshot);
+  }
+  const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
+  if (names.size === 0) return roster.participants;
+  return roster.participants.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+}
+
+function drawnFromDurableRoster<T extends { team: string | null; eventPlayer: { name: string } }>(
+  roster: T[],
+  teamsSnapshot: string | null | undefined,
+): T[] {
+  const names = playedNamesFromDurableRoster(roster, teamsSnapshot);
+  if (names.size === 0) return roster;
+  return roster.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+}
+
+/**
+ * Who played, for AUTHORIZATION, from durable rows. A *settled* occurrence (it
+ * already has its history row) is durable truth: an emptied roll stays empty,
+ * so a purge cannot hand the erased identity its seat back through the
+ * preserved snapshot names. A first save (no history row yet) still accepts a
+ * linked player named in the snapshot, drawn into a team or not — that is the
+ * recap's first-score path, and nothing has been settled to protect.
+ */
+function authorizedDrawnParticipants(
+  roster: SettledOccurrenceRoster,
+  teamsSnapshot: string | null | undefined,
+  settled: boolean,
+): SettledOccurrenceRoster["participants"] {
+  if (roster.participants.length === 0) return settled ? [] : drawnParticipants(roster, teamsSnapshot);
   const assigned = roster.participants.filter((p) => !!p.team?.trim());
-  return assigned.length > 0 ? assigned : roster.participants;
+  if (assigned.length > 0) return assigned;
+  const frozen = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
+  if (frozen.size === 0) return roster.participants;
+  return roster.participants.filter((p) => frozen.has(normalizeName(p.eventPlayer.name)));
 }
 
 /** The frozen-name bridge to the account's linked EventPlayer, or null. */
@@ -362,11 +402,12 @@ export async function settledGameEligibleVotersByOccurrence(
   const out = new Map<string, number>();
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
-    // A Game that exists is the durable truth: the count comes from durable
-    // rows only, never the frozen names (a purge must not leave a voter).
-    if (roster.gameId) {
+    // Same bridge as settledGamePlayersByOccurrence: a Game with no durable
+    // rows is answered from the frozen names, so the count and the player
+    // lookup can never disagree about one occurrence.
+    if (roster.gameId && roster.durable) {
       const voters = new Set(
-        durableDrawnParticipants(roster)
+        drawnParticipants(roster, o.latestHistory?.teamsSnapshot)
           .map((p) => p.eventPlayer.userId)
           .filter((id): id is string => !!id),
       );
@@ -395,7 +436,7 @@ export async function settledGamePlayersByOccurrence(
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
     const onTeam = roster.gameId
-      ? durableDrawnParticipants(roster)
+      ? authorizedDrawnParticipants(roster, o.latestHistory?.teamsSnapshot, !!o.latestHistory?.id)
           .find((p) => p.eventPlayer.userId === userId)?.eventPlayer
       : undefined;
     if (onTeam) {
@@ -435,15 +476,24 @@ export async function settledGameEditorsByOccurrence(
   for (const o of occurrences) {
     const roster = rosters.get(o.key)!;
     if (roster.gameId) {
-      const onTeam = durableDrawnParticipants(roster)
+      const onTeam = authorizedDrawnParticipants(roster, o.latestHistory?.teamsSnapshot, !!o.latestHistory?.id)
         .some((p) => p.eventPlayer.userId === userId);
       const onLiveRoster = !!o.allowLiveRoster &&
         roster.participants.some((p) => p.eventPlayer.userId === userId);
       if (onTeam || onLiveRoster || roster.paymentUserIds.has(userId) || roster.payerUserIds.has(userId)) {
         out.set(o.key, true);
-      } else {
-        // A Game exists: row-based truth only, never the frozen names.
+      } else if (o.latestHistory?.id) {
+        // Settled occurrence: durable truth, never the frozen names.
         out.set(o.key, false);
+      } else {
+        // First save: still accepts a linked player named in the snapshot.
+        out.set(
+          o.key,
+          !!linkedPlayerForRoster(
+            o.latestHistory?.teamsSnapshot,
+            roster.linked.filter((p) => p.userId === userId),
+          ),
+        );
       }
     } else {
       out.set(
