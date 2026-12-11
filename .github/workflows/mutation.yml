@@ -21,6 +21,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false

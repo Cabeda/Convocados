@@ -56,6 +56,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -90,6 +93,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -140,6 +146,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -198,7 +207,9 @@ jobs:
           # merge needs real history; the agent then pays for one run instead of
           # re-deriving work that is already committed.
           fetch-depth: 0
-
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -336,6 +347,9 @@ jobs:
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
           fetch-depth: 0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        with:
+          ref: v1.1.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -350,7 +364,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: ./.github/actions/factory-token
+        uses: Cabeda/mordecai/.github/actions/factory-token@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
         with:
           role: implementer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
