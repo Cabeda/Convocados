@@ -89,6 +89,29 @@ export async function mergePlayerIdentity(
     where: { votedForName: sourceName, game: { eventId } },
     data: { votedForName: targetName },
   });
+  // Name-derived vote ids (`name:<old>`) rewrite too, mirroring claim:
+  // rows colliding with an existing `name:<new>` vote on the same history
+  // are dropped first so the unique (gameHistoryId, voterPlayerId) holds.
+  // Without this a re-vote after merge keys a second row and double-counts.
+  const collapsing = await tx.mvpVote.findMany({
+    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    select: { id: true, gameHistoryId: true },
+  });
+  for (const vote of collapsing) {
+    const clash = await tx.mvpVote.findFirst({
+      where: { gameHistoryId: vote.gameHistoryId, voterPlayerId: `name:${targetName}` },
+      select: { id: true },
+    });
+    if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
+  }
+  await tx.mvpVote.updateMany({
+    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    data: { voterPlayerId: `name:${targetName}` },
+  });
+  await tx.mvpVote.updateMany({
+    where: { votedForPlayerId: `name:${sourceName}`, game: { eventId } },
+    data: { votedForPlayerId: `name:${targetName}` },
+  });
   await tx.teamMember.updateMany({
     where: { name: sourceName, team: { eventId } },
     data: { name: targetName },
@@ -134,13 +157,13 @@ async function reassignEventPlayerChildren(
 ): Promise<void> {
   const [sourceParticipants, sourceRsvps, sourcePayments, targetParticipantGameIds, targetRsvpRows, targetPayments] =
     await Promise.all([
-      tx.gameParticipant.findMany({ where: { eventPlayerId: sourceId }, select: { id: true, gameId: true } }),
+      tx.gameParticipant.findMany({ where: { eventPlayerId: sourceId }, select: { id: true, gameId: true, team: true, slot: true, order: true } }),
       tx.rsvp.findMany({ where: { eventPlayerId: sourceId }, select: { id: true, gameId: true } }),
       tx.gamePayment.findMany({
         where: { eventPlayerId: sourceId },
         select: { id: true, gameId: true, amount: true, status: true },
       }),
-      tx.gameParticipant.findMany({ where: { eventPlayerId: targetId }, select: { gameId: true } }),
+      tx.gameParticipant.findMany({ where: { eventPlayerId: targetId }, select: { id: true, gameId: true, team: true } }),
       tx.rsvp.findMany({ where: { eventPlayerId: targetId }, select: { gameId: true } }),
       tx.gamePayment.findMany({
         where: { eventPlayerId: targetId },
@@ -148,12 +171,22 @@ async function reassignEventPlayerChildren(
       }),
     ]);
 
-  const targetGameIds = new Set(targetParticipantGameIds.map((g) => g.gameId));
+  const targetGameIds = new Map(targetParticipantGameIds.map((g) => [g.gameId, g]));
   const targetRsvpGameIds = new Set(targetRsvpRows.map((r) => r.gameId));
   const targetPaymentByGame = new Map(targetPayments.map((p) => [p.gameId, p]));
 
   for (const p of sourceParticipants) {
-    if (targetGameIds.has(p.gameId)) {
+    const targetRow = targetGameIds.get(p.gameId);
+    if (targetRow) {
+      // Overlap: the target row survives, but a drawn source spot must not
+      // vanish into a bench target — carry team/slot/order when the target
+      // has no side (target's own draw wins when both are drawn).
+      if (p.team?.trim() && !targetRow.team?.trim()) {
+        await tx.gameParticipant.update({
+          where: { id: targetRow.id },
+          data: { team: p.team, slot: p.slot, order: p.order },
+        });
+      }
       await tx.gameParticipant.delete({ where: { id: p.id } });
     } else {
       await tx.gameParticipant.update({ where: { id: p.id }, data: { eventPlayerId: targetId } });

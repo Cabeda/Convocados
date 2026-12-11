@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../../../lib/db.server";
 import { processGame } from "../../../../../../lib/elo.server";
-import { loadReplayLineup } from "../../../../../../lib/gameRoster.server";
+import { loadReplayLineup, servedTeamsSnapshot } from "../../../../../../lib/gameRoster.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { authorizeEventMutation } from "../../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
@@ -99,7 +99,12 @@ export const POST: APIRoute = async ({ params, request }) => {
     scoreTwo: updated.scoreTwo,
     teamOneName: updated.teamOneName,
     teamTwoName: updated.teamTwoName,
-    teamsSnapshot: updated.teamsSnapshot,
+    // Served projection, like GET/PATCH: the raw frozen snapshot would
+    // resurrect merged-away/purged names into the client card.
+    teamsSnapshot: await servedTeamsSnapshot(params.id ?? "", {
+      dateTime: updated.dateTime,
+      teamsSnapshot: updated.teamsSnapshot,
+    }),
     createdAt: updated.createdAt.toISOString(),
     source: updated.source,
     eloProcessed: updated.eloProcessed,

@@ -5,6 +5,7 @@ import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
 import { settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
+import { isNameInList } from "../../../../../../lib/snapshotParticipants";
 
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
@@ -109,6 +110,27 @@ export const POST: APIRoute = async ({ params, request }) => {
     }
     targetPlayerId = targetPlayer?.id ?? votedForPlayerId;
     targetPlayerName = targetPlayer?.name ?? targetEventPlayer!.name;
+
+    // By-ID targets must obey the same drawn rule as the name path: an
+    // EventPlayer target's own participant row must be drawn (row-based,
+    // so an undrawn namesake cannot pass on a normalized-name match).
+    // Legacy Player targets with no settled-game row keep the name fallback.
+    if (targetEventPlayer && roster.gameId) {
+      const rows = await prisma.gameParticipant.findMany({
+        where: { gameId: roster.gameId },
+        select: { team: true, status: true, archivedAt: true, eventPlayerId: true, eventPlayer: { select: { name: true } } },
+      });
+      const active = rows.filter((r) => r.status !== "pending" && !r.archivedAt);
+      const assigned = active.filter((r) => r.team?.trim());
+      const drawnIds = assigned.length > 0
+        ? new Set(assigned.map((r) => r.eventPlayerId))
+        : new Set(active.filter((r) => isNameInList(rosterNames, r.eventPlayer.name)).map((r) => r.eventPlayerId));
+      if (!drawnIds.has(targetEventPlayer.id)) {
+        return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
+      }
+    } else if (rosterNames.length > 0 && !isNameInList(rosterNames, targetPlayerName)) {
+      return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
+    }
 
     // Prevent self-vote: check by userId or by playerId
     const targetUserId = targetPlayer?.userId ?? targetEventPlayer?.userId;

@@ -115,6 +115,32 @@ beforeEach(async () => {
 // ─── POST /api/events/[id]/history/[historyId]/mvp-vote ─────────────────────
 
 describe("POST mvp-vote", () => {
+  it("refuses a by-ID vote for a bench player who never played", async () => {
+    const user = await seedUser("Alice");
+    mockAuth(user.id, "Alice");
+    const event = await seedEvent();
+    const alice = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    const ben = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ben" } });
+    const kickoff = new Date(Date.now() - 3600_000);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0 },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: alice.id, team: "Ninjas", slot: 0, order: 0, status: "active" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: ben.id, team: null, slot: 1, order: 1, status: "active" },
+    });
+    const history = await seedHistory(event.id, { dateTime: kickoff });
+
+    const res = await castMvpVote(postCtx(
+      { id: event.id, historyId: history.id },
+      { votedForPlayerId: ben.id },
+    ));
+    expect(res.status).toBe(400);
+    expect(await prisma.mvpVote.count({ where: { gameHistoryId: history.id } })).toBe(0);
+  });
+
   it("casts a valid vote", async () => {
     const user = await seedUser("Alice");
     mockAuth(user.id, "Alice");
