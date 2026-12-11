@@ -27,6 +27,7 @@ interface Job {
     uses?: string;
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
+    run?: string;
   }>;
 }
 
@@ -172,6 +173,41 @@ describe("the fixer keeps its branch and its token apart", () => {
   });
 });
 
+
+describe("every agent that cannot fetch reads a snapshot instead", () => {
+  // The pinned agents open by reading `.factory-context/`, and the implementer
+  // has no bash at all. Without a step that writes the snapshot, run
+  // 48788536363 could not read Issue #2339 and reported Blocked with no work.
+  const workflow = (file: string) =>
+    (parse(
+      readFileSync(path.join(process.cwd(), ".github/workflows", file), "utf8"),
+    ) as { jobs?: Record<string, Job> }).jobs ?? {};
+
+  it("gives the implementer the Issue before it runs", () => {
+    const steps = workflow("factory-issue.yml").factory?.steps ?? [];
+    const names = steps.map((s) => s.name ?? "");
+    const snapshot = steps.find((s) => s.name === "Fetch the issue snapshot");
+    expect(snapshot?.run ?? "").toContain(".factory-context/issue.json");
+    expect(names.indexOf("Fetch the issue snapshot")).toBeLessThan(
+      names.indexOf("Implement the ready issue"),
+    );
+  });
+
+  it("gives the reviewer the plan, the Change and the diff before it runs", () => {
+    const steps = workflow("factory-reviewer.yml").reviewer?.steps ?? [];
+    const names = steps.map((s) => s.name ?? "");
+    const context = steps.find((s) => s.name === "Capture the review context")?.run ?? "";
+    for (const file of ["review-plan.json", "pr.json", "diff.patch"]) {
+      expect(context, `the reviewer reads .factory-context/${file}`).toContain(file);
+    }
+    // An empty delta is indistinguishable from "nothing changed"; the reviewer
+    // reads the whole Change instead.
+    expect(context).not.toContain("delta.patch");
+    expect(names.indexOf("Capture the review context")).toBeLessThan(
+      names.indexOf("Review the Change"),
+    );
+  });
+});
 
 describe("App delivery identity", () => {
   it("delivers PRs, pushes and comments with the installation token", async () => {

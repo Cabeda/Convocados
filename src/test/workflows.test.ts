@@ -835,20 +835,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("forbids rebuilding what the checks already produced", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(raw).toContain("no `pnpm install`, `pnpm test`, `pnpm typecheck`");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    // The reviewer's bash is `git show` only, so the diff is captured before the
+    // run: an instruction to `gh pr diff` inside the prompt could never execute.
+    expect(raw).toContain(".factory-context/diff.patch");
   });
 
-  it("re-reviews the delta, not a head it already read", () => {
+  it("judges the whole Change rather than a scope it cannot verify", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
-    // A later head pays for the whole Change again unless the prompt starts
-    // from the last signed review. The marker is the receipt the picker uses.
-    expect(raw).toContain("factory:reviewed:[0-9a-f]*");
-    expect(raw).toContain("compare/<sha>...${{ steps.current.outputs.expected }}");
-    expect(raw).toContain("that head was already read and signed");
-    // A description-only re-review runs on the same head: the delta is empty,
+    // The marker is the receipt the picker verifies with the signing key. The
+    // reviewer holds no key, so a prior-head hint may not narrow what it reads.
+    expect(raw).toContain("factory:reviewed:$head:");
+    expect(raw).toContain("unverified hint");
+    expect(raw).toContain("Judge the whole");
+    expect(raw).toContain(".factory-context/diff.patch");
+    // A description-only re-review runs on the same head: the code is unchanged,
     // so the body must be judged against the full diff.
-    expect(raw).toContain("only the description changed since it was read");
-    expect(raw).toContain("gh pr diff ${{ needs.pick.outputs.pr }}");
+    expect(raw).toContain("A description-only re-review");
+    // An empty delta would read as "nothing changed"; the input is gone instead.
+    expect(raw).not.toContain("delta.patch");
   });
 });
 
