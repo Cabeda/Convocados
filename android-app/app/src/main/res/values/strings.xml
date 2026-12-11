@@ -87,6 +87,10 @@
     <string name="sign_in">Sign in</string>
     <string name="sign_up">Sign up</string>
     <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_in_with_passkey">Sign in with a passkey</string>
+    <string name="sign_in_with_passkey_unavailable">Passkey sign-in is unavailable right now.</string>
+    <string name="no_passkey_on_device">No passkey available on this device</string>
+    <string name="passkey_signin_failed">Passkey sign-in failed</string>
     <string name="magic_link">Magic link</string>
     <string name="send_magic_link">Send magic link</string>
     <string name="email">Email</string>

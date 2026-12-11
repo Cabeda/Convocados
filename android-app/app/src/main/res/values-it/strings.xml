@@ -544,6 +544,10 @@
     <string name="channel_app_push">Push dell\'app</string>
     <string name="sign_up">Registrati</string>
     <string name="sign_in_with_google">Accedi con Google</string>
+    <string name="sign_in_with_passkey">Accedi con una passkey</string>
+    <string name="sign_in_with_passkey_unavailable">L’accesso con passkey non è disponibile al momento.</string>
+    <string name="no_passkey_on_device">Nessuna passkey disponibile su questo dispositivo</string>
+    <string name="passkey_signin_failed">Accesso con passkey non riuscito</string>
     <string name="magic_link">Link magico</string>
     <string name="send_magic_link">Invia link magico</string>
     <string name="email">Email</string>
