@@ -37,7 +37,6 @@ export const POST: APIRoute = async ({ params, request }) => {
     body.candidateName,
     authz.session?.user?.name ?? null,
     authz.session?.user?.id ?? null,
-    new URL(request.url).origin,
   );
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
   return Response.json({ ok: true });
