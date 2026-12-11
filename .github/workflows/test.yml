@@ -485,7 +485,11 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          # Robolectric 4.18 throws UnsupportedOperationException from its
+          # DefaultSdkProvider on JDK 17, so running the phone suite (below)
+          # needs 21 — the JVM the Wear job already uses. Compiling only did
+          # not expose it: the exception comes from executing a test.
+          java-version: 21
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
