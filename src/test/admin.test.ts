@@ -199,6 +199,62 @@ describe("getAdminStats", () => {
     expect(stats.sportDistribution).toEqual({});
   });
 
+  it("reports the growth loop: balanced adoption, invites, claims, multi-group users", async () => {
+    await seedUser("u1");
+    await seedUser("u2");
+    await seedEvent("e1", "u1", { balanced: true });
+    await seedEvent("e2", "u2", { balanced: false });
+
+    // u1 plays in both groups (the chain); one anonymous spot stays unclaimed.
+    const claimed1 = await prisma.eventPlayer.create({ data: { eventId: "e1", name: "Ana", userId: "u1" } });
+    await prisma.eventPlayer.create({ data: { eventId: "e2", name: "Ana", userId: "u1" } });
+    await prisma.eventPlayer.create({ data: { eventId: "e2", name: "Guest Guy", userId: null } });
+
+    const season = await prisma.season.create({
+      data: {
+        eventId: "e1", name: "Spring", status: "active",
+        registrationOpensAt: new Date(), registrationClosesAt: new Date(),
+      },
+    });
+    const crew = await prisma.crew.create({ data: { seasonId: season.id, name: "Wolves" } });
+    await prisma.seasonMembership.create({
+      data: { seasonId: season.id, eventPlayerId: claimed1.id, crewId: crew.id, userId: "u1", status: "active" },
+    });
+
+    const game = await prisma.game.create({ data: { eventId: "e1", dateTime: new Date(), status: "upcoming" } });
+    await prisma.playerInvite.create({
+      data: { gameId: game.id, eventPlayerId: claimed1.id, invitedByUserId: "u2", token: "tok-loop-1", status: "accepted" },
+    });
+    await prisma.playerInvite.create({
+      data: { gameId: game.id, eventPlayerId: (await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Guest Guy" } })).id, invitedByUserId: "u2", token: "tok-loop-2", status: "pending" },
+    });
+
+    // Two players share the same played game: raw distinct shares = 2, but the
+    // rate is a bounded proportion of played events (1 of 1), never 200%.
+    await seedGameHistory("e1", "played", new Date());
+    await prisma.eventLog.create({ data: { eventId: "e1", action: "result_shared", actorId: "u1" } });
+    await prisma.eventLog.create({ data: { eventId: "e1", action: "result_shared", actorId: "u2" } });
+
+    const { getAdminStats } = await import("~/lib/admin.server");
+    const stats = await getAdminStats();
+
+    expect(stats.loop.balancedEvents).toBe(1);
+    expect(stats.loop.balancedSharePct).toBe(50);
+    expect(stats.loop.activeSeasons).toBe(1);
+    expect(stats.loop.totalCrews).toBe(1);
+    expect(stats.loop.seasonMembers).toBe(1);
+    expect(stats.loop.invitesAccepted).toBe(1);
+    expect(stats.loop.invitesPending).toBe(1);
+    expect(stats.loop.inviteAcceptRatePct).toBe(100);
+    expect(stats.loop.inviteClaimRatePct).toBe(100);
+    expect(stats.loop.resultShares).toBe(2);
+    expect(stats.loop.resultShareRatePct).toBe(100);
+    expect(stats.loop.claimedPlayers).toBe(2);
+    expect(stats.loop.anonymousPlayers).toBe(1);
+    expect(stats.loop.claimRatePct).toBe(67);
+    expect(stats.loop.multiGroupUsers).toBe(1);
+  });
+
   it("surfaces scheduler job failures with their reason", async () => {
     await prisma.scheduledJob.create({
       data: {

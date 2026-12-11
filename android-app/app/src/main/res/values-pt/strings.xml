@@ -569,6 +569,10 @@
     <string name="post_game_rank_why_aria">Como funciona a Classificação da Época</string>
     <string name="post_game_rank_dismiss">Dispensar Classificação</string>
     <string name="post_game_rank_cue">Este jogo atualiza a tua Classificação — entra o resultado primeiro</string>
+    <string name="share_result">Partilhar resultado</string>
+    <string name="share_result_season">%1$s: +%2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_season_flat">%1$s: %2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_chooser">Partilhar resultado via</string>
     <string name="post_game_rank_view_season">Ver época</string>
     <string name="post_game_rank_view_season_aria">Abrir %1$s na página da época</string>
     <string name="post_game_rank_crew_label">Crew</string>
@@ -635,6 +639,10 @@
     <string name="channel_app_push">Push da app</string>
     <string name="sign_up">Criar conta</string>
     <string name="sign_in_with_google">Entrar com Google</string>
+    <string name="sign_in_with_passkey">Entrar com uma chave de acesso</string>
+    <string name="sign_in_with_passkey_unavailable">O acesso com chave de acesso está indisponível no momento.</string>
+    <string name="no_passkey_on_device">Nenhuma chave de acesso neste dispositivo</string>
+    <string name="passkey_signin_failed">Falha no acesso com chave de acesso</string>
     <string name="magic_link">Link mágico</string>
     <string name="send_magic_link">Enviar link mágico</string>
     <string name="email">Email</string>
@@ -748,6 +756,15 @@
     <string name="story_ng_spot_left_one">falta 1 lugar</string>
     <string name="story_ng_spots_full_bench">Cheio, vai para o banco</string>
     <string name="story_ng_add_friend">Adicionar um amigo</string>
+    <string name="story_ng_add_just_name">Ou adiciona só o teu nome</string>
+    <string name="story_ng_add_your_name">Adiciona o teu nome</string>
+    <string name="story_ng_your_name_field">O teu nome</string>
+    <string name="story_ng_add_me">Adicionar-me</string>
+    <string name="story_ng_already_in">%1$s já está na lista.</string>
+    <string name="story_ng_cancelled">Já ninguém se pode inscrever nem ser adicionado.</string>
+    <string name="story_ng_game_ended">Este jogo já terminou, por isso a lista está fechada.</string>
+    <string name="story_bench_full">O banco está cheio (máximo de %1$d jogadores no banco).</string>
+    <string name="story_ng_too_fast">Demasiadas tentativas seguidas. Espera um minuto e tenta outra vez.</string>
     <string name="story_ng_waiting_invited">%1$s convidados</string>
     <string name="story_ng_waiting_declined">%1$s não podem</string>
     <string name="story_ng_invited_heading">Convidados</string>

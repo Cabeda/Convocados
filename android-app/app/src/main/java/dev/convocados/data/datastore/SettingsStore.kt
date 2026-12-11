@@ -11,12 +11,32 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.convocados.ui.theme.ThemeMode
+import dev.convocados.util.normalizeForMatch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.dataStore by preferencesDataStore("settings")
+
+/** How long a name stays "mine": a weekly game's list is gone by then (the web's `addedHere` TTL). */
+private const val ADDED_HERE_TTL_MS = 3L * 86_400_000L
+private const val ADDED_HERE_SEPARATOR = '\u0000'
+private const val ADDED_HERE_KEEP = 500
+
+private fun addedHereEntry(eventId: String, name: String, at: Long) = "$eventId$ADDED_HERE_SEPARATOR$name$ADDED_HERE_SEPARATOR$at"
+
+private fun addedHereKey(raw: String): Pair<String, String>? {
+    val parts = raw.split(ADDED_HERE_SEPARATOR)
+    return if (parts.size == 3) parts[0] to parts[1] else null
+}
+
+private fun addedHereName(raw: String, eventId: String, nowMs: Long): String? {
+    val parts = raw.split(ADDED_HERE_SEPARATOR)
+    if (parts.size != 3 || parts[0] != eventId) return null
+    val at = parts[2].toLongOrNull() ?: return null
+    return parts[1].takeIf { nowMs - at < ADDED_HERE_TTL_MS }
+}
 
 @Singleton
 class SettingsStore @Inject constructor(@ApplicationContext private val context: Context) {
@@ -145,6 +165,37 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
                 ?: mutableSetOf()
             current.add(eventId)
             prefs[ROSTER_ADDS_ACKED_KEY] = current.joinToString(",")
+        }
+    }
+
+    // Names added to an event from THIS device, so the visitor who added a person can take them back and nobody
+    // else's. The server does not return the new row's id, so the normalized name is the key (same rule as the
+    // web's src/lib/addedHere.ts). It also closes the guest entry once the name is on the roster.
+    private val ADDED_HERE_KEY = stringSetPreferencesKey("added_here")
+
+    /** Normalized names this device added to [eventId] within the TTL. */
+    fun addedHereNames(eventId: String, nowMs: Long = System.currentTimeMillis()): Flow<Set<String>> =
+        context.dataStore.data.map { prefs ->
+            (prefs[ADDED_HERE_KEY] ?: emptySet())
+                .mapNotNull { raw -> addedHereName(raw, eventId, nowMs) }
+                .toSet()
+        }
+
+    suspend fun rememberAddedHere(eventId: String, name: String, nowMs: Long = System.currentTimeMillis()) {
+        val normalized = normalizeForMatch(name)
+        context.dataStore.edit { prefs ->
+            val key = eventId to normalized
+            val kept = (prefs[ADDED_HERE_KEY] ?: emptySet()).filterNot { addedHereKey(it) == key }
+            prefs[ADDED_HERE_KEY] = (kept + addedHereEntry(eventId, normalized, nowMs)).toList().takeLast(ADDED_HERE_KEEP).toSet()
+        }
+    }
+
+    suspend fun forgetAddedHere(eventId: String, name: String) {
+        val key = eventId to normalizeForMatch(name)
+        context.dataStore.edit { prefs ->
+            prefs[ADDED_HERE_KEY] = (prefs[ADDED_HERE_KEY] ?: emptySet())
+                .filterNot { addedHereKey(it) == key }
+                .toSet()
         }
     }
 }

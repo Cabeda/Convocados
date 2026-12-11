@@ -75,9 +75,11 @@ data class EventDetail(
     val location: String = "",
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val dateTime: String,
+    // Password-protected and unverified, the server answers a shell — `{locked, id, title, hasPassword}` with no
+    // kickoff or cap yet — so both stay defaulted for that response to parse. A full detail always carries them.
+    val dateTime: String = "",
     val timezone: String = "",
-    val maxPlayers: Int,
+    val maxPlayers: Int = 0,
     val teamOneName: String = "Team 1",
     val teamTwoName: String = "Team 2",
     val sport: String = "",

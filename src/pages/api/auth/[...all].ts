@@ -5,6 +5,46 @@ import { verifyGoogleIdToken } from "../../../lib/googleToken.server";
 import { backfillGoogleProfileImageFromLogin } from "../../../lib/syncGoogleImage.server";
 import { installMergeCapture, captureDuring } from "../../../lib/mergeCapture.server";
 import { prisma } from "../../../lib/db.server";
+import { getSession } from "../../../lib/auth.helpers.server";
+
+/**
+ * Sole-method guard for passkey deletion (#2311, ADR 0040): the plugin's
+ * delete endpoint has no such guard, so refuse here — before better-auth
+ * runs — when the passkey is the user's only sign-in method across both
+ * the Account and Passkey tables. Unknown session/passkey falls through
+ * to the plugin, which answers 401/404 itself.
+ */
+async function passkeyDeleteGuard(request: Request): Promise<Response | null> {
+  const pathname = new URL(request.url).pathname;
+  if (!pathname.endsWith("/passkey/delete-passkey") || request.method !== "POST") return null;
+  let body: { id?: unknown };
+  try {
+    body = (await request.clone().json()) as { id?: unknown };
+  } catch {
+    return null;
+  }
+  const id = typeof body.id === "string" ? body.id : null;
+  if (!id) return null;
+  const session = await getSession(request);
+  const userId = session?.user?.id;
+  if (!userId) return null;
+  const passkey = await prisma.passkey.findFirst({ where: { id, userId } });
+  if (!passkey) return null;
+  const [accounts, passkeys] = await Promise.all([
+    prisma.account.count({ where: { userId } }),
+    prisma.passkey.count({ where: { userId } }),
+  ]);
+  if (accounts === 0 && passkeys <= 1) {
+    return Response.json(
+      {
+        code: "SOLE_SIGN_IN_METHOD",
+        message: "Cannot remove your only sign-in method — keep at least one credential.",
+      },
+      { status: 403 },
+    );
+  }
+  return null;
+}
 
 interface GoogleIdTokenBody {
   provider?: unknown;
@@ -45,6 +85,8 @@ const handler: APIRoute = async ({ request }) => {
   // Apply OAuth-specific rate limits before passing to better-auth
   const limited = await oauthRateLimitResponse(request);
   if (limited) return limited;
+  const passkeyGuard = await passkeyDeleteGuard(request);
+  if (passkeyGuard) return passkeyGuard;
 
   // Capture the Google profile picture from an id-token body before the
   // handler consumes it (wear / iOS PWA sign-in).

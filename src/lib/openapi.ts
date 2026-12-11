@@ -1562,6 +1562,14 @@ export const openApiSpec = {
         responses: { "200": { description: "Player claimed" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/share": {
+      post: {
+        summary: "Record that the signed-in viewer shared this game's result (admin growth-loop counter)",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        responses: { "204": { description: "Share recorded (or already recorded today)" }, ...errorResponses },
+      },
+    },
     "/api/events/{id}/merge-player": {
       post: {
         summary: "Merge one anonymous player into another",

@@ -63,6 +63,33 @@ fun menuGroups(i: MenuInput): List<MenuGroup> {
     ).filter { it.items.isNotEmpty() }
 }
 
+/**
+ * Who may manage the event on this client: the owner or an event admin, or anyone signed in on an ownerless unlisted
+ * event (the share link is the capability — the web's `ownerlessOpen`). A signed-out viewer never may: the server
+ * refuses every such mutation, so those controls would be taps that can only fail (#2182).
+ */
+fun canEditEvent(
+    isAuthenticated: Boolean,
+    isOwner: Boolean,
+    isAdmin: Boolean,
+    isOwnerless: Boolean,
+    isPublic: Boolean,
+): Boolean = isAuthenticated && (isOwner || isAdmin || (isOwnerless && !isPublic))
+
+/**
+ * Whether the quiet guest entry belongs on screen: a viewer with no session at all. A member whose profile call failed
+ * still has a session, and must join as themselves rather than post an unlinked row under a typed name (#2182).
+ */
+fun showsGuestEntry(hasProfile: Boolean, hasSession: Boolean): Boolean = !hasProfile && !hasSession
+
+/**
+ * Whether the quiet signed-out add is still offered. Once the name this device added is on the roster the entry is
+ * done: the web hides "Or add just your name" the same way (`anonName` in NextGame.tsx), so a tap the page left open
+ * after a successful add cannot become a 409 ALREADY_IN_ROSTER the guest did not mean to make.
+ */
+fun showsGuestAdd(hasProfile: Boolean, hasSession: Boolean, addedHereOnRoster: Boolean): Boolean =
+    showsGuestEntry(hasProfile, hasSession) && !addedHereOnRoster
+
 /** Who may ask the server for the price: the same people it will answer (`canReadEventFinances`). */
 fun canViewPrice(canEdit: Boolean, isParticipant: Boolean, isOwnerless: Boolean, isPublic: Boolean): Boolean =
     canEdit || isParticipant || (isOwnerless && !isPublic)

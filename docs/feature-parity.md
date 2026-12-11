@@ -36,6 +36,7 @@
 | Email Magic Link | ✅ | ✅ | ❌ |
 | Google Sso | ✅ | ✅ | ✅ |
 | Oauth2 Pkce | ✅ | ✅ | ✅ |
+| Passkey | ✅ | ✅ | ❌ |
 
 ### My Games
 
@@ -189,6 +190,7 @@
 | Capability | Web | Android | Wear OS |
 |------------|:---:|:-------:|:-------:|
 | Share Link | ✅ | ✅ | ❌ |
+| Share Result | ✅ | ✅ | ❌ |
 | Calendar Ics | ✅ | ✅ | ❌ |
 
 ### User Profile
