@@ -184,7 +184,10 @@ describe("FeaturedGameCard live date", () => {
     );
     const shown = container.querySelector("time")?.getAttribute("dateTime");
     expect(shown).toBeTruthy();
-    expect(new Date(shown!).getTime()).toBe(kickoff.getTime() + 7 * DAY);
+    // Occurrence times are minute-precision.
+    const expected = new Date(kickoff.getTime() + 7 * DAY);
+    expected.setUTCSeconds(0, 0);
+    expect(new Date(shown!).getTime()).toBe(expected.getTime());
   });
 });
 

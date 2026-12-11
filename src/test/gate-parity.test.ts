@@ -33,7 +33,34 @@ const CHEAP_GATES: Array<{ name: string; pattern: RegExp }> = [
   { name: "play listing", pattern: /check:play-listing\b/ },
   { name: "play screenshots", pattern: /check:play-screenshots\b/ },
   { name: "dependency audit", pattern: /pnpm audit\b/ },
+  { name: "workflow guard", pattern: /check-workflows\.mjs"? --consumer/ },
 ];
+
+/**
+ * Factory-only lanes: Gate 1 steps that are deliberately not cheap pre-push
+ * checks (servers, browsers, Gradle). Every other run_gate step in gate.sh
+ * must classify as a cheap gate above, or the runners have drifted.
+ */
+const FACTORY_ONLY = new Set([
+  "build", "playwright-install", "e2e", "gradle-assembleDebug",
+  "play-listing-staged", "play-listing-staged-wear",
+]);
+
+describe("every Gate 1 step is classified cheap or factory-only", () => {
+  it("no run_gate step is unclassified", () => {
+    const gate = read(FACTORY_GATE);
+    const stepNames = [...gate.matchAll(/^\s*run_gate\s+(\S+)/gm)].map((m) => m[1]);
+    expect(stepNames.length).toBeGreaterThan(0);
+    for (const name of stepNames) {
+      const cheap = CHEAP_GATES.some((g) => gate.includes(`run_gate ${name} `) && g.pattern.test(gateLine(gate, name)));
+      expect(cheap || FACTORY_ONLY.has(name), `run_gate step ${name}`).toBe(true);
+    }
+  });
+});
+
+function gateLine(gate: string, name: string): string {
+  return gate.split("\n").find((l) => l.includes(`run_gate ${name} `)) ?? "";
+}
 
 describe("the cheap gates run in both Gate 1 runners", () => {
   for (const { name, pattern } of CHEAP_GATES) {
