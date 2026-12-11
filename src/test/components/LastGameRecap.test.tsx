@@ -491,6 +491,17 @@ describe("LastGameRecap — share the result", () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
+  it("does not count a share whose WhatsApp popup was blocked", async () => {
+    const fetchFn = vi.fn(() => Promise.resolve({ ok: true, status: 204, headers, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchFn);
+    vi.stubGlobal("open", vi.fn(() => null));
+    show();
+    fireEvent.click(screen.getByTestId("recap-share-result"));
+    // Give the fire-and-forget counting path its chance to (not) fire.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fetchFn.mock.calls.some(([u]) => String(u).includes("/share"))).toBe(false);
+  });
+
   it("wraps the links row to two rows at phone width when the share tile makes four", () => {
     show();
     const css = cssFor(screen.getByTestId("recap-links"));

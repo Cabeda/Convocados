@@ -83,17 +83,17 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
       seasonName: movement?.seasonName ?? null, delta: movement?.delta ?? null,
       place: movement?.place ?? null, tierName: movement ? TIER_NAMES[movement.tierAfter] ?? null : null,
     });
-    // The share UI opens first, always: counting is fire-and-forget after a
-    // completed share (signed-in only; failures are silent), so slow pitch-side
-    // signal can never leave the tap looking dead, and a cancelled sheet is
-    // never counted.
+    // Counting semantics (stated deliberately, mirrored on Android): count only
+    // where a completion signal exists — a resolved native share, or a WhatsApp
+    // tab that actually opened. A cancelled sheet or blocked popup is never
+    // counted. Counting is fire-and-forget after that signal (signed-in only;
+    // failures silent), so it can never delay the share UI itself.
     const countShare = () => { void apiRequest("POST /api/events/{id}/share", { params: { id: eventId } }).catch(() => {}); };
     if (typeof navigator !== "undefined" && navigator.share) {
       try { await navigator.share({ title: text.split("\n")[0], text, url }); countShare(); return; }
       catch (e) { if ((e as { name?: string })?.name === "AbortError") return; }
     }
-    countShare();
-    window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer");
+    if (window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer")) countShare();
   };
   const tileCount = tiles.length + (canShare ? 1 : 0);
   // Four tiles at phone width leave ~77px per tile — pt "Pagamentos" /

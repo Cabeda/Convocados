@@ -212,8 +212,12 @@ fun EventRecap(
                 putExtra(Intent.EXTRA_SUBJECT, text.lineSequence().first())
                 putExtra(Intent.EXTRA_TEXT, text)
             }
-            viewModel.recordResultShare(eventId)
+            // Counting semantics (mirrors web): ACTION_SEND gives no completion
+            // signal, so a share is counted when the chooser actually launches —
+            // never before, and not when the launch itself fails. The admin
+            // label says "taps" because a cancelled sheet still counts here.
             runCatching { context.startActivity(Intent.createChooser(send, res.getString(R.string.share_result_chooser))) }
+                .onSuccess { viewModel.recordResultShare(eventId) }
         }
     } else null
     val shareLink = shareAction?.let { RecapLink(res.getString(R.string.share_result), onClick = it) }
@@ -251,7 +255,6 @@ fun EventRecap(
                     },
                     onViewSeason = { if (seasonId.isNotEmpty()) onViewSeason(seasonId) },
                     onDismiss = { viewModel.dismissRankReveal(dismissKey) },
-                    onShareResult = shareAction,
                 )
             }
         },
