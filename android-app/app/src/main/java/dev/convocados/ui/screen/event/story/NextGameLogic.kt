@@ -2,9 +2,12 @@ package dev.convocados.ui.screen.event.story
 
 import dev.convocados.data.api.Player
 import dev.convocados.data.api.UndoData
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -92,6 +95,71 @@ fun repeatLabelOf(recurrenceRule: String?): RepeatLabel? {
         "daily" -> if (n == 1) RepeatLabel.EveryDay else RepeatLabel.EveryNDays(n)
         "yearly" -> if (n == 1) RepeatLabel.EveryYear else RepeatLabel.EveryNYears(n)
         else -> if (n == 1) RepeatLabel.EveryMonth else RepeatLabel.EveryNMonths(n)
+    }
+}
+
+private val DAY_CODES = mapOf(
+    "MO" to DayOfWeek.MONDAY, "TU" to DayOfWeek.TUESDAY, "WE" to DayOfWeek.WEDNESDAY,
+    "TH" to DayOfWeek.THURSDAY, "FR" to DayOfWeek.FRIDAY, "SA" to DayOfWeek.SATURDAY, "SU" to DayOfWeek.SUNDAY,
+)
+
+/**
+ * First occurrence strictly after [after], mirroring web `nextOccurrence`
+ * (`src/lib/recurrence.ts`): daily/weekly steps from the base instant,
+ * weekly byDay shifts to the weekday first, monthly/yearly clamp to the
+ * anchor day counted from the series base. Null rule/unparseable → [start].
+ */
+fun nextOccurrenceInstant(start: Instant, recurrenceRule: String?, after: Instant, timezone: String): Instant {
+    if (recurrenceRule.isNullOrBlank()) return start
+    val obj = runCatching { ruleJson.parseToJsonElement(recurrenceRule).jsonObject }.getOrNull() ?: return start
+    val freq = obj["freq"]?.jsonPrimitive?.content ?: return start
+    val interval = (runCatching { obj["interval"]?.jsonPrimitive?.int }.getOrNull() ?: 1).coerceAtLeast(1)
+    val zone = runCatching { ZoneId.of(timezone.ifBlank { "UTC" }) }.getOrDefault(ZoneId.of("UTC"))
+    val base: ZonedDateTime = start.atZone(zone)
+    fun afterNow(z: ZonedDateTime) = !z.toInstant().isAfter(after)
+
+    return when (freq) {
+        "daily" -> {
+            var r = base
+            var guard = 0
+            while (afterNow(r) && guard++ < 100_000) r = r.plusDays(interval.toLong())
+            r.toInstant()
+        }
+        "weekly" -> {
+            val days = obj["byDay"]?.jsonPrimitive?.content
+                ?.split(",")?.map { DAY_CODES[it.trim()] }?.filterNotNull() ?: emptyList()
+            if (days.isEmpty()) {
+                var r = base
+                var guard = 0
+                while (afterNow(r) && guard++ < 100_000) r = r.plusWeeks(interval.toLong())
+                r.toInstant()
+            } else {
+                days.minOf { day ->
+                    var r = base
+                    val diff = ((day.value - r.dayOfWeek.value) + 7) % 7
+                    r = r.plusDays(diff.toLong())
+                    var guard = 0
+                    while (afterNow(r) && guard++ < 100_000) r = r.plusWeeks(interval.toLong())
+                    r.toInstant()
+                }
+            }
+        }
+        "monthly", "yearly" -> {
+            val anchorDay = (runCatching { obj["anchorDay"]?.jsonPrimitive?.int }.getOrNull()
+                ?: base.dayOfMonth).coerceIn(1, 31)
+            val unit = if (freq == "monthly") ChronoUnit.MONTHS else ChronoUnit.YEARS
+            var steps = 0L
+            var r = base
+            var guard = 0
+            while (afterNow(r) && guard++ < 100_000) {
+                steps += interval
+                val shifted = base.plus(steps, unit)
+                val clampedDay = minOf(anchorDay, shifted.toLocalDate().lengthOfMonth())
+                r = shifted.withDayOfMonth(clampedDay)
+            }
+            r.toInstant()
+        }
+        else -> start
     }
 }
 

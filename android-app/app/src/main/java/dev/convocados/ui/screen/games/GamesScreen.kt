@@ -50,6 +50,7 @@ import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.RecentlyViewedEvent
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.ui.screen.event.story.gameDateParts
+import dev.convocados.ui.screen.event.story.nextOccurrenceInstant
 import dev.convocados.ui.theme.MatchDaySurface
 import dev.convocados.ui.theme.style
 import dev.convocados.ui.theme.contentMaxWidthDp
@@ -799,10 +800,21 @@ private fun SectionHeader(title: String) {
 @Composable
 internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
     val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
-    val date = remember(game.dateTime, game.timezone, locale) {
-        runCatching { gameDateParts(Instant.parse(game.dateTime).toEpochMilli(), game.timezone, locale) }.getOrNull()
-    }
     val live = game.status == "in_progress"
+    // Mirror web FeaturedGameCard: a live game shows its served kickoff; a
+    // retained upcoming screen past kickoff advances to the next occurrence
+    // instead of presenting yesterday's time as the next game.
+    val date = remember(game.dateTime, game.timezone, locale, game.recurrenceRule, live) {
+        runCatching {
+            val start = Instant.parse(game.dateTime)
+            val display = if (!live && start.isBefore(Instant.now())) {
+                nextOccurrenceInstant(start, game.recurrenceRule, Instant.now(), game.timezone)
+            } else {
+                start
+            }
+            gameDateParts(display.toEpochMilli(), game.timezone, locale)
+        }.getOrNull()
+    }
     val spots = (game.maxPlayers - game.playerCount).coerceAtLeast(0)
     MatchDaySurface(Modifier.testTag("featured-game")) {
         Text(game.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)

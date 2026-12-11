@@ -11,6 +11,7 @@ import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
 import dev.convocados.ui.screen.event.story.nextGameLabelShown
+import dev.convocados.ui.screen.event.story.nextOccurrenceInstant
 import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.countdownOf
 import dev.convocados.ui.screen.event.story.foreignTimezoneLabel
@@ -270,6 +271,40 @@ class NextGameLogicTest {
         assertEquals("04:30", tokyo.time)
         assertEquals("11", tokyo.day)
         assertEquals("Mar", gameDateParts(start, "UTC", Locale("pt", "PT")).month.take(3))
+    }
+
+    @Test fun `next occurrence advances a past weekly kickoff by whole interval weeks`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z") // Tuesday
+        val after = Instant.parse("2026-03-12T00:00:00Z")
+        assertEquals(
+            Instant.parse("2026-03-17T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"weekly","interval":1}""", after, "UTC"),
+        )
+        // Strictly after: an occurrence exactly at `after` advances again.
+        assertEquals(
+            Instant.parse("2026-03-24T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"weekly","interval":1}""", Instant.parse("2026-03-17T19:30:00Z"), "UTC"),
+        )
+    }
+
+    @Test fun `next occurrence lands on the byDay weekday`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z") // Tuesday
+        assertEquals(
+            Instant.parse("2026-03-13T19:30:00Z"), // Friday
+            nextOccurrenceInstant(start, """{"freq":"weekly","interval":1,"byDay":"FR"}""", start, "UTC"),
+        )
+    }
+
+    @Test fun `monthly occurrence clamps to the anchor day and returns to it`() {
+        val start = Instant.parse("2026-01-31T19:30:00Z")
+        assertEquals(
+            Instant.parse("2026-02-28T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"monthly","interval":1}""", start, "UTC"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-31T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"monthly","interval":1}""", Instant.parse("2026-02-28T19:30:00Z"), "UTC"),
+        )
     }
 
     @Test fun `the tile says its weekday and month in sentence case and speaks the full date`() {
