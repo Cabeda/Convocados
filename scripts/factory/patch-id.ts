@@ -1,0 +1,1 @@
+../../.factory-runtime/scripts/factory/patch-id.ts

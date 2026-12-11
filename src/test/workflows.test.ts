@@ -12,7 +12,7 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -378,8 +378,12 @@ describe("a run never leaves the checkout", () => {
   for (const agent of ["reviewer", "fixer"]) {
     it(`tells the ${agent} not to write outside the repository`, () => {
       const prompt = readFileSync(join(repoRoot, ".opencode", "agents", `${agent}.md`), "utf8");
-      expect(prompt).toContain("Never touch a path outside this checkout");
-      expect(prompt).toContain("/tmp");
+      // Prose instruction, or the stronger frontmatter form: external
+      // directories (including /tmp scratch) are denied outright.
+      const guarded =
+        prompt.includes("Never touch a path outside this checkout") ||
+        prompt.includes("external_directory: deny");
+      expect(guarded).toBe(true);
     });
   }
 });
@@ -513,7 +517,7 @@ describe("the merge gate and the Reviewer's verdict", () => {
 
   it("lets the Reviewer write the verdict file and nothing else", () => {
     const raw = readFileSync(join(process.cwd(), ".opencode/agents/reviewer.md"), "utf8");
-    expect(raw).toContain('".factory-review/**": allow');
+    expect(raw).toContain('".factory-review/*": allow');
   });
 });
 
@@ -555,7 +559,7 @@ describe("the retired explored-Issue worker cannot bypass ready admission", () =
 
   it("feeds the validated queue from the heartbeat, as workflow_dispatch", () => {
     const wake = readFileSync(join(repoRoot, "scripts/factory/wake.sh"), "utf8");
-    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).toContain('gh workflow run factory-issue.yml --repo "$repo" --ref "$ref" -f issue="$ready_issue"');
     expect(wake).not.toContain("dispatch factory-fix.yml");
     expect(wake).toContain("dispatch factory-reviewer.yml 1");
     expect(wake).toContain("dispatch factory-merge.yml 1 -f dry-run=false");
@@ -733,7 +737,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(cap).toBeLessThanOrEqual(65);
   });
 
-  it("every job invoking scripts/factory materializes Mordecai @v1.1.0 (factory-runtime action, no submodule)", () => {
+  it("every job invoking scripts/factory materializes Mordecai @v1.3.14 (factory-runtime action, no submodule)", () => {
     for (const file of workflowFiles) {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
@@ -745,6 +749,37 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         const hasRuntime = steps.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@"));
         expect(hasRuntime, `${file} job ${jobName} invokes scripts/factory without the factory-runtime action`).toBe(true);
       }
+    }
+  });
+
+  it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
+    const PIN_SHA = "0502e3c2d30567ed2ef137ff36a68e74d31af1bd";
+    const PIN_TAG = "v1.3.14";
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      // Raw scan: YAML comments are not parsed values, so pin comments are
+      // checked textually — every Mordecai pin carries this SHA, and any
+      // version comment present names this tag.
+      for (const match of raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@([0-9a-f]{40})(?:\s+#\s+(v[\d.]+))?/g)) {
+        expect(match[1], `${file} pin sha`).toBe(PIN_SHA);
+        if (match[2]) expect(match[2], `${file} pin comment`).toBe(PIN_TAG);
+      }
+      const doc = parse(raw) as Workflow;
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.startsWith("Cabeda/mordecai/")) continue;
+          expect(step.uses, `${file} ${jobName} pin`).toBe(
+            `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
+          );
+          const ref = step.with?.ref;
+          if (ref !== undefined) {
+            expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
+          }
+        }
+      }
+    }
+    for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
+      expect(readFileSync(join(repoRoot, script), "utf8"), script).toContain(`MORDECAI_REF=${PIN_TAG}`);
     }
   });
 
@@ -784,11 +819,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.1.0");
+    expect(script).toContain("MORDECAI_REF=v1.3.14");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.1.0");
+    expect(hooks).toContain("MORDECAI_REF=v1.3.14");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1109,6 +1144,111 @@ describe("only the offer takes an Issue's lock", () => {
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
+  });
+});
+
+describe("admission parity and reviewer publish tolerance (v1.3.14 pin)", () => {
+  const loadWf = (file: string) =>
+    parse(readFileSync(join(workflowsDir, file), "utf8")) as {
+      jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
+    };
+  const factoryEntries = (step: { env?: Record<string, string> }) =>
+    Object.entries(step.env ?? {}).filter(([k]) => k.startsWith("FACTORY_"));
+
+  it("binds the same FACTORY_* admission inputs, with the same values, in every wake caller and admit", () => {
+    const issue = loadWf("factory-issue.yml");
+    const admitStep = issue.jobs?.admit?.steps?.find((s) => s.id === "admit");
+    const claimStep = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    expect(admitStep).toBeTruthy();
+    // The admission env set is pinned by name: adding a knob means binding it
+    // everywhere (FACTORY_CONCURRENT_CHANGES is not one — FACTORY_MAX_IN_FLIGHT
+    // is the admission cap knob; the loader maps the former into the same
+    // config field only as a fallback when the latter is unset).
+    expect(factoryEntries(admitStep!).map(([k]) => k).sort()).toEqual([
+      "FACTORY_ACTIVE_HOURS", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS",
+      "FACTORY_MAX_IN_FLIGHT", "FACTORY_READY_LABEL", "FACTORY_RISK_LABELS",
+    ]);
+    let wakeCallers = 0;
+    for (const file of workflowFiles) {
+      const wf = loadWf(file);
+      for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (!(step.run ?? "").includes("wake.sh")) continue;
+          wakeCallers++;
+          const wakeEntries = new Map(factoryEntries(step));
+          for (const [key, value] of factoryEntries(admitStep!)) {
+            expect(wakeEntries.get(key), `${file} job ${jobName} must bind ${key} to the admit value`).toBe(value);
+          }
+        }
+      }
+    }
+    expect(wakeCallers).toBeGreaterThanOrEqual(2);
+    // The claim step reads the same queue admission decided from: its
+    // queue-shaping vars must match admit's values exactly.
+    for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
+      expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+    }
+  });
+
+  it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {
+    const consumer = readdirSync(join(repoRoot, "scripts/factory")).sort();
+    const runtime = readdirSync(join(repoRoot, ".factory-runtime/scripts/factory")).sort();
+    expect(consumer).toEqual(runtime);
+    // gate.sh is the one real consumer file; every sibling is a symlink
+    // into the materialized runtime (a dangling/missing link fails here).
+    expect(lstatSync(join(repoRoot, "scripts/factory/gate.sh")).isSymbolicLink()).toBe(false);
+    for (const name of consumer) {
+      if (name === "gate.sh") continue;
+      expect(lstatSync(join(repoRoot, "scripts/factory", name)).isSymbolicLink(), name).toBe(true);
+    }
+  });
+
+  it("every config-resolving job sparse-checks-out factory.yaml", () => {
+    // loadConfig falls back to the runtime's own factory.yaml when the
+    // consumer file is absent from a sparse checkout — the CLA allowlist
+    // would exempt the wrong bot identity. Pin the checkout shape.
+    for (const file of workflowFiles) {
+      const wf = loadWf(file);
+      for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
+        const runs = (job.steps ?? []).map((s) => s.run ?? "").join("\n");
+        if (!/wake\.sh|admission\.ts|claAllowlist|config\.mjs|doctor\.mjs/.test(runs)) continue;
+        for (const step of job.steps ?? []) {
+          const sparse = step.with?.["sparse-checkout"];
+          if (sparse === undefined) continue;
+          expect(String(sparse).split("\n").map((l) => l.trim()), `${file} job ${jobName}`)
+            .toContain("factory.yaml");
+        }
+      }
+    }
+  });
+
+  it("serialises admit decide+claim across issues", () => {
+    const issue = loadWf("factory-issue.yml") as unknown as {
+      jobs?: Record<string, { concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string } }>;
+    };
+    expect(issue.jobs?.admit?.concurrency?.group).toBe("factory-admit");
+    expect(issue.jobs?.admit?.concurrency?.["cancel-in-progress"]).toBe(false);
+    // queue:max lets a whole heartbeat batch pend serially; the default
+    // one-pending slot would cancel the middle admit of a 3-issue batch.
+    expect(issue.jobs?.admit?.concurrency?.queue).toBe("max");
+  });
+
+  it("leases the issue only after admission says run", () => {
+    const issue = loadWf("factory-issue.yml");
+    const claim = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    expect(claim).toBeTruthy();
+    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+  });
+
+  it("tolerates a missing review artifact so publishing can synthesize the refuse", () => {
+    const reviewer = loadWf("factory-reviewer.yml");
+    const publish = reviewer.jobs?.publish?.steps ?? [];
+    const download = publish.find((s) => (s.uses ?? "").includes("download-artifact"));
+    expect(download?.["continue-on-error"]).toBe(true);
+    const sign = publish.find((s) => s.id === "signed");
+    const runText = sign?.run ?? "";
+    expect(runText.indexOf("mkdir -p .factory-review")).toBeGreaterThanOrEqual(0);
+    expect(runText.indexOf("mkdir -p .factory-review")).toBeLessThan(runText.indexOf(".factory-review/verdict"));
   });
 });
 

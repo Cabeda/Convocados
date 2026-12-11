@@ -105,6 +105,45 @@ class EventHeaderLogicTest {
         assertFalse(canViewPrice(canEdit = false, isParticipant = false, isOwnerless = true, isPublic = true))
     }
 
+    // ── canEditEvent ──────────────────────────────────────────────────────────
+    @Test fun `the organizer manages the event and so does anyone signed in on an ownerless unlisted one`() {
+        assertTrue(canEditEvent(isAuthenticated = true, isOwner = true, isAdmin = false, isOwnerless = false, isPublic = true))
+        assertTrue(canEditEvent(isAuthenticated = true, isOwner = false, isAdmin = true, isOwnerless = false, isPublic = true))
+        assertTrue(canEditEvent(isAuthenticated = true, isOwner = false, isAdmin = false, isOwnerless = true, isPublic = false))
+    }
+
+    @Test fun `a signed-out guest never gets the organizer controls, even where the link is the key`() {
+        // Every mutation is refused by the server for a guest, so the controls would be taps that can only fail.
+        assertFalse(canEditEvent(isAuthenticated = false, isOwner = false, isAdmin = false, isOwnerless = true, isPublic = false))
+        assertFalse(canEditEvent(isAuthenticated = false, isOwner = false, isAdmin = false, isOwnerless = true, isPublic = true))
+    }
+
+    @Test fun `an ownerless public event is read-only even for a signed-in viewer`() {
+        // The web's `ownerlessOpen = isOwnerless && !isPublic`: a discoverable Open Pickup is read-only until adopted.
+        assertFalse(canEditEvent(isAuthenticated = true, isOwner = false, isAdmin = false, isOwnerless = true, isPublic = true))
+        assertFalse(canEditEvent(isAuthenticated = true, isOwner = false, isAdmin = false, isOwnerless = false, isPublic = true))
+    }
+
+    // ── showsGuestEntry ───────────────────────────────────────────────────────
+    @Test fun `the guest entry is for a viewer with no session, not for a member whose profile fetch failed`() {
+        // The old rule gated on a missing profile: a member offline or hitting a 5xx kept `user == null` and was
+        // handed an entry whose only write is an unlinked row under a typed name — which the server rejects as a
+        // duplicate of their own row, or leaves the organizer to reconcile.
+        assertFalse(showsGuestEntry(hasProfile = false, hasSession = true))
+        assertFalse(showsGuestEntry(hasProfile = true, hasSession = true))
+        assertFalse(showsGuestEntry(hasProfile = true, hasSession = false))
+        assertTrue(showsGuestEntry(hasProfile = false, hasSession = false))
+    }
+
+    // ── showsGuestAdd ─────────────────────────────────────────────────────────
+    @Test fun `the guest add is offered once, until this device's name is on the roster`() {
+        // A second submit is the natural next tap once the panel stayed open after a successful add; the server
+        // answers it with 409 ALREADY_IN_ROSTER. The web hides "Or add just your name" the same way (`anonName`).
+        assertTrue(showsGuestAdd(hasProfile = false, hasSession = false, addedHereOnRoster = false))
+        assertFalse(showsGuestAdd(hasProfile = false, hasSession = false, addedHereOnRoster = true))
+        assertFalse(showsGuestAdd(hasProfile = false, hasSession = true, addedHereOnRoster = false))
+    }
+
     // ── venueParts ────────────────────────────────────────────────────────────
     @Test fun `the first comma part is the venue and the rest the address`() {
         assertEquals(VenueParts("Campo da Luz", "Lisboa"), venueParts("Campo da Luz, Lisboa"))
