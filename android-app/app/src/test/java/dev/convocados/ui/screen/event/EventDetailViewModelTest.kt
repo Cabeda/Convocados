@@ -401,6 +401,84 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `a duplicate guest add surfaces a named roster error, never the server English`() = runTest {
+        val rosterEvent = mockEvent.copy(players = listOf(Player("p-ana", "Ana", 0)))
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers {
+            Result.failure(ApiException(409, "\"Ana\" is already in the list.", "ALREADY_IN_ROSTER"))
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.addPlayer(eventId, "Ana", link = false)
+            advanceUntilIdle()
+
+            val after = expectMostRecentItem()
+            assertNull("The raw server sentence must not reach the snackbar", after.error)
+            assertEquals(
+                RosterAddErrorNotice(RosterAddErrorKind.AlreadyIn, "Ana", rosterEvent.maxPlayers),
+                after.rosterAddError,
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a bench-full add surfaces its named roster error too`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers {
+            Result.failure(ApiException(400, "The bench is full (maximum 10 bench players)."))
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.addPlayer(eventId, "Ana", link = false)
+            advanceUntilIdle()
+
+            val after = expectMostRecentItem()
+            assertNull(after.error)
+            assertEquals(RosterAddErrorKind.BenchFull, after.rosterAddError?.kind)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `taking back a name added here forgets it, so the entry can be used again`() = runTest {
+        val rosterEvent = mockEvent.copy(players = listOf(Player("p-ana", "Ana", 0)))
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-ana") } returns Result.success(null as UndoData?)
+        every { settingsStore.addedHereNames(any(), any()) } returns flowOf(setOf("ana"))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(setOf("ana"), expectMostRecentItem().addedHereNames)
+
+            viewModel.removePlayer(eventId, "p-ana")
+            advanceUntilIdle()
+
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertNull(viewModel.state.value.error)
+        coVerify { settingsStore.forgetAddedHere(eventId, "Ana") }
+    }
+
+    @Test
     fun `the session, not the fetched profile, decides that a viewer is signed in`() = runTest {
         every { tokenStore.isAuthenticated } returns kotlinx.coroutines.flow.MutableStateFlow(true)
         coEvery { api.fetchUserInfo() } throws java.io.IOException("offline")

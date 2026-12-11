@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -88,6 +89,90 @@ class GuestAccessTest {
         client(engine, store).getAllowGuest<EventDetail>("/api/events/evt-1")
 
         assertEquals("Bearer access-1", authorization)
+    }
+
+    @Test
+    fun `a signed-out guest can take back the name they added here`() = runTest {
+        val store = FakeTokenStore()
+        var authorization: String? = "not-sent"
+        var method: String? = null
+        var path: String? = null
+        var body: String? = null
+        val engine = MockEngine { request ->
+            authorization = request.headers[HttpHeaders.Authorization]
+            method = request.method.value
+            path = request.url.encodedPath
+            body = (request.body as? io.ktor.http.content.TextContent)?.text
+            respond("""{"ok":true,"undo":null}""", HttpStatusCode.OK, jsonHeaders())
+        }
+
+        val response = ConvocadosApi(client(engine, store)).removePlayer("evt-1", "p-ana")
+
+        // The row the visitor added is theirs to remove: the DELETE goes out signed-out (the server
+        // accepts anonymous-row removal) instead of dying on the client's "Not authenticated" check.
+        assertNull(authorization)
+        assertEquals("DELETE", method)
+        assertEquals("/api/events/evt-1/players", path)
+        assertTrue(body.orEmpty().contains("p-ana"))
+        assertEquals(true, response.ok)
+    }
+
+    @Test
+    fun `a signed-out guest undo of that removal also reaches the server`() = runTest {
+        val store = FakeTokenStore()
+        var authorization: String? = "not-sent"
+        var path: String? = null
+        val engine = MockEngine { request ->
+            authorization = request.headers[HttpHeaders.Authorization]
+            path = request.url.encodedPath
+            respond("""{"ok":true}""", HttpStatusCode.OK, jsonHeaders())
+        }
+
+        ConvocadosApi(client(engine, store)).undoRemovePlayer(
+            "evt-1",
+            UndoData(name = "Ana", order = 3, userId = null, removedAt = 1L),
+        )
+
+        assertNull(authorization)
+        assertEquals("/api/events/evt-1/undo-remove", path)
+    }
+
+    @Test
+    fun `a stored session still sends its bearer on a removal`() = runTest {
+        val store = FakeTokenStore(OAuthTokens("access-1", "refresh-1", System.currentTimeMillis() + 3_600_000))
+        var authorization: String? = null
+        val engine = MockEngine { request ->
+            authorization = request.headers[HttpHeaders.Authorization]
+            respond("""{"ok":true,"undo":null}""", HttpStatusCode.OK, jsonHeaders())
+        }
+
+        ConvocadosApi(client(engine, store)).removePlayer("evt-1", "p-ana")
+
+        assertEquals("Bearer access-1", authorization)
+    }
+
+    @Test
+    fun `a duplicate guest add carries the server error code beside its English sentence`() = runTest {
+        val store = FakeTokenStore()
+        val engine = MockEngine { _ ->
+            respond(
+                """{"error":"\"Ana\" is already in the list.","code":"ALREADY_IN_ROSTER"}""",
+                HttpStatusCode.Conflict,
+                jsonHeaders(),
+            )
+        }
+
+        try {
+            client(engine, store).postAllowGuest<AddPlayerResponse>(
+                "/api/events/evt-1/players",
+                AddPlayerRequest(name = "Ana", linkToAccount = false),
+            )
+            fail("Expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(409, e.code)
+            // The code is what lets the page say this in the viewer's language instead of showing the sentence.
+            assertEquals("ALREADY_IN_ROSTER", e.serverCode)
+        }
     }
 
     @Test

@@ -146,11 +146,13 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun setPlayerPosition(eventId: String, name: String, position: String?): OkResponse =
         client.patch("/api/events/$eventId/players", SetPlayerPositionRequest(name, position))
 
+    // Guest-capable like the add: a signed-out visitor takes back the anonymous row they added here, and the
+    // server still refuses account-linked rows to anyone but themselves or the organizer (#2182).
     suspend fun removePlayer(eventId: String, playerId: String): RemovePlayerResponse =
-        client.delete("/api/events/$eventId/players", RemovePlayerRequest(playerId))
+        client.deleteAllowGuest("/api/events/$eventId/players", RemovePlayerRequest(playerId))
 
     suspend fun undoRemovePlayer(eventId: String, data: UndoData): OkResponse =
-        client.post("/api/events/$eventId/undo-remove", data)
+        client.postAllowGuest("/api/events/$eventId/undo-remove", data)
 
     suspend fun claimPlayer(eventId: String, playerId: String): OkResponse =
         client.post("/api/events/$eventId/claim-player", ClaimPlayerRequest(playerId))

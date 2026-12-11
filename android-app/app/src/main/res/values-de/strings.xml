@@ -752,6 +752,11 @@
     <string name="story_ng_add_your_name">Füge deinen Namen hinzu</string>
     <string name="story_ng_your_name_field">Dein Name</string>
     <string name="story_ng_add_me">Mich hinzufügen</string>
+    <string name="story_ng_already_in">%1$s steht schon auf der Liste.</string>
+    <string name="story_ng_cancelled">Niemand kann mehr beitreten oder hinzugefügt werden.</string>
+    <string name="story_ng_game_ended">Dieses Spiel ist vorbei, die Liste ist geschlossen.</string>
+    <string name="story_bench_full">Die Bank ist voll (maximal %1$d Spieler auf der Bank).</string>
+    <string name="story_ng_too_fast">Zu viele Versuche hintereinander. Warte eine Minute und versuche es noch einmal.</string>
     <string name="story_ng_waiting_invited">%1$s eingeladen</string>
     <string name="story_ng_waiting_declined">%1$s können nicht</string>
     <string name="story_ng_invited_heading">Eingeladen</string>

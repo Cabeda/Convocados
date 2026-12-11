@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -57,6 +58,17 @@ import dev.convocados.ui.screen.invite.InviteScreen
 import dev.convocados.util.openInCustomTab
 
 data class BottomNavItem(val route: String, val label: String, val icon: @Composable () -> Unit)
+
+/**
+ * Back that always moves somewhere: pop when there is somewhere to pop to, else go to the fallback.
+ * A signed-out event link is the graph root (#2182), where a plain `popBackStack()` returns false and
+ * the header arrow would be a dead control — there, the fallback is Login (Games needs a session).
+ */
+fun backOrFallback(navController: NavController, fallbackRoute: String) {
+    if (!navController.popBackStack()) {
+        navController.navigate(fallbackRoute) { launchSingleTop = true }
+    }
+}
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -339,7 +351,14 @@ fun AppNavigation(
                         },
                         autoOpenShare = routeAutoOpenShare,
                         onAutoOpenShareConsumed = { routeAutoOpenShare = false },
-                        onBack = { navController.popBackStack() },
+                        // At the graph root (a signed-out guest link) popBackStack() has nowhere to go:
+                        // fall back to Login signed-out / Games signed-in instead of a dead arrow (#2182).
+                        onBack = {
+                            backOrFallback(
+                                navController,
+                                if (isAuthenticated) Route.Games.route else Route.Login.route,
+                            )
+                        },
                         onSignIn = { navController.navigate(Route.Login.route) },
                         onPlanAnother = { navController.navigate(Route.CreateEvent.create()) },
                         onSettings = { navController.navigate(Route.EventSettings.create(eventId)) },
@@ -355,7 +374,9 @@ fun AppNavigation(
                         onAllHistory = { navController.navigate(Route.EventHistory.create(eventId)) },
                         onBackToGames = {
                             if (!navController.popBackStack(Route.Games.route, inclusive = false)) {
-                                navController.navigate(Route.Games.route) { launchSingleTop = true }
+                                navController.navigate(
+                                    if (isAuthenticated) Route.Games.route else Route.Login.route,
+                                ) { launchSingleTop = true }
                             }
                         },
                         sharedTransitionScope = this@SharedTransitionLayout,

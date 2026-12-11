@@ -279,7 +279,32 @@ data class EventScreenState(
     val addingPlayer: Boolean = false,
     /** Normalized names this device added to this event as guests: the entry closes and the row is theirs to remove. */
     val addedHereNames: Set<String> = emptySet(),
+    /** A refused add, named so the page can say it in the viewer's language (the web's rosterErrors): never the server's English. */
+    val rosterAddError: RosterAddErrorNotice? = null,
 )
+
+/** Why an add was refused, in the viewer's own words on screen — the web's `rosterErrorMessage` kinds. */
+enum class RosterAddErrorKind { AlreadyIn, Cancelled, GameEnded, BenchFull, TooFast }
+
+data class RosterAddErrorNotice(val kind: RosterAddErrorKind, val name: String, val maxPlayers: Int = 0)
+
+/** Match a refused add the way the web does (`rosterErrors.ts`): by status and server code/sentence, never by showing that sentence. */
+internal fun rosterAddErrorNotice(e: Throwable, name: String, maxPlayers: Int): RosterAddErrorNotice? {
+    val ex = e as? ApiException ?: return null
+    val said = ex.message ?: ""
+    return when {
+        ex.code == 409 && ex.serverCode == "ALREADY_IN_ROSTER" ->
+            RosterAddErrorNotice(RosterAddErrorKind.AlreadyIn, name, maxPlayers)
+        ex.code == 409 && said.contains("cancelled", ignoreCase = true) ->
+            RosterAddErrorNotice(RosterAddErrorKind.Cancelled, name, maxPlayers)
+        ex.code == 403 && said.contains("already ended", ignoreCase = true) ->
+            RosterAddErrorNotice(RosterAddErrorKind.GameEnded, name, maxPlayers)
+        ex.code == 400 && said.contains("bench is full", ignoreCase = true) ->
+            RosterAddErrorNotice(RosterAddErrorKind.BenchFull, name, maxPlayers)
+        ex.code == 429 -> RosterAddErrorNotice(RosterAddErrorKind.TooFast, name, maxPlayers)
+        else -> null
+    }
+}
 
 /** Result of a pending-invite resend, surfaced as a snackbar. */
 data class InviteResendNotice(
@@ -704,7 +729,12 @@ class EventDetailViewModel @Inject constructor(
                             ) ?: BalanceResponse(callerBalance = gateError?.balance),
                         )
                     } else {
-                        _state.value = _state.value.copy(error = e.message)
+                        val notice = rosterAddErrorNotice(e, name, event.value?.maxPlayers ?: 0)
+                        _state.value = if (notice != null) {
+                            _state.value.copy(rosterAddError = notice)
+                        } else {
+                            _state.value.copy(error = e.message)
+                        }
                     }
                 }
             _state.value = _state.value.copy(addingPlayer = false)
@@ -799,6 +829,10 @@ class EventDetailViewModel @Inject constructor(
         _state.value = _state.value.copy(error = null)
     }
 
+    fun dismissRosterAddError() {
+        _state.value = _state.value.copy(rosterAddError = null)
+    }
+
     /** ADR 0025: resend a pending invite (24h cooldown enforced server-side). */
     fun resendInvite(eventId: String, inviteId: String, playerName: String) {
         viewModelScope.launch {
@@ -852,7 +886,14 @@ class EventDetailViewModel @Inject constructor(
             runCatching { api.markPaymentSent(eventId, playerName) }
             // Now attempt to join (gate should clear since sent removes pending amount)
             repository.addPlayer(eventId, playerName, true)
-                .onFailure { _state.value = _state.value.copy(error = it.message) }
+                .onFailure { e ->
+                    val notice = rosterAddErrorNotice(e, playerName, event.value?.maxPlayers ?: 0)
+                    _state.value = if (notice != null) {
+                        _state.value.copy(rosterAddError = notice)
+                    } else {
+                        _state.value.copy(error = e.message)
+                    }
+                }
         }
     }
 
@@ -863,7 +904,8 @@ class EventDetailViewModel @Inject constructor(
     }
 
     fun removePlayer(eventId: String, playerId: String) {
-        val removedName = _state.value.event?.players?.firstOrNull { it.id == playerId }?.name
+        // The combined state, not the raw _state: the event only ever lands in the former.
+        val removedName = state.value.event?.players?.firstOrNull { it.id == playerId }?.name
         viewModelScope.launch {
             repository.removePlayer(eventId, playerId)
                 .onSuccess { undo ->
@@ -1500,6 +1542,17 @@ fun EventDetailScreen(
     } ?: ""
     val removedInviteNameForSnackbar = state.removedInviteName
     val inviteRemovedMessage = removedInviteNameForSnackbar?.let { stringResource(R.string.invite_removed, it) } ?: ""
+    // A refused add in the viewer's language (the web's rosterErrors), never the server's English sentence.
+    val rosterAddErrorForSnackbar = state.rosterAddError
+    val rosterAddErrorMessage = rosterAddErrorForSnackbar?.let { notice ->
+        when (notice.kind) {
+            RosterAddErrorKind.AlreadyIn -> stringResource(R.string.story_ng_already_in, notice.name)
+            RosterAddErrorKind.Cancelled -> stringResource(R.string.story_ng_cancelled)
+            RosterAddErrorKind.GameEnded -> stringResource(R.string.story_ng_game_ended)
+            RosterAddErrorKind.BenchFull -> stringResource(R.string.story_bench_full, notice.maxPlayers)
+            RosterAddErrorKind.TooFast -> stringResource(R.string.story_ng_too_fast)
+        }
+    } ?: ""
 
     LaunchedEffect(teamMoveUndo) {
         if (teamMoveUndo == null) return@LaunchedEffect
@@ -1536,6 +1589,11 @@ fun EventDetailScreen(
         if (removedInviteNameForSnackbar == null) return@LaunchedEffect
         snackbarHostState.showSnackbar(message = inviteRemovedMessage, duration = SnackbarDuration.Short)
         viewModel.dismissRemovedInviteName()
+    }
+    LaunchedEffect(rosterAddErrorForSnackbar) {
+        if (rosterAddErrorForSnackbar == null) return@LaunchedEffect
+        snackbarHostState.showSnackbar(message = rosterAddErrorMessage, duration = SnackbarDuration.Short)
+        viewModel.dismissRosterAddError()
     }
     LaunchedEffect(state.error) {
         val err = state.error ?: return@LaunchedEffect

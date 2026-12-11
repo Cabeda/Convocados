@@ -1,5 +1,7 @@
 package dev.convocados.ui.navigation
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -7,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -78,6 +81,71 @@ class GuestNavigationTest {
     @Test
     fun `a signed-in event link still starts on Games, which selects the event`() {
         startGraph("https://convocados.cabeda.dev/events/evt-1", isAuthenticated = true)
+
+        composeRule.onNodeWithTag("games-screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `back from a signed-out event start destination lands on Login, not a dead arrow`() {
+        composeRule.setContent {
+            val navController = rememberNavController()
+            NavHost(navController = navController, startDestination = "event/evt-1") {
+                composable(Route.Login.route) { Text("login", Modifier.testTag("login-screen")) }
+                composable(Route.Games.route) { Text("games", Modifier.testTag("games-screen")) }
+                composable(
+                    Route.EventDetail().route + "?action={action}",
+                    arguments = listOf(
+                        navArgument("eventId") { type = NavType.StringType },
+                        navArgument("action") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) {
+                    // The same call AppNavigation wires to the header arrow: pop, or the signed-out fallback.
+                    Button(
+                        onClick = { backOrFallback(navController, Route.Login.route) },
+                        modifier = Modifier.testTag("event-back"),
+                    ) { Text("back") }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("event-back").performClick()
+
+        composeRule.onNodeWithTag("login-screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `back from an event pushed over Games returns to Games`() {
+        composeRule.setContent {
+            val navController = rememberNavController()
+            NavHost(navController = navController, startDestination = Route.Games.route) {
+                composable(Route.Login.route) { Text("login", Modifier.testTag("login-screen")) }
+                composable(Route.Games.route) {
+                    Column {
+                        Text("games", Modifier.testTag("games-screen"))
+                        Button(
+                            onClick = { navController.navigate(Route.EventDetail.create("evt-1")) },
+                            modifier = Modifier.testTag("open-event"),
+                        ) { Text("open") }
+                    }
+                }
+                composable(
+                    Route.EventDetail().route + "?action={action}",
+                    arguments = listOf(
+                        navArgument("eventId") { type = NavType.StringType },
+                        navArgument("action") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) {
+                    Button(
+                        onClick = { backOrFallback(navController, Route.Login.route) },
+                        modifier = Modifier.testTag("event-back"),
+                    ) { Text("back") }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("open-event").performClick()
+        composeRule.onNodeWithTag("event-back").assertIsDisplayed()
+        composeRule.onNodeWithTag("event-back").performClick()
 
         composeRule.onNodeWithTag("games-screen").assertIsDisplayed()
     }
