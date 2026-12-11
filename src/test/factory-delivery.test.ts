@@ -111,7 +111,7 @@ describe("delivery runs after the work, with a fresh token", () => {
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
     const deliver = jobs().deliver;
     expect(deliver, "factory-issue.yml must have a deliver job").toBeDefined();
-    expect(deliver.needs).toEqual(["factory", "admit"]);
+    expect(deliver.needs).toEqual(["factory", "claim"]);
     expect(deliver.if).toContain("always()");
     // Delivery follows the work job's verdict: admit decides before the
     // full-history checkout, so its decline can be stale by the time a handoff

@@ -1146,6 +1146,7 @@ describe("only the offer takes an Issue's lock", () => {
         needs?: string | string[];
         permissions?: Record<string, string>;
         outputs?: Record<string, string>;
+        concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string };
         steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string }>;
       }>;
     };
@@ -1180,10 +1181,11 @@ describe("only the offer takes an Issue's lock", () => {
   it("settles the claim a declined run took, and keeps the work job on offers (#2347)", () => {
     const factory = doc().jobs?.factory;
     expect(factory).toBeTruthy();
-    // `needs: admit` is now the only thing keeping the paid work job to offer
-    // events; deleting it would let any triage label start a model run.
-    expect(factory?.needs).toBe("admit");
-    expect(squash(factory?.outputs?.worked)).toBe("${{ steps.admission.outputs.run }}");
+    // `claim` needs `admit`, which is the only thing confining the paid work
+    // job to offer events; deleting it would let any triage label start a run.
+    expect(doc().jobs?.claim?.needs).toBe("admit");
+    expect(factory?.needs).toBe("claim");
+    expect(squash(factory?.outputs?.worked)).toBe("${{ needs.claim.outputs.run }}");
     const release = doc().jobs?.release;
     expect(release).toBeTruthy();
     expect(squash(release?.if)).toContain("needs.factory.outputs.worked != 'true'");
@@ -1213,20 +1215,32 @@ describe("only the offer takes an Issue's lock", () => {
       "needs.admit.outputs.run",
     );
 
-    // It decides for itself: the same script the admit job runs, under the
-    // same forced-mode rule, publishing a step output for the rest to gate on.
-    const steps = factory?.steps ?? [];
-    const at = steps.findIndex((step) => step.id === "admission");
-    expect(at, "the work job must re-check admission").toBeGreaterThan(-1);
-    expect(steps[at].run).toContain("node scripts/factory/admission.ts");
-    expect(steps[at].run).toContain("--issue");
-    expect(steps[at].run).toContain(`if [ "\${{ github.event_name }}" = "workflow_dispatch" ]`);
+    // It decides *and claims* in a job of its own, serialised with `admit`:
+    // a re-admitted run with no lease is invisible to the cap and the lane.
+    const claim = doc().jobs?.claim;
+    expect(claim, "a decide+claim job must exist").toBeTruthy();
+    expect(claim?.needs).toBe("admit");
+    expect(claim?.concurrency?.group).toBe("factory-admit");
+    expect(claim?.concurrency?.["queue"]).toBe("max");
+    expect(squash(claim?.outputs?.run)).toBe("${{ steps.admission.outputs.run }}");
+    const claimSteps = claim?.steps ?? [];
+    const admitStep = claimSteps.findIndex((step) => step.id === "admission");
+    expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
+    expect(claimSteps[admitStep].run).toContain("issue-authority.ts");
+    expect(claimSteps[admitStep].run).toContain(`if [ "\${{ github.event_name }}" = "workflow_dispatch" ]`);
+    const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
+    expect(lease?.run, "the admitted run must take the slot").toContain("admission.ts --claim");
+    expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
 
-    // Nothing after the decision may run ungated: a job that starts and then
-    // ignores the re-check is the silent no-op this bug was.
-    for (const step of steps.slice(at + 1)) {
-      expect(squash(step.if), `${step.name ?? step.uses} must run only on admission`).toContain(
-        "steps.admission.outputs.run == 'true'",
+    // Nothing in the paid job after its setup may run ungated on that claim: a
+    // job that starts and then ignores it is the silent no-op this bug was,
+    // and an ungated agent works outside the cap.
+    const steps = factory?.steps ?? [];
+    const firstPaid = steps.findIndex((step) => step.name === "Fetch the issue snapshot");
+    expect(firstPaid, "the work job still fetches its context").toBeGreaterThan(-1);
+    for (const step of steps.slice(firstPaid)) {
+      expect(squash(step.if), `${step.name ?? step.uses} must run only on the claim`).toContain(
+        "needs.claim.outputs.run == 'true'",
       );
     }
   });
@@ -1275,7 +1289,7 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     }
     // The work job's own re-check (#2347) must decide from the same inputs in
     // the same form, or it can refuse an Issue admission has just leased.
-    const recheck = issue.jobs?.factory?.steps?.find((s) => s.id === "admission");
+    const recheck = issue.jobs?.claim?.steps?.find((s) => s.id === "admission");
     expect(recheck, "the work job must re-check admission").toBeTruthy();
     expect(new Map(factoryEntries(recheck!))).toEqual(new Map(factoryEntries(admitStep!)));
   });
