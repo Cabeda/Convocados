@@ -653,6 +653,53 @@ describe("HistoryCardFull — admin controls", () => {
     expect(screen.queryByText(/rating returns to 1000/i)).not.toBeInTheDocument();
   });
 
+  // Review round 2: a failed ratings load left playerRatings empty, so every row
+  // read as 0 games and the destructive reset copy appeared for veterans.
+  it("offers no re-rank control when the ratings list failed to load", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[]}
+        ratingsUnavailable
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank .* again/i })).not.toBeInTheDocument();
+  });
+
+  // Review round 2: the reset deletes the candidate's votes, and the deck cannot
+  // serve the voter their own row — so the manager's own row must not offer it.
+  it("offers no re-rank control on the manager's own row", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="TF"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
   it("hides the 'Who paid' config control when there is no cost", () => {
     renderCard({
       paymentConfig: {

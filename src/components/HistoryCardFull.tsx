@@ -38,7 +38,7 @@ import HistoryIcon from "@mui/icons-material/History";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { useLocale } from "~/lib/useT";
 import { type TFunction } from "~/lib/i18n";
-import { matchesWithName } from "~/lib/stringMatch";
+import { matchesWithName, normalizeForMatch } from "~/lib/stringMatch";
 import { expectedScore } from "~/lib/elo";
 import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { formatDateInTz } from "~/lib/timezones";
@@ -390,6 +390,7 @@ export function HistoryCardFull({
   isAuthenticated,
   knownPlayers,
   playerRatings,
+  ratingsUnavailable = false,
   isOwner,
   isAdmin,
   userName,
@@ -407,6 +408,8 @@ export function HistoryCardFull({
   isAuthenticated: boolean;
   knownPlayers: { name: string; gamesPlayed: number; userId?: string | null }[];
   playerRatings: { name: string; rating: number; gamesPlayed: number }[];
+  /** True when the ratings fetch failed: no count is known, so offer nothing. */
+  ratingsUnavailable?: boolean;
   isOwner: boolean;
   isAdmin: boolean;
   userName: string | null;
@@ -1401,7 +1404,7 @@ export function HistoryCardFull({
                             py: 0.25, px: 1, borderRadius: 1.5,
                             ...(canEditTeams ? { cursor: "grab", "&:active": { cursor: "grabbing" } } : {}),
                           }}>
-                          <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <Typography variant="body2" title={row.name} sx={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {row.name}
                             {canEditTeams && (
                               <IconButton size="small" onClick={() => removePlayerFromTeam(teamIdx, row.name)}
@@ -1447,12 +1450,17 @@ export function HistoryCardFull({
                           )}
 
                           {/* Trigger this player's rating evaluation (managers, early career only — same gate as the roster).
-                              Off when ratings are off: the server answers 403 and there is nothing to evaluate. */}
+                              Held when ratings are off (403), when the list failed to load (no count is known,
+                              so "0 games" would promise a reset the server may not do), and on the manager's
+                              own row (the reset deletes their votes, then the deck cannot offer them a comparison). */}
                           {(() => {
-                            const games = playerRatings.find((p) => p.name === row.name)?.gamesPlayed ?? 0;
-                            if (!isPlayAdmin || !event.eloEnabled || games > RE_RERANK_MAX_GAMES) {
+                            const rating = playerRatings.find((p) => p.name === row.name);
+                            const isSelfRow = !!userName && normalizeForMatch(row.name) === normalizeForMatch(userName);
+                            if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable || isSelfRow
+                              || (rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) {
                               return <Box />; /* keep grid alignment */
                             }
+                            const games = rating?.gamesPlayed ?? 0;
                             return (
                               <Tooltip title={t("knowPlayerRerankAction", { name: row.name })}>
                                 <IconButton
