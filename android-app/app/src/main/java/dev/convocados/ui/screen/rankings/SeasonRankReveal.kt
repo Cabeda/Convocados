@@ -301,11 +301,14 @@ fun SeasonRankReveal(
             }
         }
 
-        // The two links read as one row: explainer first (counted only — a
-        // standing has no movement to explain), season page after.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // The action links: explainer first (counted only — a standing has no
+        // movement to explain), season page, then share. A FlowRow, like the
+        // crew line above: three long localized labels (pt/fr) do not fit one
+        // row at phone width, and a plain Row crushes the last one instead of
+        // wrapping it whole.
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.padding(top = 4.dp),
         ) {
             if (counted) {

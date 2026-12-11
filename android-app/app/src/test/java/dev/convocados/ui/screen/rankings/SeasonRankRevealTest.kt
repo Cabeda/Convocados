@@ -143,6 +143,22 @@ class SeasonRankRevealTest {
     }
 
     @Test
+    fun `the share button stays fully inside the card at phone width`() {
+        composeRule.setContent {
+            MaterialTheme {
+                SeasonRankReveal(
+                    rank = rank, standing = null, onWhyClick = {}, onViewSeason = {}, onDismiss = {},
+                    onShareResult = {}, animate = false,
+                )
+            }
+        }
+        val card = composeRule.onNodeWithTag("season_rank_reveal").getBoundsInRoot()
+        val share = composeRule.onNodeWithTag("season_rank_share").getBoundsInRoot()
+        assertTrue("share right ${share.right} beyond card right ${card.right}", share.right <= card.right)
+        assertTrue("share bottom ${share.bottom} beyond card bottom ${card.bottom}", share.bottom <= card.bottom)
+    }
+
+    @Test
     fun `no share action means no share button`() {
         composeRule.setContent {
             MaterialTheme {
