@@ -153,8 +153,10 @@ export async function loadReplayGames(
 
   // Collapse duplicate histories onto their one Game: the reset/PATCH siblings
   // that share a dateTime are one occurrence, not two replays. Prefer the
-  // sibling carrying the frozen snapshot, since ELO flags and MVP votes are
-  // keyed by that history id.
+  // sibling carrying a *parseable* frozen snapshot, since ELO flags and MVP
+  // votes are keyed by that history id — a malformed or duplicate-player
+  // snapshot string is non-null but unparseable, and must not block a later
+  // valid sibling (occurrence order at one dateTime is not guaranteed).
   const replay = new Map<string, LeaderboardGame>();
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
@@ -163,7 +165,11 @@ export async function loadReplayGames(
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);
-    if (kept && (snapshotById.get(kept.id) !== null || snapshotById.get(o.id) === null)) continue;
+    if (kept) {
+      const keptHasSnapshot = parseTeamsSnapshot(snapshotById.get(kept.id) ?? null) !== null;
+      const incomingHasSnapshot = parseTeamsSnapshot(snapshotById.get(o.id) ?? null) !== null;
+      if (keptHasSnapshot || !incomingHasSnapshot) continue;
+    }
     replay.set(key, { ...o, teams });
   }
   return [...replay.values()];

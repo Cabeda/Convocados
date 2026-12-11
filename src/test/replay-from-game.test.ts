@@ -118,6 +118,36 @@ describe("replay reads the frozen snapshot, not the drawn Game lineup", () => {
     ]);
   });
 
+  it.each([
+    ["malformed", "not json"],
+    [
+      "duplicate-player",
+      JSON.stringify([
+        { team: "T1", players: [{ name: "LiveOne" }, { name: "LiveTwo" }] },
+        { team: "T2", players: [{ name: "LiveTwo" }] },
+      ]),
+    ],
+  ])("prefers the valid snapshot sibling over a %s sibling in either order", async (_label, badSnapshot) => {
+    const { event, game } = await seed();
+    const valid = (await prisma.gameHistory.findFirst({ where: { eventId: event.id } }))!;
+    const bad = await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: game.dateTime, status: "played", scoreOne: 9, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: badSnapshot },
+    });
+
+    for (const occurrences of [
+      [bad, valid],
+      [valid, bad],
+    ]) {
+      const replayed = await loadReplayGames(event.id, occurrences);
+      expect(replayed).toHaveLength(1);
+      expect(replayed[0].id).toBe(valid.id);
+      expect(replayed[0].scoreOne).toBe(1);
+      expect(replayed[0].scoreTwo).toBe(0);
+      expect(replayed[0].teams[0].players).toEqual(["SnapOne"]);
+      expect(replayed[0].teams[1].players).toEqual(["SnapTwo"]);
+    }
+  });
+
   it("keeps a Game with no team assignment when a snapshot exists", async () => {
     const { event, season } = await seed(false);
     const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
