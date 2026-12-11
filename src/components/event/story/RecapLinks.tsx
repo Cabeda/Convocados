@@ -50,6 +50,7 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
   // Visible outcome for the blocked-popup path: the tile's sub-label flips to
   // "copied" for a couple of seconds instead of the tap doing nothing.
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
   const paid = summarizePayments(status.gamePayments ?? []);
@@ -105,10 +106,19 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
     }
     // Blocked popup: never a dead tap — copy the same text+link so the user can
     // paste it into the group by hand. Still not counted (no share happened).
-    try { await navigator.clipboard.writeText(`${text}\n${url}`); } catch { /* clipboard unavailable: label still signals the fallback */ }
-    setCopied(true);
+    // The confirmation claims success only after the write resolves; a rejected
+    // clipboard shows the existing copy-failed feedback instead (ShareButton's
+    // honest pattern), never a false "copied".
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
-    copiedTimer.current = setTimeout(() => setCopied(false), 2500);
+    try {
+      await navigator.clipboard.writeText(`${text}\n${url}`);
+      setCopyFailed(false);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+    }
+    copiedTimer.current = setTimeout(() => { setCopied(false); setCopyFailed(false); }, 2500);
   };
   const tileCount = tiles.length + (canShare ? 1 : 0);
   // Four tiles at phone width leave ~77px per tile — pt "Pagamentos" /
@@ -140,7 +150,7 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
         >
           <Box aria-hidden sx={{ display: "flex", height: 20, color: "text.secondary" }}><ShareIcon fontSize="small" /></Box>
           <Box sx={{ ...typo.label, textAlign: "center", overflowWrap: "break-word", maxWidth: "100%" }}>{t("recapLinkShare")}</Box>
-          <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{copied ? t("linkCopiedFull") : t("recapLinkShareSub")}</Box>
+          <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{copied ? t("linkCopiedFull") : copyFailed ? t("shareCopyFailed") : t("recapLinkShareSub")}</Box>
         </Button>
       )}
     </Box>

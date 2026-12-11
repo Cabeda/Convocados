@@ -509,6 +509,19 @@ describe("LastGameRecap — share the result", () => {
     expect(fetchFn.mock.calls.some(([u]) => String(u).includes("/share"))).toBe(false);
   });
 
+  it("shows copy-failed feedback, never a false copied claim, when the clipboard write rejects", async () => {
+    const fetchFn = vi.fn(() => Promise.resolve({ ok: true, status: 204, headers, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchFn);
+    vi.stubGlobal("open", vi.fn(() => null));
+    Object.assign(navigator, { clipboard: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) } });
+    show();
+    fireEvent.click(screen.getByTestId("recap-share-result"));
+    expect(await screen.findByText(/Couldn't copy the link/)).toBeInTheDocument();
+    expect(screen.queryByText("Link copied to clipboard!")).not.toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fetchFn.mock.calls.some(([u]) => String(u).includes("/share"))).toBe(false);
+  });
+
   it("wraps the links row to two rows at phone width when the share tile makes four", () => {
     show();
     const css = cssFor(screen.getByTestId("recap-links"));
