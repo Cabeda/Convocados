@@ -486,6 +486,10 @@
     <string name="post_game_rank_why_aria">So funktioniert der Saison-Rang</string>
     <string name="post_game_rank_dismiss">Rang ausblenden</string>
     <string name="post_game_rank_cue">Dieses Spiel aktualisiert deinen Rang — trag zuerst das Ergebnis ein</string>
+    <string name="share_result">Ergebnis teilen</string>
+    <string name="share_result_season">%1$s: +%2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_season_flat">%1$s: %2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_chooser">Ergebnis teilen über</string>
     <string name="post_game_rank_view_season">Saison ansehen</string>
     <string name="post_game_rank_view_season_aria">%1$s auf der Saisonsite öffnen</string>
     <string name="post_game_rank_crew_label">Crew</string>

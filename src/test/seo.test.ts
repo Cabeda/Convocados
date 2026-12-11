@@ -128,6 +128,17 @@ describe("generateEventMetaTags", () => {
     expect(tags).toContainEqual({ property: "twitter:card", content: "summary" });
     expect(tags).toContainEqual({ property: "twitter:title", content: "Tuesday 5-a-side" });
   });
+
+  it("points scrapers at the per-event preview image when the id is known", () => {
+    const tags = generateEventMetaTags({ ...event, id: "evt-1" });
+    expect(tags).toContainEqual({ property: "og:image", content: "https://convocados.fly.dev/api/og/events/evt-1" });
+    expect(tags).toContainEqual({ property: "twitter:card", content: "summary_large_image" });
+    expect(tags).toContainEqual({ property: "twitter:image", content: "https://convocados.fly.dev/api/og/events/evt-1" });
+  });
+
+  it("omits og:image without an id rather than guessing an event", () => {
+    expect(generateEventMetaTags(event).some((t) => t.property === "og:image")).toBe(false);
+  });
 });
 
 describe("buildEventDescription", () => {

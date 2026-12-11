@@ -190,6 +190,7 @@
 | Capability | Web | Android | Wear OS |
 |------------|:---:|:-------:|:-------:|
 | Share Link | ✅ | ✅ | ❌ |
+| Share Result | ✅ | ✅ | ❌ |
 | Calendar Ics | ✅ | ✅ | ❌ |
 
 ### User Profile
