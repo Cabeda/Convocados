@@ -750,6 +750,77 @@ describe("a legacy history never adopts a Game it did not play", () => {
       latestHistory: { id: prevHistory.id, dateTime: predecessor, teamsSnapshot: prevHistory.teamsSnapshot },
     })).toBe(true);
   });
+
+  it("keeps an older occurrence's backward-re-timed Game after the series advances twice", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-bwd", name: "Olga", email: "ob@test" } });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-bwd", name: "Ana", email: "ab@test" } });
+    const eveUser = await prisma.user.create({ data: { id: "u-eve-bwd", name: "Eve", email: "eb@test" } });
+    const h1 = kickoff;                       // occurrence 1's history stays put
+    const moved1 = new Date(h1.getTime() - 3_600_000);  // its Game re-timed earlier
+    const next = new Date(h1.getTime() + 7 * 86_400_000);
+    const event = await prisma.event.create({
+      data: {
+        title: "Backward then advanced", location: "Pitch", ownerId: owner.id, isRecurring: true,
+        dateTime: next, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history1 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: h1, status: "played", scoreOne: 2, scoreTwo: 1,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana", order: 0 }] },
+          { team: "Lions", players: [{ name: "Bob", order: 0 }] },
+        ]),
+      },
+    });
+    const game1 = await prisma.game.create({
+      data: { eventId: event.id, dateTime: moved1, status: "played", scoreOne: 2, scoreTwo: 1, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const ana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game1.id, eventPlayerId: ana.id, team: "Foxes", slot: 0, order: 0, status: "active" },
+    });
+    // Occurrence 2 is played at its normal time and the series advances again.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: next, status: "played", scoreOne: 0, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: null,
+      },
+    });
+    const game2 = await prisma.game.create({
+      data: { eventId: event.id, dateTime: next, status: "played", scoreOne: 0, scoreTwo: 0, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const eve = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Eve", userId: eveUser.id } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game2.id, eventPlayerId: eve.id, team: "Foxes", slot: 0, order: 0, status: "active" },
+    });
+    const game3 = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(next.getTime() + 7 * 86_400_000), status: "upcoming", teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.event.update({
+      where: { id: event.id },
+      data: { dateTime: game3.dateTime, currentGameId: game3.id },
+    });
+
+    const occurrence = { id: event.id, dateTime: event.dateTime, currentGameId: game3.id };
+    const latestHistory = { id: history1.id, dateTime: h1, teamsSnapshot: history1.teamsSnapshot };
+    // The occurrence's own re-timed Game is resolved before the later one.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: anaUser.id, name: "Ana" }, event: occurrence, latestHistory,
+    })).toBe(true);
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: eveUser.id, name: "Eve" }, event: occurrence, latestHistory,
+    })).toBe(false);
+    // The ballot lists the older occurrence's played roster.
+    const mvp = await (await getMvp(ctx({ id: event.id, historyId: history1.id }))).json();
+    expect(mvp.participants.map((p: { name: string }) => p.name)).toEqual(["Ana"]);
+    // And the seats follow it: the later Game's player is refused the edit.
+    signIn({ id: anaUser.id, name: "Ana" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 3, scoreTwo: 1 }))).status).toBe(200);
+    signIn({ id: eveUser.id, name: "Eve" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 4, scoreTwo: 1 }))).status).toBe(403);
+  });
 });
 
 describe("a no-side legacy Game reads who played the same way in the batched seats", () => {
