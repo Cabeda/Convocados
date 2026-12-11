@@ -242,6 +242,8 @@ fun LastGameRecap(
     onOpenPayments: () -> Unit,
     /** The Ranking row, already resolved: the active Season, the Skill Rating page, or null to hide it. */
     rankingLink: RecapLink?,
+    /** Share this result with the group; present for any scored game, season or not. */
+    shareLink: RecapLink? = null,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
     rankContent: @Composable () -> Unit = {},
@@ -360,13 +362,18 @@ fun LastGameRecap(
                         RecapTaskRow(stringResource(R.string.story_all_done), done = true)
                     }
                     if (state.role == RecapRole.SignedOut) RecapTaskRow(stringResource(R.string.story_sign_in_row))
-                    if ((state.hasCost && state.role != RecapRole.SignedOut) || rankingLink != null) {
+                    if ((state.hasCost && state.role != RecapRole.SignedOut) || rankingLink != null || shareLink != null) {
                         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (state.hasCost && state.role != RecapRole.SignedOut) TextButton(onClick = onOpenPayments, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(stringResource(R.string.story_link_payments), style = StoryTextRole.Label.style())
                             }
                             rankingLink?.let { link ->
                                 TextButton(onClick = link.onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text(link.label, style = StoryTextRole.Label.style())
+                                }
+                            }
+                            shareLink?.let { link ->
+                                TextButton(onClick = link.onClick, modifier = Modifier.heightIn(min = 48.dp).testTag("recap_share_link")) {
                                     Text(link.label, style = StoryTextRole.Label.style())
                                 }
                             }

@@ -2,9 +2,17 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { POST } from "~/pages/api/events/[id]/share";
 import { getSession } from "~/lib/auth.helpers.server";
+import { authenticateRequest } from "~/lib/authenticate.server";
+import { getAdminStats } from "~/lib/admin.server";
+import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
 vi.mock("~/lib/auth.helpers.server", () => ({ getSession: vi.fn() }));
+vi.mock("~/lib/authenticate.server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/lib/authenticate.server")>()),
+  authenticateRequest: vi.fn(),
+}));
 const mockGetSession = vi.mocked(getSession);
+const mockAuthenticateRequest = vi.mocked(authenticateRequest);
 
 function ctx(id: string) {
   return { params: { id }, request: new Request("http://localhost/api/events/x/share", { method: "POST" }) } as any;
@@ -12,21 +20,27 @@ function ctx(id: string) {
 
 beforeEach(async () => {
   await prisma.eventLog.deleteMany();
+  await prisma.eventPlayer.deleteMany();
   await prisma.event.deleteMany();
   await prisma.user.deleteMany();
+  resetApiRateLimitStore();
   vi.clearAllMocks();
   mockGetSession.mockResolvedValue(null);
+  mockAuthenticateRequest.mockResolvedValue(null);
 });
 
 async function seed() {
   await prisma.user.create({ data: { id: "u1", name: "Ana", email: "ana@t.com", emailVerified: true } });
+  await prisma.user.create({ data: { id: "u2", name: "Stranger", email: "stranger@t.com", emailVerified: true } });
   await prisma.event.create({
     data: { id: "e1", title: "Game", location: "Court", dateTime: new Date(), maxPlayers: 10, ownerId: "u1" },
   });
+  // u1 is a roster player (eligible); u2 has no link to the event.
+  await prisma.eventPlayer.create({ data: { eventId: "e1", name: "Ana", userId: "u1" } });
 }
 
 describe("POST /api/events/[id]/share", () => {
-  it("records one result_shared row for a signed-in viewer", async () => {
+  it("records one result_shared row for an eligible signed-in viewer", async () => {
     await seed();
     mockGetSession.mockResolvedValue({ user: { id: "u1", name: "Ana" } } as any);
 
@@ -45,6 +59,36 @@ describe("POST /api/events/[id]/share", () => {
     await POST(ctx("e1"));
     await POST(ctx("e1"));
     expect(await prisma.eventLog.count({ where: { eventId: "e1", action: "result_shared" } })).toBe(1);
+  });
+
+  it("rejects a signed-in stranger with no link to the event", async () => {
+    await seed();
+    mockGetSession.mockResolvedValue({ user: { id: "u2", name: "Stranger" } } as any);
+
+    const res = await POST(ctx("e1"));
+    expect(res.status).toBe(403);
+    expect(await prisma.eventLog.count()).toBe(0);
+  });
+
+  it("rejects a read-only token even for an eligible viewer", async () => {
+    await seed();
+    mockGetSession.mockResolvedValue({ user: { id: "u1", name: "Ana" } } as any);
+    mockAuthenticateRequest.mockResolvedValue({ userId: "u1", scopes: ["read"], authMethod: "oauth" } as any);
+
+    const res = await POST(ctx("e1"));
+    expect(res.status).toBe(403);
+    expect(await prisma.eventLog.count()).toBe(0);
+  });
+
+  it("counts concurrent duplicate POSTs as exactly one share", async () => {
+    await seed();
+    mockGetSession.mockResolvedValue({ user: { id: "u1", name: "Ana" } } as any);
+
+    const results = await Promise.all([POST(ctx("e1")), POST(ctx("e1")), POST(ctx("e1"))]);
+    expect(results.map((r) => r.status)).toEqual([204, 204, 204]);
+
+    const stats = await getAdminStats();
+    expect(stats.loop.resultShares).toBe(1);
   });
 
   it("rejects anonymous shares (the client still shares; only counting is skipped)", async () => {

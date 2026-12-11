@@ -110,7 +110,7 @@ export async function getAdminStats() {
     anonymousPlayers,
     playerGroups,
     acceptedInvites,
-    resultShares,
+    resultShareRows,
   ] = await Promise.all([
     prisma.event.count({ where: { balanced: true } }),
     prisma.season.count({ where: { status: "active" } }),
@@ -132,8 +132,17 @@ export async function getAdminStats() {
       where: { status: "accepted" },
       select: { eventPlayer: { select: { userId: true } } },
     }),
-    prisma.eventLog.count({ where: { action: "result_shared" } }),
+    prisma.eventLog.findMany({
+      where: { action: "result_shared" },
+      select: { actorId: true, eventId: true, createdAt: true },
+    }),
   ]);
+  // Exact even if the route's dedupe raced: one counted share per actor per
+  // event per day, however many rows the race left behind.
+  const countedShares = new Set(
+    resultShareRows.map((r) => `${r.actorId ?? ""}|${r.eventId}|${r.createdAt.toISOString().slice(0, 10)}`),
+  );
+  const resultShares = countedShares.size;
   // The chain, with its window: a user counts when their first-to-last group
   // join spans at most 30 days — someone who drifted into a second group last
   // year is history, not momentum.

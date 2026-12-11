@@ -83,15 +83,16 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
       seasonName: movement?.seasonName ?? null, delta: movement?.delta ?? null,
       place: movement?.place ?? null, tierName: movement ? TIER_NAMES[movement.tierAfter] ?? null : null,
     });
-    // Count the share for the admin loop (signed-in only; failures are silent —
-    // sharing must never depend on the counter).
-    try {
-      await apiRequest("POST /api/events/{id}/share", { params: { id: eventId } });
-    } catch { /* anonymous viewer or offline: the share still happens */ }
+    // The share UI opens first, always: counting is fire-and-forget after a
+    // completed share (signed-in only; failures are silent), so slow pitch-side
+    // signal can never leave the tap looking dead, and a cancelled sheet is
+    // never counted.
+    const countShare = () => { void apiRequest("POST /api/events/{id}/share", { params: { id: eventId } }).catch(() => {}); };
     if (typeof navigator !== "undefined" && navigator.share) {
-      try { await navigator.share({ title: text.split("\n")[0], text, url }); return; }
+      try { await navigator.share({ title: text.split("\n")[0], text, url }); countShare(); return; }
       catch (e) { if ((e as { name?: string })?.name === "AbortError") return; }
     }
+    countShare();
     window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer");
   };
   return (

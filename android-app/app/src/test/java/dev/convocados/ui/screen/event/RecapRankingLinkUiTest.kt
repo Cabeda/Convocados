@@ -37,14 +37,14 @@ class RecapRankingLinkUiTest {
         canCollapse = false, hasCost = false, mvpWinners = emptyList(), mvpCandidates = emptyList(),
     )
 
-    private fun show(link: RecapLink?) = composeRule.setContent {
+    private fun show(link: RecapLink?, shareLink: RecapLink? = null) = composeRule.setContent {
         ConvocadosTheme(themeMode = ThemeMode.Light) {
             Surface {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     LastGameRecap(
                         state = state, expanded = true, onToggle = {}, formatMoney = { "€%.2f".format(it) },
                         onSaveScore = { _, _ -> }, onVote = {}, onPaid = {}, onOpenPayments = {},
-                        rankingLink = link, onOpenHistory = {},
+                        rankingLink = link, shareLink = shareLink, onOpenHistory = {},
                     )
                 }
             }
@@ -65,5 +65,21 @@ class RecapRankingLinkUiTest {
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Ranking").assertDoesNotExist()
+    }
+
+    @Test fun `a scored game outside any season still offers Share result in the links row`() {
+        var shared = false
+        show(null, shareLink = RecapLink("Share result") { shared = true })
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Share result").assertIsDisplayed().performClick()
+        assertTrue(shared)
+    }
+
+    @Test fun `no share link means no Share result row`() {
+        show(null)
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Share result").assertDoesNotExist()
     }
 }

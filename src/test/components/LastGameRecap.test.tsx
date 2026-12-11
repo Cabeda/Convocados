@@ -482,6 +482,15 @@ describe("LastGameRecap — share the result", () => {
     expect(decodeURIComponent(url)).toContain("Shadow Foxes 5–3 Blue Lions");
   });
 
+  it("opens the share target even when the counting POST never resolves", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    show();
+    fireEvent.click(screen.getByTestId("recap-share-result"));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+  });
+
   it("hides the share tile while the game has no score", () => {
     show({ status: missing, tasks: [] });
     expect(screen.queryByTestId("recap-share-result")).not.toBeInTheDocument();
