@@ -2188,15 +2188,16 @@ export const openApiSpec = {
         parameters: [
           { name: "limit", in: "query", schema: { type: "integer", maximum: 100 }, description: "Page size (default 50)" },
           { name: "cursor", in: "query", schema: { type: "string" }, description: "Id of the last row of the previous page" },
+          { name: "archived", in: "query", schema: { type: "boolean" }, description: "When true, return archived notifications instead of the inbox" },
         ],
         responses: {
           "200": {
-            description: "notifications[], unreadCount, nextCursor, hasMore",
+            description: "notifications[], unreadCount, archivedCount, nextCursor, hasMore",
             content: {
               "application/json": {
                 schema: {
                   type: "object",
-                  required: ["notifications", "unreadCount", "nextCursor", "hasMore"],
+                  required: ["notifications", "unreadCount", "archivedCount", "nextCursor", "hasMore"],
                   properties: {
                     notifications: {
                       type: "array",
@@ -2216,6 +2217,7 @@ export const openApiSpec = {
                       },
                     },
                     unreadCount: { type: "integer" },
+                    archivedCount: { type: "integer" },
                     nextCursor: { type: ["string", "null"] },
                     hasMore: { type: "boolean" },
                   },
@@ -2227,7 +2229,7 @@ export const openApiSpec = {
         },
       },
       post: {
-        summary: "Mark notifications as read",
+        summary: "Mark notifications as read, or archive/unarchive them",
         tags: ["Users"],
         requestBody: {
           content: {
@@ -2235,7 +2237,8 @@ export const openApiSpec = {
               schema: {
                 type: "object",
                 properties: {
-                  ids: { type: "array", items: { type: "string" }, description: "Omit to mark every unread row" },
+                  action: { type: "string", enum: ["archive", "unarchive"], description: "archive moves rows (all inbox rows when ids is omitted) out of the inbox; unarchive restores them" },
+                  ids: { type: "array", items: { type: "string" }, description: "Omit to mark every unread inbox row (or archive every inbox row, with action)" },
                 },
               },
             },

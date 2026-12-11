@@ -149,6 +149,7 @@ describe("notification response contracts", () => {
     const feed: ApiResponse<"GET /api/me/notifications"> = {
       notifications: [{ id: "n1", type: "player_joined", title: "Game", body: "Ana joined", url: null, eventId: null, readAt: null, createdAt: "2026-01-01T00:00:00.000Z" }],
       unreadCount: 1,
+      archivedCount: 0,
       nextCursor: null,
       hasMore: false,
     };
