@@ -1981,6 +1981,7 @@ fun EventDetailScreen(
                                         )
                                     }
                                 }
+                            }
 
                             // Signed out, the page is still a real invitation: a way to sign in, and the quiet add
                             // that posts just a name — the server's name/capacity/password rules decide the rest (#2182).
