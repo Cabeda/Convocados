@@ -4,13 +4,15 @@
  * For owners/admins with digestMode=true, sends a single daily summary
  * instead of individual Tier 2 notifications. Critical events still break through.
  *
- * ponytail: runs once per cron cycle (~hourly). Checks if current time matches
- * the user's digestTime (±30min window). If so, generates and sends the summary.
+ * ponytail: runs once per cron cycle (5-minute maintenance tick). Checks if the
+ * current time matches the user's digestTime (±30min window) and claims the day
+ * with digestLastSentAt before sending, so at most one digest goes out per day.
  * Upgrade path: per-event digest vs global; timezone-aware scheduling.
  */
 import { prisma } from "./db.server";
 import { getRosterCapacity } from "./roster.server";
 import { sendPushToUser } from "./push.server";
+import { createT, type Locale, type TranslationKey } from "./i18n";
 import { createLogger } from "./logger.server";
 
 const log = createLogger("organizer-digest");
@@ -26,11 +28,16 @@ export interface DigestResult {
 export async function processOrganizerDigests(): Promise<DigestResult> {
   const now = new Date();
   const currentMM = now.getMinutes();
-  // Match if current time is within 30min of configured digestTime
+  // The cron ticks every 5 minutes, so the ±30-min window matches thirteen
+  // times. A digest already sent since the start of today is not sent again.
+  const startOfDay = new Date(now);
+  startOfDay.setHours(0, 0, 0, 0);
   const result: DigestResult = { sent: [] };
 
   const digestUsers = await prisma.notificationPreferences.findMany({
-    where: { digestMode: true },
+    // A stale digestMode row set while push was off must not bring the summary
+    // back: the global mute wins over the digest switch.
+    where: { digestMode: true, pushEnabled: true },
     select: { userId: true, digestTime: true },
   });
 
@@ -71,8 +78,10 @@ export async function processOrganizerDigests(): Promise<DigestResult> {
 
     if (events.length === 0) continue;
 
-    // Build digest for each event
-    const lines: string[] = [];
+    // Build the facts once, then render the copy per device language below:
+    // the summary is the switch's only output, and it must not arrive in
+    // English on a Portuguese phone.
+    const rows: Array<{ title: string; have: number; max: number; open: number; pending: number; toConfirm: number }> = [];
     for (const event of events) {
       const playerCount = (await getRosterCapacity(event.id, event.maxPlayers, event.currentGameId)).totalCount;
       const spotsLeft = Math.max(0, event.maxPlayers - playerCount);
@@ -101,20 +110,53 @@ export async function processOrganizerDigests(): Promise<DigestResult> {
         });
       }
 
-      let line = `${event.title}: ${playerCount}/${event.maxPlayers}`;
-      if (spotsLeft > 0) line += ` (${spotsLeft} open)`;
-      if (pendingPayments > 0) line += ` · ${pendingPayments} pending`;
-      if (sentPayments > 0) line += ` · ${sentPayments} to confirm`;
-      lines.push(line);
+      rows.push({
+        title: event.title,
+        have: playerCount,
+        max: event.maxPlayers,
+        open: spotsLeft,
+        pending: pendingPayments,
+        toConfirm: sentPayments,
+      });
     }
 
-    const body = lines.join("\n");
-    const title = `📋 Daily summary (${events.length} game${events.length > 1 ? "s" : ""})`;
+    const localize = (locale: Locale) => {
+      const t = createT(locale);
+      const count = (n: number, one: TranslationKey, many: TranslationKey) => t(n === 1 ? one : many, { n: String(n) });
+      const lines = rows.map((r) => {
+        let line = `${r.title}: ${r.have}/${r.max}`;
+        if (r.open > 0) line += ` (${count(r.open, "digestPushOpenOne", "digestPushOpenMany")})`;
+        if (r.pending > 0) line += ` · ${count(r.pending, "digestPushPendingOne", "digestPushPendingMany")}`;
+        if (r.toConfirm > 0) line += ` · ${count(r.toConfirm, "digestPushToConfirmOne", "digestPushToConfirmMany")}`;
+        return line;
+      });
+      return {
+        title: t(rows.length === 1 ? "digestPushTitleOne" : "digestPushTitleMany", { n: String(rows.length) }),
+        body: lines.join("\n"),
+      };
+    };
+    const english = localize("en");
+
+    // Claim today's digest with a compare-and-swap: the first tick inside the
+    // window wins, the rest find digestLastSentAt already today and skip.
+    const claimed = await prisma.notificationPreferences.updateMany({
+      where: {
+        userId: du.userId,
+        OR: [{ digestLastSentAt: null }, { digestLastSentAt: { lt: startOfDay } }],
+      },
+      data: { digestLastSentAt: now },
+    });
+    if (claimed.count === 0) continue;
 
     try {
-      await sendPushToUser(du.userId, title, body, "/dashboard");
+      await sendPushToUser(du.userId, english.title, english.body, "/dashboard", undefined, undefined, localize);
       result.sent.push(du.userId);
     } catch (err) {
+      // Release the claim so the next tick in the window can retry rather than
+      // losing the day's only summary to a transient push failure.
+      await prisma.notificationPreferences
+        .updateMany({ where: { userId: du.userId, digestLastSentAt: { gte: startOfDay } }, data: { digestLastSentAt: null } })
+        .catch(() => {});
       log.error({ userId: du.userId, err }, "Failed to send organizer digest");
     }
   }

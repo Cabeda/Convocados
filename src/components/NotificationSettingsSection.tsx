@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import {
   Paper, Typography, Stack, Switch, FormControlLabel,
-  Divider, Snackbar, CircularProgress,
+  Divider, Snackbar, CircularProgress, TextField,
 } from "@mui/material";
 import NotificationsIcon from "@mui/icons-material/Notifications";
 import { useT } from "~/lib/useT";
@@ -14,6 +14,11 @@ type Prefs = typeof DEFAULTS;
 export function NotificationSettingsSection() {
   const t = useT();
   const [prefs, setPrefs] = useState<Prefs>(DEFAULTS);
+  const [digestTime, setDigestTime] = useState("09:00");
+  // The last value the server acknowledged. The edited value lives in
+  // `digestTime`, so comparing against it would always be a no-op.
+  const [savedDigestTime, setSavedDigestTime] = useState("09:00");
+  const [savingDigestTime, setSavingDigestTime] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [snackbar, setSnackbar] = useState<string | null>(null);
@@ -25,6 +30,10 @@ export function NotificationSettingsSection() {
         for (const key of Object.keys(DEFAULTS) as (keyof Prefs)[]) {
           const value = body[key];
           if (typeof value === "boolean") merged[key] = value;
+        }
+        if (typeof body.digestTime === "string") {
+          setDigestTime(body.digestTime);
+          setSavedDigestTime(body.digestTime);
         }
         setPrefs(merged);
       })
@@ -48,6 +57,20 @@ export function NotificationSettingsSection() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const saveDigestTime = async (value: string) => {
+    if (value === savedDigestTime) return;
+    const previous = savedDigestTime;
+    setSavingDigestTime(true);
+    try {
+      await apiRequest("PUT /api/me/notification-preferences", { body: { digestTime: value } });
+      setSavedDigestTime(value);
+      setSnackbar(t("notificationsSaved"));
+    } catch {
+      setDigestTime(previous);
+      setSnackbar(t("notificationsSaveError"));
+    } finally { setSavingDigestTime(false); }
   };
 
   if (loading) {
@@ -174,6 +197,25 @@ export function NotificationSettingsSection() {
               label={t("reminder1hLabel")}
             />
           </Stack>
+
+          <Divider />
+
+          {/* Organizer digest (ADR 0018) */}
+          <FormControlLabel
+            control={<Switch checked={prefs.digestMode} onChange={() => toggle("digestMode")} disabled={saving || !prefs.pushEnabled} size="small" />}
+            label={t("digestMode")}
+          />
+          <Typography variant="body2" color="text.secondary" sx={{ pl: 1, mt: -1 }}>
+            {t("digestModeHint")}
+          </Typography>
+          {prefs.digestMode && (
+            <TextField
+              type="time" size="small" label={t("digestTime")} value={digestTime}
+              onChange={(e) => setDigestTime(e.target.value)}
+              onBlur={(e) => saveDigestTime(e.target.value)}
+              disabled={savingDigestTime || !prefs.pushEnabled} sx={{ maxWidth: 180 }} slotProps={{ inputLabel: { shrink: true } }}
+            />
+          )}
         </Stack>
       </Paper>
 

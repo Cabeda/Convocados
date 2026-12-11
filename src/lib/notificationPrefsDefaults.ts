@@ -13,6 +13,8 @@ export interface NotificationPrefs {
   weeklySummaryEmail: boolean;
   paymentReminderEmail: boolean;
   paymentReminderPush: boolean;
+  // ADR 0018: one daily organizer summary instead of live Tier 2 pushes
+  digestMode: boolean;
   // ADR 0025: global invite kill switch — receiving PlayerInvites + being suggested
   invitesEnabled: boolean;
   reminder24h: boolean;
@@ -38,6 +40,7 @@ export const DEFAULTS: NotificationPrefs = {
   weeklySummaryEmail: false,
   paymentReminderEmail: false,
   paymentReminderPush: true,
+  digestMode: false,
   invitesEnabled: true,
   reminder24h: true,
   reminder2h: true,
