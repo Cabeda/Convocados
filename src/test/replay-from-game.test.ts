@@ -166,6 +166,50 @@ describe("replay reads the frozen snapshot, not the drawn Game lineup", () => {
     }
   });
 
+  it("prefers the newest valid snapshot when two differing valid siblings share a dateTime", async () => {
+    const { event, game } = await seed();
+    // The seed's history is the old sibling; add a newer one with flipped sides.
+    const oldValid = (await prisma.gameHistory.findFirst({ where: { eventId: event.id } }))!;
+    const newValid = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        scoreOne: 1,
+        scoreTwo: 0,
+        teamOneName: "T1",
+        teamTwoName: "T2",
+        teamsSnapshot: JSON.stringify([
+          { team: "T1", players: [{ name: "SnapTwo" }] },
+          { team: "T2", players: [{ name: "SnapOne" }] },
+        ]),
+      },
+    });
+
+    // Both occurrence orders must agree on the newest sibling, and with the single-occurrence path.
+    for (const occurrences of [
+      [oldValid, newValid],
+      [newValid, oldValid],
+    ]) {
+      const replayed = await loadReplayGames(event.id, occurrences);
+      expect(replayed).toHaveLength(1);
+      expect(replayed[0].id).toBe(newValid.id);
+      expect(replayed[0].scoreOne).toBe(1);
+      expect(replayed[0].scoreTwo).toBe(0);
+      expect(replayed[0].teams[0].players).toEqual(["SnapTwo"]);
+      expect(replayed[0].teams[1].players).toEqual(["SnapOne"]);
+    }
+    const byTime = await loadReplayLineup(event.id, { id: null, dateTime: game.dateTime });
+    expect(byTime?.[0].players).toEqual(["SnapTwo"]);
+    expect(byTime?.[1].players).toEqual(["SnapOne"]);
+
+    // Standings credit the newest sibling's sides, not the stale one.
+    const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
+    expect(board?.gamesCount).toBe(1);
+    expect(board!.players.find((p) => p.name === "SnapTwo")).toMatchObject({ played: 1, wins: 1 });
+    expect(board!.players.find((p) => p.name === "SnapOne")).toMatchObject({ played: 1, losses: 1 });
+  });
+
   it("keeps a Game with no team assignment when a snapshot exists", async () => {
     const { event, season } = await seed(false);
     const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));

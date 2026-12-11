@@ -141,13 +141,18 @@ export async function loadReplayGames(
     db.gameHistory.findMany({
       where: { eventId, OR: [{ id: { in: ids } }, { dateTime: { in: times } }] },
       orderBy: { createdAt: "desc" },
-      select: { id: true, dateTime: true, teamsSnapshot: true },
+      select: { id: true, dateTime: true, createdAt: true, teamsSnapshot: true },
     }),
   ]);
   const gameById = new Map(games.map((game) => [game.id, game]));
   const gameByTime = new Map<number, (typeof games)[number]>();
   for (const game of games) if (!gameByTime.has(game.dateTime.getTime())) gameByTime.set(game.dateTime.getTime(), game);
-  const snapshotById = new Map(histories.map((h) => [h.id, h.teamsSnapshot]));
+  const snapshotById = new Map(histories.map((h) => [h.id, h]));
+  /** When this occurrence's own snapshot is parseable, else -Infinity. */
+  const parseableSnapshotAt = (id: string): number => {
+    const row = snapshotById.get(id);
+    return row && parseTeamsSnapshot(row.teamsSnapshot) ? row.createdAt.getTime() : -Infinity;
+  };
   // Every sibling snapshot at a dateTime (newest first), not just one: a newer
   // malformed/null sibling must not poison the time slot ahead of a valid one.
   const snapshotsByTime = new Map<number, Array<string | null>>();
@@ -170,7 +175,7 @@ export async function loadReplayGames(
     // A malformed by-id string is non-null, so a plain ?? chain would never
     // reach a valid sibling — including on the single-occurrence path
     // (`loadReplayLineup`), where the dedupe below cannot rescue it.
-    let teams = parseTeamsSnapshot(snapshotById.get(o.id) ?? null);
+    let teams = parseTeamsSnapshot(snapshotById.get(o.id)?.teamsSnapshot ?? null);
     if (!teams) {
       for (const sibling of snapshotsByTime.get(o.dateTime.getTime()) ?? []) {
         teams = parseTeamsSnapshot(sibling);
@@ -181,11 +186,9 @@ export async function loadReplayGames(
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);
-    if (kept) {
-      const keptHasSnapshot = parseTeamsSnapshot(snapshotById.get(kept.id) ?? null) !== null;
-      const incomingHasSnapshot = parseTeamsSnapshot(snapshotById.get(o.id) ?? null) !== null;
-      if (keptHasSnapshot || !incomingHasSnapshot) continue;
-    }
+    // Keep the newest sibling carrying a parseable snapshot, so replay credits the
+    // same row the history page shows. Two non-parseable siblings keep the first.
+    if (kept && parseableSnapshotAt(kept.id) >= parseableSnapshotAt(o.id)) continue;
     replay.set(key, { ...o, teams });
   }
   return [...replay.values()];
