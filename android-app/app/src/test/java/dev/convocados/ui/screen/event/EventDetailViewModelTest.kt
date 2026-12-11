@@ -449,7 +449,94 @@ class EventDetailViewModelTest {
 
             val after = expectMostRecentItem()
             assertNull(after.error)
-            assertEquals(RosterAddErrorKind.BenchFull, after.rosterAddError?.kind)
+            assertEquals(
+                RosterAddErrorNotice(RosterAddErrorKind.BenchFull, "Ana", mockEvent.maxPlayers),
+                after.rosterAddError,
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a cancelled-event add surfaces its named roster error too`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers {
+            Result.failure(ApiException(409, "This event was cancelled."))
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.addPlayer(eventId, "Ana", link = false)
+            advanceUntilIdle()
+
+            val after = expectMostRecentItem()
+            assertNull(after.error)
+            assertEquals(
+                RosterAddErrorNotice(RosterAddErrorKind.Cancelled, "Ana", mockEvent.maxPlayers),
+                after.rosterAddError,
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `an ended-game add surfaces its named roster error too`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers {
+            Result.failure(ApiException(403, "This game has already ended."))
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.addPlayer(eventId, "Ana", link = false)
+            advanceUntilIdle()
+
+            val after = expectMostRecentItem()
+            assertNull(after.error)
+            assertEquals(
+                RosterAddErrorNotice(RosterAddErrorKind.GameEnded, "Ana", mockEvent.maxPlayers),
+                after.rosterAddError,
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a rate-limited add surfaces its named roster error too`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.addPlayer(eventId, "Ana", false, null, any()) } coAnswers {
+            Result.failure(ApiException(429, "Too many requests."))
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.addPlayer(eventId, "Ana", link = false)
+            advanceUntilIdle()
+
+            val after = expectMostRecentItem()
+            assertNull(after.error)
+            assertEquals(
+                RosterAddErrorNotice(RosterAddErrorKind.TooFast, "Ana", mockEvent.maxPlayers),
+                after.rosterAddError,
+            )
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -476,6 +563,136 @@ class EventDetailViewModelTest {
         }
         assertNull(viewModel.state.value.error)
         coVerify { settingsStore.forgetAddedHere(eventId, "Ana") }
+    }
+
+    @Test
+    fun `undoing the removal of a name added here remembers it again`() = runTest {
+        val rosterEvent = mockEvent.copy(players = listOf(Player("p-ana", "Ana", 0)))
+        val undo = UndoData(name = "Ana", order = 0, userId = null, removedAt = 1L)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-ana") } returns Result.success(undo)
+        coEvery { api.undoRemovePlayer(eventId, undo) } returns OkResponse()
+        every { settingsStore.addedHereNames(any(), any()) } returns flowOf(setOf("ana"))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(setOf("ana"), expectMostRecentItem().addedHereNames)
+
+            viewModel.removePlayer(eventId, "p-ana")
+            runCurrent()
+            assertEquals(undo, expectMostRecentItem().undoData)
+
+            // The visitor undoes within the window: the row comes back, and with it their hold on it.
+            viewModel.undoRemove(eventId)
+            runCurrent()
+
+            assertNull(expectMostRecentItem().undoData)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify { settingsStore.forgetAddedHere(eventId, "Ana") }
+        coVerify(exactly = 1) { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
+    }
+
+    @Test
+    fun `undoing a removal that forgot nothing remembers nothing`() = runTest {
+        // An organizer undoing the removal of someone else's row: this device never held it.
+        val rosterEvent = mockEvent.copy(players = listOf(Player("p-bob", "Bob", 0, userId = "u-bob")))
+        val undo = UndoData(name = "Bob", order = 0, userId = "u-bob", removedAt = 1L)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-bob") } returns Result.success(undo)
+        coEvery { api.undoRemovePlayer(eventId, undo) } returns OkResponse()
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-bob")
+            runCurrent()
+            assertEquals(undo, expectMostRecentItem().undoData)
+
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 0) { settingsStore.forgetAddedHere(eventId, "Bob") }
+        coVerify(exactly = 0) { settingsStore.rememberAddedHere(eventId, "Bob", any()) }
+    }
+
+    @Test
+    fun `a failed undo does not remember the name again`() = runTest {
+        val rosterEvent = mockEvent.copy(players = listOf(Player("p-ana", "Ana", 0)))
+        val undo = UndoData(name = "Ana", order = 0, userId = null, removedAt = 1L)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-ana") } returns Result.success(undo)
+        coEvery { api.undoRemovePlayer(eventId, undo) } throws java.io.IOException("offline")
+        every { settingsStore.addedHereNames(any(), any()) } returns flowOf(setOf("ana"))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-ana")
+            runCurrent()
+            assertEquals(undo, expectMostRecentItem().undoData)
+
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // The undo never landed, so the row stays gone and the forget stands.
+        coVerify { settingsStore.forgetAddedHere(eventId, "Ana") }
+        coVerify(exactly = 0) { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
+    }
+
+    @Test
+    fun `undoing a second removal restores only the second name`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(Player("p-ana", "Ana", 0), Player("p-bob", "Bob", 1)),
+        )
+        val firstUndo = UndoData(name = "Ana", order = 0, userId = null, removedAt = 1L)
+        val secondUndo = UndoData(name = "Bob", order = 1, userId = null, removedAt = 2L)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-ana") } returns Result.success(firstUndo)
+        coEvery { repository.removePlayer(eventId, "p-bob") } returns Result.success(secondUndo)
+        coEvery { api.undoRemovePlayer(eventId, secondUndo) } returns OkResponse()
+        every { settingsStore.addedHereNames(any(), any()) } returns flowOf(setOf("ana", "bob"))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-ana")
+            runCurrent()
+            viewModel.removePlayer(eventId, "p-bob")
+            runCurrent()
+            assertEquals(secondUndo, expectMostRecentItem().undoData)
+
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 1) { settingsStore.rememberAddedHere(eventId, "Bob", any()) }
+        coVerify(exactly = 0) { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
     }
 
     @Test

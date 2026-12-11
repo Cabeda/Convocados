@@ -404,6 +404,9 @@ class EventDetailViewModel @Inject constructor(
         if (id == null) flowOf(emptySet()) else settingsStore.addedHereNames(id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    /** Names a pending undo's removal forgot, keyed by that undo: a successful undo restores exactly that hold. */
+    private val forgottenByUndo = mutableMapOf<UndoData, String>()
+
     val event = _eventId.flatMapLatest { id ->
         if (id == null) flowOf(null) else repository.getEventDetail(id)
     }.combine(_optimisticTeamResults) { event, optimisticTeams ->
@@ -910,8 +913,11 @@ class EventDetailViewModel @Inject constructor(
             repository.removePlayer(eventId, playerId)
                 .onSuccess { undo ->
                     // The visitor took back a name they added: forget the shortcut so a later add is a new one.
-                    if (removedName != null && normalizeForMatch(removedName) in addedHere.value) {
-                        runCatching { settingsStore.forgetAddedHere(eventId, removedName) }
+                    // The name is kept against this undo so undoing the removal can remember it again.
+                    val forgotten = removedName?.takeIf { normalizeForMatch(it) in addedHere.value }
+                    if (forgotten != null) {
+                        runCatching { settingsStore.forgetAddedHere(eventId, forgotten) }
+                        if (undo != null) forgottenByUndo[undo] = forgotten
                     }
                     _state.value = _state.value.copy(undoData = undo)
                     // Leaving archives the player row and auto-unfollows — re-sync
@@ -919,6 +925,8 @@ class EventDetailViewModel @Inject constructor(
                     refreshFollowState(eventId)
                     refreshMyRsvp(eventId)
                     delay(UNDO_WINDOW_MS)
+                    // The window has closed with no undo: the forget stands.
+                    undo?.let { forgottenByUndo.remove(it) }
                     // Only the removal that owns the timer takes its own undo back: a second removal
                     // inside the first's minute keeps the sheet's Undo for its own full window.
                     if (_state.value.undoData === undo) _state.value = _state.value.copy(undoData = null)
@@ -936,9 +944,14 @@ class EventDetailViewModel @Inject constructor(
 
     fun undoRemove(eventId: String) {
         val undo = _state.value.undoData ?: return
+        // Captured before the call: the removal timer may close the window while this is in flight.
+        val forgotten = forgottenByUndo.remove(undo)
         viewModelScope.launch {
             runCatching { api.undoRemovePlayer(eventId, undo) }
                 .onSuccess {
+                    // The row is back, and so is this device's hold on it — only when its removal forgot
+                    // it here, never for someone else's row. Local bookkeeping must not fail the undo.
+                    if (forgotten != null) runCatching { settingsStore.rememberAddedHere(eventId, forgotten) }
                     _state.value = _state.value.copy(undoData = null)
                     repository.refreshEventDetail(eventId)
                 }
