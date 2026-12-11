@@ -114,6 +114,54 @@ describe("backfillUnifiedModel — historical GameHistory", () => {
     expect(await prisma.game.count({ where: { eventId: event.id } })).toBe(1);
   });
 
+  it("serialises a full sweep against a per-event expand so one occurrence gets exactly one Game", async () => {
+    const event = await seedEvent();
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 6, scoreTwo: 3,
+        teamsSnapshot,
+      },
+    });
+
+    await Promise.all([
+      backfillUnifiedModel({}),
+      backfillUnifiedModel({ eventId: event.id }),
+    ]);
+
+    expect(await prisma.game.count({ where: { eventId: event.id } })).toBe(1);
+  });
+
+  it("sweeps every event once, summing counters and reporting global progress", async () => {
+    const eventA = await seedEvent();
+    const eventB = await prisma.event.create({
+      data: {
+        title: "Second", location: "Pitch", dateTime: DATE,
+        maxPlayers: 10, teamOneName: "A", teamTwoName: "B",
+      },
+    });
+    for (const eventId of [eventA.id, eventB.id]) {
+      await prisma.gameHistory.create({
+        data: {
+          eventId, dateTime: DATE, status: "played", source: "historical",
+          teamOneName: "A", teamTwoName: "B", teamsSnapshot, paymentsSnapshot,
+        },
+      });
+    }
+
+    const progress: Array<[number, number]> = [];
+    const result = await backfillUnifiedModel({
+      onProgress: (done, total) => progress.push([done, total]),
+    });
+
+    expect(result.historiesScanned).toBe(2);
+    expect(result.gamesCreated).toBe(2);
+    expect(result.participantsUpserted).toBe(6);
+    expect(result.paymentsCreated).toBe(4);
+    expect(progress).toEqual([[1, 2], [2, 2]]);
+    expect(await prisma.game.count()).toBe(2);
+  });
+
   it("is idempotent — a second run creates nothing and duplicates nothing", async () => {
     const event = await seedEvent();
     await prisma.gameHistory.create({

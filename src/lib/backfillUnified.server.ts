@@ -66,6 +66,16 @@ function emptyResult(): BackfillUnifiedResult {
   };
 }
 
+function addResult(target: BackfillUnifiedResult, source: BackfillUnifiedResult): void {
+  target.historiesScanned += source.historiesScanned;
+  target.gamesCreated += source.gamesCreated;
+  target.gamesReused += source.gamesReused;
+  target.participantsUpserted += source.participantsUpserted;
+  target.paymentsCreated += source.paymentsCreated;
+  target.paymentsSkipped += source.paymentsSkipped;
+  target.votesLinked += source.votesLinked;
+}
+
 function isNil(value: unknown): value is null | undefined {
   return value === null || value === undefined;
 }
@@ -269,17 +279,41 @@ export async function backfillUnifiedModel(
   // The expand is now on request paths (claim/merge/purge), not only the
   // scheduled cron. Its find-then-create needs to be serialised per Event, or
   // two callers can each create a Game for one occurrence.
-  return withKeyedLock(`backfill:${opts.eventId ?? "all"}`, () => runBackfill(opts, db));
+  if (opts.eventId) {
+    return withKeyedLock(`backfill:${opts.eventId}`, () => runBackfill(opts, db));
+  }
+
+  // Full sweep (cron/script without an eventId): process each Event under its
+  // own per-event lock, exactly as a request-path expand for that Event does.
+  // A separate sweep-wide key would not serialise against those callers, and
+  // both could create a Game for one occurrence. The snapshot below is taken
+  // outside the locks, but the Game find-or-create happens inside them (in
+  // backfillHistory), so a concurrent per-event expand is still honoured.
+  const histories = await fetchHistories(db);
+  const byEvent = new Map<string, HistoryRow[]>();
+  for (const history of histories) {
+    const group = byEvent.get(history.eventId);
+    if (group) group.push(history);
+    else byEvent.set(history.eventId, [history]);
+  }
+
+  const result = emptyResult();
+  let done = 0;
+  for (const [eventId, eventHistories] of byEvent) {
+    const perEvent = await withKeyedLock(`backfill:${eventId}`, () =>
+      processHistories(eventHistories, db, opts.onProgress
+        ? () => { done++; opts.onProgress?.(done, histories.length); }
+        : undefined),
+    );
+    addResult(result, perEvent);
+  }
+
+  return result;
 }
 
-async function runBackfill(
-  opts: { eventId?: string; onProgress?: (done: number, total: number) => void },
-  db: BackfillDb,
-): Promise<BackfillUnifiedResult> {
-  const result = emptyResult();
-
-  const histories = await db.gameHistory.findMany({
-    where: opts.eventId ? { eventId: opts.eventId } : {},
+async function fetchHistories(db: BackfillDb, eventId?: string): Promise<HistoryRow[]> {
+  return db.gameHistory.findMany({
+    where: eventId ? { eventId } : {},
     orderBy: { dateTime: "asc" },
     select: {
       id: true, eventId: true, dateTime: true, status: true, source: true,
@@ -288,15 +322,30 @@ async function runBackfill(
       teamsSnapshot: true, paymentsSnapshot: true,
     },
   });
+}
 
+async function processHistories(
+  histories: HistoryRow[],
+  db: BackfillDb,
+  onProgress?: (done: number, total: number) => void,
+): Promise<BackfillUnifiedResult> {
+  const result = emptyResult();
   result.historiesScanned = histories.length;
 
   let done = 0;
   for (const history of histories) {
     await backfillHistory(history, result, db);
     done++;
-    opts.onProgress?.(done, histories.length);
+    onProgress?.(done, histories.length);
   }
 
   return result;
+}
+
+async function runBackfill(
+  opts: { eventId?: string; onProgress?: (done: number, total: number) => void },
+  db: BackfillDb,
+): Promise<BackfillUnifiedResult> {
+  const histories = await fetchHistories(db, opts.eventId);
+  return processHistories(histories, db, opts.onProgress);
 }
