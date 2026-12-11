@@ -172,6 +172,28 @@ describe("POST /api/me/notifications archive actions", () => {
     expect((await testPrisma.inAppNotification.findUnique({ where: { id: clear.id } }))?.archivedAt).not.toBeNull();
   });
 
+  it("archiving an unread row stamps readAt so the bell badge drops at once", async () => {
+    const row = await testPrisma.inAppNotification.create({ data: { userId, type: "t", title: "G", body: "unread" } });
+    const res = await POST(postCtx({ action: "archive", ids: [row.id] }));
+    expect(res.status).toBe(200);
+    const archived = await testPrisma.inAppNotification.findUnique({ where: { id: row.id } });
+    expect(archived?.archivedAt).not.toBeNull();
+    expect(archived?.readAt).not.toBeNull();
+    const inboxFeed = await (await GET(getCtx())).json();
+    expect(inboxFeed.unreadCount).toBe(0);
+  });
+
+  it("archive then unarchive keeps the row read (never returns as new)", async () => {
+    const row = await testPrisma.inAppNotification.create({ data: { userId, type: "t", title: "G", body: "roundtrip" } });
+    await POST(postCtx({ action: "archive", ids: [row.id] }));
+    await POST(postCtx({ action: "unarchive", ids: [row.id] }));
+    const restored = await testPrisma.inAppNotification.findUnique({ where: { id: row.id } });
+    expect(restored?.archivedAt).toBeNull();
+    expect(restored?.readAt).not.toBeNull();
+    const inboxFeed = await (await GET(getCtx())).json();
+    expect(inboxFeed.unreadCount).toBe(0);
+  });
+
   it("restores archived notifications with the unarchive action", async () => {
     const row = await testPrisma.inAppNotification.create({
       data: { userId, type: "t", title: "G", body: "back", archivedAt: new Date() },

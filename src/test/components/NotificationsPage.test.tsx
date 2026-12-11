@@ -214,6 +214,33 @@ describe("NotificationsPage", () => {
     expect(screen.getByText("You were nominated as captain of Old Bones")).toBeInTheDocument();
   });
 
+  it("keeps loaded pages when a page-2 row is marked read", async () => {
+    const page2Rows = [
+      { id: "n3", type: "player_left", title: "Sunday League", body: "page two first", url: null, readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: null },
+      { id: "n4", type: "player_left", title: "Sunday League", body: "page two second", url: null, readAt: null, createdAt: "2026-10-24T10:00:00.000Z", eventId: null },
+    ];
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ nextCursor: "n2", hasMore: true })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: page2Rows })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("page two second")).toBeInTheDocument();
+
+    // Mark the first page-2 row read (second Mark-read button overall:
+    // page-1 unread n1 is first, then n3).
+    fireEvent.click(screen.getAllByRole("button", { name: "Mark read" })[1]);
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Mark read" })).toHaveLength(2));
+    // Both pages survive, and the acted-on row landed once, now read.
+    expect(screen.getByText("page two first")).toBeInTheDocument();
+    expect(screen.getByText("page two second")).toBeInTheDocument();
+    expect(screen.getByText("You were nominated as captain of Old Bones")).toBeInTheDocument();
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ ids: ["n3"] });
+  });
+
   it("clears the inbox into the archive after confirming", async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response(JSON.stringify(feed()), { status: 200, headers: JSON_HEADERS }))

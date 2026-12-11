@@ -64,7 +64,22 @@ export default function NotificationsPage() {
       await apiRequest("POST /api/me/notifications", {
         body: ids ? { ids } : {},
       });
-      await load();
+      if (ids) {
+        // Stamp locally: refetching page 1 would collapse pages Load more
+        // appended (the archiveRows hazard, on the sibling action).
+        const nowIso = new Date().toISOString();
+        setFeed((prev) => {
+          if (!prev) return prev;
+          let newlyRead = 0;
+          const notifications = prev.notifications.map((row) => {
+            if (ids.includes(row.id) && !row.readAt) { newlyRead++; return { ...row, readAt: nowIso }; }
+            return row;
+          });
+          return { ...prev, notifications, unreadCount: Math.max(0, prev.unreadCount - newlyRead) };
+        });
+      } else {
+        await load();
+      }
       announceRead();
     } catch (writeError) {
       setError(apiErrorMessage(writeError, t("somethingWentWrong")));
@@ -145,14 +160,25 @@ export default function NotificationsPage() {
    * The "don't know him" tap on a know-player ping: retire that candidate for
    * this voter (server marks the ping read too), then refresh the feed.
    */
-  const dismissKnowPlayer = async (eventId: string, candidateName: string) => {
+  const dismissKnowPlayer = async (rowId: string, eventId: string, candidateName: string) => {
     setBusy(true);
     try {
       await apiRequest("POST /api/events/{id}/know-player/dismiss", {
         params: { id: eventId },
         body: { candidateName },
       });
-      await load();
+      // Server marks the ping read too; stamp locally instead of refetching
+      // page 1 (same collapse hazard as markRead above).
+      const nowIso = new Date().toISOString();
+      setFeed((prev) => {
+        if (!prev) return prev;
+        let newlyRead = 0;
+        const notifications = prev.notifications.map((row) => {
+          if (row.id === rowId && !row.readAt) { newlyRead++; return { ...row, readAt: nowIso }; }
+          return row;
+        });
+        return { ...prev, notifications, unreadCount: Math.max(0, prev.unreadCount - newlyRead) };
+      });
       announceRead();
     } catch (writeError) {
       setError(apiErrorMessage(writeError, t("somethingWentWrong")));
@@ -287,7 +313,7 @@ export default function NotificationsPage() {
                               variant="outlined"
                               color="inherit"
                               disabled={busy}
-                              onClick={() => void dismissKnowPlayer(row.eventId ?? "", knowPlayerName(row) ?? "")}
+                              onClick={() => void dismissKnowPlayer(row.id, row.eventId ?? "", knowPlayerName(row) ?? "")}
                             >
                               {t("knowPlayerActionDontKnow", { name: knowPlayerName(row) ?? "" })}
                             </Button>
