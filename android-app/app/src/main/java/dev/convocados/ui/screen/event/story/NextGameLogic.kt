@@ -118,28 +118,43 @@ fun nextOccurrenceInstant(start: Instant, recurrenceRule: String?, after: Instan
     val base: ZonedDateTime = start.atZone(zone)
     fun afterNow(z: ZonedDateTime) = !z.toInstant().isAfter(after)
 
+    // Daily/weekly candidates are recomputed from the base civil time each
+    // step (like the monthly branch below): chaining plusDays/plusWeeks from
+    // a DST-gap-shifted result would keep the shifted wall-clock forever,
+    // while web civil arithmetic returns to the original time after the gap.
     return when (freq) {
         "daily" -> {
+            var steps = 0L
             var r = base
             var guard = 0
-            while (afterNow(r) && guard++ < 100_000) r = r.plusDays(interval.toLong())
+            while (afterNow(r) && guard++ < 100_000) {
+                steps += interval
+                r = base.plusDays(steps)
+            }
             r.toInstant()
         }
         "weekly" -> {
             val days = obj["byDay"]?.jsonPrimitive?.content
                 ?.split(",")?.map { DAY_CODES[it.trim()] }?.filterNotNull() ?: emptyList()
             if (days.isEmpty()) {
+                var steps = 0L
                 var r = base
                 var guard = 0
-                while (afterNow(r) && guard++ < 100_000) r = r.plusWeeks(interval.toLong())
+                while (afterNow(r) && guard++ < 100_000) {
+                    steps += interval
+                    r = base.plusWeeks(steps)
+                }
                 r.toInstant()
             } else {
                 days.minOf { day ->
-                    var r = base
-                    val diff = ((day.value - r.dayOfWeek.value) + 7) % 7
-                    r = r.plusDays(diff.toLong())
+                    val diff = ((day.value - base.dayOfWeek.value) + 7) % 7
+                    var steps = 0L
+                    var r = base.plusDays(diff.toLong())
                     var guard = 0
-                    while (afterNow(r) && guard++ < 100_000) r = r.plusWeeks(interval.toLong())
+                    while (afterNow(r) && guard++ < 100_000) {
+                        steps += interval
+                        r = base.plusDays(diff + 7 * steps)
+                    }
                     r.toInstant()
                 }
             }

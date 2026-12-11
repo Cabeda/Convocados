@@ -1992,9 +1992,7 @@ fun EventDetailScreen(
                                     },
                                 )
                             }
-                            if (!recapFirst) key("event-recap") { recap() }
-
-                            settledMatchEvents()
+                            if (!recapFirst) { key("event-recap") { recap() }; settledMatchEvents() }
                             // Signed out, the page is still a real invitation: a way to sign in, and the quiet add
                             // that posts just a name — the server's name/capacity/password rules decide the rest (#2182).
                             // A name this device already put on the list closes the add: the web does the same, so a

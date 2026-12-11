@@ -40,4 +40,50 @@ class FeaturedGameTest {
         composeRule.onNodeWithTag("featured-open").performClick()
         composeRule.runOnIdle { assertEquals(1, opens) }
     }
+
+    @Test fun `a live recurring game shows its served kickoff, not next occurrence`() {
+        val kickoff = java.time.Instant.now().minusSeconds(20 * 60)
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Dark) {
+                FeaturedGame(
+                    UpNextGame(
+                        id = "live", title = "Weekly Run", location = "Park",
+                        dateTime = kickoff.toString(), timezone = "UTC",
+                        maxPlayers = 10, playerCount = 5, isRecurring = true,
+                        recurrenceRule = """{"freq":"weekly","interval":1}""",
+                        status = "in_progress",
+                    ),
+                    onOpen = {},
+                )
+            }
+        }
+        val expected = dev.convocados.ui.screen.event.story.gameDateParts(
+            kickoff.toEpochMilli(), "UTC", java.util.Locale.UK,
+        )
+        composeRule.onNodeWithTag("featured-kickoff").assertIsDisplayed()
+        composeRule.onNodeWithText(expected.spoken).assertIsDisplayed()
+        composeRule.onNodeWithText(expected.time).assertIsDisplayed()
+    }
+
+    @Test fun `an upcoming past recurring game advances to the next occurrence`() {
+        val kickoff = java.time.Instant.now().minusSeconds(24 * 60 * 60)
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Dark) {
+                FeaturedGame(
+                    UpNextGame(
+                        id = "upcoming", title = "Weekly Run", location = "Park",
+                        dateTime = kickoff.toString(), timezone = "UTC",
+                        maxPlayers = 10, playerCount = 5, isRecurring = true,
+                        recurrenceRule = """{"freq":"weekly","interval":1}""",
+                        status = "upcoming",
+                    ),
+                    onOpen = {},
+                )
+            }
+        }
+        val expected = dev.convocados.ui.screen.event.story.gameDateParts(
+            kickoff.plusSeconds(7 * 24 * 60 * 60L).toEpochMilli(), "UTC", java.util.Locale.UK,
+        )
+        composeRule.onNodeWithText(expected.spoken).assertIsDisplayed()
+    }
 }

@@ -295,6 +295,30 @@ class NextGameLogicTest {
         )
     }
 
+    @Test fun `daily occurrence returns to wall-clock time after a DST gap`() {
+        // 02:30 America/New_York starting 2026-03-07: Mar 8 is the spring gap
+        // (shifted to 03:30 EDT that day only); Mar 9 is 02:30 EDT again.
+        val start = Instant.parse("2026-03-07T07:30:00Z")
+        val rule = """{"freq":"daily","interval":1}"""
+        assertEquals(
+            Instant.parse("2026-03-08T07:30:00Z"),
+            nextOccurrenceInstant(start, rule, start, "America/New_York"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-09T06:30:00Z"),
+            nextOccurrenceInstant(start, rule, Instant.parse("2026-03-08T08:00:00Z"), "America/New_York"),
+        )
+    }
+
+    @Test fun `weekly 19_30 Europe Madrid stays 19_30 across the DST switch`() {
+        val start = Instant.parse("2026-03-22T18:30:00Z") // 19:30 CET
+        val rule = """{"freq":"weekly","interval":1}"""
+        assertEquals(
+            Instant.parse("2026-04-05T17:30:00Z"), // 19:30 CEST
+            nextOccurrenceInstant(start, rule, Instant.parse("2026-03-30T00:00:00Z"), "Europe/Madrid"),
+        )
+    }
+
     @Test fun `monthly occurrence clamps to the anchor day and returns to it`() {
         val start = Instant.parse("2026-01-31T19:30:00Z")
         assertEquals(
