@@ -944,15 +944,20 @@ class EventDetailViewModel @Inject constructor(
 
     fun undoRemove(eventId: String) {
         val undo = _state.value.undoData ?: return
-        // Captured before the call: the removal timer may close the window while this is in flight.
-        val forgotten = forgottenByUndo.remove(undo)
+        // Peeked, not removed, before the call: a failed attempt leaves the entry for a retry inside
+        // the window (the removal timer still owns expiry), and the local capture covers the timer
+        // closing the window while this attempt is in flight.
+        val forgotten = forgottenByUndo[undo]
         viewModelScope.launch {
             runCatching { api.undoRemovePlayer(eventId, undo) }
                 .onSuccess {
+                    if (forgotten != null && forgottenByUndo[undo] == forgotten) forgottenByUndo.remove(undo)
                     // The row is back, and so is this device's hold on it — only when its removal forgot
                     // it here, never for someone else's row. Local bookkeeping must not fail the undo.
                     if (forgotten != null) runCatching { settingsStore.rememberAddedHere(eventId, forgotten) }
-                    _state.value = _state.value.copy(undoData = null)
+                    // Only the removal that owns the undo takes it back: a second removal made while
+                    // this attempt was in flight keeps its own undo window.
+                    if (_state.value.undoData === undo) _state.value = _state.value.copy(undoData = null)
                     repository.refreshEventDetail(eventId)
                 }
         }

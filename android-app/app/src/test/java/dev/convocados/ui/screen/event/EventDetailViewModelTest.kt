@@ -660,6 +660,101 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `a failed undo followed by a successful retry remembers the name again`() = runTest {
+        val rosterEvent = mockEvent.copy(players = listOf(Player("p-ana", "Ana", 0)))
+        val undo = UndoData(name = "Ana", order = 0, userId = null, removedAt = 1L)
+        var undoAttempts = 0
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-ana") } returns Result.success(undo)
+        coEvery { api.undoRemovePlayer(eventId, undo) } coAnswers {
+            undoAttempts++
+            if (undoAttempts == 1) throw java.io.IOException("offline") else OkResponse()
+        }
+        every { settingsStore.addedHereNames(any(), any()) } returns flowOf(setOf("ana"))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-ana")
+            runCurrent()
+            assertEquals(undo, expectMostRecentItem().undoData)
+
+            // First tap drops offline: nothing is remembered, and the undo stays on offer for a retry.
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            assertEquals(undo, viewModel.state.value.undoData)
+
+            // The retry lands within the same window: the row and this device's hold on it both return.
+            viewModel.undoRemove(eventId)
+            runCurrent()
+
+            assertNull(expectMostRecentItem().undoData)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        assertEquals(2, undoAttempts)
+        coVerify { settingsStore.forgetAddedHere(eventId, "Ana") }
+        coVerify(exactly = 1) { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
+    }
+
+    @Test
+    fun `an undo landing after a second removal keeps the second removal's undo`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(Player("p-ana", "Ana", 0), Player("p-bob", "Bob", 1)),
+        )
+        val firstUndo = UndoData(name = "Ana", order = 0, userId = null, removedAt = 1L)
+        val secondUndo = UndoData(name = "Bob", order = 1, userId = null, removedAt = 2L)
+        val releaseUndo = CompletableDeferred<Unit>()
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-ana") } returns Result.success(firstUndo)
+        coEvery { repository.removePlayer(eventId, "p-bob") } returns Result.success(secondUndo)
+        coEvery { api.undoRemovePlayer(eventId, firstUndo) } coAnswers {
+            releaseUndo.await()
+            OkResponse()
+        }
+        coEvery { api.undoRemovePlayer(eventId, secondUndo) } returns OkResponse()
+        every { settingsStore.addedHereNames(any(), any()) } returns flowOf(setOf("ana", "bob"))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-ana")
+            runCurrent()
+            assertEquals(firstUndo, viewModel.state.value.undoData)
+
+            // The undo of Ana's removal is in flight when Bob is removed as well.
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            viewModel.removePlayer(eventId, "p-bob")
+            runCurrent()
+            assertEquals(secondUndo, viewModel.state.value.undoData)
+
+            // Ana's undo lands: her hold returns, and Bob's undo keeps its own window.
+            releaseUndo.complete(Unit)
+            runCurrent()
+            assertEquals(secondUndo, viewModel.state.value.undoData)
+
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            assertNull(viewModel.state.value.undoData)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 1) { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
+        coVerify(exactly = 1) { settingsStore.rememberAddedHere(eventId, "Bob", any()) }
+    }
+
+    @Test
     fun `undoing a second removal restores only the second name`() = runTest {
         val rosterEvent = mockEvent.copy(
             players = listOf(Player("p-ana", "Ana", 0), Player("p-bob", "Bob", 1)),
