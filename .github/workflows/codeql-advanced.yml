@@ -45,14 +45,25 @@ jobs:
     name: Validate CodeQL (${{ matrix.language }})
     if: needs.mode.outputs.mode == 'validate'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The Kotlin leg compiles both Android modules before extraction.
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, javascript-typescript, python]
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          # `none` extracts Java only, and android-app/ is Kotlin, so the Kotlin
+          # leg needs the real Gradle build to hand CodeQL any bytecode.
+          - language: java-kotlin
+            build-mode: manual
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -64,11 +75,36 @@ jobs:
         run: |
           printf 'source=%s\nworkflow=%s\nevent=%s\nlanguage=%s\nupload=never\n' \
             "$(git rev-parse HEAD)" "$WORKFLOW_SHA" "$GITHUB_SHA" "$LANGUAGE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Set up JDK for the Kotlin build
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Create placeholder google-services.json
+        if: matrix.language == 'java-kotlin'
+        working-directory: android-app
+        run: |
+          cat > app/google-services.json << 'EOF'
+          {
+            "project_info": { "project_number": "000000000000", "project_id": "placeholder", "storage_bucket": "placeholder.appspot.com" },
+            "client": [{ "client_info": { "mobilesdk_app_id": "1:000000000000:android:0000000000000000", "android_client_info": { "package_name": "com.cabeda.Convocados" } }, "api_key": [{ "current_key": "placeholder" }] }],
+            "configuration_version": "1"
+          }
+          EOF
+      - name: Configure local.properties
+        if: matrix.language == 'java-kotlin'
+        working-directory: android-app
+        run: echo "GOOGLE_SERVER_CLIENT_ID=placeholder.apps.googleusercontent.com" > local.properties
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.build-mode }}
           dependency-caching: true
+      - name: Build Android for CodeQL
+        if: matrix.language == 'java-kotlin'
+        working-directory: android-app
+        run: ./gradlew :app:assembleDebug :wear:assembleDebug --no-daemon
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
@@ -89,7 +125,7 @@ jobs:
     name: ${{ needs.mode.outputs.mode == 'scan' && format('Analyze ({0})', matrix.language) || format('CodeQL inactive ({0})', matrix.language) }}
     if: needs.mode.outputs.mode == 'scan'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -97,16 +133,51 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, javascript-typescript, python]
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          # `none` extracts Java only, and android-app/ is Kotlin, so the Kotlin
+          # leg needs the real Gradle build to hand CodeQL any bytecode.
+          - language: java-kotlin
+            build-mode: manual
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Set up JDK for the Kotlin build
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Create placeholder google-services.json
+        if: matrix.language == 'java-kotlin'
+        working-directory: android-app
+        run: |
+          cat > app/google-services.json << 'EOF'
+          {
+            "project_info": { "project_number": "000000000000", "project_id": "placeholder", "storage_bucket": "placeholder.appspot.com" },
+            "client": [{ "client_info": { "mobilesdk_app_id": "1:000000000000:android:0000000000000000", "android_client_info": { "package_name": "com.cabeda.Convocados" } }, "api_key": [{ "current_key": "placeholder" }] }],
+            "configuration_version": "1"
+          }
+          EOF
+      - name: Configure local.properties
+        if: matrix.language == 'java-kotlin'
+        working-directory: android-app
+        run: echo "GOOGLE_SERVER_CLIENT_ID=placeholder.apps.googleusercontent.com" > local.properties
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.build-mode }}
           dependency-caching: true
+      - name: Build Android for CodeQL
+        if: matrix.language == 'java-kotlin'
+        working-directory: android-app
+        run: ./gradlew :app:assembleDebug :wear:assembleDebug --no-daemon
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
