@@ -849,7 +849,12 @@ describe("POST mvp-vote (name-based)", () => {
         teamTwoName: "Gunas",
       },
     });
-    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    // Alice played (durable row): the voter seat is row-based. The ghost
+    // exists only in the frozen snapshot and must not be an MVP target.
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: alice.id, team: "Ninjas", slot: 0, order: 0, status: "active" },
+    });
     const history = await seedHistory(event.id, {
       dateTime: game.dateTime,
       teamsSnapshot: JSON.stringify([
