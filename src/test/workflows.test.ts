@@ -698,6 +698,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(String((published.find((s) => s.name === "Record the verdict") as { run?: string })?.run)).toContain("exit 0");
   });
 
+  it("asks the verified guard before synthesizing or posting a verdict", () => {
+    const published = reviewer().jobs?.publish?.steps ?? [];
+    const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
+    // The guard must run before the synthesized refusal and before the post:
+    // a racing run that has not seen the prior verdict must stand down, not
+    // overwrite the check the signed verdict already owns.
+    const firstGuard = sign.indexOf('node "$guard"');
+    expect(firstGuard).toBeGreaterThan(-1);
+    expect(sign.indexOf("did not finish writing its review")).toBeGreaterThan(firstGuard);
+    expect(sign.indexOf("gh pr review")).toBeGreaterThan(firstGuard);
+    // A second guard immediately before posting closes the remaining window.
+    expect(sign.indexOf('node "$guard"', firstGuard + 1)).toBeGreaterThan(firstGuard);
+    // Invoked from the pinned runtime, because this job checks out the default
+    // branch and cannot rely on a consumer symlink the Change itself adds.
+    expect(sign).toContain('.factory-runtime/scripts/factory/publish-guard.mjs');
+    expect(sign).not.toContain("node scripts/factory/publish-guard.mjs");
+  });
+
   it("always leaves a signed verdict and never posts the same head twice", () => {
     const raw = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     const published = reviewer().jobs?.publish?.steps ?? [];
