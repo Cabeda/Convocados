@@ -771,6 +771,15 @@
     <string name="story_ng_spot_left_one">1 spot left</string>
     <string name="story_ng_spots_full_bench">Full, goes on the bench</string>
     <string name="story_ng_add_friend">Add a friend</string>
+    <string name="story_ng_add_just_name">Or add just your name</string>
+    <string name="story_ng_add_your_name">Add your name</string>
+    <string name="story_ng_your_name_field">Your name</string>
+    <string name="story_ng_add_me">Add me</string>
+    <string name="story_ng_already_in">%1$s is already in the list.</string>
+    <string name="story_ng_cancelled">Nobody can join or be added any more.</string>
+    <string name="story_ng_game_ended">This game has ended, so the list is closed.</string>
+    <string name="story_bench_full">The bench is full (maximum %1$d bench players).</string>
+    <string name="story_ng_too_fast">Too many tries in a row. Wait a minute and try again.</string>
     <string name="story_ng_waiting_invited">%1$s invited</string>
     <string name="story_ng_waiting_declined">%1$s can\'t make it</string>
     <string name="story_ng_invited_heading">Invited</string>

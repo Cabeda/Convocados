@@ -752,6 +752,15 @@
     <string name="story_ng_spot_left_one">1 place libre</string>
     <string name="story_ng_spots_full_bench">Complet, va sur le banc</string>
     <string name="story_ng_add_friend">Ajouter un ami</string>
+    <string name="story_ng_add_just_name">Ou ajoute juste ton nom</string>
+    <string name="story_ng_add_your_name">Ajoute ton nom</string>
+    <string name="story_ng_your_name_field">Ton nom</string>
+    <string name="story_ng_add_me">M\'ajouter</string>
+    <string name="story_ng_already_in">%1$s est déjà dans la liste.</string>
+    <string name="story_ng_cancelled">Plus personne ne peut s\'inscrire ni être ajouté.</string>
+    <string name="story_ng_game_ended">Ce match est terminé, la liste est donc fermée.</string>
+    <string name="story_bench_full">Le banc est plein (maximum %1$d joueurs sur le banc).</string>
+    <string name="story_ng_too_fast">Trop d\'essais à la suite. Attendez une minute et réessayez.</string>
     <string name="story_ng_waiting_invited">%1$s invités</string>
     <string name="story_ng_waiting_declined">%1$s ne peuvent pas</string>
     <string name="story_ng_invited_heading">Invités</string>

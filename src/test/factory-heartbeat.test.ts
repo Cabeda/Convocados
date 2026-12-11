@@ -44,7 +44,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
  * A `gh` that answers the three calls `wake.sh` makes and records every
  * dispatch. `waiting` is how many runs each workflow file already has queued.
  */
-function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; waiting?: Record<string, number>; paused?: boolean; failPrList?: boolean } = {}) {
+function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; waiting?: Record<string, number>; paused?: boolean; failPrList?: boolean; maxInFlight?: number } = {}) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const waiting = opts.waiting ?? {};
@@ -73,6 +73,7 @@ function run(opts: { queued?: number; readyJson?: string; claimedJson?: string; 
       GITHUB_REPOSITORY: "Cabeda/Convocados",
       GITHUB_STEP_SUMMARY: path.join(dir, "summary.md"),
       ...(opts.paused ? { FACTORY_PAUSED: "true" } : {}),
+      ...(opts.maxInFlight ? { FACTORY_MAX_IN_FLIGHT: String(opts.maxInFlight) } : {}),
     },
   });
   let calls: string[] = [];
@@ -116,6 +117,37 @@ describe("wake.sh: a heartbeat that fires twenty times an hour is harmless", () 
     });
     const dispatch = calls.find((c) => c.includes("factory-issue.yml") && c.startsWith("workflow run"));
     expect(dispatch).toContain("issue=11");
+  });
+
+  const threeReady = () => JSON.stringify([
+    { number: 10, createdAt: "2026-12-01T00:00:00Z", labels: [], comments: [] },
+    { number: 11, createdAt: "2026-12-02T00:00:00Z", labels: [], comments: [] },
+    { number: 12, createdAt: "2026-12-03T00:00:00Z", labels: [], comments: [] },
+  ]);
+  const issueDispatches = (calls: string[]) =>
+    calls.filter((c) => c.startsWith("workflow run factory-issue.yml"))
+      .map((c) => /issue=(\d+)/.exec(c)?.[1]).sort();
+
+  it("dispatches each picked ready Issue once", () => {
+    const full = run({ queued: 0, readyJson: threeReady() });
+    expect(full.out.status).toBe(0);
+    expect(issueDispatches(full.calls)).toEqual(["10", "11", "12"]);
+  });
+
+  it("dispatches only up to the admission cap", () => {
+    const capped = run({ queued: 0, readyJson: threeReady(), maxInFlight: 2 });
+    expect(capped.out.status).toBe(0);
+    expect(issueDispatches(capped.calls)).toEqual(["10", "11"]);
+  });
+
+  it("does not re-dispatch issues whose runs are already waiting", () => {
+    // 2 factory-issue runs already queued: a 3-pick batch has room for
+    // exactly 1 new dispatch (the oldest pick), never a re-dispatch.
+    const waiting = run({
+      queued: 0, readyJson: threeReady(), waiting: { "factory-issue.yml": 2 },
+    });
+    expect(waiting.out.status).toBe(0);
+    expect(issueDispatches(waiting.calls)).toEqual(["10"]);
   });
 
   it("surfaces a picker failure instead of calling the queue empty", () => {

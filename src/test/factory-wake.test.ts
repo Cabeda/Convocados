@@ -4,14 +4,16 @@ import { describe, expect, it } from "vitest";
 const wake = readFileSync(new URL("../../scripts/factory/wake.sh", import.meta.url), "utf8");
 
 describe("the heartbeat keeps the ready queue moving", () => {
-  it("asks admission.ts which issue is next, and dispatches that one", () => {
+  it("asks admission.ts which issues are admissible, and dispatches each one", () => {
     expect(wake).toContain("admission.ts --pick");
-    expect(wake).toContain('dispatch factory-issue.yml 1 -f issue="$ready_issue"');
+    expect(wake).toContain('gh workflow run factory-issue.yml --repo "$repo" --ref "$ref" -f issue="$ready_issue"');
   });
 
-  it("leaves room for the admission cap instead of dispatching a batch", () => {
-    // One queued run at a time: a second dispatch would replace the first.
-    expect(wake).toMatch(/dispatch factory-issue\.yml 1 /);
+  it("dispatches up to the picker cap, not one issue per tick", () => {
+    // --pick already bounds the batch by the free slots; the waiting cap
+    // equals the pick count so issues 2..N are not refused by the queue check.
+    expect(wake).toContain("picked_count=");
+    expect(wake).not.toMatch(/dispatch factory-issue\.yml 1 /);
   });
 
   it("says so when there is nothing to dispatch, and reds when the picker fails", () => {

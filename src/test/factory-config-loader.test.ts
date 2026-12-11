@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyFactoryEnvOverrides, loadConfig } from "../../scripts/factory/config.mjs";
+import { parseModelChain } from "../../scripts/factory/model-chain.mjs";
 import { parseSimpleYaml } from "../../scripts/factory/factory-yaml.mjs";
 
 describe("parseSimpleYaml (the factory.yaml subset)", () => {
@@ -106,6 +107,10 @@ describe("loadConfig precedence: env > factory.yaml > factory.json", () => {
     expect(config.identity).toBe("master");
     expect(config.owner).toBeTruthy();
     expect(config.runtime.modelChain[0]).toBe("opencode-go/muse-ember-1.1-free");
+    // The unset-var fallback values: mutating these silently loses the
+    // pilot admission policy (cap 3 + exclusive database lane).
+    expect(config.limits.concurrentChanges).toBe(3);
+    expect(config.limits.riskLabels).toEqual(["database"]);
   });
 });
 
@@ -119,6 +124,23 @@ describe("applyFactoryEnvOverrides", () => {
   it("FACTORY_MODEL replaces only the chain head, keeping fallbacks", () => {
     const config = applyFactoryEnvOverrides(base(), { FACTORY_MODEL: "openai/gpt-codex" });
     expect(config.runtime.modelChain).toEqual(["openai/gpt-codex", "opencode-go/deepseek-v4.1-flash"]);
+  });
+
+  it("FACTORY_MODEL naming a later chain entry dedupes instead of crashing startup (#2323)", () => {
+    // Production shape: repo var FACTORY_MODEL=opencode-go/deepseek-v4.1-flash
+    // (canonical id, verified via gh variable list), committed chain
+    // [muse-ember, deepseek]. The override manufactured [deepseek, deepseek],
+    // parseModelChain rejected it, and every reviewer/agent run died at
+    // startup. The startup validator (parseModelChain) must not throw.
+    const config = applyFactoryEnvOverrides(base(), { FACTORY_MODEL: "opencode-go/deepseek-v4.1-flash" });
+    expect(config.runtime.modelChain).toEqual(["opencode-go/deepseek-v4.1-flash"]);
+    expect(() => parseModelChain(config.runtime.modelChain)).not.toThrow();
+  });
+
+  it("FACTORY_MODEL as a bare alias resolves against the committed chain", () => {
+    const config = applyFactoryEnvOverrides(base(), { FACTORY_MODEL: "deepseek-v4.1-flash" });
+    expect(config.runtime.modelChain).toEqual(["opencode-go/deepseek-v4.1-flash"]);
+    expect(() => parseModelChain(config.runtime.modelChain)).not.toThrow();
   });
 
   it("FACTORY_MODEL_CHAIN replaces the whole chain", () => {

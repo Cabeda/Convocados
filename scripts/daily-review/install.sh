@@ -36,7 +36,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
   cat >"$ENV_FILE" <<'EOF'
 # Daily senior review dispatcher (systemd user timer).
 # Model and caps are repository configuration; the local values below are not read.
-DAILY_REVIEW_MODEL=opencode-go/deepseek-v4.1-flash
+DAILY_REVIEW_MODEL=opencode-go/muse-ember-1.1-free
 DAILY_REVIEW_MAX_ISSUES=6
 DAILY_REVIEW_MAX_PER_ROLE=2
 DAILY_REVIEW_DIGEST=discussion
