@@ -351,6 +351,43 @@ jobs:
             echo "current=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Reviewer::superseded — a newer push ($latest) owns this review"
           fi
+      # Mordecai v1.4 moved the review inputs to a deterministic pre-pass: the
+      # reviewer agent is told to read `.factory-context/{review-plan,pr,diff}`
+      # and its sandbox allows no shell but `git show`, so without this step it
+      # has no way to read a head and must refuse every Change. The pin bump
+      # never wired the pass in, and this repo carries its own `scripts/factory`,
+      # so the runtime's `review-plan.ts` is never linked into the workspace —
+      # call the runtime's copy by its materialized path. See #2344.
+      - name: Prepare the review context
+        if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ needs.pick.outputs.pr }}
+          HEAD: ${{ steps.current.outputs.expected }}
+        run: |
+          set -euo pipefail
+          mkdir -p .factory-context
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json number,title,body,headRefOid,baseRefOid,comments,reviews,statusCheckRollup,files \
+            > .factory-context/pr.json
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --patch > .factory-context/diff.patch
+          node .factory-runtime/scripts/factory/review-plan.ts \
+            .factory-context/pr.json .factory-context/diff.patch .factory-context/review-plan.json
+          # The plan names a prior signed head when one exists; the delta since
+          # it is what the reviewer judges. A failed compare is not fatal — the
+          # full diff stays the documented fallback.
+          prior="$(node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(".factory-context/review-plan.json","utf8"));process.stdout.write((p.priorReview&&p.priorReview.head)||"")')"
+          if [ -n "$prior" ] && [ "$prior" != "$HEAD" ]; then
+            gh api -H "Accept: application/vnd.github.v3.diff" \
+              "repos/$GITHUB_REPOSITORY/compare/$prior...$HEAD" > .factory-context/delta.patch || true
+          fi
+          # A missing diff is the failure this step exists to catch: fail here,
+          # where it is red and readable, instead of signing a review that read
+          # nothing.
+          test -s .factory-context/diff.patch
+          test -s .factory-context/review-plan.json
+          ls -l .factory-context
+
       # Lens findings arrive as an artifact from the isolated lenses job
       # (discarded filesystem there; only JSON findings cross over). Absence
       # is normal: no lens picked, a lens failed, or the pre-picker bootstrap.
