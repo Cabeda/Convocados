@@ -16,6 +16,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest, ApiError } from "~/lib/api/client";
+import { fetchAllEventRatings, type EventRatingRow } from "~/lib/api/eventRatings";
 import { useSession } from "~/lib/auth.client";
 import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
@@ -348,6 +349,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPublic, setIsPublic] = useState(false);
+  const [eloEnabled, setEloEnabled] = useState(false);
   const [timezone, setTimezone] = useState("UTC");
   const [showAddHistorical, setShowAddHistorical] = useState(false);
   const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string }[]>([]);
@@ -376,6 +378,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     setOwnerId(ev.ownerId ?? null);
     setIsAdmin(!!ev.isAdmin);
     setIsPublic(!!ev.isPublic);
+    setEloEnabled(!!ev.eloEnabled);
     setTimezone(ev.timezone || "UTC");
     setEventLocation(ev.location ?? "");
     setEventLat(ev.latitude ?? null);
@@ -394,10 +397,9 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     const currentPlayers = (ev.players ?? []).map((p: { name: string; image?: string | null }) => ({ name: p.name, gamesPlayed: -1, userId: null, image: p.image ?? null })); // -1 indicates current player
     Promise.all([
       apiRequest("GET /api/events/{id}/known-players", { params: { id: eventId } }).catch(() => ({ players: [] })),
-      apiRequest("GET /api/events/{id}/ratings", { params: { id: eventId } }).catch(() => ({ data: [] })),
-    ]).then(([kpBody, ratingsBody]) => {
+      fetchAllEventRatings(eventId).catch(() => [] as EventRatingRow[]),
+    ]).then(([kpBody, ratingRows]) => {
       const kp = kpBody as { players: Array<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }> };
-      const ratings = ratingsBody as { data: Array<{ name: string; rating: number; gamesPlayed: number }> };
       // Combine current players with historical players, deduping by name
       const allPlayersMap = new Map<string, { name: string; gamesPlayed: number; userId: string | null; image: string | null }>();
       // Current players first (they get priority)
@@ -409,9 +411,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
         }
       });
       setKnownPlayers(Array.from(allPlayersMap.values()));
-      setPlayerRatings(
-        (ratings.data ?? []).map((r: { name: string; rating: number; gamesPlayed: number }) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed }))
-      );
+      setPlayerRatings(ratingRows.map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
     });
   }, [eventId]);
 
@@ -516,6 +516,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
                       longitude: eventLng,
                       timezone,
                       ownerId,
+                      eloEnabled,
                     }}
                     cost={cost}
                     onUpdate={handleUpdate}

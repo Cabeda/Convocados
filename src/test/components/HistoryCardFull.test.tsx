@@ -66,6 +66,7 @@ const event = {
   longitude: -8.61,
   timezone: "UTC",
   ownerId: "owner-1",
+  eloEnabled: true,
 };
 
 const cost = {
@@ -573,6 +574,83 @@ describe("HistoryCardFull — admin controls", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the trigger when ratings are off, so the server's 403 is unreachable", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={{ ...event, eloEnabled: false }}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  // Regression: the ratings list used to be one capped page ordered by rating, so a
+  // player below the top 20 read as "0 games" — the control offered a reset the server
+  // refuses (400) for a veteran, and the reset copy ("rating returns to 1000") for a
+  // 1-game player the server actually re-ranks from their current rating.
+  it("reads a player past the first ratings page correctly (veteran is hidden)", () => {
+    const filler = Array.from({ length: 30 }, (_, i) => ({
+      name: `Filler ${i}`, rating: 2000 - i, gamesPlayed: 5,
+    }));
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[...filler, { name: "TF", rating: 900, gamesPlayed: 9 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  it("gives a 1-game player past the first ratings page the re-rank copy, not the reset copy", async () => {
+    const filler = Array.from({ length: 30 }, (_, i) => ({
+      name: `Filler ${i}`, rating: 2000 - i, gamesPlayed: 5,
+    }));
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[...filler, { name: "TF", rating: 900, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    const titles = screen.getAllByText("Request re-rank");
+    expect(titles.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/rating returns to 1000/i)).not.toBeInTheDocument();
   });
 
   it("hides the 'Who paid' config control when there is no cost", () => {

@@ -89,6 +89,8 @@ interface EventLite {
   longitude: number | null;
   timezone: string;
   ownerId: string | null;
+  /** Ratings off means the server refuses a reset (403) — don't offer it. */
+  eloEnabled: boolean;
 }
 
 interface CostSummary {
@@ -481,10 +483,11 @@ export function HistoryCardFull({
   const [togglingFriendly, setTogglingFriendly] = useState(false);
   const [approvingElo, setApprovingElo] = useState(false);
   // Rating re-evaluation for one player (mirrors the roster's PlayerOptions flow).
-  const [rerankTarget, setRerankTarget] = useState<string | null>(null);
+  // The game count is captured when the control is opened, from the same
+  // authoritative list that decided it may render — the dialog's copy must never
+  // fall back to "0 games" for a player whose row is missing.
+  const [rerankTarget, setRerankTarget] = useState<{ name: string; gamesPlayed: number } | null>(null);
   const [rerankFor, setRerankFor] = useState<string | null>(null);
-  const rerankGamesPlayed = (name: string | null) =>
-    name ? playerRatings.find((p) => p.name === name)?.gamesPlayed ?? 0 : 0;
   const requestRerank = async (candidateName: string) => {
     setRerankTarget(null);
     setError(null);
@@ -1235,20 +1238,20 @@ export function HistoryCardFull({
       {/* Rating re-evaluation confirm — same copy/gate as the roster flow. */}
       <Dialog open={rerankTarget !== null} onClose={() => setRerankTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle>
-          {rerankGamesPlayed(rerankTarget) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+          {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
         </DialogTitle>
         <DialogContent>
-          {rerankGamesPlayed(rerankTarget) > 0
-            ? t("knowPlayerRerankConfirm", { name: rerankTarget ?? "" })
-            : t("knowPlayerResetConfirm", { name: rerankTarget ?? "" })}
+          {(rerankTarget?.gamesPlayed ?? 0) > 0
+            ? t("knowPlayerRerankConfirm", { name: rerankTarget?.name ?? "" })
+            : t("knowPlayerResetConfirm", { name: rerankTarget?.name ?? "" })}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
           <Button
             color="error" variant="contained"
-            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
+            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget.name); }}
           >
-            {rerankGamesPlayed(rerankTarget) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+            {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1443,22 +1446,26 @@ export function HistoryCardFull({
                             <Box /> /* keep grid alignment */
                           )}
 
-                          {/* Trigger this player's rating evaluation (managers, early career only — same gate as the roster) */}
-                          {isPlayAdmin && (playerRatings.find((p) => p.name === row.name)?.gamesPlayed ?? 0) <= RE_RERANK_MAX_GAMES ? (
-                            <Tooltip title={t("knowPlayerRerankAction", { name: row.name })}>
-                              <IconButton
-                                size="small"
-                                aria-label={t("knowPlayerRerankAction", { name: row.name })}
-                                data-testid={`rerank-player-${row.name}`}
-                                onClick={() => setRerankTarget(row.name)}
-                                sx={{ p: 0.5 }}
-                              >
-                                <AssessmentIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                          ) : (
-                            <Box /> /* keep grid alignment */
-                          )}
+                          {/* Trigger this player's rating evaluation (managers, early career only — same gate as the roster).
+                              Off when ratings are off: the server answers 403 and there is nothing to evaluate. */}
+                          {(() => {
+                            const games = playerRatings.find((p) => p.name === row.name)?.gamesPlayed ?? 0;
+                            if (!isPlayAdmin || !event.eloEnabled || games > RE_RERANK_MAX_GAMES) {
+                              return <Box />; /* keep grid alignment */
+                            }
+                            return (
+                              <Tooltip title={t("knowPlayerRerankAction", { name: row.name })}>
+                                <IconButton
+                                  aria-label={t("knowPlayerRerankAction", { name: row.name })}
+                                  data-testid={`rerank-player-${row.name}`}
+                                  onClick={() => setRerankTarget({ name: row.name, gamesPlayed: games })}
+                                  sx={{ width: 44, height: 44, p: 0 }}
+                                >
+                                  <AssessmentIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            );
+                          })()}
 
                           {/* Payment chip */}
                           {row.paid && row.amount !== null ? (

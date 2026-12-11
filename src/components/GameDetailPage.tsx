@@ -7,6 +7,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest, ApiError } from "~/lib/api/client";
+import { fetchAllEventRatings, type EventRatingRow } from "~/lib/api/eventRatings";
 import { useSession } from "~/lib/auth.client";
 import type { EventData } from "./event/types";
 import { HistoryCardFull, type HistoryCardFullEntry } from "./HistoryCardFull";
@@ -34,6 +35,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPublic, setIsPublic] = useState(false);
+  const [eloEnabled, setEloEnabled] = useState(false);
   const [timezone, setTimezone] = useState("UTC");
   const [eventLocation, setEventLocation] = useState("");
   const [eventLat, setEventLat] = useState<number | null>(null);
@@ -72,6 +74,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     setOwnerId(ev.ownerId ?? null);
     setIsAdmin(!!ev.isAdmin);
     setIsPublic(!!ev.isPublic);
+    setEloEnabled(!!ev.eloEnabled);
     setTimezone(ev.timezone || "UTC");
     setEventLocation(ev.location ?? "");
     setEventLat(ev.latitude ?? null);
@@ -85,10 +88,9 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     const currentPlayers = (ev.players ?? []).map((p: { name: string; image?: string | null }) => ({ name: p.name, gamesPlayed: -1, userId: null, image: p.image ?? null }));
     Promise.all([
       apiRequest("GET /api/events/{id}/known-players", { params: { id: eventId } }).catch(() => ({ players: [] })),
-      apiRequest("GET /api/events/{id}/ratings", { params: { id: eventId } }).catch(() => ({ data: [] })),
-    ]).then(([kpBody, ratingsBody]) => {
+      fetchAllEventRatings(eventId).catch(() => [] as EventRatingRow[]),
+    ]).then(([kpBody, ratingRows]) => {
       const kp = kpBody as { players: Array<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }> };
-      const ratings = ratingsBody as { data: Array<{ name: string; rating: number; gamesPlayed: number }> };
       const allPlayersMap = new Map<string, { name: string; gamesPlayed: number; userId: string | null; image: string | null }>();
       currentPlayers.forEach((p: { name: string; gamesPlayed: number; userId: string | null; image: string | null }) => allPlayersMap.set(p.name.toLowerCase(), p));
       (kp.players ?? []).forEach((p: { name: string; gamesPlayed: number; userId?: string | null; image?: string | null }) => {
@@ -97,9 +99,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
         }
       });
       setKnownPlayers(Array.from(allPlayersMap.values()));
-      setPlayerRatings(
-        (ratings.data ?? []).map((r: { name: string; rating: number; gamesPlayed: number }) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })),
-      );
+      setPlayerRatings(ratingRows.map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
     });
   }, [eventId, historyId]);
 
@@ -228,6 +228,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
                 longitude: eventLng,
                 timezone,
                 ownerId,
+                eloEnabled,
               }}
               cost={cost}
               onUpdate={(updated) => setEntry(updated)}
