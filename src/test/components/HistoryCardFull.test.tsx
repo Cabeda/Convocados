@@ -800,6 +800,49 @@ describe("HistoryCardFull — admin controls", () => {
 
   // Review round 4: confirming could land a reset and then close the deck with no
   // word when no comparison can be asked for outside the upcoming roster.
+  // Review round 6: a 400 from the reset is not only the "too many games" refusal.
+  // A player who left the group keeps a rating row and their snapshot rows, so the
+  // server answers "not in this game" — the card used to relabel that as the games
+  // refusal, after closing the dialog and reporting it screens above the row.
+  it("shows the server's own reason and keeps the confirm open when the reset refuses", async () => {
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && u.includes("/know-player/reset")) {
+        return new Response(JSON.stringify({ error: "That player is not in this game." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+
+    expect(await screen.findByText("That player is not in this game.")).toBeInTheDocument();
+    // Not relabelled, and the confirm is still open so the message sits where the tap was.
+    expect(screen.queryByText(/too many games/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Request re-rank" })).toBeInTheDocument();
+  });
+
   it("says the re-rank was requested when the deck has nothing to ask", async () => {
     globalThis.fetch = mockFetchSequence({
       "POST /api/events/evt-1/know-player/reset": { ok: true },

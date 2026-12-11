@@ -44,7 +44,7 @@ import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { formatDateInTz } from "~/lib/timezones";
 import { formatSetScore, hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
 import { formatMoney, toCents } from "~/lib/money";
-import { apiRequest, ApiError, type ApiInput } from "~/lib/api/client";
+import { apiRequest, ApiError, apiErrorMessage, type ApiInput } from "~/lib/api/client";
 import { PaymentConfigDialog, type PaymentConfigGame } from "./PaymentConfigDialog";
 import { playerInputPasswordManagerProps } from "./event/PlayerAutocomplete";
 import { KnowPlayerCard } from "./KnowPlayerCard";
@@ -495,21 +495,23 @@ export function HistoryCardFull({
   const [rerankTarget, setRerankTarget] = useState<{ name: string; gamesPlayed: number } | null>(null);
   const [rerankFor, setRerankFor] = useState<string | null>(null);
   const [rerankNotice, setRerankNotice] = useState<string | null>(null);
-  const requestRerank = async (candidateName: string) => {
-    setRerankTarget(null);
+  // Shown inside the confirm, where the action happened: a failure keeps the
+  // dialog open and reports the server's own reason. A 400 here is not only the
+  // "too many games" refusal — a player who left the group keeps a rating row
+  // and their snapshot rows, and the server answers "not in this game".
+  const [rerankError, setRerankError] = useState<string | null>(null);
+  const requestRerank = async (target: { name: string; gamesPlayed: number }) => {
+    setRerankError(null);
     setError(null);
     try {
       await apiRequest("POST /api/events/{id}/know-player/reset", {
         params: { id: eventId },
-        body: { candidateName },
+        body: { candidateName: target.name },
       });
-      setRerankFor(candidateName);
+      setRerankTarget(null);
+      setRerankFor(target.name);
     } catch (requestError) {
-      setError(
-        requestError instanceof ApiError && requestError.status === 400
-          ? t("knowPlayerRerankRefused")
-          : requestError instanceof ApiError ? requestError.message : t("somethingWentWrong"),
-      );
+      setRerankError(apiErrorMessage(requestError, t("somethingWentWrong")));
     }
   };
   const [deleting, setDeleting] = useState(false);
@@ -1251,12 +1253,15 @@ export function HistoryCardFull({
           {(rerankTarget?.gamesPlayed ?? 0) > 0
             ? t("knowPlayerRerankConfirm", { name: rerankTarget?.name ?? "" })
             : t("knowPlayerResetConfirm", { name: rerankTarget?.name ?? "" })}
+          {rerankError && (
+            <Alert severity="error" sx={{ mt: 1.5, borderRadius: 2 }}>{rerankError}</Alert>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
           <Button
             color="error" variant="contained"
-            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget.name); }}
+            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
           >
             {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
           </Button>
