@@ -111,12 +111,12 @@ function chooseOccurrenceGame(
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   if (atOccurrence) return atOccurrence.id;
 
-  // A history with a later history after it was superseded by the series
-  // advancing. Only a re-timed *latest* occurrence may adopt a Game that is
-  // not sitting at its own dateTime; an orphaned older row stays on the
-  // frozen-snapshot bridge.
-  if (histories.some((h) => h.dateTime.getTime() > occurrenceDt.getTime())) return null;
-
+  // Forward re-timing first: after the series advances, the advance's own
+  // outgoing snapshot is a LATER history than this occurrence, so the
+  // later-history guard below would null the chooser before the moved Game
+  // (single Game in (occurrence, current event time)) is ever considered.
+  // The interval is exclusive of the current Game's time, so an older normal
+  // history still cannot adopt the next occurrence's Game (issue #658).
   const movedForward = forEvent.filter(
     (g) =>
       g.dateTime.getTime() > occurrenceDt.getTime() &&
@@ -126,6 +126,12 @@ function chooseOccurrenceGame(
   // More than one Game between the history and the current occurrence: the
   // history cannot be attributed to one of them, so stay on the snapshot bridge.
   if (movedForward.length > 1) return null;
+
+  // A history with a later history after it was superseded by the series
+  // advancing. Only a re-timed *latest* occurrence may adopt a Game that is
+  // not sitting at its own dateTime; an orphaned older row stays on the
+  // frozen-snapshot bridge.
+  if (histories.some((h) => h.dateTime.getTime() > occurrenceDt.getTime())) return null;
 
   // A backward kickoff edit puts the re-timed Game before its history, after
   // the previous occurrence's history: the single Game in that interval.

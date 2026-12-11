@@ -138,14 +138,24 @@ export const GET: APIRoute = async ({ params, request }) => {
         where: { eventId: params.id, name: { in: names } },
         select: { id: true, name: true },
       });
-      const byName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
+      const byExactName = new Map(players.map((p) => [p.name, p]));
+      const byLowerName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
+      // Vote rows are keyed by the endpoint's resolution (Player id, else
+      // EventPlayer id, else name:) — resolve the same way here or tallies
+      // for EventPlayer-only participants never land on their ballot entry.
+      const eventPlayers = await prisma.eventPlayer.findMany({
+        where: { eventId: params.id, name: { in: names } },
+        select: { id: true, name: true },
+      });
+      const byExactEventPlayer = new Map(eventPlayers.map((p) => [p.name, p]));
       const seen = new Set<string>();
       participants = names.reduce<Array<{ id: string; name: string; voteCount: number }>>((acc, n) => {
-        const key = n.toLowerCase();
-        if (seen.has(key)) return acc;
-        seen.add(key);
-        const match = byName.get(key);
-        const id = match ? match.id : `name:${n}`;
+        // Dedupe by resolved player id, not normalized name: two drawn
+        // case-variant accounts (Sam, SAM) are separate participants.
+        const match = byExactName.get(n) ?? byLowerName.get(n.toLowerCase());
+        const id = match ? match.id : (byExactEventPlayer.get(n)?.id ?? `name:${n}`);
+        if (seen.has(id)) return acc;
+        seen.add(id);
         acc.push({ id, name: match?.name ?? n, voteCount: tally.get(id) ?? 0 });
         return acc;
       }, []);

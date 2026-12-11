@@ -115,9 +115,25 @@ export const POST: APIRoute = async ({ params, request }) => {
     targetPlayerId = targetPlayer?.id ?? votedForPlayerId;
     targetPlayerName = targetPlayer?.name ?? targetEventPlayer!.name;
     // The ID path must obey the same rule as the name path: a roster row that
-    // was never drawn did not play, so it is not a candidate (mrcokrf9). A row
-    // with no resolvable lineup keeps the legacy behaviour.
-    if (rosterNames.length > 0 && !isNameInList(rosterNames, targetPlayerName)) {
+    // was never drawn did not play, so it is not a candidate (mrcokrf9). For
+    // an EventPlayer target the check is row-based — its own participant row
+    // must be drawn — because the normalized-name check admits an undrawn
+    // case-variant namesake (Sam drawn, SAM undrawn: normalized names collide).
+    // A legacy Player target with no settled-game row keeps the name fallback.
+    if (targetEventPlayer && roster.gameId) {
+      const rows = await prisma.gameParticipant.findMany({
+        where: { gameId: roster.gameId },
+        select: { team: true, status: true, archivedAt: true, eventPlayerId: true, eventPlayer: { select: { name: true } } },
+      });
+      const active = rows.filter((r) => r.status !== "pending" && !r.archivedAt);
+      const assigned = active.filter((r) => r.team?.trim());
+      const drawnIds = assigned.length > 0
+        ? new Set(assigned.map((r) => r.eventPlayerId))
+        : new Set(active.filter((r) => isNameInList(rosterNames, r.eventPlayer.name)).map((r) => r.eventPlayerId));
+      if (!drawnIds.has(targetEventPlayer.id)) {
+        return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
+      }
+    } else if (rosterNames.length > 0 && !isNameInList(rosterNames, targetPlayerName)) {
       return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
     }
 
