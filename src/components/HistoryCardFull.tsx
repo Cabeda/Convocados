@@ -13,7 +13,7 @@ import {
   Alert, TextField, Autocomplete, InputAdornment,
   alpha, useTheme, useMediaQuery, IconButton, Tooltip, Dialog, DialogTitle,
   DialogContent, DialogActions, Menu, MenuItem, ListItemIcon, ListItemText, Typography,
-  Popover,
+  Popover, Snackbar,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -494,6 +494,7 @@ export function HistoryCardFull({
   // fall back to "0 games" for a player whose row is missing.
   const [rerankTarget, setRerankTarget] = useState<{ name: string; gamesPlayed: number } | null>(null);
   const [rerankFor, setRerankFor] = useState<string | null>(null);
+  const [rerankNotice, setRerankNotice] = useState<string | null>(null);
   const requestRerank = async (candidateName: string) => {
     setRerankTarget(null);
     setError(null);
@@ -1270,7 +1271,14 @@ export function HistoryCardFull({
             <KnowPlayerCard
               eventId={eventId}
               preferredCandidateName={rerankFor}
-              onUnavailable={() => setRerankFor(null)}
+              onUnavailable={() => {
+                // The reset already ran; when no comparison can be asked for
+                // (not on the upcoming roster, or the viewer is the candidate)
+                // say it landed instead of closing a destructive step silently.
+                const name = rerankFor;
+                setRerankFor(null);
+                setRerankNotice(t("knowPlayerRerankRequested", { name }));
+              }}
             />
           )}
         </DialogContent>
@@ -1278,6 +1286,17 @@ export function HistoryCardFull({
           <Button onClick={() => setRerankFor(null)}>{t("done")}</Button>
         </DialogActions>
       </Dialog>
+
+      <Snackbar
+        open={!!rerankNotice}
+        autoHideDuration={6000}
+        onClose={() => setRerankNotice(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setRerankNotice(null)}>
+          {rerankNotice}
+        </Alert>
+      </Snackbar>
 
       {/* "Who paid this game?" config — switch the mode back on a past game */}
       <PaymentConfigDialog
@@ -1403,7 +1422,10 @@ export function HistoryCardFull({
                             display: "grid",
                             gridTemplateColumns: "1fr auto auto auto auto auto auto",
                             alignItems: "center",
-                            gap: 1,
+                            // Seven tracks on a phone leave the name little room; the
+                            // narrowest gap gives it back until the row wraps at sm.
+                            columnGap: { xs: 0.5, sm: 1 },
+                            rowGap: 0,
                             py: 0.25, px: 1, borderRadius: 1.5,
                             ...(canEditTeams ? { cursor: "grab", "&:active": { cursor: "grabbing" } } : {}),
                           }}>
@@ -1458,15 +1480,15 @@ export function HistoryCardFull({
                               own row (the reset deletes their votes, then the deck cannot offer them a comparison). */}
                           {(() => {
                             const rating = playerRatings.find((p) => p.name === row.name);
-                            // Same rule as the roster's findSelfRosterRow: the account id
-                            // wins, and the name only claims an UNLINKED row — a snapshot
-                            // row keeps the name it was played under, so a linked row can
-                            // differ from the account name.
+                            // Same rule as the roster's findSelfRosterRow: a LINKED row is
+                            // claimed by account id; an UNLINKED row (an organizer-added or
+                            // imported name) falls back to the name. A snapshot row keeps the
+                            // name it was played under, so the two can disagree.
                             const rowKey = normalizeForMatch(row.name);
                             const linkedUserId = eventPlayers?.find((p) => normalizeForMatch(p.name) === rowKey)?.userId ?? null;
-                            const isSelfRow = viewerId
+                            const isSelfRow = linkedUserId
                               ? linkedUserId === viewerId
-                              : !linkedUserId && rowKey === normalizeForMatch(userName ?? "");
+                              : rowKey === normalizeForMatch(userName ?? "");
                             if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable || isSelfRow
                               || (rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) {
                               return <Box />; /* keep grid alignment */

@@ -462,6 +462,7 @@ const fr: TranslationKeys = {
   knowPlayerResetDone: "Avis de classement effacés.",
   knowPlayerRerankAction: "Classer {name} à nouveau",
   knowPlayerRerankSeed: "Demander un nouveau classement",
+  knowPlayerRerankRequested: "Réévaluation demandée pour {name}. Les coéquipiers seront invités à voter.",
   knowPlayerRerankConfirm: "Demander aux joueurs qui ont joué avec {name} de le reclasser ? Son rating actuel reste le point de départ — leurs votes peuvent le faire bouger.",
   notifyKnowPlayerRerank: "Reclasse {name} — dis comment il joue vraiment",
   knowPlayerRerankRefused: "Trop de matchs pour reclasser — modifie son rating initial.",

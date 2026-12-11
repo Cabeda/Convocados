@@ -748,6 +748,86 @@ describe("HistoryCardFull — admin controls", () => {
     expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
   });
 
+  // Review round 4: the id-only branch dropped the name fallback for every signed-in
+  // manager, so an unlinked row carrying their own name (imported/organizer-added)
+  // offered the destructive reset again.
+  it("recognises its own UNLINKED row by name even when the viewer has an account", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Cabeda"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: null }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    // The row is unlinked, so the name decides: "TF" is not the viewer.
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+  });
+
+  it("hides the control on the viewer's unlinked row that carries their own name", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="TF"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: null }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  // Review round 4: confirming could land a reset and then close the deck with no
+  // word when no comparison can be asked for outside the upcoming roster.
+  it("says the re-rank was requested when the deck has nothing to ask", async () => {
+    globalThis.fetch = mockFetchSequence({
+      "POST /api/events/evt-1/know-player/reset": { ok: true },
+      "GET /api/events/evt-1/know-player": { done: true },
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+    expect(await screen.findByText(/Re-rank requested for TF/i)).toBeInTheDocument();
+  });
+
   it("hides the 'Who paid' config control when there is no cost", () => {
     renderCard({
       paymentConfig: {

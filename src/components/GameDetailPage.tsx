@@ -7,7 +7,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest, ApiError } from "~/lib/api/client";
-import { fetchAllEventRatings, type EventRatingRow } from "~/lib/api/eventRatings";
+import { fetchAllEventRatings } from "~/lib/api/eventRatings";
 import { useSession } from "~/lib/auth.client";
 import type { EventData } from "./event/types";
 import { HistoryCardFull, type HistoryCardFullEntry } from "./HistoryCardFull";
@@ -89,12 +89,10 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     const currentPlayers = (ev.players ?? []).map((p: { name: string; image?: string | null }) => ({ name: p.name, gamesPlayed: -1, userId: null, image: p.image ?? null }));
     Promise.all([
       apiRequest("GET /api/events/{id}/known-players", { params: { id: eventId } }).catch(() => ({ players: [] })),
-      fetchAllEventRatings(eventId).catch(() => {
-        // Unknown beats wrong: without counts the card must not offer a reset.
-        setRatingsUnavailable(true);
-        return [] as EventRatingRow[];
-      }),
+      fetchAllEventRatings(eventId).catch(() => null),
     ]).then(([kpBody, ratingRows]) => {
+      // Unknown beats wrong: without counts the card must not offer a reset.
+      setRatingsUnavailable(ratingRows === null);
       const kp = kpBody as { players: Array<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }> };
       const allPlayersMap = new Map<string, { name: string; gamesPlayed: number; userId: string | null; image: string | null }>();
       currentPlayers.forEach((p: { name: string; gamesPlayed: number; userId: string | null; image: string | null }) => allPlayersMap.set(p.name.toLowerCase(), p));
@@ -104,8 +102,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
         }
       });
       setKnownPlayers(Array.from(allPlayersMap.values()));
-      setPlayerRatings(ratingRows.map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
-      setRatingsUnavailable(false);
+      setPlayerRatings((ratingRows ?? []).map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
     });
   }, [eventId, historyId]);
 
