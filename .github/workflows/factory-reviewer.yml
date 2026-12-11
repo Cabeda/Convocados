@@ -428,11 +428,12 @@ jobs:
             This checkout holds trusted main instructions. The fetched commit is the review target.
 
             Your inputs are the files the workflow captured in `.factory-context/`:
-            `review-plan.json` (changed paths, lens picks, prior signed review, checks,
-            patch-id), `pr.json` (body, comments, reviews, checks), `diff.patch`, and
-            `delta.patch` (only what moved since the prior reviewed head, when one exists).
-            - Earlier head: start from `delta.patch` — that head was already read and
-              signed; judge what changed since.
+            `review-plan.json` (changed paths, lens picks, prior review — unverified here, the
+            publishing job is the authority — checks, patch-id), `pr.json` (body, comments,
+            reviews, checks), `diff.patch`, and `delta.patch` (only what moved since the prior
+            reviewed head, when one exists).
+            - Earlier head: start from `delta.patch` — that head was already read and signed;
+              judge what changed since.
             - This exact head: only the description changed since it was read; judge the
               new body against the full `diff.patch`.
             - No prior review: start from `diff.patch`.
