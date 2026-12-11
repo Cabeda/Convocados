@@ -75,10 +75,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: scripts/factory
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+          sparse-checkout: |
+            scripts/factory
+            factory.yaml
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
         with:
-          ref: v1.1.0
+          ref: v1.3.14
       # admission.ts is TypeScript run by node directly: the picker needs the
       # same Node 24 the other jobs pin, not whatever the image ships.
       - uses: actions/setup-node@v7
@@ -89,6 +91,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
           FACTORY_REF: ${{ github.event.repository.default_branch }}
+          # The picker must see the same admission inputs the admit job
+          # enforces (pinned by a workflows test): the full FACTORY_* set.
+          FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
+          FACTORY_ACTIVE_HOURS: ${{ vars.FACTORY_ACTIVE_HOURS }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
 
   janitor:
@@ -125,9 +135,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
         with:
-          ref: v1.1.0
+          ref: v1.3.14
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -144,7 +154,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}

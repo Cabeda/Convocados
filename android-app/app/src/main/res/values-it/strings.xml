@@ -544,6 +544,10 @@
     <string name="channel_app_push">Push dell\'app</string>
     <string name="sign_up">Registrati</string>
     <string name="sign_in_with_google">Accedi con Google</string>
+    <string name="sign_in_with_passkey">Accedi con una passkey</string>
+    <string name="sign_in_with_passkey_unavailable">L’accesso con passkey non è disponibile al momento.</string>
+    <string name="no_passkey_on_device">Nessuna passkey disponibile su questo dispositivo</string>
+    <string name="passkey_signin_failed">Accesso con passkey non riuscito</string>
     <string name="magic_link">Link magico</string>
     <string name="send_magic_link">Invia link magico</string>
     <string name="email">Email</string>
@@ -748,6 +752,15 @@
     <string name="story_ng_spot_left_one">1 posto libero</string>
     <string name="story_ng_spots_full_bench">Pieno, va in panchina</string>
     <string name="story_ng_add_friend">Aggiungi un amico</string>
+    <string name="story_ng_add_just_name">Oppure aggiungi solo il tuo nome</string>
+    <string name="story_ng_add_your_name">Aggiungi il tuo nome</string>
+    <string name="story_ng_your_name_field">Il tuo nome</string>
+    <string name="story_ng_add_me">Aggiungimi</string>
+    <string name="story_ng_already_in">%1$s è già nella lista.</string>
+    <string name="story_ng_cancelled">Nessuno può più iscriversi o essere aggiunto.</string>
+    <string name="story_ng_game_ended">Questa partita è finita, quindi la lista è chiusa.</string>
+    <string name="story_bench_full">La panchina è piena (massimo %1$d giocatori in panchina).</string>
+    <string name="story_ng_too_fast">Troppi tentativi di fila. Aspetta un minuto e riprova.</string>
     <string name="story_ng_waiting_invited">%1$s invitati</string>
     <string name="story_ng_waiting_declined">%1$s non possono</string>
     <string name="story_ng_invited_heading">Invitati</string>

@@ -552,6 +552,10 @@
     <string name="channel_app_push">Push de la app</string>
     <string name="sign_up">Registrarse</string>
     <string name="sign_in_with_google">Iniciar sesión con Google</string>
+    <string name="sign_in_with_passkey">Iniciar sesión con una llave de acceso</string>
+    <string name="sign_in_with_passkey_unavailable">El inicio con llave de acceso no está disponible ahora.</string>
+    <string name="no_passkey_on_device">No hay ninguna llave de acceso en este dispositivo</string>
+    <string name="passkey_signin_failed">Error al iniciar con llave de acceso</string>
     <string name="magic_link">Enlace mágico</string>
     <string name="send_magic_link">Enviar enlace mágico</string>
     <string name="email">Correo electrónico</string>
@@ -748,6 +752,15 @@
     <string name="story_ng_spot_left_one">queda 1 plaza</string>
     <string name="story_ng_spots_full_bench">Completo, va al banco</string>
     <string name="story_ng_add_friend">Añadir a un amigo</string>
+    <string name="story_ng_add_just_name">O añade solo tu nombre</string>
+    <string name="story_ng_add_your_name">Añade tu nombre</string>
+    <string name="story_ng_your_name_field">Tu nombre</string>
+    <string name="story_ng_add_me">Añadirme</string>
+    <string name="story_ng_already_in">%1$s ya está en la lista.</string>
+    <string name="story_ng_cancelled">Ya nadie puede apuntarse ni ser añadido.</string>
+    <string name="story_ng_game_ended">Este partido ya terminó, así que la lista está cerrada.</string>
+    <string name="story_bench_full">El banco está lleno (máximo %1$d jugadores en el banco).</string>
+    <string name="story_ng_too_fast">Demasiados intentos seguidos. Espera un minuto e inténtalo de nuevo.</string>
     <string name="story_ng_waiting_invited">%1$s invitados</string>
     <string name="story_ng_waiting_declined">%1$s no pueden</string>
     <string name="story_ng_invited_heading">Invitados</string>

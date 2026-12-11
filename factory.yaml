@@ -56,9 +56,12 @@ autonomy:
   mergeTwoWayDoors: true
   resolveConflicts: true
 limits:
-  concurrentChanges: 1
+  concurrentChanges: 3
   attemptsPerTask: 10
   issuesPerDay: 6
+  # Exclusive risk lane: at most one database-labelled issue in flight.
+  riskLabels:
+    - database
 experts:
   orchestratorPrompt: .opencode/prompts/daily-orchestrator.md
   lenses:

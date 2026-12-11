@@ -42,16 +42,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
         with:
-          ref: v1.1.0
+          ref: v1.3.14
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@772f1da231883f663c15bd7429fc05036ea73a5b # v1.1.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
         with:
           role: merger
           identities: ${{ secrets.FACTORY_IDENTITIES }}

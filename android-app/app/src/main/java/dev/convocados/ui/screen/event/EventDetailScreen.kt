@@ -98,6 +98,7 @@ import dev.convocados.ui.screen.event.story.EventMenuSheet
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.BenchList
 import dev.convocados.ui.screen.event.story.EventRecap
+import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.LineupHeader
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.convocados.ui.screen.event.story.DrawRow
@@ -151,6 +152,9 @@ import dev.convocados.ui.screen.event.story.NextGameUi
 import dev.convocados.ui.screen.event.story.isSetsScoringSport
 import dev.convocados.ui.screen.event.story.RsvpRow
 import dev.convocados.ui.screen.event.story.canViewPrice
+import dev.convocados.ui.screen.event.story.canEditEvent
+import dev.convocados.ui.screen.event.story.showsGuestAdd
+import dev.convocados.ui.screen.event.story.showsGuestEntry
 import dev.convocados.ui.screen.event.story.perPlayerShare
 import dev.convocados.ui.screen.event.story.rememberNextGameClock
 import dev.convocados.ui.screen.event.story.repeatLabelOf
@@ -271,7 +275,36 @@ data class EventScreenState(
     /** The price lookup has finished (it may have found nothing, or been refused): "Set price" waits for this. */
     val costLoaded: Boolean = false,
     val coPlayers: List<CoPlayer> = emptyList(),
+    /** An add-player request is in flight: the add panel's submit disables until the server answers. */
+    val addingPlayer: Boolean = false,
+    /** Normalized names this device added to this event as guests: the entry closes and the row is theirs to remove. */
+    val addedHereNames: Set<String> = emptySet(),
+    /** A refused add, named so the page can say it in the viewer's language (the web's rosterErrors): never the server's English. */
+    val rosterAddError: RosterAddErrorNotice? = null,
 )
+
+/** Why an add was refused, in the viewer's own words on screen — the web's `rosterErrorMessage` kinds. */
+enum class RosterAddErrorKind { AlreadyIn, Cancelled, GameEnded, BenchFull, TooFast }
+
+data class RosterAddErrorNotice(val kind: RosterAddErrorKind, val name: String, val maxPlayers: Int = 0)
+
+/** Match a refused add the way the web does (`rosterErrors.ts`): by status and server code/sentence, never by showing that sentence. */
+internal fun rosterAddErrorNotice(e: Throwable, name: String, maxPlayers: Int): RosterAddErrorNotice? {
+    val ex = e as? ApiException ?: return null
+    val said = ex.message ?: ""
+    return when {
+        ex.code == 409 && ex.serverCode == "ALREADY_IN_ROSTER" ->
+            RosterAddErrorNotice(RosterAddErrorKind.AlreadyIn, name, maxPlayers)
+        ex.code == 409 && said.contains("cancelled", ignoreCase = true) ->
+            RosterAddErrorNotice(RosterAddErrorKind.Cancelled, name, maxPlayers)
+        ex.code == 403 && said.contains("already ended", ignoreCase = true) ->
+            RosterAddErrorNotice(RosterAddErrorKind.GameEnded, name, maxPlayers)
+        ex.code == 400 && said.contains("bench is full", ignoreCase = true) ->
+            RosterAddErrorNotice(RosterAddErrorKind.BenchFull, name, maxPlayers)
+        ex.code == 429 -> RosterAddErrorNotice(RosterAddErrorKind.TooFast, name, maxPlayers)
+        else -> null
+    }
+}
 
 /** Result of a pending-invite resend, surfaced as a snackbar. */
 data class InviteResendNotice(
@@ -366,6 +399,14 @@ class EventDetailViewModel @Inject constructor(
     private val _eventId = MutableStateFlow<String?>(null)
     private val _optimisticTeamResults = MutableStateFlow<List<TeamResult>?>(null)
 
+    /** Names this device added to the event (guest rows): closes the signed-out entry and lets the visitor take the row back. */
+    private val addedHere = _eventId.flatMapLatest { id ->
+        if (id == null) flowOf(emptySet()) else settingsStore.addedHereNames(id)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    /** Names a pending undo's removal forgot, keyed by that undo: a successful undo restores exactly that hold. */
+    private val forgottenByUndo = mutableMapOf<UndoData, String>()
+
     val event = _eventId.flatMapLatest { id ->
         if (id == null) flowOf(null) else repository.getEventDetail(id)
     }.combine(_optimisticTeamResults) { event, optimisticTeams ->
@@ -381,7 +422,7 @@ class EventDetailViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _state = MutableStateFlow(EventScreenState(locked = true))
-    val state: StateFlow<EventScreenState> = combine(_state, event, history, _optimisticTeamResults) { s, e, h, optimisticTeams ->
+    val state: StateFlow<EventScreenState> = combine(_state, event, history, _optimisticTeamResults, addedHere) { s, e, h, optimisticTeams, added ->
         val visibleEvent = e?.let { currentEvent ->
             if (optimisticTeams == null) currentEvent else currentEvent.copy(teamResults = optimisticTeams)
         }
@@ -395,6 +436,7 @@ class EventDetailViewModel @Inject constructor(
             // cache at all we surface the error page.
             isStale = s.refreshFailed && visibleEvent != null,
             loadFailed = s.refreshFailed && visibleEvent == null,
+            addedHereNames = added,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EventScreenState(locked = true))
 
@@ -463,6 +505,12 @@ class EventDetailViewModel @Inject constructor(
 
     /** Server origin, used to build the public Rank explainer URL. */
     fun serverUrl(): String = tokenStore.getServerUrl()
+
+    /**
+     * The session itself, not the fetched profile: a member whose profile call failed is still signed in, and must
+     * not be handed the guest path whose only write is an unlinked row (#2182).
+     */
+    val hasSession: StateFlow<Boolean> = tokenStore.isAuthenticated
 
     fun load(eventId: String) {
         _optimisticTeamResults.value = null
@@ -646,6 +694,7 @@ class EventDetailViewModel @Inject constructor(
         // if the same key + same body is sent twice (e.g. on a network retry).
         val idempotencyKey = java.util.UUID.randomUUID().toString()
         viewModelScope.launch {
+            _state.value = _state.value.copy(addingPlayer = true)
             repository.addPlayer(
                 eventId = eventId,
                 name = name,
@@ -655,7 +704,11 @@ class EventDetailViewModel @Inject constructor(
                 idempotencyKey = idempotencyKey,
             )
                 .onSuccess { resolvedName ->
-                    _state.value = _state.value.copy(addedPlayerName = resolvedName ?: name)
+                    val resolved = resolvedName ?: name
+                    _state.value = _state.value.copy(addedPlayerName = resolved)
+                    // A name added without linking an account is this device's to take back (web parity: rememberAdded).
+                    // Local bookkeeping must never turn a successful add into an error.
+                    if (!link) runCatching { settingsStore.rememberAddedHere(eventId, resolved) }
                     // Joining auto-follows and makes the caller a player — re-sync
                     // so the hero hides the toggle and shows the bell immediately.
                     refreshFollowState(eventId)
@@ -679,9 +732,15 @@ class EventDetailViewModel @Inject constructor(
                             ) ?: BalanceResponse(callerBalance = gateError?.balance),
                         )
                     } else {
-                        _state.value = _state.value.copy(error = e.message)
+                        val notice = rosterAddErrorNotice(e, name, event.value?.maxPlayers ?: 0)
+                        _state.value = if (notice != null) {
+                            _state.value.copy(rosterAddError = notice)
+                        } else {
+                            _state.value.copy(error = e.message)
+                        }
                     }
                 }
+            _state.value = _state.value.copy(addingPlayer = false)
         }
     }
 
@@ -773,6 +832,10 @@ class EventDetailViewModel @Inject constructor(
         _state.value = _state.value.copy(error = null)
     }
 
+    fun dismissRosterAddError() {
+        _state.value = _state.value.copy(rosterAddError = null)
+    }
+
     /** ADR 0025: resend a pending invite (24h cooldown enforced server-side). */
     fun resendInvite(eventId: String, inviteId: String, playerName: String) {
         viewModelScope.launch {
@@ -826,7 +889,14 @@ class EventDetailViewModel @Inject constructor(
             runCatching { api.markPaymentSent(eventId, playerName) }
             // Now attempt to join (gate should clear since sent removes pending amount)
             repository.addPlayer(eventId, playerName, true)
-                .onFailure { _state.value = _state.value.copy(error = it.message) }
+                .onFailure { e ->
+                    val notice = rosterAddErrorNotice(e, playerName, event.value?.maxPlayers ?: 0)
+                    _state.value = if (notice != null) {
+                        _state.value.copy(rosterAddError = notice)
+                    } else {
+                        _state.value.copy(error = e.message)
+                    }
+                }
         }
     }
 
@@ -837,15 +907,26 @@ class EventDetailViewModel @Inject constructor(
     }
 
     fun removePlayer(eventId: String, playerId: String) {
+        // The combined state, not the raw _state: the event only ever lands in the former.
+        val removedName = state.value.event?.players?.firstOrNull { it.id == playerId }?.name
         viewModelScope.launch {
             repository.removePlayer(eventId, playerId)
                 .onSuccess { undo ->
+                    // The visitor took back a name they added: forget the shortcut so a later add is a new one.
+                    // The name is kept against this undo so undoing the removal can remember it again.
+                    val forgotten = removedName?.takeIf { normalizeForMatch(it) in addedHere.value }
+                    if (forgotten != null) {
+                        runCatching { settingsStore.forgetAddedHere(eventId, forgotten) }
+                        if (undo != null) forgottenByUndo[undo] = forgotten
+                    }
                     _state.value = _state.value.copy(undoData = undo)
                     // Leaving archives the player row and auto-unfollows — re-sync
                     // so the follow toggle reappears without a manual refresh.
                     refreshFollowState(eventId)
                     refreshMyRsvp(eventId)
                     delay(UNDO_WINDOW_MS)
+                    // The window has closed with no undo: the forget stands.
+                    undo?.let { forgottenByUndo.remove(it) }
                     // Only the removal that owns the timer takes its own undo back: a second removal
                     // inside the first's minute keeps the sheet's Undo for its own full window.
                     if (_state.value.undoData === undo) _state.value = _state.value.copy(undoData = null)
@@ -863,10 +944,20 @@ class EventDetailViewModel @Inject constructor(
 
     fun undoRemove(eventId: String) {
         val undo = _state.value.undoData ?: return
+        // Peeked, not removed, before the call: a failed attempt leaves the entry for a retry inside
+        // the window (the removal timer still owns expiry), and the local capture covers the timer
+        // closing the window while this attempt is in flight.
+        val forgotten = forgottenByUndo[undo]
         viewModelScope.launch {
             runCatching { api.undoRemovePlayer(eventId, undo) }
                 .onSuccess {
-                    _state.value = _state.value.copy(undoData = null)
+                    if (forgotten != null && forgottenByUndo[undo] == forgotten) forgottenByUndo.remove(undo)
+                    // The row is back, and so is this device's hold on it — only when its removal forgot
+                    // it here, never for someone else's row. Local bookkeeping must not fail the undo.
+                    if (forgotten != null) runCatching { settingsStore.rememberAddedHere(eventId, forgotten) }
+                    // Only the removal that owns the undo takes it back: a second removal made while
+                    // this attempt was in flight keeps its own undo window.
+                    if (_state.value.undoData === undo) _state.value = _state.value.copy(undoData = null)
                     repository.refreshEventDetail(eventId)
                 }
         }
@@ -1393,6 +1484,7 @@ fun EventDetailScreen(
     autoOpenShare: Boolean = false,
     onAutoOpenShareConsumed: () -> Unit = {},
     onBack: () -> Unit,
+    onSignIn: () -> Unit,
     onSettings: () -> Unit,
     onRankings: () -> Unit,
     onSeasons: () -> Unit = {},
@@ -1413,6 +1505,8 @@ fun EventDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val event by viewModel.event.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
+    // A session, not a fetched profile, decides "signed in" below.
+    val hasSession by viewModel.hasSession.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Configuration-aware resources for text looked up inside callbacks (lint: LocalContextGetResourceValueCall).
     val resources = androidx.compose.ui.platform.LocalResources.current
@@ -1466,6 +1560,17 @@ fun EventDetailScreen(
     } ?: ""
     val removedInviteNameForSnackbar = state.removedInviteName
     val inviteRemovedMessage = removedInviteNameForSnackbar?.let { stringResource(R.string.invite_removed, it) } ?: ""
+    // A refused add in the viewer's language (the web's rosterErrors), never the server's English sentence.
+    val rosterAddErrorForSnackbar = state.rosterAddError
+    val rosterAddErrorMessage = rosterAddErrorForSnackbar?.let { notice ->
+        when (notice.kind) {
+            RosterAddErrorKind.AlreadyIn -> stringResource(R.string.story_ng_already_in, notice.name)
+            RosterAddErrorKind.Cancelled -> stringResource(R.string.story_ng_cancelled)
+            RosterAddErrorKind.GameEnded -> stringResource(R.string.story_ng_game_ended)
+            RosterAddErrorKind.BenchFull -> stringResource(R.string.story_bench_full, notice.maxPlayers)
+            RosterAddErrorKind.TooFast -> stringResource(R.string.story_ng_too_fast)
+        }
+    } ?: ""
 
     LaunchedEffect(teamMoveUndo) {
         if (teamMoveUndo == null) return@LaunchedEffect
@@ -1502,6 +1607,11 @@ fun EventDetailScreen(
         if (removedInviteNameForSnackbar == null) return@LaunchedEffect
         snackbarHostState.showSnackbar(message = inviteRemovedMessage, duration = SnackbarDuration.Short)
         viewModel.dismissRemovedInviteName()
+    }
+    LaunchedEffect(rosterAddErrorForSnackbar) {
+        if (rosterAddErrorForSnackbar == null) return@LaunchedEffect
+        snackbarHostState.showSnackbar(message = rosterAddErrorMessage, duration = SnackbarDuration.Short)
+        viewModel.dismissRosterAddError()
     }
     LaunchedEffect(state.error) {
         val err = state.error ?: return@LaunchedEffect
@@ -1608,8 +1718,11 @@ fun EventDetailScreen(
                 val demoState = remember { demoStateForHero() }
                 val ds = if (isDemo) demoState else state
                 val effectiveUser = if (isDemo) UserProfile(id = "u_demo", name = "João", email = "joao@example.com") else user
+                // Signed in means a session exists, not that the profile call answered: a failed `fetchUserInfo` must
+                // not hand a member the guest path, whose only write is an unlinked row under a typed name (#2182).
+                val signedIn = effectiveUser != null || hasSession
                 val pushRow = eventPushRowState(
-                    isAuthenticated = effectiveUser != null && !isDemo,
+                    isAuthenticated = signedIn && !isDemo,
                     notificationsEnabled = notificationsEnabled,
                     canRequestInApp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                     permissionGranted = notificationPermission?.status?.isGranted ?: notificationsEnabled,
@@ -1639,8 +1752,9 @@ fun EventDetailScreen(
                 val rosterOpen = gamePhase.rosterOpen()
                 val cancelled = gamePhase == NextGamePhase.Cancelled
                 val isOwnerless = ev.ownerId == null
-                // Owner, an event admin, or anyone on an open ownerless event (the same people the web lets edit).
-                val canEdit = isOwner || ds.isAdmin || isOwnerless
+                // Owner, an event admin, or anyone signed in on an ownerless unlisted event — the web's rule. A
+                // signed-out guest gets no organizer controls, because the server refuses those mutations (#2182).
+                val canEdit = canEditEvent(signedIn, isOwner, ds.isAdmin, isOwnerless, ev.isPublic)
                 var menuOpen by remember { mutableStateOf(false) }
                 var recapVisible by remember { mutableStateOf(false) }
                 var leaveOpen by remember { mutableStateOf(false) }
@@ -1652,19 +1766,19 @@ fun EventDetailScreen(
                 var playAgainError by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
                 val playAgain = playAgainShown(gamePhase)
-                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
+                val menu = remember(canEdit, isOwnerless, effectiveUser?.id, signedIn, ev.eloEnabled, ev.isRecurring, ev.isPublic, gamePhase, ev.dateTime) {
                     menuGroups(
                         MenuInput(
                             canEdit = canEdit,
                             isOwnerless = isOwnerless,
-                            isAuthenticated = effectiveUser != null,
+                            isAuthenticated = signedIn,
                             ratingsOn = ev.eloEnabled,
                             calendarOpen = gamePhase.rosterOpen(),
                             showAttendance = gamePhase != NextGamePhase.Open || ev.isRecurring,
                             canWatch = false,
                             isCancelled = cancelled,
-                            canFollow = effectiveUser != null && !cancelled,
-                            paymentsReachable = effectiveUser != null || (isOwnerless && !ev.isPublic),
+                            canFollow = signedIn && !cancelled,
+                            paymentsReachable = signedIn,
                             lineupOpen = rosterOpen,
                         ),
                     ).without(ANDROID_HIDDEN_MENU_ITEMS)
@@ -1694,7 +1808,7 @@ fun EventDetailScreen(
                                 location = ev.location,
                                 canEdit = canEdit,
                                 showShare = !cancelled,
-                                showFollow = effectiveUser != null && !cancelled,
+                                showFollow = signedIn && !cancelled,
                                 following = ds.isFollowing,
                             ),
                             onBack = onBack,
@@ -1759,7 +1873,14 @@ fun EventDetailScreen(
                             }
                             // The next game: its date and time said once, then the viewer's answer.
                             if (gamePhase != NextGamePhase.None) {
-                                val mayViewPrice = canViewPrice(canEdit, isParticipant = myPlayer != null || ds.isPlayer, isOwnerless = isOwnerless, isPublic = ev.isPublic)
+                                // Reading the price is the web's rule: a guest may on an ownerless unlisted event (the
+                                // server answers it — the link is the key), while editing it stays behind the session.
+                                val mayViewPrice = canViewPrice(
+                                    canEdit = isOwner || ds.isAdmin || (isOwnerless && !ev.isPublic),
+                                    isParticipant = myPlayer != null || ds.isPlayer,
+                                    isOwnerless = isOwnerless,
+                                    isPublic = ev.isPublic,
+                                )
                                 val cost = ds.cost?.takeIf { mayViewPrice && it.totalAmount > 0 }
                                 val share = cost?.let { perPlayerShare(it.totalAmount, ev.maxPlayers) }?.takeIf { it > 0 }
                                 val priceEach = if (cost != null && share != null) stringResource(R.string.story_price_each, formatMoney(share, cost.currency)) else null
@@ -1846,6 +1967,25 @@ fun EventDetailScreen(
                                     },
                                 )
                             }
+                            // Signed out, the page is still a real invitation: a way to sign in, and the quiet add
+                            // that posts just a name — the server's name/capacity/password rules decide the rest (#2182).
+                            // A name this device already put on the list closes the add: the web does the same, so a
+                            // successful add cannot invite a second tap the server answers with 409.
+                            if (showsGuestEntry(hasProfile = effectiveUser != null, hasSession = hasSession) && !playAgain) {
+                                val addedHereOnRoster = ds.addedHereNames.any { added ->
+                                    ev.players.any { it.userId == null && normalizeForMatch(it.name) == added }
+                                }
+                                SignedOutEntry(
+                                    rosterOpen = rosterOpen && showsGuestAdd(
+                                        hasProfile = effectiveUser != null,
+                                        hasSession = hasSession,
+                                        addedHereOnRoster = addedHereOnRoster,
+                                    ),
+                                    busy = state.addingPlayer,
+                                    onSignIn = onSignIn,
+                                    onSubmit = { name -> viewModel.addPlayer(eventId, name, link = false) },
+                                )
+                            }
                             val renameFailedText = stringResource(R.string.story_tb_rename_failed)
                             val claimFailed = claimable?.let { stringResource(R.string.story_ng_claim_error, it.name) }
                             val onClaim: () -> Unit = {
@@ -1871,7 +2011,13 @@ fun EventDetailScreen(
                             // Teams exist only for the game that is ahead or running: a finished game's teams are not the next game's.
                             val teamsDrawn = ev.teamResults?.size == 2 && teamsBlockVisible(gamePhase)
                             val removeRuleOf: (Player) -> RemoveRule = { p ->
-                                removeRule(effectiveUser?.id, organizer = isOwner || ds.isAdmin, playerUserId = p.userId, nameMatch = myPlayer?.id == p.id && p.userId == null)
+                                removeRule(
+                                    effectiveUser?.id,
+                                    organizer = isOwner || ds.isAdmin,
+                                    playerUserId = p.userId,
+                                    addedHere = p.userId == null && normalizeForMatch(p.name) in ds.addedHereNames,
+                                    nameMatch = myPlayer?.id == p.id && p.userId == null,
+                                )
                             }
                             val onRemoveRow: (Player) -> Unit = { p ->
                                 when (removeRuleOf(p)) {
@@ -1959,7 +2105,8 @@ fun EventDetailScreen(
                                 )
                             }
                             // Add a friend: one dashed capsule (what is left, and the way to fill it) that opens the add panel.
-                            if (rosterOpen && ev.maxPlayers > 0) {
+                            // A signed-out viewer gets the quiet "add just your name" entry above instead.
+                            if (rosterOpen && ev.maxPlayers > 0 && signedIn) {
                                 if (adding) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })

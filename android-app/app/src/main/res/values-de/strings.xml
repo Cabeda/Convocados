@@ -552,6 +552,10 @@
     <string name="channel_app_push">App-Push</string>
     <string name="sign_up">Registrieren</string>
     <string name="sign_in_with_google">Mit Google anmelden</string>
+    <string name="sign_in_with_passkey">Mit Passkey anmelden</string>
+    <string name="sign_in_with_passkey_unavailable">Die Passkey-Anmeldung ist gerade nicht verfügbar.</string>
+    <string name="no_passkey_on_device">Kein Passkey auf diesem Gerät verfügbar</string>
+    <string name="passkey_signin_failed">Passkey-Anmeldung fehlgeschlagen</string>
     <string name="magic_link">Magic-Link</string>
     <string name="send_magic_link">Magic-Link senden</string>
     <string name="email">E-Mail</string>
@@ -748,6 +752,15 @@
     <string name="story_ng_spot_left_one">noch 1 Platz frei</string>
     <string name="story_ng_spots_full_bench">Voll, kommt auf die Bank</string>
     <string name="story_ng_add_friend">Freund hinzufügen</string>
+    <string name="story_ng_add_just_name">Oder füge nur deinen Namen hinzu</string>
+    <string name="story_ng_add_your_name">Füge deinen Namen hinzu</string>
+    <string name="story_ng_your_name_field">Dein Name</string>
+    <string name="story_ng_add_me">Mich hinzufügen</string>
+    <string name="story_ng_already_in">%1$s steht schon auf der Liste.</string>
+    <string name="story_ng_cancelled">Niemand kann mehr beitreten oder hinzugefügt werden.</string>
+    <string name="story_ng_game_ended">Dieses Spiel ist vorbei, die Liste ist geschlossen.</string>
+    <string name="story_bench_full">Die Bank ist voll (maximal %1$d Spieler auf der Bank).</string>
+    <string name="story_ng_too_fast">Zu viele Versuche hintereinander. Warte eine Minute und versuche es noch einmal.</string>
     <string name="story_ng_waiting_invited">%1$s eingeladen</string>
     <string name="story_ng_waiting_declined">%1$s können nicht</string>
     <string name="story_ng_invited_heading">Eingeladen</string>
