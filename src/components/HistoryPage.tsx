@@ -352,7 +352,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
   const [eloEnabled, setEloEnabled] = useState(false);
   const [timezone, setTimezone] = useState("UTC");
   const [showAddHistorical, setShowAddHistorical] = useState(false);
-  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string }[]>([]);
+  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string; userId?: string | null }[]>([]);
   const [eventLocation, setEventLocation] = useState<string>("");
   const [eventLat, setEventLat] = useState<number | null>(null);
   const [eventLng, setEventLng] = useState<number | null>(null);
@@ -383,7 +383,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     setEventLocation(ev.location ?? "");
     setEventLat(ev.latitude ?? null);
     setEventLng(ev.longitude ?? null);
-    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })));
+    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string; userId?: string | null }) => ({ id: p.id, name: p.name, userId: p.userId ?? null })));
     setHistory(hist.data);
     setNextCursor(hist.nextCursor);
     setHasMore(hist.hasMore);
@@ -552,6 +552,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
                     ratingsUnavailable={ratingsUnavailable}
                     userName={session?.user?.name ?? null}
                     eventPlayers={eventPlayers}
+                    viewerId={session?.user?.id ?? null}
                     onPaymentsConfigSaved={load}
                     gameHref={`/events/${eventId}/games/${entry.id}`}
                   />

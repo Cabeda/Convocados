@@ -700,6 +700,54 @@ describe("HistoryCardFull — admin controls", () => {
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
+  // Review round 3: a linked row keeps the ledger name it was played under, so the
+  // name alone cannot identify the viewer. The account id wins, as in findSelfRosterRow.
+  it("recognises the viewer's own row by account id when the ledger name differs", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="José Cabeda"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: "u-1" }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  it("does not claim another account's linked row that happens to share the viewer's name", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="TF"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: "someone-else" }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+  });
+
   it("hides the 'Who paid' config control when there is no cost", () => {
     renderCard({
       paymentConfig: {

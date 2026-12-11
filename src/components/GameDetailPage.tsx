@@ -40,7 +40,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
   const [eventLocation, setEventLocation] = useState("");
   const [eventLat, setEventLat] = useState<number | null>(null);
   const [eventLng, setEventLng] = useState<number | null>(null);
-  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string }[]>([]);
+  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string; userId?: string | null }[]>([]);
   const [cost, setCost] = useState<{ totalAmount: number; currency: string; payments: Array<{ playerName: string; amount: number; status: "paid" | "pending" }> } | null>(null);
   const [knownPlayers, setKnownPlayers] = useState<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }[]>([]);
   const [playerRatings, setPlayerRatings] = useState<{ name: string; rating: number; gamesPlayed: number }[]>([]);
@@ -80,7 +80,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     setEventLocation(ev.location ?? "");
     setEventLat(ev.latitude ?? null);
     setEventLng(ev.longitude ?? null);
-    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })));
+    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string; userId?: string | null }) => ({ id: p.id, name: p.name, userId: p.userId ?? null })));
     setEntry(detail);
     setMatchEvents(detail.matchEvents ?? []);
     if (costBody) setCost(costBody as NonNullable<typeof cost>);
@@ -266,6 +266,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
               ratingsUnavailable={ratingsUnavailable}
               userName={session?.user?.name ?? null}
               eventPlayers={eventPlayers}
+              viewerId={session?.user?.id ?? null}
               onPaymentsConfigSaved={load}
             />
           </Stack>

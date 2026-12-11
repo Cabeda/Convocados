@@ -203,12 +203,19 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
       .map((r) => [r.name, r.initialRating])
   );
 
-  // Reset all ratings and processed flags
+  // Reset all ratings and processed flags. The EventPlayer counters are a
+  // mirror of this replay, so they must start from zero too — otherwise a
+  // player dropped from a lineup keeps the games/wins the mirror wrote
+  // (their PlayerRating row is gone, so nothing else can correct it).
   await prisma.$transaction([
     prisma.playerRating.deleteMany({ where: { eventId } }),
     prisma.gameHistory.updateMany({
       where: { eventId },
       data: { eloProcessed: false },
+    }),
+    prisma.eventPlayer.updateMany({
+      where: { eventId },
+      data: { gamesPlayed: 0, wins: 0, draws: 0, losses: 0 },
     }),
   ]);
 

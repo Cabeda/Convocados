@@ -394,7 +394,8 @@ export function HistoryCardFull({
   isOwner,
   isAdmin,
   userName,
-  eventPlayers: _eventPlayers,
+  eventPlayers,
+  viewerId = null,
   onPaymentsConfigSaved,
   gameHref,
 }: {
@@ -413,7 +414,9 @@ export function HistoryCardFull({
   isOwner: boolean;
   isAdmin: boolean;
   userName: string | null;
-  eventPlayers?: { id: string; name: string }[];
+  eventPlayers?: { id: string; name: string; userId?: string | null }[];
+  /** The viewer's account id, so a linked row is recognised even when its ledger name differs. */
+  viewerId?: string | null;
   onPaymentsConfigSaved?: () => void;
   gameHref?: string;
 }) {
@@ -1455,7 +1458,15 @@ export function HistoryCardFull({
                               own row (the reset deletes their votes, then the deck cannot offer them a comparison). */}
                           {(() => {
                             const rating = playerRatings.find((p) => p.name === row.name);
-                            const isSelfRow = !!userName && normalizeForMatch(row.name) === normalizeForMatch(userName);
+                            // Same rule as the roster's findSelfRosterRow: the account id
+                            // wins, and the name only claims an UNLINKED row — a snapshot
+                            // row keeps the name it was played under, so a linked row can
+                            // differ from the account name.
+                            const rowKey = normalizeForMatch(row.name);
+                            const linkedUserId = eventPlayers?.find((p) => normalizeForMatch(p.name) === rowKey)?.userId ?? null;
+                            const isSelfRow = viewerId
+                              ? linkedUserId === viewerId
+                              : !linkedUserId && rowKey === normalizeForMatch(userName ?? "");
                             if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable || isSelfRow
                               || (rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) {
                               return <Box />; /* keep grid alignment */
