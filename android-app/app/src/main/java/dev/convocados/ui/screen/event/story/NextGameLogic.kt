@@ -208,7 +208,11 @@ fun featuredBoundary(
     if (live) return null
     if (start.isAfter(now)) return start
     if (recurrenceRule.isNullOrBlank()) return null
-    return nextOccurrenceInstant(start, recurrenceRule, now, timezone)
+    val next = nextOccurrenceInstant(start, recurrenceRule, now, timezone)
+    // A rule we cannot advance (malformed JSON, unknown freq) returns the
+    // start unchanged: that is in the past, and waking on it would spin the
+    // card's clock loop forever. No future boundary, no wake.
+    return next.takeIf { it.isAfter(now) }
 }
 
 /** Per-player share in whole cents, rounded to the nearest cent; 0 when there are no playing slots. */

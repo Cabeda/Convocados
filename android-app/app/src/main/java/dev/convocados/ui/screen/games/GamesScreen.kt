@@ -815,7 +815,9 @@ internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
         val s = start ?: return@produceState
         while (true) {
             val boundary = featuredBoundary(s, game.recurrenceRule, live, current, game.timezone) ?: break
-            delay((boundary.toEpochMilli() - current.toEpochMilli()).coerceAtLeast(0))
+            val waitMs = boundary.toEpochMilli() - current.toEpochMilli()
+            if (waitMs <= 0) break // defensive: never spin on a stale boundary
+            delay(waitMs)
             current = Instant.now()
             value = current
         }

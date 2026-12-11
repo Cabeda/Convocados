@@ -297,6 +297,10 @@ class NextGameLogicTest {
         // No recurrence: past kickoff stays served, no boundary.
         assertEquals(start, featuredDisplayInstant(start, null, false, after, "UTC"))
         assertNull(featuredBoundary(start, null, false, after, "UTC"))
+        // Unreadable rule: nextOccurrenceInstant returns the (past) start, and
+        // a past boundary would spin the card's clock loop — never returned.
+        assertNull(featuredBoundary(start, "{not json", false, after, "UTC"))
+        assertNull(featuredBoundary(start, """{"freq":"unknown","interval":1}""", false, after, "UTC"))
     }
 
     @Test fun `next occurrence advances a past weekly kickoff by whole interval weeks`() {
@@ -342,6 +346,22 @@ class NextGameLogicTest {
         assertEquals(
             Instant.parse("2026-04-05T17:30:00Z"), // 19:30 CEST
             nextOccurrenceInstant(start, rule, Instant.parse("2026-03-30T00:00:00Z"), "Europe/Madrid"),
+        )
+    }
+
+    @Test fun `an explicit anchorDay is honoured when the base is a shorter month`() {
+        // Stored rules carry the series' original day; the base here is the
+        // 15th, so only anchorDay can produce the 31st.
+        val start = Instant.parse("2026-01-15T19:30:00Z")
+        assertEquals(
+            Instant.parse("2026-02-28T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"monthly","interval":1,"anchorDay":31}""", start, "UTC"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-31T19:30:00Z"),
+            nextOccurrenceInstant(
+                start, """{"freq":"monthly","interval":1,"anchorDay":31}""", Instant.parse("2026-02-28T19:30:00Z"), "UTC",
+            ),
         )
     }
 
