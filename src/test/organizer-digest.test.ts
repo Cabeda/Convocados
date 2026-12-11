@@ -208,8 +208,8 @@ describe("processOrganizerDigests", () => {
 
     expect(result.sent).toContain(user.id);
     const body: string = mockSendPush.mock.calls[0][2];
-    expect(body).toContain("2 pending");
-    expect(body).toContain("1 to confirm");
+    expect(body).toContain("2 payments pending");
+    expect(body).toContain("1 payment to confirm");
   });
 
   it("does not count a cancelled game's pending rows as outstanding", async () => {
