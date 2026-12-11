@@ -229,6 +229,12 @@ describe("getAdminStats", () => {
       data: { gameId: game.id, eventPlayerId: (await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Guest Guy" } })).id, invitedByUserId: "u2", token: "tok-loop-2", status: "pending" },
     });
 
+    // Two players share the same played game: raw distinct shares = 2, but the
+    // rate is a bounded proportion of played events (1 of 1), never 200%.
+    await seedGameHistory("e1", "played", new Date());
+    await prisma.eventLog.create({ data: { eventId: "e1", action: "result_shared", actorId: "u1" } });
+    await prisma.eventLog.create({ data: { eventId: "e1", action: "result_shared", actorId: "u2" } });
+
     const { getAdminStats } = await import("~/lib/admin.server");
     const stats = await getAdminStats();
 
@@ -241,8 +247,8 @@ describe("getAdminStats", () => {
     expect(stats.loop.invitesPending).toBe(1);
     expect(stats.loop.inviteAcceptRatePct).toBe(100);
     expect(stats.loop.inviteClaimRatePct).toBe(100);
-    expect(stats.loop.resultShares).toBe(0);
-    expect(stats.loop.resultShareRatePct).toBe(0);
+    expect(stats.loop.resultShares).toBe(2);
+    expect(stats.loop.resultShareRatePct).toBe(100);
     expect(stats.loop.claimedPlayers).toBe(2);
     expect(stats.loop.anonymousPlayers).toBe(1);
     expect(stats.loop.claimRatePct).toBe(67);

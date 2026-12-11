@@ -95,8 +95,13 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
     countShare();
     window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer");
   };
+  const tileCount = tiles.length + (canShare ? 1 : 0);
+  // Four tiles at phone width leave ~77px per tile — pt "Pagamentos" /
+  // "Classificação" split mid-word. Wrap to two rows below sm (Android's
+  // FlowRow does the same); ≤3 tiles keep their single row everywhere.
+  const columns = tileCount > 3 ? { xs: "repeat(2, minmax(0, 1fr))", sm: `repeat(${tileCount}, minmax(0, 1fr))` } : `repeat(${tileCount}, minmax(0, 1fr))`;
   return (
-    <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: `repeat(${tiles.length + (canShare ? 1 : 0)}, minmax(0, 1fr))`, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
+    <Box data-testid="recap-links" sx={{ display: "grid", gridTemplateColumns: columns, gap: "1px", bgcolor: "divider", borderTop: 1, borderColor: "divider" }}>
       {tiles.map((l) => (
         <Button
           key={l.key} component="a" href={l.href}

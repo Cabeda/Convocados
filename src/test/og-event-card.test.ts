@@ -28,6 +28,29 @@ describe("GET /api/og/events/[id]", () => {
     expect(body).not.toContain("<Futsal>");
   });
 
+  it("keeps a long location from pushing the spots-left suffix off the canvas", async () => {
+    await prisma.event.create({
+      data: {
+        id: "og-3", title: "Wednesday Night Futsal With The Whole Neighbourhood Crew",
+        location: "Pavilhão Municipal de Desportos da Vila Nova de Gaia",
+        dateTime: new Date("2026-06-10T18:00:00Z"), maxPlayers: 10, balanced: true,
+      },
+    });
+
+    const body = await (await GET(ctx("og-3"))).text();
+    // The conversion suffix always survives…
+    expect(body).toContain("10 spot(s) left");
+    expect(body).toContain("balanced teams");
+    // …and every rendered line fits its budget instead of clipping mid-word.
+    const texts = [...body.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+    const sub = texts.find((t) => t.includes("spot(s) left"))!;
+    expect(sub.length).toBeLessThanOrEqual(54);
+    expect(sub.endsWith("balanced teams")).toBe(true); // suffix survives intact
+    for (const line of texts.filter((t) => t.includes("Wednesday") || t.includes("Neighbourhood"))) {
+      expect(line.length).toBeLessThanOrEqual(32);
+    }
+  });
+
   it("withholds a locked event's details behind the generic card", async () => {
     await prisma.event.create({
       data: {

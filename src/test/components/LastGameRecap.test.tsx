@@ -491,6 +491,12 @@ describe("LastGameRecap — share the result", () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
+  it("wraps the links row to two rows at phone width when the share tile makes four", () => {
+    show();
+    const css = cssFor(screen.getByTestId("recap-links"));
+    expect(css).toMatch(/repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  });
+
   it("hides the share tile while the game has no score", () => {
     show({ status: missing, tasks: [] });
     expect(screen.queryByTestId("recap-share-result")).not.toBeInTheDocument();

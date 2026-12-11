@@ -111,6 +111,7 @@ export async function getAdminStats() {
     playerGroups,
     acceptedInvites,
     resultShareRows,
+    playedEvents,
   ] = await Promise.all([
     prisma.event.count({ where: { balanced: true } }),
     prisma.season.count({ where: { status: "active" } }),
@@ -136,6 +137,7 @@ export async function getAdminStats() {
       where: { action: "result_shared" },
       select: { actorId: true, eventId: true, createdAt: true },
     }),
+    prisma.gameHistory.groupBy({ by: ["eventId"], where: { status: "played" } }),
   ]);
   // Exact even if the route's dedupe raced: one counted share per actor per
   // event per day, however many rows the race left behind.
@@ -143,6 +145,13 @@ export async function getAdminStats() {
     resultShareRows.map((r) => `${r.actorId ?? ""}|${r.eventId}|${r.createdAt.toISOString().slice(0, 10)}`),
   );
   const resultShares = countedShares.size;
+  // The rate is a true proportion by construction — distinct played events
+  // with at least one counted share over distinct played events — so two
+  // players sharing the same game (the loop working) can never read >100%.
+  const playedEventIds = new Set(playedEvents.map((e) => e.eventId));
+  const sharedPlayedEvents = new Set(
+    resultShareRows.map((r) => r.eventId).filter((id) => playedEventIds.has(id)),
+  ).size;
   // The chain, with its window: a user counts when their first-to-last group
   // join spans at most 30 days — someone who drifted into a second group last
   // year is history, not momentum.
@@ -175,7 +184,7 @@ export async function getAdminStats() {
     claimRatePct: percentOf(claimedPlayers, claimedPlayers + anonymousPlayers),
     multiGroupUsers,
     resultShares,
-    resultShareRatePct: percentOf(resultShares, totalGamesPlayed),
+    resultShareRatePct: percentOf(sharedPlayedEvents, playedEventIds.size),
   };
 
   return {

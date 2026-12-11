@@ -34,18 +34,18 @@ function pickLocale(request: Request): OgLocale {
 const escapeXml = (s: string) =>
   s.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c] ?? c);
 
-/** Word-wrap into at most two lines, ellipsis on overflow — 1200px at 72px fits ~30 chars/line. */
+/** Word-wrap into at most two lines, ellipsis on overflow — 1200px at 56px bold fits ~32 chars/line. */
 function wrapTitle(title: string): string[] {
   const words = title.trim().split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   let current = "";
   for (const word of words) {
     const attempt = current ? `${current} ${word}` : word;
-    if (attempt.length <= 30 || !current) {
-      current = attempt.length > 30 ? `${attempt.slice(0, 29)}…` : attempt;
+    if (attempt.length <= 32 || !current) {
+      current = attempt.length > 32 ? `${attempt.slice(0, 31)}…` : attempt;
     } else if (lines.length === 0) {
       lines.push(current);
-      current = word.length > 30 ? `${word.slice(0, 29)}…` : word;
+      current = word.length > 32 ? `${word.slice(0, 31)}…` : word;
     } else {
       break;
     }
@@ -58,15 +58,23 @@ function wrapTitle(title: string): string[] {
   return lines.length > 0 ? lines : ["Convocados"];
 }
 
+/** Truncate at a word boundary so the text never ends mid-word. */
+function truncateWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, Math.max(0, max - 1));
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 8 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
 function card(title: string, sub: string | null, tagline: string): string {
   const titleLines = wrapTitle(title).map((line, i) =>
-    `<text x="80" y="${220 + i * 84}" font-family="Arial, sans-serif" font-size="72" font-weight="bold" fill="#ffffff">${escapeXml(line)}</text>`);
-  const subY = 220 + titleLines.length * 84 + 10;
+    `<text x="80" y="${210 + i * 68}" font-family="Arial, sans-serif" font-size="56" font-weight="bold" fill="#ffffff">${escapeXml(line)}</text>`);
+  const subY = 210 + titleLines.length * 68 + 16;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="#14261c"/>
   <rect x="0" y="520" width="1200" height="110" fill="#0d1a13"/>
   ${titleLines.join("\n  ")}
-  ${sub ? `<text x="80" y="${subY}" font-family="Arial, sans-serif" font-size="40" fill="#b9d6c5">${escapeXml(sub.slice(0, 72))}</text>` : ""}
+  ${sub ? `<text x="80" y="${subY}" font-family="Arial, sans-serif" font-size="40" fill="#b9d6c5">${escapeXml(sub)}</text>` : ""}
   <text x="80" y="590" font-family="Arial, sans-serif" font-size="36" font-weight="bold" fill="#7fc7a4">Convocados</text>
   <text x="80" y="470" font-family="Arial, sans-serif" font-size="30" fill="#7fc7a4">${escapeXml(tagline)}</text>
 </svg>`;
@@ -90,7 +98,13 @@ export const GET: APIRoute = async ({ params, request }) => {
       const when = new Intl.DateTimeFormat(LOCALE_TAGS[pickLocale(request)], {
         weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: event.timezone || undefined,
       }).format(event.dateTime);
-      const sub = [when, event.location, words.spots(spots), event.balanced ? words.balanced : null].filter(Boolean).join(" · ");
+      // Budget by rendered width (~52 chars fits 1120px at 40px): the suffix
+      // (spots + balanced) is the conversion line and always survives — the
+      // location is what truncates, at a word boundary.
+      const suffix = [words.spots(spots), event.balanced ? words.balanced : null].filter(Boolean).join(" · ");
+      const locationBudget = 52 - when.length - suffix.length - 6;
+      const location = locationBudget >= 8 ? truncateWords(event.location, locationBudget) : "";
+      const sub = [when, location, suffix].filter(Boolean).join(" · ");
       body = card(event.title, sub, words.tagline);
     }
   } catch {
