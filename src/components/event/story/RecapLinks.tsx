@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Box, Button } from "@mui/material";
 import GroupsIcon from "@mui/icons-material/Groups";
 import PaymentsIcon from "@mui/icons-material/Payments";
@@ -46,6 +47,11 @@ export interface RecapLinksProps {
 /** Where the rest of the last game lives: its details, its money, the ranking. Every tile says what it holds. */
 export function RecapLinks({ eventId, status, showPayments, activeSeason, rankingOn, canViewRanking }: RecapLinksProps) {
   const t = useT();
+  // Visible outcome for the blocked-popup path: the tile's sub-label flips to
+  // "copied" for a couple of seconds instead of the tap doing nothing.
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
   const paid = summarizePayments(status.gamePayments ?? []);
   const played = status.lastGamePlayerCount;
   // The active Season first; the Skill Rating page only when there is none and the viewer
@@ -93,7 +99,16 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
       try { await navigator.share({ title: text.split("\n")[0], text, url }); countShare(); return; }
       catch (e) { if ((e as { name?: string })?.name === "AbortError") return; }
     }
-    if (window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer")) countShare();
+    if (window.open(whatsAppShareUrl(text, url), "_blank", "noopener,noreferrer")) {
+      countShare();
+      return;
+    }
+    // Blocked popup: never a dead tap — copy the same text+link so the user can
+    // paste it into the group by hand. Still not counted (no share happened).
+    try { await navigator.clipboard.writeText(`${text}\n${url}`); } catch { /* clipboard unavailable: label still signals the fallback */ }
+    setCopied(true);
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(false), 2500);
   };
   const tileCount = tiles.length + (canShare ? 1 : 0);
   // Four tiles at phone width leave ~77px per tile — pt "Pagamentos" /
@@ -125,7 +140,7 @@ export function RecapLinks({ eventId, status, showPayments, activeSeason, rankin
         >
           <Box aria-hidden sx={{ display: "flex", height: 20, color: "text.secondary" }}><ShareIcon fontSize="small" /></Box>
           <Box sx={{ ...typo.label, textAlign: "center", overflowWrap: "break-word", maxWidth: "100%" }}>{t("recapLinkShare")}</Box>
-          <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{t("recapLinkShareSub")}</Box>
+          <Box sx={{ ...typo.fine, color: "text.secondary", textAlign: "center", maxWidth: "100%" }}>{copied ? t("linkCopiedFull") : t("recapLinkShareSub")}</Box>
         </Button>
       )}
     </Box>

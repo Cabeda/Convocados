@@ -78,6 +78,37 @@ describe("GET /api/og/events/[id]", () => {
     expect(sub.endsWith(balancedTail)).toBe(true);
   });
 
+  it("counts spots from the current game's active roster, not legacy rows", async () => {
+    await prisma.event.create({
+      data: {
+        id: "og-roster", title: "Roster Game", location: "Court 1",
+        dateTime: new Date("2026-06-09T19:00:00Z"), maxPlayers: 10,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: "og-roster", dateTime: new Date(), status: "upcoming" },
+    });
+    await prisma.event.update({ where: { id: "og-roster" }, data: { currentGameId: game.id } });
+    for (let i = 0; i < 10; i++) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: "og-roster", name: `P${i}` } });
+      const status = i < 8 ? "active" : i === 8 ? "pending" : "active";
+      await prisma.gameParticipant.create({
+        data: {
+          gameId: game.id, eventPlayerId: ep.id, order: i, status,
+          archivedAt: i === 9 ? new Date() : null,
+        },
+      });
+    }
+    // Legacy rows must not move the count either way.
+    for (let i = 0; i < 5; i++) {
+      await prisma.player.create({ data: { eventId: "og-roster", name: `Legacy ${i}`, archivedAt: new Date() } });
+    }
+
+    const body = await (await GET(ctx("og-roster"))).text();
+    expect(body).toContain("2 spot(s) left");
+    expect(body).not.toContain("10 spot(s) left");
+  });
+
   it("withholds a locked event's details behind the generic card", async () => {
     await prisma.event.create({
       data: {

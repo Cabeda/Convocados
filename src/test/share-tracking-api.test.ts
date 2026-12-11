@@ -6,7 +6,10 @@ import { authenticateRequest } from "~/lib/authenticate.server";
 import { getAdminStats } from "~/lib/admin.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
-vi.mock("~/lib/auth.helpers.server", () => ({ getSession: vi.fn() }));
+vi.mock("~/lib/auth.helpers.server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/lib/auth.helpers.server")>()),
+  getSession: vi.fn(),
+}));
 vi.mock("~/lib/authenticate.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/authenticate.server")>()),
   authenticateRequest: vi.fn(),
@@ -80,6 +83,28 @@ describe("POST /api/events/[id]/share", () => {
     const res = await POST(ctx("e1"));
     expect(res.status).toBe(403);
     expect(await prisma.eventLog.count()).toBe(0);
+  });
+
+  it("keeps the password gate: a roster player locked out of a locked event cannot mint a share", async () => {
+    await seed();
+    await prisma.event.update({ where: { id: "e1" }, data: { accessPassword: "$2b$10$hash" } });
+    await prisma.event.update({ where: { id: "e1" }, data: { ownerId: "u2" } });
+    mockGetSession.mockResolvedValue({ user: { id: "u1", name: "Ana" } } as any);
+
+    const res = await POST(ctx("e1"));
+    expect(res.status).toBe(403);
+    expect(await prisma.eventLog.count()).toBe(0);
+  });
+
+  it("still counts a roster player of a locked event who holds an invite", async () => {
+    await seed();
+    await prisma.event.update({ where: { id: "e1" }, data: { accessPassword: "$2b$10$hash", ownerId: "u2" } });
+    await prisma.eventInvite.create({ data: { eventId: "e1", userId: "u1" } });
+    mockGetSession.mockResolvedValue({ user: { id: "u1", name: "Ana" } } as any);
+
+    const res = await POST(ctx("e1"));
+    expect(res.status).toBe(204);
+    expect(await prisma.eventLog.count({ where: { action: "result_shared" } })).toBe(1);
   });
 
   it("rejects a read-only token even for an eligible viewer", async () => {

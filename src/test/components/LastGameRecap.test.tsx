@@ -491,13 +491,20 @@ describe("LastGameRecap — share the result", () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
-  it("does not count a share whose WhatsApp popup was blocked", async () => {
+  it("does not count a share whose WhatsApp popup was blocked, but copies the result with visible feedback", async () => {
     const fetchFn = vi.fn(() => Promise.resolve({ ok: true, status: 204, headers, json: async () => ({}) }));
     vi.stubGlobal("fetch", fetchFn);
     vi.stubGlobal("open", vi.fn(() => null));
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.assign(navigator, { clipboard: { writeText } });
     show();
     fireEvent.click(screen.getByTestId("recap-share-result"));
-    // Give the fire-and-forget counting path its chance to (not) fire.
+    // The tap is never dead: the result text lands on the clipboard…
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(String(writeText.mock.calls[0][0])).toContain("Shadow Foxes 5–3 Blue Lions");
+    // …the tile says so…
+    expect(await screen.findByText("Link copied to clipboard!")).toBeInTheDocument();
+    // …and nothing was counted.
     await new Promise((r) => setTimeout(r, 50));
     expect(fetchFn.mock.calls.some(([u]) => String(u).includes("/share"))).toBe(false);
   });

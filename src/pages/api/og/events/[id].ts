@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { prisma } from "~/lib/db.server";
+import { activeParticipantsWhere } from "~/lib/activeParticipants.server";
 
 /**
  * The link-preview card for an event: what WhatsApp shows when the game link
@@ -88,13 +89,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     const event = id
       ? await prisma.event.findUnique({
           where: { id },
-          select: { title: true, location: true, dateTime: true, timezone: true, maxPlayers: true, accessPassword: true, balanced: true, _count: { select: { players: true } } },
+          select: { id: true, title: true, location: true, dateTime: true, timezone: true, maxPlayers: true, accessPassword: true, balanced: true, currentGameId: true },
         })
       : null;
     if (!event || event.accessPassword) {
       body = card("Convocados", words.genericSub, words.tagline);
     } else {
-      const spots = Math.max(0, event.maxPlayers - event._count.players);
+      // Spots left from the same roster the event page counts (ADR 0016 seam):
+      // current-game active participants, legacy non-archived rows as fallback.
+      const playerCount = event.currentGameId
+        ? await prisma.gameParticipant.count({ where: activeParticipantsWhere(event.currentGameId) })
+        : await prisma.player.count({ where: { eventId: event.id, archivedAt: null } });
+      const spots = Math.max(0, event.maxPlayers - playerCount);
       const when = new Intl.DateTimeFormat(LOCALE_TAGS[pickLocale(request)], {
         weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: event.timezone || undefined,
       }).format(event.dateTime);
