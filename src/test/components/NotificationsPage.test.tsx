@@ -241,6 +241,32 @@ describe("NotificationsPage", () => {
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ ids: ["n3"] });
   });
 
+  it("keeps an action taken while Load more is in flight", async () => {
+    let releasePage2: ((value: Response) => void) | undefined;
+    const page2 = new Promise<Response>((resolve) => {
+      releasePage2 = resolve;
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ nextCursor: "n2", hasMore: true })), { status: 200, headers: JSON_HEADERS }))
+      .mockReturnValueOnce(page2)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    // The row action resolves BEFORE the held page: it must survive it.
+    fireEvent.click((await screen.findAllByRole("button", { name: "Archive" }))[0]);
+    await waitFor(() => expect(screen.queryByText("You were nominated as captain of Old Bones")).not.toBeInTheDocument());
+
+    releasePage2!(new Response(JSON.stringify(feed({ rows: [
+      { id: "n3", type: "player_left", title: "Sunday League", body: "page two late", url: null, readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: null },
+    ] })), { status: 200, headers: JSON_HEADERS }));
+    expect(await screen.findByText("page two late")).toBeInTheDocument();
+    // The archived row is not resurrected by the stale page, and the page-1
+    // row that was already read stays read.
+    expect(screen.queryByText("You were nominated as captain of Old Bones")).not.toBeInTheDocument();
+    expect(screen.getByText("Ana joined")).toBeInTheDocument();
+  });
+
   it("clears the inbox into the archive after confirming", async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response(JSON.stringify(feed()), { status: 200, headers: JSON_HEADERS }))

@@ -91,6 +91,27 @@ describe("POST /api/me/notifications (mark read)", () => {
     expect(updated?.readAt).not.toBeNull();
   });
 
+  it("rejects a malformed body with 400 and changes no rows", async () => {
+    await testPrisma.inAppNotification.createMany({
+      data: [
+        { userId, type: "reminder", title: "G", body: "B" },
+        { userId, type: "spot_available", title: "G", body: "C" },
+      ],
+    });
+    const raw = (text: string) => ({
+      request: new Request("http://localhost/api/me/notifications/read", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: text,
+      }),
+    } as any);
+    for (const text of ["not-json", "", "null", "[]", "42", '"x"']) {
+      const res = await POST(raw(text));
+      expect(res.status, `body ${JSON.stringify(text)}`).toBe(400);
+    }
+    expect(await testPrisma.inAppNotification.count({ where: { userId, readAt: null } })).toBe(2);
+  });
+
   it("marks all as read when no ids provided", async () => {
     await testPrisma.inAppNotification.createMany({
       data: [

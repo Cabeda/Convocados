@@ -49,7 +49,20 @@ export const POST: APIRoute = async ({ request }) => {
   const userId = authCtx?.userId ?? (await getSession(request))?.user?.id;
   if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await request.json().catch(() => ({}));
+  // Strict parse: a garbage body must never be read as "mark everything
+  // read". Parse failure, an empty body and non-object JSON are 400s; a
+  // genuine `{}` is the explicit mark-all. `readAt` cannot be undone, so the
+  // ambiguous case fails closed.
+  const raw = await request.text().catch(() => "");
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const { ids, action } = body as { ids?: unknown; action?: unknown };
 
   if (action !== undefined && action !== "archive" && action !== "unarchive") {
