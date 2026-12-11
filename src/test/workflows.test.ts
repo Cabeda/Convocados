@@ -771,8 +771,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "79c202314f9b0ed6c8af51299f6a206d46527ee4";
-    const PIN_TAG = "v1.5.2";
+    const PIN_SHA = "ab546a301c61bd278e54cdf2beb47dd99927c09e";
+    const PIN_TAG = "v1.5.3";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -837,11 +837,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.5.2");
+    expect(script).toContain("MORDECAI_REF=v1.5.3");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.5.2");
+    expect(hooks).toContain("MORDECAI_REF=v1.5.3");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1143,6 +1143,9 @@ describe("only the offer takes an Issue's lock", () => {
       concurrency?: { group?: string; "cancel-in-progress"?: boolean };
       jobs?: Record<string, {
         if?: string;
+        needs?: string | string[];
+        permissions?: Record<string, string>;
+        outputs?: Record<string, string>;
         steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string }>;
       }>;
     };
@@ -1159,14 +1162,44 @@ describe("only the offer takes an Issue's lock", () => {
   });
 
   it("holds the lock under the predicate delivery runs under", () => {
-    // Delivery still takes the admit job's decision: it must never push work
-    // the offer predicate did not admit.
-    expect(squash(doc().jobs?.deliver?.if), "deliver must gate on admit").toContain(
-      "needs.admit.outputs.run == 'true'",
+    // Delivery follows the work job's verdict, not admit's snapshot: admit
+    // decides before a full-history checkout, so its decline can be stale by
+    // the time a handoff exists, and gating on it discards a whole agent run.
+    const deliver = squash(doc().jobs?.deliver?.if);
+    expect(deliver, "deliver must gate on the work job").toContain(
+      "needs.factory.outputs.worked == 'true'",
+    );
+    expect(deliver, "and not on admit's stale decision").not.toContain(
+      "needs.admit.outputs.run",
     );
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
+  });
+
+  it("settles the claim a declined run took, and keeps the work job on offers (#2347)", () => {
+    const factory = doc().jobs?.factory;
+    expect(factory).toBeTruthy();
+    // `needs: admit` is now the only thing keeping the paid work job to offer
+    // events; deleting it would let any triage label start a model run.
+    expect(factory?.needs).toBe("admit");
+    expect(squash(factory?.outputs?.worked)).toBe("${{ steps.admission.outputs.run }}");
+    const release = doc().jobs?.release;
+    expect(release).toBeTruthy();
+    expect(squash(release?.if)).toContain("needs.factory.outputs.worked != 'true'");
+    const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
+    expect(run).toContain("admission.ts --release");
+  });
+
+  it("grants pull-requests: read to every job that runs admission.ts", () => {
+    // `fetchQueue` builds the queue with `gh pr list`; an explicit permissions
+    // block leaves every unlisted scope `none`, so the step fails before it can
+    // decide — which is #2347's symptom again, on every offer.
+    for (const [name, job] of Object.entries(doc().jobs ?? {})) {
+      const runs = (job.steps ?? []).map((step) => step.run ?? "").join("\n");
+      if (!/scripts\/factory\/admission\.ts/.test(runs)) continue;
+      expect(job.permissions?.["pull-requests"], `job "${name}"`).toBe("read");
+    }
   });
 
   it("has the work job re-read admission instead of trusting admit's output (#2347)", () => {

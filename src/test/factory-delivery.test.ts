@@ -113,10 +113,13 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(deliver, "factory-issue.yml must have a deliver job").toBeDefined();
     expect(deliver.needs).toEqual(["factory", "admit"]);
     expect(deliver.if).toContain("always()");
-    // An admission skip must be a no-op: without this gate, delivery found no
-    // handoff and labelled the Issue Blocked, taking it out of the queue.
-    expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@79c202314f9b0ed6c8af51299f6a206d46527ee4");
+    // Delivery follows the work job's verdict: admit decides before the
+    // full-history checkout, so its decline can be stale by the time a handoff
+    // exists, and gating on it discarded a whole agent run (#2347 review).
+    const gate = (deliver.if ?? "").replace(/\s+/g, " ");
+    expect(gate).toContain("needs.factory.outputs.worked == 'true'");
+    expect(gate).not.toContain("needs.admit.outputs.run");
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@ab546a301c61bd278e54cdf2beb47dd99927c09e");
   });
 });
 

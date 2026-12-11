@@ -56,9 +56,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -93,9 +93,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -155,9 +155,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -200,6 +200,9 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # `admission.ts` builds its queue with `gh pr list`; an explicit block
+      # leaves every unlisted scope `none`.
+      pull-requests: read
     # The factory is inert until its identity exists: no App id and no model
     # means step 2 is not finished, and an unconfigured run is a red run that
     # teaches nobody anything. The wizard sets both, and that is the activation.
@@ -214,6 +217,12 @@ jobs:
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
+    outputs:
+      # The work job's own verdict. `deliver` follows it instead of `admit`'s,
+      # which is a snapshot taken before a full-history checkout: a Change
+      # merged in that window frees a slot the re-check then takes, and gating
+      # delivery on the stale decline would discard a whole agent run.
+      worked: ${{ steps.admission.outputs.run }}
     runs-on: ubuntu-latest
     # Backstop only. The wall clock that matters is on the agent step below: a
     # *job* timeout kills the job and no continue-on-error can absorb that,
@@ -236,9 +245,9 @@ jobs:
           # merge needs real history; the agent then pays for one run instead of
           # re-deriving work that is already committed.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -399,12 +408,14 @@ jobs:
   # agent has finished, so it is valid for the few seconds this takes no matter
   # how long the work took. #937 and #1452 both ended here with a dead token.
   deliver:
-    # `admit` is here so a skip can never reach delivery: without it, an
-    # admission skip left no handoff, and deliver labelled the Issue Blocked.
+    # Delivery follows the work job's verdict, not `admit`'s: admit decides
+    # before a full-history checkout, so its decline can be stale by the time
+    # the work job has run and produced a handoff. A skipped work job has
+    # nothing to deliver and is settled by `release` below.
     needs: [factory, admit]
     if: >-
       always() &&
-      needs.admit.outputs.run == 'true' &&
+      needs.factory.outputs.worked == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -420,9 +431,9 @@ jobs:
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -437,7 +448,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+        uses: Cabeda/mordecai/.github/actions/factory-token@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
           role: implementer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -451,3 +462,42 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff
         run: node scripts/factory/deliver.ts
+
+  # A lease taken by a run that produced no work must not outlive the run.
+  # `deliver` follows the work job's verdict, so a declined re-check leaves
+  # nobody to settle the claim `admit` took; this releases it, fenced to this
+  # run, and posts nothing on the Issue.
+  release:
+    needs: [admit, factory]
+    if: >-
+      always() &&
+      needs.admit.result == 'success' &&
+      needs.factory.outputs.worked != 'true' &&
+      vars.FACTORY_PAUSED != 'true' &&
+      vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      # `admission.ts` reads open Changes to build its queue.
+      pull-requests: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
+        with:
+          ref: v1.5.3
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Release the lease this run took without working
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        run: node scripts/factory/admission.ts --release "$ISSUE_NUMBER"
