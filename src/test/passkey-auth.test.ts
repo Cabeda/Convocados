@@ -138,12 +138,12 @@ describe("delete-passkey sole-method guard (#2311)", () => {
     });
   }
 
-  async function postDeletePasskey(cookie: string, id: string) {
+  async function postDeletePasskey(cookie: string, id: string, extraHeaders: Record<string, string> = {}) {
     const { POST } = await import("~/pages/api/auth/[...all]");
     return POST({
       request: new Request(`${BASE}/api/auth/passkey/delete-passkey`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: BASE, cookie },
+        headers: { "content-type": "application/json", origin: BASE, cookie, ...extraHeaders },
         body: JSON.stringify({ id }),
       }),
       params: {},
@@ -157,6 +157,19 @@ describe("delete-passkey sole-method guard (#2311)", () => {
     const pk = await seedPasskey(user.id, "sole-cred-1");
 
     const res = await postDeletePasskey(cookie, pk.id);
+    expect(res.status).toBe(403);
+    expect(await prisma.passkey.findUnique({ where: { id: pk.id } })).not.toBeNull();
+  });
+
+  it("refuses sole-method deletion even with an invalid Bearer header alongside the cookie", async () => {
+    // getSession() returns null (no cookie fallback) for a garbage Bearer
+    // token; the guard must resolve the cookie identity the plugin acts on.
+    const cookie = await signUpAndIn();
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } });
+    await prisma.account.deleteMany({ where: { userId: user.id } });
+    const pk = await seedPasskey(user.id, "sole-cred-bearer");
+
+    const res = await postDeletePasskey(cookie, pk.id, { authorization: "Bearer invalid-token" });
     expect(res.status).toBe(403);
     expect(await prisma.passkey.findUnique({ where: { id: pk.id } })).not.toBeNull();
   });
