@@ -67,12 +67,13 @@ fun EventHeaderBar(
     onOpenPlace: () -> Unit,
     onAddPlace: () -> Unit,
     modifier: Modifier = Modifier,
+    showEditShortcut: Boolean = true,
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             Spacer(Modifier.weight(1f))
-            if (ui.canEdit) {
+            if (ui.canEdit && showEditShortcut) {
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("header-edit")) {
                     Icon(Icons.Default.Edit, stringResource(R.string.story_edit_date_time))
                 }

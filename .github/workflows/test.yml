@@ -485,7 +485,11 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          # Robolectric 4.18 throws UnsupportedOperationException from its
+          # DefaultSdkProvider on JDK 17, so running the phone suite (below)
+          # needs 21 — the JVM the Wear job already uses. Compiling only did
+          # not expose it: the exception comes from executing a test.
+          java-version: 21
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -511,11 +515,12 @@ jobs:
         working-directory: android-app
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      # assembleDebug does not compile test sources, so a broken unit test only
-      # surfaced later in the release job's publish path. Compile them here too.
-      - name: Compile phone unit tests
+      # Run (not just compile) the phone unit tests: compile-only let broken
+      # assertions ship green. Full :app suite is green locally; Wear below
+      # already executes its tests the same way.
+      - name: Run phone unit tests
         working-directory: android-app
-        run: ./gradlew :app:compileDebugUnitTestKotlin --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
   android-wear:
     name: Wear OS Build

@@ -2,9 +2,12 @@ package dev.convocados.ui.screen.event.story
 
 import dev.convocados.data.api.Player
 import dev.convocados.data.api.UndoData
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -93,6 +96,123 @@ fun repeatLabelOf(recurrenceRule: String?): RepeatLabel? {
         "yearly" -> if (n == 1) RepeatLabel.EveryYear else RepeatLabel.EveryNYears(n)
         else -> if (n == 1) RepeatLabel.EveryMonth else RepeatLabel.EveryNMonths(n)
     }
+}
+
+private val DAY_CODES = mapOf(
+    "MO" to DayOfWeek.MONDAY, "TU" to DayOfWeek.TUESDAY, "WE" to DayOfWeek.WEDNESDAY,
+    "TH" to DayOfWeek.THURSDAY, "FR" to DayOfWeek.FRIDAY, "SA" to DayOfWeek.SATURDAY, "SU" to DayOfWeek.SUNDAY,
+)
+
+/**
+ * First occurrence strictly after [after], mirroring web `nextOccurrence`
+ * (`src/lib/recurrence.ts`): daily/weekly steps from the base instant,
+ * weekly byDay shifts to the weekday first, monthly/yearly clamp to the
+ * anchor day counted from the series base. Null rule/unparseable → [start].
+ */
+fun nextOccurrenceInstant(start: Instant, recurrenceRule: String?, after: Instant, timezone: String): Instant {
+    if (recurrenceRule.isNullOrBlank()) return start
+    val obj = runCatching { ruleJson.parseToJsonElement(recurrenceRule).jsonObject }.getOrNull() ?: return start
+    val freq = obj["freq"]?.jsonPrimitive?.content ?: return start
+    val interval = (runCatching { obj["interval"]?.jsonPrimitive?.int }.getOrNull() ?: 1).coerceAtLeast(1)
+    val zone = runCatching { ZoneId.of(timezone.ifBlank { "UTC" }) }.getOrDefault(ZoneId.of("UTC"))
+    val base: ZonedDateTime = start.atZone(zone)
+    fun afterNow(z: ZonedDateTime) = !z.toInstant().isAfter(after)
+
+    // Daily/weekly candidates are recomputed from the base civil time each
+    // step (like the monthly branch below): chaining plusDays/plusWeeks from
+    // a DST-gap-shifted result would keep the shifted wall-clock forever,
+    // while web civil arithmetic returns to the original time after the gap.
+    return when (freq) {
+        "daily" -> {
+            var steps = 0L
+            var r = base
+            var guard = 0
+            while (afterNow(r) && guard++ < 100_000) {
+                steps += interval
+                r = base.plusDays(steps)
+            }
+            r.toInstant()
+        }
+        "weekly" -> {
+            val days = obj["byDay"]?.jsonPrimitive?.content
+                ?.split(",")?.map { DAY_CODES[it.trim()] }?.filterNotNull() ?: emptyList()
+            if (days.isEmpty()) {
+                var steps = 0L
+                var r = base
+                var guard = 0
+                while (afterNow(r) && guard++ < 100_000) {
+                    steps += interval
+                    r = base.plusWeeks(steps)
+                }
+                r.toInstant()
+            } else {
+                days.minOf { day ->
+                    val diff = ((day.value - base.dayOfWeek.value) + 7) % 7
+                    var steps = 0L
+                    var r = base.plusDays(diff.toLong())
+                    var guard = 0
+                    while (afterNow(r) && guard++ < 100_000) {
+                        steps += interval
+                        r = base.plusDays(diff + 7 * steps)
+                    }
+                    r.toInstant()
+                }
+            }
+        }
+        "monthly", "yearly" -> {
+            val anchorDay = (runCatching { obj["anchorDay"]?.jsonPrimitive?.int }.getOrNull()
+                ?: base.dayOfMonth).coerceIn(1, 31)
+            val unit = if (freq == "monthly") ChronoUnit.MONTHS else ChronoUnit.YEARS
+            var steps = 0L
+            var r = base
+            var guard = 0
+            while (afterNow(r) && guard++ < 100_000) {
+                steps += interval
+                val shifted = base.plus(steps, unit)
+                val clampedDay = minOf(anchorDay, shifted.toLocalDate().lengthOfMonth())
+                r = shifted.withDayOfMonth(clampedDay)
+            }
+            r.toInstant()
+        }
+        else -> start
+    }
+}
+
+/**
+ * What the featured card shows for an upcoming game as of [now]: the served
+ * kickoff while it is still ahead (or the game is live), else the next
+ * occurrence after [now]. Pure — the composable re-derives it on a boundary
+ * wake so a retained screen advances past kickoff without a refresh.
+ */
+fun featuredDisplayInstant(
+    start: Instant,
+    recurrenceRule: String?,
+    live: Boolean,
+    now: Instant,
+    timezone: String,
+): Instant =
+    if (live || !start.isBefore(now) || recurrenceRule.isNullOrBlank()) {
+        start
+    } else {
+        nextOccurrenceInstant(start, recurrenceRule, now, timezone)
+    }
+
+/** The next instant at which the featured display can change, or null when it never does. */
+fun featuredBoundary(
+    start: Instant,
+    recurrenceRule: String?,
+    live: Boolean,
+    now: Instant,
+    timezone: String,
+): Instant? {
+    if (live) return null
+    if (start.isAfter(now)) return start
+    if (recurrenceRule.isNullOrBlank()) return null
+    val next = nextOccurrenceInstant(start, recurrenceRule, now, timezone)
+    // A rule we cannot advance (malformed JSON, unknown freq) returns the
+    // start unchanged: that is in the past, and waking on it would spin the
+    // card's clock loop forever. No future boundary, no wake.
+    return next.takeIf { it.isAfter(now) }
 }
 
 /** Per-player share in whole cents, rounded to the nearest cent; 0 when there are no playing slots. */

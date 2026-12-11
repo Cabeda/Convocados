@@ -357,6 +357,7 @@ data class UpNextGame(
     val maxPlayers: Int,
     val playerCount: Int,
     val isRecurring: Boolean = false,
+    val recurrenceRule: String? = null,
     val status: String = "upcoming",
 )
 

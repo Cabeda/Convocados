@@ -71,6 +71,15 @@ fun EventRecap(
     /** The recap is showing the viewer's own pay row: `?action=pay` lands there instead of opening a dialog. */
     onPayRowShown: (Boolean) -> Unit = {},
     highlightPay: Boolean = false,
+    // Visit state hoisted to the caller: the recap renders at two different
+    // Column positions (recap-first vs after the next-game block), and state
+    // remembered here would reset when the placement flips mid-visit.
+    reported: String?,
+    onReportedChange: (String?) -> Unit,
+    open: Boolean?,
+    onOpenChange: (Boolean?) -> Unit,
+    justCompleted: Boolean,
+    onJustCompletedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pg = state.postGame
@@ -117,7 +126,6 @@ fun EventRecap(
     }
     val payTask = tasks.filterIsInstance<RecapTask.Pay>().firstOrNull()
     val scoreTask = tasks.filterIsInstance<RecapTask.AddScore>().firstOrNull()
-    var reported by remember(seenKey) { mutableStateOf<String?>(null) }
     val phase = recapPhase(
         RecapPhaseInput(
             nowMs = now, nextKickoffMs = nextKickoff, hasLastGame = lastGame != null, weekly = ev.isRecurring, cancelled = false,
@@ -125,8 +133,6 @@ fun EventRecap(
         ),
     )
 
-    var open by remember(seenKey) { mutableStateOf<Boolean?>(null) }
-    var justCompleted by remember(seenKey) { mutableStateOf(false) }
     val expanded = pending > 0 || justCompleted || (open ?: (phase == RecapPhase.Full))
     val showing = pg != null && lastGame != null && (phase == RecapPhase.Full || phase == RecapPhase.Strip)
     val reminderShown = pg != null && lastGame != null && phase == RecapPhase.Reminder && (payTask != null || reported != null || scoreTask != null)
@@ -149,11 +155,11 @@ fun EventRecap(
     val gameId = pg.gameConfig?.gameId
     val payFailed = res.getString(R.string.story_collect_error)
     val onPaid: (RecapTask.Pay) -> Unit = { task ->
-        if (gameId != null) viewModel.selfReportPaid(eventId, gameId, task.eventPlayerId, payFailed) { ok -> if (ok) justCompleted = true }
+        if (gameId != null) viewModel.selfReportPaid(eventId, gameId, task.eventPlayerId, payFailed) { ok -> if (ok) onJustCompletedChange(true) }
     }
     val onSaveScore: (Int, Int) -> Unit = { a, b ->
         val target = pg.latestHistoryId ?: pg.pendingGameId
-        if (target != null) { viewModel.saveScore(eventId, target, a, b); justCompleted = true }
+        if (target != null) { viewModel.saveScore(eventId, target, a, b); onJustCompletedChange(true) }
     }
 
     if (phase == RecapPhase.Reminder) {
@@ -161,7 +167,7 @@ fun EventRecap(
             if (scoreTask != null) ScoreReminder(pg.teamOneName.ifEmpty { ev.teamOneName }, pg.teamTwoName.ifEmpty { ev.teamTwoName }, scoreTask, onSaveScore, onOpenHistory)
             if (payTask != null || reported != null) RecapReminder(payTask, money, onPaid = { task ->
                 onPaid(task)
-                reported = res.getString(R.string.story_pay_reported, money(task.amount), task.payerName)
+                onReportedChange(res.getString(R.string.story_pay_reported, money(task.amount), task.payerName))
             }, reported = reported,
                 how = payTask?.let { payHowOf(pg.payerPaymentMethods, it.hasPaymentDetails, it.amount, pg.costCurrency) },
                 onOpenPayments = onOpenPayments, highlight = highlightPay)
@@ -233,10 +239,10 @@ fun EventRecap(
             payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency, highlightPay = highlightPay,
         ),
         expanded = expanded,
-        onToggle = { if (expanded) { open = false; justCompleted = false } else open = true },
+        onToggle = { if (expanded) { onOpenChange(false); onJustCompletedChange(false) } else onOpenChange(true) },
         formatMoney = money,
         onSaveScore = onSaveScore,
-        onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); justCompleted = true } },
+        onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); onJustCompletedChange(true) } },
         onPaid = onPaid,
         onOpenPayments = onOpenPayments, rankingLink = rankingLink, shareLink = shareLink, onOpenHistory = onOpenHistory,
         modifier = modifier.testTag("event-recap"),
