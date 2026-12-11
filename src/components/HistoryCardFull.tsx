@@ -1492,7 +1492,8 @@ export function HistoryCardFull({
                           {/* MVP vote crown */}
                           {mvpState && isParticipantInGame && mvpState.isVotingOpen && row.participant && row.participant.id !== `name:${userName ?? ""}` ? (
                             <Tooltip title={mvpState.hasVoted ? t("mvpChangeVote") : t("voteMvp")}>
-                              <IconButton size="small" onClick={(e) => row.participant && handleVote(row.participant!, e)}
+                              <IconButton size="small"
+                                onClick={(e) => { if (row.participant) void handleVote(row.participant, e); }}
                                 disabled={votingFor !== null}
                                 sx={{ p: 0, minWidth: 0 }}>
                                 {row.isMvp ? (
