@@ -28,9 +28,10 @@ interface OccurrenceGameRow {
   eventId: string;
   dateTime: Date;
   createdAt: Date;
+  status: string;
 }
 
-const OCCURRENCE_GAME_SELECT = { id: true, eventId: true, dateTime: true, createdAt: true } as const;
+const OCCURRENCE_GAME_SELECT = { id: true, eventId: true, dateTime: true, createdAt: true, status: true } as const;
 
 interface OccurrenceHistoryRow {
   id: string;
@@ -122,7 +123,17 @@ function chooseOccurrenceGame(
       g.dateTime.getTime() > occurrenceDt.getTime() &&
       g.dateTime.getTime() < event.dateTime.getTime(),
   );
-  if (movedForward.length === 1) return movedForward[0].id;
+  if (movedForward.length === 1) {
+    // Never cross an intervening occurrence: a snapshot-only predecessor with
+    // a genuinely newer played history before the moved Game is an orphaned
+    // row, not the drifted one. The drift case has no history strictly
+    // between (the advance's snapshot sits at or after the moved Game).
+    const movedAt = movedForward[0].dateTime.getTime();
+    const intervening = histories.some(
+      (h) => h.dateTime.getTime() > occurrenceDt.getTime() && h.dateTime.getTime() < movedAt,
+    );
+    return intervening ? null : movedForward[0].id;
+  }
   // More than one Game between the history and the current occurrence: the
   // history cannot be attributed to one of them, so stay on the snapshot bridge.
   if (movedForward.length > 1) return null;
@@ -150,6 +161,11 @@ function chooseOccurrenceGame(
   // materialised after this occurrence's history was saved.
   const current = forEvent.find((g) => g.id === event.currentGameId);
   if (!current || current.dateTime.getTime() !== event.dateTime.getTime()) return null;
+  // An occurrence whose Game is off its own time may only adopt a Game that
+  // has been played: the next occurrence's upcoming Game belongs to that
+  // occurrence, and adopting it would seat its fresh roster on an old,
+  // Game-less history.
+  if (current.status !== "played") return null;
   if (current.dateTime.getTime() <= occurrenceDt.getTime()) return current.id;
   const advancedPast = occurrenceCreatedAt !== null &&
     histories.some(

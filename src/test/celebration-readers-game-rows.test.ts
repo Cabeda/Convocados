@@ -661,6 +661,94 @@ describe("a case-variant duplicate name cannot take the drawn player's seat", ()
     const after = await (await getMvp(ctx({ id: event.id, historyId: history.id }))).json();
     expect(after.participants.find((p: { name: string }) => p.name === "SAM").voteCount).toBe(1);
     expect(after.participants.find((p: { name: string }) => p.name === "Sam").voteCount).toBe(0);
+
+    // The batched history-list summary must tell the same story: two drawn
+    // case variants, SAM's tally on SAM, not a lowercase-collapsed entry.
+    const list = await (await getHistoryList(ctx({ id: event.id }))).json();
+    const card = list.data.find((e: { id: string }) => e.id === history.id).mvp;
+    const cardNames = card.participants.map((p: { name: string }) => p.name);
+    expect(cardNames).toEqual(expect.arrayContaining(["Sam", "SAM"]));
+    expect(card.participants.find((p: { name: string }) => p.name === "SAM").voteCount).toBe(1);
+    expect(card.participants.find((p: { name: string }) => p.name === "Sam").voteCount).toBe(0);
+    expect(card.participants.length).toBe(after.participants.length);
+  });
+});
+
+describe("a legacy history never adopts a Game it did not play", () => {
+  it("refuses the next occurrence's upcoming roster on a Game-less old history", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-legacy", name: "Olga", email: "ol@test" } });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-legacy", name: "Ana", email: "al@test" } });
+    const eveUser = await prisma.user.create({ data: { id: "u-eve-legacy", name: "Eve", email: "el@test" } });
+    const next = new Date(Date.now() + 5 * 86_400_000);
+    const event = await prisma.event.create({
+      data: {
+        title: "Legacy then next", location: "Pitch", ownerId: owner.id, isRecurring: true, mvpEnabled: true,
+        dateTime: next, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    // H: played history with NO Game at its time; its frozen snapshot names Ana.
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana", order: 0 }] },
+          { team: "Lions", players: [{ name: "Bob", order: 0 }] },
+        ]),
+      },
+    });
+    // The series advanced: currentGameId is the NEXT occurrence's upcoming Game,
+    // with Eve drawn and durable rows.
+    const nextGame = await prisma.game.create({
+      data: { eventId: event.id, dateTime: next, status: "upcoming", teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const eve = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Eve", userId: eveUser.id } });
+    await prisma.gameParticipant.create({
+      data: { gameId: nextGame.id, eventPlayerId: eve.id, team: "Foxes", slot: 0, order: 0, status: "active" },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: nextGame.id } });
+
+    const occurrence = { id: event.id, dateTime: next, currentGameId: nextGame.id };
+    const latestHistory = { id: history.id, dateTime: kickoff, teamsSnapshot: history.teamsSnapshot };
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: eveUser.id, name: "Eve" }, event: occurrence, latestHistory,
+    })).toBe(false);
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: anaUser.id, name: "Ana" }, event: occurrence, latestHistory,
+    })).toBe(true);
+    const mvp = await (await getMvp(ctx({ id: event.id, historyId: history.id }))).json();
+    expect(mvp.participants.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bob"]);
+  });
+
+  it("does not let a snapshot predecessor adopt a later occurrence's drifted Game", async () => {
+    const seed = await seedAdvancedPastDrift();
+    // A snapshot-only predecessor before the drifted occurrence.
+    const predecessor = new Date(kickoff.getTime() - 7 * 86_400_000);
+    const prevHistory = await prisma.gameHistory.create({
+      data: {
+        eventId: seed.eventId, dateTime: predecessor, status: "played", scoreOne: 0, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Lou", order: 0 }] },
+          { team: "Lions", players: [{ name: "Max", order: 0 }] },
+        ]),
+      },
+    });
+    const louUser = await prisma.user.create({ data: { id: "u-lou", name: "Lou", email: "lou@test" } });
+    await prisma.eventPlayer.create({ data: { eventId: seed.eventId, name: "Lou", userId: louUser.id } });
+
+    const event = { id: seed.eventId, dateTime: seed.next, currentGameId: seed.nextGameId };
+    // The drifted Game's player (Ana) must not own the predecessor's seat.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: seed.ana, name: "Ana" }, event,
+      latestHistory: { id: prevHistory.id, dateTime: predecessor, teamsSnapshot: prevHistory.teamsSnapshot },
+    })).toBe(false);
+    // The predecessor's snapshot player still reads through the bridge.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: louUser.id, name: "Lou" }, event,
+      latestHistory: { id: prevHistory.id, dateTime: predecessor, teamsSnapshot: prevHistory.teamsSnapshot },
+    })).toBe(true);
   });
 });
 

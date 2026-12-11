@@ -79,6 +79,16 @@ export async function buildMvpSummaries(
       })
     : [];
   const playerByName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
+  // Vote rows are keyed by the endpoint's resolution (Player id, else
+  // EventPlayer id, else name:) — resolve both or tallies for
+  // EventPlayer-only participants land on no ballot entry.
+  const eventPlayers = nameList.length
+    ? await prisma.eventPlayer.findMany({
+        where: { eventId: event.id, name: { in: nameList } },
+        select: { id: true, name: true },
+      })
+    : [];
+  const eventPlayerByName = new Map(eventPlayers.map((p) => [p.name, p]));
 
   // Same eligible-voter seam as the post-game banner and GET …/mvp.
   const voterCountByEntry = await settledGameEligibleVotersByOccurrence(
@@ -162,11 +172,12 @@ export async function buildMvpSummaries(
     const seen = new Set<string>();
     const participants: MvpSummary["participants"] = [];
     for (const n of names) {
-      const key = n.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const match = playerByName.get(key);
-      const id = match ? match.id : `name:${n}`;
+      // Dedupe by resolved id, not normalized name: two drawn case-variant
+      // accounts (Sam, SAM) are separate participants.
+      const match = playerByName.get(n.toLowerCase());
+      const id = match ? match.id : (eventPlayerByName.get(n)?.id ?? `name:${n}`);
+      if (seen.has(id)) continue;
+      seen.add(id);
       participants.push({ id, name: match?.name ?? n, voteCount: tallyByName.get(id) ?? 0 });
     }
     // Eligible voters come from the shared seam, not a second name match.
