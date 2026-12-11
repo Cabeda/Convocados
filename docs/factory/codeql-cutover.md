@@ -11,7 +11,16 @@ with default queries, remote threats, no path exclusions, weekly scans and
 standard runners. JavaScript/TypeScript API aliases do not require duplicate
 scans. Required `Analyze (javascript-typescript)` remains bound to GitHub Actions
 App 15368; CI, PR Links Issue, Factory Review and code-scanning severity rules
-are unchanged. Adding Kotlin/Swift scanning is separate work.
+are unchanged. Swift scanning is separate work.
+
+`java-kotlin` is the fourth leg, and the only one that is compiled rather than
+read. `build-mode: none` extracts Java only, so on a Kotlin-only Android app it
+finds no code at all and reports "No Java/Kotlin code found" — the failure that
+kept `android-app/` unscanned. It therefore uses `build-mode: manual` and runs
+`:app:assembleDebug :wear:assembleDebug` between `init` and `analyze`, with the
+same placeholder `google-services.json` and `local.properties` the CI Android
+jobs write. A leg that has to compile cannot be reasoned about statically: read
+`Analyze (java-kotlin)` on the head before trusting it.
 
 ## Preparation and proof
 
