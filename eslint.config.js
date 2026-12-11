@@ -154,6 +154,13 @@ export default tseslint.config(
   // Pinned by src/test/money-guardrail.test.ts, which fails if this block is
   // deleted or de-scoped. `toFixed` is matched at precision 2 only: rating maths
   // uses 3, percentages 0 and coordinates 6, and those are not money.
+  //
+  // The same block bans minting an absolute URL from the request's own origin.
+  // Behind a reverse proxy (Fly) `new URL(request.url).origin` is the app's
+  // internal address; it was baked into stored notification links, so prod
+  // pushes opened http://localhost:4321. Links stay root-relative, or take the
+  // canonical base from BETTER_AUTH_URL. Pinned by
+  // src/test/request-origin-guardrail.test.ts.
   {
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["src/lib/money.ts", "src/test/**"],
@@ -178,6 +185,16 @@ export default tseslint.config(
           selector: "TemplateElement[value.raw=/[€£]/]",
           message:
             "One money format: the currency symbol lives in src/lib/money.ts. Render money with formatMoney.",
+        },
+        {
+          selector: "MemberExpression[object.type='NewExpression'][object.callee.name='URL'][object.arguments.0.object.name=/^(request|req)$/][object.arguments.0.property.name='url'][property.name=/^(origin|host|hostname)$/]",
+          message:
+            "Never mint a URL from the request's own origin: behind Fly's proxy it is http://localhost:4321, and that is how production notification links opened localhost. Use a root-relative path, or BETTER_AUTH_URL for an absolute one.",
+        },
+        {
+          selector: "VariableDeclarator[id.type='ObjectPattern'][init.type='NewExpression'][init.callee.name='URL'][init.arguments.0.object.name=/^(request|req)$/][init.arguments.0.property.name='url']",
+          message:
+            "Never mint a URL from the request's own origin: destructuring new URL(request.url) reaches the internal http://localhost:4321 address behind Fly's proxy. Use a root-relative path, or BETTER_AUTH_URL for an absolute one.",
         },
       ],
     },

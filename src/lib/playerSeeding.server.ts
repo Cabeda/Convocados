@@ -550,7 +550,6 @@ export async function resetCandidate(
   candidateName: string,
   actorName: string | null,
   actorId: string | null,
-  originUrl?: string,
 ): Promise<RecordVoteResult> {
   const ctx = await loadContext(eventId, "");
   let candidate = ctx.roster.find((p) => sameName(p.name, candidateName));
@@ -623,14 +622,12 @@ export async function resetCandidate(
     data: { rating: row!.rating, ratingMu: row!.mu, ratingSigma: DEFAULT_SIGMA },
   });
   logEvent(eventId, "know_player_reset", actorName, actorId, { player: candidate.name, rerank: true });
-  if (originUrl) {
-    const event = await prisma.event.findUnique({
-      where: { id: eventId },
-      select: { id: true, title: true, ownerId: true, eloEnabled: true },
-    });
-    if (event) {
-      await notifyKnowPlayer(event, candidate.name, `${originUrl}/events/${eventId}`, { force: true }).catch(() => {});
-    }
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, title: true, ownerId: true, eloEnabled: true },
+  });
+  if (event) {
+    await notifyKnowPlayer(event, candidate.name, `/events/${eventId}`, { force: true }).catch(() => {});
   }
   return { ok: true, next: await nextComparison(eventId, { userId: actorId ?? "", name: actorName ?? "", isManager: true }) };
 }
