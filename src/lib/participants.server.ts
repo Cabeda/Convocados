@@ -265,26 +265,24 @@ async function settledGameEventPlayer(
   });
 
   if (game) {
-    const onTeams = await prisma.gameParticipant.findFirst({
-      where: { ...activeParticipantsWhere(game.id), eventPlayer: { userId } },
-      select: { eventPlayer: { select: { id: true, name: true } } },
+    // Row-based seat, identical predicate to the batched seats
+    // (drawnParticipants): the viewer's own participant row must be among
+    // the drawn rows — carrying a team when any side is assigned, else
+    // matching the complete frozen lineup. A normalized-name collision
+    // (Sam drawn, SAM undrawn on another account) must not admit the
+    // undrawn account by name string.
+    const gameParticipants = await prisma.gameParticipant.findMany({
+      where: activeParticipantsWhere(game.id),
+      select: { team: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
     });
-    // Once the game has a settled lineup, the drawn teams are the authority:
-    // being on the roster is not the same as having played this game. The
-    // lineup reads GameParticipant.team; the frozen snapshot is only its
-    // legacy fallback. Keyed by the Game settledGame just resolved, so a
-    // datetime edit cannot point the lineup at another occurrence.
-    const playedNames = new Set(
-      (await occurrenceRoster(event.id, {
-        gameId: game.id,
-        historyId: latestHistory?.id,
-        dateTime: occurrenceDt,
-        teamsSnapshot: latestHistory?.teamsSnapshot,
-      })).playedNames.map(normalizeName),
-    );
-    if (onTeams && (playedNames.size === 0 || playedNames.has(normalizeName(onTeams.eventPlayer.name)))) {
-      return onTeams.eventPlayer;
-    }
+    const frozen = latestHistory?.lineupNames
+      ?? parseTeamsSnapshot(latestHistory?.teamsSnapshot ?? null)?.flatMap((t) => t.players) ?? [];
+    const drawn = drawnParticipants({
+      participants: gameParticipants,
+      frozenNames: new Set(frozen.map(normalizeName)),
+    } as SettledOccurrenceRoster);
+    const me = drawn.find((p) => p.eventPlayer.userId === userId);
+    if (me) return me.eventPlayer;
 
     if (includePayments) {
       const onRoll = await prisma.gamePayment.findFirst({
