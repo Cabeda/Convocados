@@ -132,7 +132,7 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
   });
   for (const h of histories) {
     const teams = parseTeamsSnapshot(h.teamsSnapshot);
-    if (!teams?.some((t) => t.players.some((p) => p.name === name))) continue;
+    if (!teams?.some((t) => t.players.some((p) => ((p as unknown) === name || (p as { name?: string }).name === name)))) continue;
     const game = await prisma.game.findFirst({
       where: { eventId, dateTime: h.dateTime },
       select: { id: true },
