@@ -1621,7 +1621,10 @@ export const openApiSpec = {
       get: {
         summary: "Get known player names for autocomplete",
         tags: ["Players"],
-        parameters: [eventIdParam],
+        parameters: [
+          eventIdParam,
+          { name: "q", in: "query", required: false, schema: { type: "string" }, description: "Filter names server-side (accent/case-insensitive substring) before the cap" },
+        ],
         responses: { "200": { description: "List of known player names" } },
       },
     },

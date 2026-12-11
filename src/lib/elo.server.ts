@@ -98,11 +98,21 @@ export async function processGame(
       },
     });
 
-    // EventPlayer caches the rating as an MCP/crew fallback — keep it in sync
-    // (rows may not exist yet, so an update-only mirror never creates one).
+    // EventPlayer caches rating + record as an MCP/crew fallback — keep it in
+    // sync (rows may not exist yet, so an update-only mirror never creates one).
+    // Absolute values from the pre-update row: replay resets PlayerRating to
+    // zero first, so increments here would drift from the replayed totals.
     await prisma.eventPlayer.updateMany({
       where: { eventId, name: update.name },
-      data: { rating: update.newRating, ratingMu: update.mu, ratingSigma: update.sigma },
+      data: {
+        rating: update.newRating,
+        ratingMu: update.mu,
+        ratingSigma: update.sigma,
+        gamesPlayed: r.gamesPlayed + 1,
+        wins: r.wins + (isWin ? 1 : 0),
+        draws: r.draws + (isDraw ? 1 : 0),
+        losses: r.losses + (!isWin && !isDraw ? 1 : 0),
+      },
     });
   }
 
@@ -193,12 +203,19 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
       .map((r) => [r.name, r.initialRating])
   );
 
-  // Reset all ratings and processed flags
+  // Reset all ratings and processed flags. The EventPlayer counters are a
+  // mirror of this replay, so they must start from zero too — otherwise a
+  // player dropped from a lineup keeps the games/wins the mirror wrote
+  // (their PlayerRating row is gone, so nothing else can correct it).
   await prisma.$transaction([
     prisma.playerRating.deleteMany({ where: { eventId } }),
     prisma.gameHistory.updateMany({
       where: { eventId },
       data: { eloProcessed: false },
+    }),
+    prisma.eventPlayer.updateMany({
+      where: { eventId },
+      data: { gamesPlayed: 0, wins: 0, draws: 0, losses: 0 },
     }),
   ]);
 

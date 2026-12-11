@@ -66,6 +66,7 @@ const event = {
   longitude: -8.61,
   timezone: "UTC",
   ownerId: "owner-1",
+  eloEnabled: true,
 };
 
 const cost = {
@@ -467,7 +468,407 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[]}
       />,
     );
+    // Untracked games already have a settlement answer: each pays their own share.
+    expect(screen.getByText("Each player pays their own share")).toBeInTheDocument();
+    expect(screen.queryByText("Who paid this game?")).not.toBeInTheDocument();
+  });
+
+  it("names the payer on the config control when someone already paid", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={{ ...baseEntry, paymentConfig: { gameId: "g-1", mode: "tracked", payerName: "Cabeda", payerIsPlayer: true, hasCost: true, rows: [] } }}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[]}
+      />,
+    );
+    expect(screen.getByText("Paid by Cabeda")).toBeInTheDocument();
+    expect(screen.queryByText("Who paid this game?")).not.toBeInTheDocument();
+  });
+
+  it("asks who paid only when a tracked game has no payer yet", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={{ ...baseEntry, paymentConfig: { gameId: "g-1", mode: "tracked", payerName: null, payerIsPlayer: false, hasCost: true, rows: [] } }}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[]}
+      />,
+    );
     expect(screen.getByText("Who paid this game?")).toBeInTheDocument();
+  });
+
+  it("lets a manager trigger a rating re-evaluation for a player from a history row", async () => {
+    const fetchMock = mockFetchSequence({
+      "POST /api/events/evt-1/know-player/reset": { ok: true },
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    // Confirm dialog (mirrors the roster flow), then the reset POST fires.
+    expect(screen.getAllByText("Request re-rank").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+      const post = calls.find(([u, i]) => u.includes("/know-player/reset") && (i?.method ?? "GET") === "POST");
+      expect(post).toBeDefined();
+      expect(JSON.parse(post![1].body as string)).toEqual({ candidateName: "TF" });
+    });
+  });
+
+  it("hides the rating re-evaluation trigger for non-managers and veterans", () => {
+    renderCard({}, undefined, { playerRatings: [{ name: "TF", rating: 1000, gamesPlayed: 1 }] });
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+
+    cleanup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1400, gamesPlayed: 10 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the trigger when ratings are off, so the server's 403 is unreachable", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={{ ...event, eloEnabled: false }}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  // Regression: the ratings list used to be one capped page ordered by rating, so a
+  // player below the top 20 read as "0 games" — the control offered a reset the server
+  // refuses (400) for a veteran, and the reset copy ("rating returns to 1000") for a
+  // 1-game player the server actually re-ranks from their current rating.
+  it("reads a player past the first ratings page correctly (veteran is hidden)", () => {
+    const filler = Array.from({ length: 30 }, (_, i) => ({
+      name: `Filler ${i}`, rating: 2000 - i, gamesPlayed: 5,
+    }));
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[...filler, { name: "TF", rating: 900, gamesPlayed: 9 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  it("gives a 1-game player past the first ratings page the re-rank copy, not the reset copy", async () => {
+    const filler = Array.from({ length: 30 }, (_, i) => ({
+      name: `Filler ${i}`, rating: 2000 - i, gamesPlayed: 5,
+    }));
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[...filler, { name: "TF", rating: 900, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    const titles = screen.getAllByText("Request re-rank");
+    expect(titles.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/rating returns to 1000/i)).not.toBeInTheDocument();
+  });
+
+  // Review round 2: a failed ratings load left playerRatings empty, so every row
+  // read as 0 games and the destructive reset copy appeared for veterans.
+  it("offers no re-rank control when the ratings list failed to load", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[]}
+        ratingsUnavailable
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank .* again/i })).not.toBeInTheDocument();
+  });
+
+  // Review round 2: the reset deletes the candidate's votes, and the deck cannot
+  // serve the voter their own row — so the manager's own row must not offer it.
+  it("offers no re-rank control on the manager's own row", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="TF"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  // Review round 3: a linked row keeps the ledger name it was played under, so the
+  // name alone cannot identify the viewer. The account id wins, as in findSelfRosterRow.
+  it("recognises the viewer's own row by account id when the ledger name differs", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="José Cabeda"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: "u-1" }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  it("does not claim another account's linked row that happens to share the viewer's name", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="TF"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: "someone-else" }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+  });
+
+  // Review round 4: the id-only branch dropped the name fallback for every signed-in
+  // manager, so an unlinked row carrying their own name (imported/organizer-added)
+  // offered the destructive reset again.
+  it("recognises its own UNLINKED row by name even when the viewer has an account", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Cabeda"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: null }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    // The row is unlinked, so the name decides: "TF" is not the viewer.
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+  });
+
+  it("hides the control on the viewer's unlinked row that carries their own name", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="TF"
+        viewerId="u-1"
+        eventPlayers={[{ id: "p1", name: "TF", userId: null }]}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+  });
+
+  // Review round 4: confirming could land a reset and then close the deck with no
+  // word when no comparison can be asked for outside the upcoming roster.
+  // Review round 6: a 400 from the reset is not only the "too many games" refusal.
+  // A player who left the group keeps a rating row and their snapshot rows, so the
+  // server answers "not in this game" — the card used to relabel that as the games
+  // refusal, after closing the dialog and reporting it screens above the row.
+  it("shows the server's own reason and keeps the confirm open when the reset refuses", async () => {
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && u.includes("/know-player/reset")) {
+        return new Response(JSON.stringify({ error: "That player is not in this game." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+
+    expect(await screen.findByText("That player is not in this game.")).toBeInTheDocument();
+    // Not relabelled, and the confirm is still open so the message sits where the tap was.
+    expect(screen.queryByText(/too many games/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Request re-rank" })).toBeInTheDocument();
+  });
+
+  it("says the re-rank was requested when the deck has nothing to ask", async () => {
+    globalThis.fetch = mockFetchSequence({
+      "POST /api/events/evt-1/know-player/reset": { ok: true },
+      "GET /api/events/evt-1/know-player": { done: true },
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+    expect(await screen.findByText(/Re-rank requested for TF/i)).toBeInTheDocument();
   });
 
   it("hides the 'Who paid' config control when there is no cost", () => {

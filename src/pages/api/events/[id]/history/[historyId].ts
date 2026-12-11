@@ -11,7 +11,7 @@ import {
   eventMutationDenied,
   hasEventPasswordAccess,
 } from "../../../../../lib/eventAuthz.server";
-import { computeHistoryDeltas } from "./index";
+import { computeHistoryDeltas, initialRatingsMap } from "./index";
 import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../../lib/eventReadAccess.server";
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
@@ -147,6 +147,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       );
       eloUpdates = computeHistoryDeltas(
         historyRows.map((h) => ({ ...h, teamsSnapshot: served.get(h.id) ?? null })),
+        await initialRatingsMap(eventId),
       ).get(gh.id) ?? null;
     }
     // Resolve the source Game (same occurrence) so payments read from the

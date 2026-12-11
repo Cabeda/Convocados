@@ -7,6 +7,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest, ApiError } from "~/lib/api/client";
+import { fetchAllEventRatings } from "~/lib/api/eventRatings";
 import { useSession } from "~/lib/auth.client";
 import type { EventData } from "./event/types";
 import { HistoryCardFull, type HistoryCardFullEntry } from "./HistoryCardFull";
@@ -34,14 +35,18 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPublic, setIsPublic] = useState(false);
+  const [eloEnabled, setEloEnabled] = useState(false);
   const [timezone, setTimezone] = useState("UTC");
   const [eventLocation, setEventLocation] = useState("");
   const [eventLat, setEventLat] = useState<number | null>(null);
   const [eventLng, setEventLng] = useState<number | null>(null);
-  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string }[]>([]);
+  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string; userId?: string | null }[]>([]);
   const [cost, setCost] = useState<{ totalAmount: number; currency: string; payments: Array<{ playerName: string; amount: number; status: "paid" | "pending" }> } | null>(null);
   const [knownPlayers, setKnownPlayers] = useState<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }[]>([]);
   const [playerRatings, setPlayerRatings] = useState<{ name: string; rating: number; gamesPlayed: number }[]>([]);
+  // Unknown until the ratings request settles: an empty list during the fetch
+  // reads as "0 games" and would offer the destructive reset on every row.
+  const [ratingsUnavailable, setRatingsUnavailable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [matchEvents, setMatchEvents] = useState<MatchEventSummary[]>([]);
@@ -72,11 +77,12 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     setOwnerId(ev.ownerId ?? null);
     setIsAdmin(!!ev.isAdmin);
     setIsPublic(!!ev.isPublic);
+    setEloEnabled(!!ev.eloEnabled);
     setTimezone(ev.timezone || "UTC");
     setEventLocation(ev.location ?? "");
     setEventLat(ev.latitude ?? null);
     setEventLng(ev.longitude ?? null);
-    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })));
+    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string; userId?: string | null }) => ({ id: p.id, name: p.name, userId: p.userId ?? null })));
     setEntry(detail);
     setMatchEvents(detail.matchEvents ?? []);
     if (costBody) setCost(costBody as NonNullable<typeof cost>);
@@ -85,10 +91,11 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     const currentPlayers = (ev.players ?? []).map((p: { name: string; image?: string | null }) => ({ name: p.name, gamesPlayed: -1, userId: null, image: p.image ?? null }));
     Promise.all([
       apiRequest("GET /api/events/{id}/known-players", { params: { id: eventId } }).catch(() => ({ players: [] })),
-      apiRequest("GET /api/events/{id}/ratings", { params: { id: eventId } }).catch(() => ({ data: [] })),
-    ]).then(([kpBody, ratingsBody]) => {
+      fetchAllEventRatings(eventId).catch(() => null),
+    ]).then(([kpBody, ratingRows]) => {
+      // Unknown beats wrong: without counts the card must not offer a reset.
+      setRatingsUnavailable(ratingRows === null);
       const kp = kpBody as { players: Array<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }> };
-      const ratings = ratingsBody as { data: Array<{ name: string; rating: number; gamesPlayed: number }> };
       const allPlayersMap = new Map<string, { name: string; gamesPlayed: number; userId: string | null; image: string | null }>();
       currentPlayers.forEach((p: { name: string; gamesPlayed: number; userId: string | null; image: string | null }) => allPlayersMap.set(p.name.toLowerCase(), p));
       (kp.players ?? []).forEach((p: { name: string; gamesPlayed: number; userId?: string | null; image?: string | null }) => {
@@ -97,9 +104,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
         }
       });
       setKnownPlayers(Array.from(allPlayersMap.values()));
-      setPlayerRatings(
-        (ratings.data ?? []).map((r: { name: string; rating: number; gamesPlayed: number }) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })),
-      );
+      setPlayerRatings((ratingRows ?? []).map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
     });
   }, [eventId, historyId]);
 
@@ -111,6 +116,17 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
     }).catch(() => null)) as { events?: MatchEventSummary[] } | null;
     if (body) setMatchEvents(body.events ?? []);
   }, [eventId, historyId]);
+
+  /** Re-read the counts the re-rank gate depends on (a settled result moves them). */
+  const refreshRatings = useCallback(async () => {
+    try {
+      const rows = await fetchAllEventRatings(eventId);
+      setPlayerRatings(rows.map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
+      setRatingsUnavailable(false);
+    } catch {
+      setRatingsUnavailable(true);
+    }
+  }, [eventId]);
 
   const reloadEntry = useCallback(async () => {
     const updated = (await apiRequest("GET /api/events/{id}/history/{historyId}", {
@@ -228,17 +244,28 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
                 longitude: eventLng,
                 timezone,
                 ownerId,
+                eloEnabled,
               }}
               cost={cost}
-              onUpdate={(updated) => setEntry(updated)}
+              onUpdate={(updated) => {
+                const changedOutcome = entry && (entry.scoreOne !== updated.scoreOne
+                  || entry.scoreTwo !== updated.scoreTwo
+                  || entry.isFriendly !== updated.isFriendly
+                  || entry.eloProcessed !== updated.eloProcessed);
+                setEntry(updated);
+                // A settled result moves every player's count, which the re-rank gate reads.
+                if (changedOutcome) void refreshRatings();
+              }}
               onDelete={() => { window.location.href = `/events/${eventId}/history`; }}
               isAuthenticated={isAuthenticated}
               isOwner={isOwner}
               isAdmin={isAdmin}
               knownPlayers={knownPlayers}
               playerRatings={playerRatings}
+              ratingsUnavailable={ratingsUnavailable}
               userName={session?.user?.name ?? null}
               eventPlayers={eventPlayers}
+              viewerId={session?.user?.id ?? null}
               onPaymentsConfigSaved={load}
             />
           </Stack>

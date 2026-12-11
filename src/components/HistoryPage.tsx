@@ -15,6 +15,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest, ApiError } from "~/lib/api/client";
+import { fetchAllEventRatings } from "~/lib/api/eventRatings";
 import { useSession } from "~/lib/auth.client";
 import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
@@ -344,12 +345,16 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [knownPlayers, setKnownPlayers] = useState<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }[]>([]);
   const [playerRatings, setPlayerRatings] = useState<{ name: string; rating: number; gamesPlayed: number }[]>([]);
+  // Unknown until the ratings request settles: an empty list during the fetch
+  // reads as "0 games" and would offer the destructive reset on every row.
+  const [ratingsUnavailable, setRatingsUnavailable] = useState(true);
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPublic, setIsPublic] = useState(false);
+  const [eloEnabled, setEloEnabled] = useState(false);
   const [timezone, setTimezone] = useState("UTC");
   const [showAddHistorical, setShowAddHistorical] = useState(false);
-  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string }[]>([]);
+  const [eventPlayers, setEventPlayers] = useState<{ id: string; name: string; userId?: string | null }[]>([]);
   const [eventLocation, setEventLocation] = useState<string>("");
   const [eventLat, setEventLat] = useState<number | null>(null);
   const [eventLng, setEventLng] = useState<number | null>(null);
@@ -375,11 +380,12 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     setOwnerId(ev.ownerId ?? null);
     setIsAdmin(!!ev.isAdmin);
     setIsPublic(!!ev.isPublic);
+    setEloEnabled(!!ev.eloEnabled);
     setTimezone(ev.timezone || "UTC");
     setEventLocation(ev.location ?? "");
     setEventLat(ev.latitude ?? null);
     setEventLng(ev.longitude ?? null);
-    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string }) => ({ id: p.id, name: p.name })));
+    setEventPlayers((ev.players ?? []).map((p: { id: string; name: string; userId?: string | null }) => ({ id: p.id, name: p.name, userId: p.userId ?? null })));
     setHistory(hist.data);
     setNextCursor(hist.nextCursor);
     setHasMore(hist.hasMore);
@@ -393,10 +399,13 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     const currentPlayers = (ev.players ?? []).map((p: { name: string; image?: string | null }) => ({ name: p.name, gamesPlayed: -1, userId: null, image: p.image ?? null })); // -1 indicates current player
     Promise.all([
       apiRequest("GET /api/events/{id}/known-players", { params: { id: eventId } }).catch(() => ({ players: [] })),
-      apiRequest("GET /api/events/{id}/ratings", { params: { id: eventId } }).catch(() => ({ data: [] })),
-    ]).then(([kpBody, ratingsBody]) => {
+      // `null` marks a failed load. Setting the flag inside this catch would be
+      // overwritten by the settled state in the .then below.
+      fetchAllEventRatings(eventId).catch(() => null),
+    ]).then(([kpBody, ratingRows]) => {
+      // Unknown beats wrong: without counts the card must not offer a reset.
+      setRatingsUnavailable(ratingRows === null);
       const kp = kpBody as { players: Array<{ name: string; gamesPlayed: number; userId?: string | null; image?: string | null }> };
-      const ratings = ratingsBody as { data: Array<{ name: string; rating: number; gamesPlayed: number }> };
       // Combine current players with historical players, deduping by name
       const allPlayersMap = new Map<string, { name: string; gamesPlayed: number; userId: string | null; image: string | null }>();
       // Current players first (they get priority)
@@ -408,9 +417,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
         }
       });
       setKnownPlayers(Array.from(allPlayersMap.values()));
-      setPlayerRatings(
-        (ratings.data ?? []).map((r: { name: string; rating: number; gamesPlayed: number }) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed }))
-      );
+      setPlayerRatings((ratingRows ?? []).map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
     });
   }, [eventId]);
 
@@ -429,8 +436,26 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     setLoadingMore(false);
   };
 
+  /** Re-read the counts the re-rank gate depends on (a settled result moves them). */
+  const refreshRatings = useCallback(async () => {
+    try {
+      const rows = await fetchAllEventRatings(eventId);
+      setPlayerRatings(rows.map((r) => ({ name: r.name, rating: r.rating, gamesPlayed: r.gamesPlayed })));
+      setRatingsUnavailable(false);
+    } catch {
+      setRatingsUnavailable(true);
+    }
+  }, [eventId]);
+
   const handleUpdate = (updated: HistoryEntry) => {
+    const before = history.find((h) => h.id === updated.id);
     setHistory((prev) => prev.map((h) => h.id === updated.id ? updated : h));
+    // Settling or un-settling a game changes every player's count, so a stale
+    // list would show the reset copy for a player the server now re-ranks.
+    if (before && (before.scoreOne !== updated.scoreOne || before.scoreTwo !== updated.scoreTwo
+      || before.isFriendly !== updated.isFriendly || before.eloProcessed !== updated.eloProcessed)) {
+      void refreshRatings();
+    }
   };
 
   const handleDelete = (id: string) => {
@@ -515,6 +540,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
                       longitude: eventLng,
                       timezone,
                       ownerId,
+                      eloEnabled,
                     }}
                     cost={cost}
                     onUpdate={handleUpdate}
@@ -524,8 +550,10 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
                     isAdmin={isAdmin}
                     knownPlayers={knownPlayers}
                     playerRatings={playerRatings}
+                    ratingsUnavailable={ratingsUnavailable}
                     userName={session?.user?.name ?? null}
                     eventPlayers={eventPlayers}
+                    viewerId={session?.user?.id ?? null}
                     onPaymentsConfigSaved={load}
                     gameHref={`/events/${eventId}/games/${entry.id}`}
                   />
