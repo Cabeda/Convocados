@@ -88,6 +88,30 @@ describe("current-head review result", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("adopts the existing verdict's check when a later run stands down", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { parse } = await import("yaml");
+    const workflow = parse(readFileSync(".github/workflows/factory-reviewer.yml", "utf8"));
+    const script = workflow.jobs.publish.steps.find((step: { name?: string }) => step.name === "Publish current-head review check").with.script;
+    const create = vi.fn();
+    const run = new Function("require", "github", "context", "process", `return (async () => { ${script} })()`);
+    const files = new Map<string, unknown>([
+      [".factory-review/publish-outcome", "superseded"],
+      [".factory-review/superseded", "superseded"],
+      [".factory-review/covered-verdict", "approve"],
+    ]);
+    await run(
+      () => ({
+        existsSync: (path: string) => files.has(path),
+        readFileSync: (path: string) => files.get(path),
+      }),
+      { rest: { checks: { create } } },
+      { repo: { owner: "owner", repo: "repo" } },
+      { env: { EXPECTED_HEAD: "captured-head", SIGN_RESULT: "success", PR: "123" } },
+    );
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ head_sha: "captured-head", conclusion: "success" }));
+  });
+
   it("does not publish a check when the guard outcome is indeterminate", async () => {
     const { readFileSync } = await import("node:fs");
     const { parse } = await import("yaml");

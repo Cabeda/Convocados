@@ -639,7 +639,23 @@ jobs:
               fs.existsSync('.factory-review/superseded') ||
               outcome === 'superseded' || outcome === 'indeterminate';
             if (stoodDown) {
-              console.log('superseded: another run owns this head; not overwriting its check');
+              // Adopt the verdict the head already owns: a run that died
+              // between posting its signed comment and publishing the check
+              // would otherwise leave the head without its required check,
+              // and every later run would stand down without repairing it.
+              const coveredFile = '.factory-review/covered-verdict';
+              const covered = fs.existsSync(coveredFile)
+                ? fs.readFileSync(coveredFile, 'utf8').trim() : '';
+              if (covered === 'approve' || covered === 'refuse') {
+                await github.rest.checks.create({ ...context.repo, name: 'Factory Review',
+                  head_sha: process.env.EXPECTED_HEAD, status: 'completed',
+                  conclusion: covered === 'approve' ? 'success' : 'failure',
+                  output: { title: covered, summary: 'The signed verdict this head already owns; check republished by a later run.' }
+                });
+                console.log(`adopted the existing ${covered} verdict for this head`);
+              } else {
+                console.log('superseded: another run owns this head; not overwriting its check');
+              }
               return;
             }
             const verdict = fs.existsSync('.factory-review/verdict') ? fs.readFileSync('.factory-review/verdict', 'utf8').trim() : '';
