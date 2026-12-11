@@ -16,11 +16,32 @@ export const GET: APIRoute = async ({ request }) => {
   const cursor = url.searchParams.get("cursor") ?? undefined;
   const archived = url.searchParams.get("archived") === "true" || url.searchParams.get("archived") === "1";
 
+  // Keyset paging on (createdAt, id), not Prisma's `cursor`+`skip`: bulk rows
+  // share a createdAt, and the cursor row can be archived between two page
+  // requests — `cursor` then has nothing to seek to (or skips a neighbour),
+  // silently dropping a row. The anchor row is read unscoped by the archived
+  // filter for exactly that reason.
+  const anchor = cursor
+    ? await prisma.inAppNotification.findFirst({
+        where: { id: cursor, userId },
+        select: { id: true, createdAt: true },
+      })
+    : null;
   const notifications = await prisma.inAppNotification.findMany({
-    where: { userId, archivedAt: archived ? { not: null } : null },
+    where: {
+      userId,
+      archivedAt: archived ? { not: null } : null,
+      ...(anchor
+        ? {
+            OR: [
+              { createdAt: { lt: anchor.createdAt } },
+              { createdAt: anchor.createdAt, id: { lt: anchor.id } },
+            ],
+          }
+        : {}),
+    },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     select: { id: true, type: true, title: true, body: true, url: true, eventId: true, readAt: true, createdAt: true },
   });
 

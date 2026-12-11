@@ -151,6 +151,62 @@ describe("GET /api/me/notifications pagination and archived view", () => {
     expect(page2.nextCursor).toBeNull();
   });
 
+  it("breaks timestamp ties on id so pages never overlap", async () => {
+    // createMany stamps @default(now()) once per statement, so an organizer's
+    // bulk rows routinely share a createdAt: the tiebreak is the paging.
+    const at = new Date("2026-01-05T10:00:00Z");
+    await testPrisma.inAppNotification.createMany({
+      data: ["tie-a", "tie-b", "tie-c"].map((body) => ({
+        userId, type: "player_joined", title: "Game", body, createdAt: at,
+      })),
+    });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 3; i++) {
+      const page = await (await GET(getCtx(`?limit=2${cursor ? `&cursor=${cursor}` : ""}`))).json();
+      seen.push(...page.notifications.map((n: any) => n.body));
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toHaveLength(3);
+    expect(new Set(seen).size).toBe(3);
+    expect(seen.sort()).toEqual(["tie-a", "tie-b", "tie-c"]);
+  });
+
+  it("still pages when the cursor row was archived, in both views", async () => {
+    const rows = await Promise.all(["c1", "c2", "c3"].map((body, i) =>
+      testPrisma.inAppNotification.create({
+        data: { userId, type: "player_joined", title: "Game", body, createdAt: new Date(2026, 0, 10 + i) },
+      })));
+    const page1 = await (await GET(getCtx("?limit=1"))).json();
+    expect(page1.notifications.map((n: any) => n.body)).toEqual(["c3"]);
+    // Archive the cursor row itself, then page past it.
+    await testPrisma.inAppNotification.update({
+      where: { id: rows[2].id }, data: { archivedAt: new Date(), readAt: new Date() },
+    });
+    const page2 = await (await GET(getCtx(`?limit=1&cursor=${page1.nextCursor}`))).json();
+    // The cursor row left the inbox, so the inbox shows the rows below it in
+    // ORDER — never the archived one, and never a restart from the top.
+    expect(page2.notifications.map((n: any) => n.body)).toEqual(["c2"]);
+    const archived = await (await GET(getCtx(`?archived=true&limit=1&cursor=${page1.nextCursor}`))).json();
+    expect(archived.notifications.map((n: any) => n.body)).toEqual([]);
+  });
+
+  it("clamps an unusable limit instead of failing", async () => {
+    await testPrisma.inAppNotification.createMany({
+      data: Array.from({ length: 3 }, (_, i) => ({
+        userId, type: "player_joined", title: "Game", body: `l${i}`, createdAt: new Date(2026, 1, 1 + i),
+      })),
+    });
+    for (const bad of ["abc", "0", "-5", "1000"]) {
+      const res = await GET(getCtx(`?limit=${bad}`));
+      expect(res.status, `limit=${bad}`).toBe(200);
+      const page = await res.json();
+      expect(page.notifications.length, `limit=${bad}`).toBeGreaterThan(0);
+      expect(page.notifications.length, `limit=${bad}`).toBeLessThanOrEqual(50);
+    }
+  });
+
   it("hides archived rows from the inbox and shows them in the archived view", async () => {
     const inbox = await testPrisma.inAppNotification.create({
       data: { userId, type: "player_joined", title: "Game", body: "in inbox" },
@@ -227,6 +283,42 @@ describe("POST /api/me/notifications archive actions", () => {
   it("rejects an unknown action and malformed ids", async () => {
     expect((await POST(postCtx({ action: "delete" }))).status).toBe(400);
     expect((await POST(postCtx({ action: "archive", ids: "n1" }))).status).toBe(400);
+  });
+
+  it("never archives or restores another user's rows with no ids", async () => {
+    const other = "user-notif-other-1";
+    await testPrisma.user.create({ data: { id: other, name: "Other", email: "other@test.com" } });
+    const mine = await testPrisma.inAppNotification.create({
+      data: { userId, type: "player_joined", title: "Game", body: "mine" },
+    });
+    const theirsUnread = await testPrisma.inAppNotification.create({
+      data: { userId: other, type: "player_joined", title: "Game", body: "theirs unread" },
+    });
+    const theirsArchived = await testPrisma.inAppNotification.create({
+      data: { userId: other, type: "player_left", title: "Game", body: "theirs archived", archivedAt: new Date() },
+    });
+
+    // Clear inbox: the caller's rows only.
+    expect((await POST(postCtx({ action: "archive" }))).status).toBe(200);
+    const afterArchive = await testPrisma.inAppNotification.findMany({
+      where: { id: { in: [mine.id, theirsUnread.id, theirsArchived.id] } },
+      select: { id: true, archivedAt: true },
+    });
+    const byId = new Map(afterArchive.map((r) => [r.id, r.archivedAt]));
+    expect(byId.get(mine.id)).not.toBeNull();
+    expect(byId.get(theirsUnread.id)).toBeNull();
+    expect(byId.get(theirsArchived.id)).not.toBeNull();
+
+    // Restore all: again only the caller's.
+    expect((await POST(postCtx({ action: "unarchive" }))).status).toBe(200);
+    const afterRestore = await testPrisma.inAppNotification.findMany({
+      where: { id: { in: [mine.id, theirsUnread.id, theirsArchived.id] } },
+      select: { id: true, archivedAt: true },
+    });
+    const restored = new Map(afterRestore.map((r) => [r.id, r.archivedAt]));
+    expect(restored.get(mine.id)).toBeNull();
+    expect(restored.get(theirsUnread.id)).toBeNull();
+    expect(restored.get(theirsArchived.id)).not.toBeNull();
   });
 
   it("never archives another user's notification", async () => {

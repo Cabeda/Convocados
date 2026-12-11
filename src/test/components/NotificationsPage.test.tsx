@@ -241,7 +241,7 @@ describe("NotificationsPage", () => {
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ ids: ["n3"] });
   });
 
-  it("keeps an action taken while Load more is in flight", async () => {
+  it("discards the page when an action lands while Load more is in flight", async () => {
     let releasePage2: ((value: Response) => void) | undefined;
     const page2 = new Promise<Response>((resolve) => {
       releasePage2 = resolve;
@@ -260,11 +260,65 @@ describe("NotificationsPage", () => {
     releasePage2!(new Response(JSON.stringify(feed({ rows: [
       { id: "n3", type: "player_left", title: "Sunday League", body: "page two late", url: null, readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: null },
     ] })), { status: 200, headers: JSON_HEADERS }));
-    expect(await screen.findByText("page two late")).toBeInTheDocument();
-    // The archived row is not resurrected by the stale page, and the page-1
-    // row that was already read stays read.
+    // The page predates the archive, so it is dropped whole rather than
+    // merged: its rows may already be gone server-side. The user can Load
+    // more again; the archived row never comes back.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("cursor="))).toHaveLength(1));
+    expect(screen.queryByText("page two late")).not.toBeInTheDocument();
     expect(screen.queryByText("You were nominated as captain of Old Bones")).not.toBeInTheDocument();
     expect(screen.getByText("Ana joined")).toBeInTheDocument();
+  });
+
+  it("drops a page that was in flight when the inbox was cleared", async () => {
+    let releasePage: ((value: Response) => void) | undefined;
+    const held = new Promise<Response>((resolve) => { releasePage = resolve; });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ nextCursor: "n2", hasMore: true })), { status: 200, headers: JSON_HEADERS }))
+      .mockReturnValueOnce(held)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({ rows: [], unreadCount: 0, archivedCount: 2 })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Clear inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear inbox" }));
+    expect(await screen.findByText("You are all caught up")).toBeInTheDocument();
+
+    // The pre-clear page still carries rows the server has since archived.
+    releasePage!(new Response(JSON.stringify(feed({
+      rows: [
+        { id: "n9", type: "player_left", title: "Friday Futsal", body: "cleared row", url: null, readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: "e1" },
+      ],
+      unreadCount: 1, nextCursor: null,
+    })), { status: 200, headers: JSON_HEADERS }));
+
+    // Nothing resurrects: the stale page is dropped whole.
+    await waitFor(() => expect(screen.queryByText("cleared row")).not.toBeInTheDocument());
+    expect(screen.getByText("You are all caught up")).toBeInTheDocument();
+  });
+
+  it("does not inflate the header's unread total when a page is appended", async () => {
+    // The GET's unreadCount is the inbox-wide total, so page 2's unread rows
+    // are already in it. Adding them would leave a phantom "Mark all read"
+    // with every visible row read.
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({
+        rows: [{ id: "n2", type: "player_joined", title: "Friday Futsal", body: "Ana joined", url: null, readAt: "2026-10-26T10:00:00.000Z", createdAt: "2026-10-26T10:00:00.000Z", eventId: "e1" }],
+        unreadCount: 0, nextCursor: "n2", hasMore: true,
+      })), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(feed({
+        rows: [{ id: "n3", type: "player_left", title: "Sunday League", body: "page two row", url: null, readAt: null, createdAt: "2026-10-25T10:00:00.000Z", eventId: "e1" }],
+        unreadCount: 0, nextCursor: null,
+      })), { status: 200, headers: JSON_HEADERS }));
+
+    renderWithTheme(<NotificationsPage />);
+    expect(await screen.findByText("Ana joined")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("page two row")).toBeInTheDocument();
+    // Still no phantom header action.
+    expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
   });
 
   it("clears the inbox into the archive after confirming", async () => {

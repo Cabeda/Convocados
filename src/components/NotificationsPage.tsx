@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, Box, Button, Chip, CircularProgress, Container, Dialog, DialogActions, DialogContent,
   DialogContentText, DialogTitle, IconButton, Paper, Stack, Typography,
@@ -41,7 +41,14 @@ export default function NotificationsPage() {
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("archived") === "true",
   );
 
+  // Every state-replacing action bumps the generation; a page fetched before
+  // it belongs to a feed the user already changed (archived, cleared, read),
+  // so appending it would resurrect rows the server no longer offers.
+  const generation = useRef(0);
+  const bumpGeneration = () => { generation.current += 1; };
+
   const load = useCallback(async () => {
+    bumpGeneration();
     try {
       setFeed(await apiRequest("GET /api/me/notifications", {
         query: archivedView ? { archived: true } : undefined,
@@ -62,6 +69,7 @@ export default function NotificationsPage() {
   const announceRead = () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
 
   const markRead = async (ids?: string[]) => {
+    bumpGeneration();
     setBusy(true);
     try {
       await apiRequest("POST /api/me/notifications", {
@@ -94,26 +102,28 @@ export default function NotificationsPage() {
   /** Append the next cursor page; the first page is `load`'s job. */
   const loadMore = async () => {
     if (!feed?.nextCursor || loadingMore) return;
+    const at = generation.current;
     setLoadingMore(true);
     try {
       const page = await apiRequest("GET /api/me/notifications", {
         query: { ...(archivedView ? { archived: true } : {}), cursor: feed.nextCursor },
       });
-      // Merge into CURRENT state: an action taken while the page was in
-      // flight (mark read, archive, clear) must not be undone by the page's
-      // older snapshot. Append only rows we do not already have, keep our
-      // counts, and count unread among the appended rows.
+      // A page that predates a mutation is stale as a whole: the rows it
+      // carries may already be archived/cleared, and `prev` no longer knows
+      // them, so dedup alone would append ghosts. Drop it.
+      if (at !== generation.current) return;
+      // Merge into CURRENT state: append only rows we do not already have.
+      // `unreadCount` is the inbox-wide total the GET computes, already
+      // including these rows — adding their unread count would double it.
       setFeed((prev) => {
         if (!prev) return page;
         const known = new Set(prev.notifications.map((row) => row.id));
         const appended = page.notifications.filter((row) => !known.has(row.id));
-        const appendedUnread = appended.filter((row) => !row.readAt).length;
         return {
           ...prev,
           notifications: [...prev.notifications, ...appended],
           nextCursor: page.nextCursor,
           hasMore: page.hasMore,
-          unreadCount: prev.unreadCount + appendedUnread,
         };
       });
     } catch (loadError) {
@@ -125,6 +135,7 @@ export default function NotificationsPage() {
 
   /** Move rows between inbox and archive; no ids means every row in the inbox. */
   const archiveRows = async (action: "archive" | "unarchive", ids?: string[]) => {
+    bumpGeneration();
     setBusy(true);
     setConfirmClear(false);
     try {
