@@ -96,7 +96,23 @@ export default function NotificationsPage() {
       const page = await apiRequest("GET /api/me/notifications", {
         query: { ...(archivedView ? { archived: true } : {}), cursor: feed.nextCursor },
       });
-      setFeed((prev) => (prev ? { ...page, notifications: [...prev.notifications, ...page.notifications] } : page));
+      // Merge into CURRENT state: an action taken while the page was in
+      // flight (mark read, archive, clear) must not be undone by the page's
+      // older snapshot. Append only rows we do not already have, keep our
+      // counts, and count unread among the appended rows.
+      setFeed((prev) => {
+        if (!prev) return page;
+        const known = new Set(prev.notifications.map((row) => row.id));
+        const appended = page.notifications.filter((row) => !known.has(row.id));
+        const appendedUnread = appended.filter((row) => !row.readAt).length;
+        return {
+          ...prev,
+          notifications: [...prev.notifications, ...appended],
+          nextCursor: page.nextCursor,
+          hasMore: page.hasMore,
+          unreadCount: prev.unreadCount + appendedUnread,
+        };
+      });
     } catch (loadError) {
       setError(apiErrorMessage(loadError, t("somethingWentWrong")));
     } finally {
