@@ -101,7 +101,10 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(admit, "factory-issue.yml must have an admit job").toBeDefined();
     const cond = (admit?.if ?? "").replace(/\s+/g, " ");
     expect(cond).toContain("github.event_name == 'workflow_dispatch'");
-    expect(cond).toContain("contains(github.event.label.name, 'ready-for-agent')");
+    expect(cond).toContain("github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')");
+    expect(cond).toContain("needs.intake.outputs.queued == 'true'");
+    expect(cond).toContain("!cancelled()");
+    expect(admit.needs).toBe("intake");
   });
 
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
@@ -112,7 +115,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("./.github/actions/factory-token");
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@0502e3c2d30567ed2ef137ff36a68e74d31af1bd");
   });
 });
 

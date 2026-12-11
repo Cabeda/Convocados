@@ -10,6 +10,9 @@ import { summarizePayments } from "../../../../lib/paymentSummary";
 import { setEventCost } from "../../../../lib/eventCost.server";
 import { effectivePaymentMethodsRaw } from "../../../../lib/paymentMethods";
 import { resolvePaymentDetails } from "../../../../lib/paymentDetailsResolve.server";
+import { listCurrentGamePayments } from "../../../../lib/eventPayments.server";
+import { gamePhase } from "../../../../lib/gameStatus";
+import { postLedgerEntry, creditRestoredKey } from "../../../../lib/ledger.server";
 
 /** PUT — set or update event cost. Creates/recalculates player payment records. */
 export const PUT: APIRoute = async ({ params, request }) => {
@@ -60,12 +63,17 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   const eventCost = await prisma.eventCost.findUnique({
     where: { eventId },
-    include: { payments: { orderBy: { playerName: "asc" } } },
   });
 
   if (!eventCost) return Response.json(null);
 
-  const { paidCount, paidAmount } = summarizePayments(eventCost.payments);
+  // #2173: a current-Game Event serves that Game's roll; a pre-Game Event
+  // keeps the legacy rows until #1987.
+  const payments = (await listCurrentGamePayments(eventId)) ?? await prisma.playerPayment.findMany({
+    where: { eventCostId: eventCost.id },
+    orderBy: { playerName: "asc" },
+  });
+  const { paidCount, paidAmount } = summarizePayments(payments);
 
   const hasOverride = !!(eventCost.tempPaymentMethods || eventCost.tempPaymentDetails);
 
@@ -111,7 +119,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     effectivePaymentDetails: eventCost.tempPaymentDetails ?? eventCost.paymentDetails ?? null,
     createdAt: eventCost.createdAt.toISOString(),
     updatedAt: eventCost.updatedAt.toISOString(),
-    payments: eventCost.payments.map((p) => ({
+    payments: payments.map((p) => ({
       ...p,
       paidAt: p.paidAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
@@ -119,7 +127,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     })),
     summary: {
       paidCount,
-      totalCount: eventCost.payments.length,
+      totalCount: payments.length,
       paidAmount,
     },
   });
@@ -142,8 +150,75 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const existing = await prisma.eventCost.findUnique({ where: { eventId } });
   if (!existing) return Response.json({ error: "No cost set." }, { status: 404 });
 
-  await prisma.eventCost.delete({ where: { id: existing.id } });
+  // #2173: only the live roll the deleted EventCost stood for goes with it. A
+  // played Game's rows and ledger are frozen history the history surface reads;
+  // a cancelled Game was already reversed and archived at cancellation, so its
+  // credit_restored and game_cancelled_credit must not be posted twice.
+  //
+  // The stored status lags the clock: a Game whose kickoff + duration has
+  // passed is played even when nothing synced `status`, and deleting it would
+  // erase settled history (gameStatus.ts is the one reader of this rule).
+  const currentGame = event.currentGameId
+    ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true, dateTime: true } })
+    : null;
+  const phase = currentGame ? gamePhase(currentGame, event.durationMinutes) : null;
+  const liveGameId =
+    currentGame && (phase === "upcoming" || phase === "in_progress")
+      ? currentGame.id
+      : null;
 
+  await prisma.$transaction(async (tx) => {
+    await tx.eventCost.delete({ where: { id: existing.id } });
+    if (!liveGameId) return;
+
+    // syncGamePayments posted these against the roll; left behind, the
+    // join gate charges or credits money for a cost that no longer exists. A
+    // self-reported credit is a claim about this very share, so it goes with
+    // the roll row; a `payment_received` credit a human confirmed is cash that
+    // arrived and is deliberately kept (only the payer-auto one is reversed).
+    await tx.walletTransaction.deleteMany({
+      where: {
+        eventId: event.id,
+        eventInstanceId: liveGameId,
+        OR: [
+          { reason: "per_game_share", direction: "debit" },
+          { reason: "payment_self_reported", direction: "credit" },
+          { reason: "payment_received", direction: "credit", markedById: "payer-auto" },
+        ],
+      },
+    });
+
+    // The ledger is append-only: a Game Unit redeemed against this charge is
+    // returned by a compensating `credit_restored`, never by deleting the
+    // redemption (same reversal as a cancelled game).
+    const redeemed = await tx.walletTransaction.findMany({
+      where: { eventId: event.id, eventInstanceId: liveGameId, reason: "credit_redeemed" },
+      select: { id: true, userId: true, currency: true, gameUnits: true },
+    });
+    for (const r of redeemed) {
+      await postLedgerEntry(
+        {
+          eventId: event.id,
+          userId: r.userId,
+          amountCents: 0,
+          currency: r.currency,
+          direction: "credit",
+          gameUnits: -r.gameUnits,
+          reason: "credit_restored",
+          eventInstanceId: liveGameId,
+          // Shared with cancelCurrentGame: whichever reverser runs second dedupes.
+          idempotencyKey: creditRestoredKey(r.id),
+        },
+        tx,
+      );
+    }
+
+    await tx.gamePayment.deleteMany({ where: { gameId: liveGameId } });
+    await tx.game.update({
+      where: { id: liveGameId },
+      data: { costTotalAmount: null, costCurrency: null },
+    });
+  });
 
   return Response.json({ ok: true });
 };
