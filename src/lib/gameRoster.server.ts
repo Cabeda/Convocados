@@ -148,11 +148,13 @@ export async function loadReplayGames(
   const gameByTime = new Map<number, (typeof games)[number]>();
   for (const game of games) if (!gameByTime.has(game.dateTime.getTime())) gameByTime.set(game.dateTime.getTime(), game);
   const snapshotById = new Map(histories.map((h) => [h.id, h]));
-  /** When this occurrence's own snapshot is parseable, else -Infinity. */
-  const parseableSnapshotAt = (id: string): number => {
-    const row = snapshotById.get(id);
-    return row && parseTeamsSnapshot(row.teamsSnapshot) ? row.createdAt.getTime() : -Infinity;
-  };
+  // When each history's own snapshot is parseable, else -Infinity. Computed
+  // once: the dedupe compares siblings and the resolution below re-reads them,
+  // and re-parsing per comparison made the precedence rule look like three.
+  const parseableAt = new Map(
+    histories.map((h) => [h.id, parseTeamsSnapshot(h.teamsSnapshot) ? h.createdAt.getTime() : -Infinity] as const),
+  );
+  const snapshotAt = (id: string): number => parseableAt.get(id) ?? -Infinity;
   // Every sibling snapshot at a dateTime (newest first), not just one: a newer
   // malformed/null sibling must not poison the time slot ahead of a valid one.
   const snapshotsByTime = new Map<number, Array<string | null>>();
@@ -188,7 +190,7 @@ export async function loadReplayGames(
     const kept = replay.get(key);
     // Keep the newest sibling carrying a parseable snapshot, so replay credits the
     // same row the history page shows. Two non-parseable siblings keep the first.
-    if (kept && parseableSnapshotAt(kept.id) >= parseableSnapshotAt(o.id)) continue;
+    if (kept && snapshotAt(kept.id) >= snapshotAt(o.id)) continue;
     replay.set(key, { ...o, teams });
   }
   return [...replay.values()];
