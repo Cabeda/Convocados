@@ -159,11 +159,16 @@ export const GET: APIRoute = async ({ params, request }) => {
     const paymentConfig = sourceGame?.status === "played" && canReadFinances
       ? await getGameSettlement(eventId, sourceGame.id)
       : null;
+    // A source Game exists (any status): never serve the raw frozen blob —
+    // it resurrects purged/merged names. Projected-or-null; frozen fallback
+    // is only for occurrences with no Game at all.
     const paymentsSnapshot = !canReadFinances
       ? null
       : paymentConfig
         ? settlementPaymentsSnapshot(paymentConfig)
-        : gh.paymentsSnapshot;
+        : sourceGame
+          ? null
+          : gh.paymentsSnapshot;
     // A Game is the durable occurrence: its roll is the lineup, including an
     // empty one left by a purge/merge. Only a pre-Game row serves the frozen copy.
     const teamsSnapshot = await servedTeamsSnapshot(eventId, {
@@ -301,7 +306,9 @@ async function servedPatchSnapshots(
     ? null
     : paymentConfig
       ? settlementPaymentsSnapshot(paymentConfig)
-      : occurrence.paymentsSnapshot;
+      : sourceGame
+        ? null
+        : occurrence.paymentsSnapshot;
   const teamsSnapshot = await servedTeamsSnapshot(eventId, {
     gameId: sourceGame?.id ?? null,
     dateTime: occurrence.dateTime,

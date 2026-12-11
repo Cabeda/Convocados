@@ -362,6 +362,45 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     expect(await prisma.gamePayment.count({ where: { gameId: game.id, playerName: "Alice" } })).toBe(0);
   });
 
+  it("never serves the frozen paymentsSnapshot when a cancelled source Game exists", async () => {
+    await seedOwnerAndEvent();
+    const dateTime = new Date("2026-02-11");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "cancelled", teamOneName: "A", teamTwoName: "B" },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name: "Alice" } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: alice.id, order: 0, team: "A" },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0,
+        paymentsSnapshot: JSON.stringify([
+          { playerName: "Alice", amount: 5, status: "pending" },
+          { playerName: "Bob", amount: 5, status: "paid" },
+        ]),
+      },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    expect((await DELETE(deleteCtx("e-purge", { name: "Alice" }))).status).toBe(200);
+
+    vi.mocked(getSession).mockResolvedValue({ user: { id: "owner-purge", name: "Owner" } } as any);
+    const detail = await (await getHistoryEntry(getCtx("e-purge", history.id))).json();
+    expect(detail.paymentsSnapshot).toBeNull();
+    expect(JSON.stringify(detail)).not.toContain("Alice");
+
+    const list = await (await getHistoryList(getCtx("e-purge"))).json();
+    const entry = list.data.find((e: { id: string }) => e.id === history.id);
+    expect(entry.paymentsSnapshot).toBeNull();
+
+    const patchRes = await patchHistoryEntry(patchCtx("e-purge", history.id, { scoreOne: 3 }));
+    expect(patchRes.status).toBe(200);
+    const patched = await patchRes.json();
+    expect(patched.paymentsSnapshot).toBeNull();
+  });
+
   it("deletes the purged player's durable GamePayment and leaves the frozen payments snapshot alone", async () => {
     await seedOwnerAndEvent();
     const payments = JSON.stringify([

@@ -761,6 +761,61 @@ describe("POST /api/events/[id]/claim-player", () => {
     expect((await testPrisma.gameHistory.findUnique({ where: { id: h.id } }))?.teamsSnapshot).toContain("Anon");
   });
 
+  it("refuses a snapshot-only claim when the frozen snapshot is a single team", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+    const kickoff = new Date();
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: kickoff, status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    for (const [name, team] of [["Alice", "Ninjas"], ["Bob", "Gunas"]] as const) {
+      const ep = await testPrisma.eventPlayer.create({ data: { eventId: id, name } });
+      await testPrisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, team, order: 0 } });
+    }
+    await testPrisma.gameHistory.create({
+      data: {
+        eventId: id, dateTime: kickoff, teamOneName: "Ninjas", teamTwoName: "Gunas",
+        teamsSnapshot: JSON.stringify([{ team: "Ninjas", players: [{ name: "Anon", order: 0 }] }]),
+        scoreOne: 2, scoreTwo: 0, eloProcessed: true,
+      },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+    expect((await testPrisma.player.findUnique({ where: { id: p.id } }))?.userId).toBeNull();
+  });
+
+  it("refuses a snapshot-only claim when the second snapshot team is empty", async () => {
+    const user = await seedUser({ name: "Test User" });
+    mockAuth(user.id, user.name);
+    const id = await seedEvent({ ownerId: user.id, accessPassword: hashPassword("secret") });
+    const p = await testPrisma.player.create({ data: { name: "Anon", eventId: id } });
+    const kickoff = new Date();
+    const game = await testPrisma.game.create({
+      data: { eventId: id, dateTime: kickoff, status: "played", scoreOne: 2, scoreTwo: 0 },
+    });
+    const alice = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Alice" } });
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: alice.id, team: "Ninjas", order: 0 },
+    });
+    await testPrisma.gameHistory.create({
+      data: {
+        eventId: id, dateTime: kickoff, teamOneName: "Ninjas", teamTwoName: "Gunas",
+        teamsSnapshot: JSON.stringify([
+          { team: "Ninjas", players: [{ name: "Anon", order: 0 }] },
+          { team: "Gunas", players: [] },
+        ]),
+        scoreOne: 2, scoreTwo: 0, eloProcessed: true,
+      },
+    });
+
+    const res = await claimPlayerEndpoint(ctx({ id }, { playerId: p.id }));
+    expect(res.status).toBe(409);
+    expect((await testPrisma.player.findUnique({ where: { id: p.id } }))?.userId).toBeNull();
+  });
+
   it("refuses to claim an identity whose durable roll is settled, even with no rating row", async () => {
     const user = await seedUser({ name: "Test User" });
     mockAuth(user.id, user.name);

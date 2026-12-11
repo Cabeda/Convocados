@@ -4,7 +4,6 @@ import { checkAccess } from "./eventAccess";
 import { movePlayerLedger, systemUserId } from "./payerIdentity.server";
 import { enqueuePushSetupHintSafe } from "./pushSetupHint";
 import { backfillUnifiedModel } from "./backfillUnified.server";
-import { parseTeamsSnapshot } from "./gameSnapshot";
 
 export interface ClaimPlayerInput {
   playerId: string;
@@ -81,6 +80,34 @@ async function authorizeClaim(
 }
 
 /**
+ * Player names in a frozen teams snapshot, leniently: any team count, empty
+ * teams tolerated, string or `{name}` players. Deliberately NOT the strict
+ * two-team parse used for serving — this extraction feeds a fail-closed
+ * security guard, where an unparseable-by-strict-rules shape must still
+ * count as evidence.
+ */
+function snapshotNames(value: string | null): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const names: string[] = [];
+    for (const team of parsed as Array<{ players?: unknown }>) {
+      if (!Array.isArray(team?.players)) continue;
+      for (const p of team.players as unknown[]) {
+        if (typeof p === "string" && p) names.push(p);
+        else if (p && typeof p === "object" && typeof (p as { name?: unknown }).name === "string") {
+          names.push((p as { name: string }).name);
+        }
+      }
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Whether this anonymous identity already owns settled results. A scoreless
  * occurrence is not history; reads the durable roll, not snapshots.
  */
@@ -126,13 +153,17 @@ async function hasSettledGames(eventId: string, name: string): Promise<boolean> 
   // evidence only here (never served as a roster): a password-only claim
   // must not adopt it. Fail-safe: a same-name identity re-created after a
   // purge waits for the invite-token or unlocked claim path.
+  // Extraction is lenient (any team count, empty teams tolerated, string or
+  // object players) and the query restores the pre-change eloProcessed
+  // condition: a strict two-team parse returning null must fail CLOSED
+  // here, never open — this guard is the only thing between event-password
+  // access and adopting a settled identity.
   const histories = await prisma.gameHistory.findMany({
-    where: { eventId, OR: [{ scoreOne: { not: null } }, { scoreTwo: { not: null } }] },
+    where: { eventId, OR: [{ scoreOne: { not: null } }, { scoreTwo: { not: null } }, { eloProcessed: true }] },
     select: { teamsSnapshot: true, dateTime: true },
   });
   for (const h of histories) {
-    const teams = parseTeamsSnapshot(h.teamsSnapshot);
-    if (!teams?.some((t) => t.players.some((p) => ((p as unknown) === name || (p as { name?: string }).name === name)))) continue;
+    if (!snapshotNames(h.teamsSnapshot).includes(name)) continue;
     const game = await prisma.game.findFirst({
       where: { eventId, dateTime: h.dateTime },
       select: { id: true },

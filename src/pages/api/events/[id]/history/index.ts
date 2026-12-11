@@ -130,6 +130,17 @@ export const GET: APIRoute = async ({ params, request }) => {
     allHistory.map((h) => ({ ...h, teamsSnapshot: servedTeamsByHistoryId.get(h.id) ?? null })),
   );
 
+  // Dates with ANY source Game (played or not): their frozen payments
+  // snapshot must never be served raw — a purge/merge would resurrect
+  // erased names through the fallback below.
+  const existingGameDates = new Set([
+    ...(await prisma.game.findMany({
+      where: { eventId: params.id, ...dateFilter },
+      select: { dateTime: true },
+      take: limit + 500,
+    })).map((g) => g.dateTime.toISOString()),
+  ]);
+
   // Merge legacy GameHistory + new Game rows into a unified response
   // ADR 0016 / 5rhgs71k: when the occurrence's Game exists, its GamePayment
   // roll is served as paymentsSnapshot — the frozen JSON stays only as
@@ -179,7 +190,9 @@ export const GET: APIRoute = async ({ params, request }) => {
       ? null
       : paymentsSnapshotByDate.has(h.dateTime.toISOString())
         ? (paymentsSnapshotByDate.get(h.dateTime.toISOString()) ?? null)
-        : h.paymentsSnapshot,
+        : existingGameDates.has(h.dateTime.toISOString())
+          ? null
+          : h.paymentsSnapshot,
     createdAt: h.createdAt.toISOString(),
     source: h.source,
     eloUpdates: hideCompetitive ? null : (eloMap.get(h.id) ?? null),
