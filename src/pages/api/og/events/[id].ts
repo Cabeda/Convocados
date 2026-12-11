@@ -74,7 +74,7 @@ function card(title: string, sub: string | null, tagline: string): string {
   <rect width="1200" height="630" fill="#14261c"/>
   <rect x="0" y="520" width="1200" height="110" fill="#0d1a13"/>
   ${titleLines.join("\n  ")}
-  ${sub ? `<text x="80" y="${subY}" font-family="Arial, sans-serif" font-size="40" fill="#b9d6c5">${escapeXml(sub)}</text>` : ""}
+  ${sub ? `<text x="80" y="${subY}" font-family="Arial, sans-serif" font-size="34" fill="#b9d6c5">${escapeXml(sub)}</text>` : ""}
   <text x="80" y="590" font-family="Arial, sans-serif" font-size="36" font-weight="bold" fill="#7fc7a4">Convocados</text>
   <text x="80" y="470" font-family="Arial, sans-serif" font-size="30" fill="#7fc7a4">${escapeXml(tagline)}</text>
 </svg>`;
@@ -98,11 +98,12 @@ export const GET: APIRoute = async ({ params, request }) => {
       const when = new Intl.DateTimeFormat(LOCALE_TAGS[pickLocale(request)], {
         weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: event.timezone || undefined,
       }).format(event.dateTime);
-      // Budget by rendered width (~52 chars fits 1120px at 40px): the suffix
-      // (spots + balanced) is the conversion line and always survives — the
-      // location is what truncates, at a word boundary.
+      // Budget by rendered width over the WHOLE line (~64 chars fits 1120px at
+      // 34px): non-English when+suffix alone can reach ~64 chars, so the budget
+      // must cover them too — the suffix (spots + balanced) is the conversion
+      // line and always survives; the location truncates first, at a word edge.
       const suffix = [words.spots(spots), event.balanced ? words.balanced : null].filter(Boolean).join(" · ");
-      const locationBudget = 52 - when.length - suffix.length - 6;
+      const locationBudget = 64 - when.length - suffix.length - 6;
       const location = locationBudget >= 8 ? truncateWords(event.location, locationBudget) : "";
       const sub = [when, location, suffix].filter(Boolean).join(" · ");
       body = card(event.title, sub, words.tagline);

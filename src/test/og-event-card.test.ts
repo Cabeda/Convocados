@@ -2,8 +2,17 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET } from "~/pages/api/og/events/[id]";
 
-function ctx(id: string) {
-  return { params: { id }, request: new Request("http://localhost/api/og/events/x"), url: new URL("http://localhost/api/og/events/x") } as any;
+function ctx(id: string, lang?: string) {
+  return {
+    params: { id },
+    request: new Request("http://localhost/api/og/events/x", lang ? { headers: { "Accept-Language": lang } } : undefined),
+    url: new URL("http://localhost/api/og/events/x"),
+  } as any;
+}
+
+function subLine(body: string): string {
+  const texts = [...body.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+  return texts.find((t) => t.includes("·")) ?? "";
 }
 
 beforeEach(async () => {
@@ -44,11 +53,29 @@ describe("GET /api/og/events/[id]", () => {
     // …and every rendered line fits its budget instead of clipping mid-word.
     const texts = [...body.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
     const sub = texts.find((t) => t.includes("spot(s) left"))!;
-    expect(sub.length).toBeLessThanOrEqual(54);
+    expect(sub.length).toBeLessThanOrEqual(64);
     expect(sub.endsWith("balanced teams")).toBe(true); // suffix survives intact
     for (const line of texts.filter((t) => t.includes("Wednesday") || t.includes("Neighbourhood"))) {
       expect(line.length).toBeLessThanOrEqual(32);
     }
+  });
+
+  it.each([
+    ["pt-PT", "equipas equilibradas"],
+    ["de-DE", "ausgeglichene Teams"],
+    ["fr-FR", "équipes équilibrées"],
+  ])("keeps the whole %s sub-line (when + spots + balanced) inside the canvas budget", async (lang, balancedTail) => {
+    await prisma.event.create({
+      data: {
+        id: `og-${lang}`, title: "Jogo semanal", location: "Pavilhão Municipal de Desportos",
+        dateTime: new Date("2026-06-09T18:00:00Z"), maxPlayers: 3, balanced: true,
+      },
+    });
+
+    const body = await (await GET(ctx(`og-${lang}`, lang))).text();
+    const sub = subLine(body);
+    expect(sub.length).toBeLessThanOrEqual(64);
+    expect(sub.endsWith(balancedTail)).toBe(true);
   });
 
   it("withholds a locked event's details behind the generic card", async () => {
