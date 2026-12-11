@@ -6,7 +6,7 @@ import { occurrenceRoster } from "~/lib/gameRoster.server";
 import { backfillUnifiedModel } from "~/lib/backfillUnified.server";
 import { DELETE } from "~/pages/api/events/[id]/purge-player";
 import { GET as getHistoryList } from "~/pages/api/events/[id]/history/index";
-import { GET as getHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
+import { GET as getHistoryEntry, PATCH as patchHistoryEntry } from "~/pages/api/events/[id]/history/[historyId]";
 
 vi.mock("~/lib/auth.helpers.server", async () => {
   const actual = await vi.importActual<typeof AuthHelpersServer>("~/lib/auth.helpers.server");
@@ -17,7 +17,7 @@ vi.mock("~/lib/auth.helpers.server", async () => {
   };
 });
 
-import { checkOwnership } from "~/lib/auth.helpers.server";
+import { checkOwnership, getSession } from "~/lib/auth.helpers.server";
 
 function deleteCtx(eventId: string, body: unknown) {
   const request = new Request("http://localhost/api/test", {
@@ -31,6 +31,15 @@ function deleteCtx(eventId: string, body: unknown) {
 function getCtx(eventId: string, historyId?: string) {
   const request = new Request("http://localhost/api/test", { method: "GET" });
   return { request, params: historyId ? { id: eventId, historyId } : { id: eventId } } as any;
+}
+
+function patchCtx(eventId: string, historyId: string, body: unknown) {
+  const request = new Request("http://localhost/api/test", {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { request, params: { id: eventId, historyId } } as any;
 }
 
 function snapshotNames(raw: string | null): string[] {
@@ -436,6 +445,155 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const members = await prisma.teamMember.findMany({ where: { teamResultId: team.id } });
     expect(members.map((m) => m.name)).not.toContain("Alice");
     expect(members.map((m) => m.name)).toContain("Bob");
+  });
+
+  it("does not serve a bench player in the past lineup or its eloUpdates", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-08");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 2, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    for (const [name, order, team] of [["Alice", 0, "A"], ["Bob", 1, "B"], ["Bench Ben", 2, null]] as const) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order, team } });
+    }
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }, { name: "Bench Ben", order: 1 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0, teamsSnapshot: snapshot,
+      },
+    });
+
+    const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(snapshotNames(detail.teamsSnapshot)).toEqual(["Alice", "Bob"]);
+    expect((detail.eloUpdates ?? []).map((u: any) => u.name)).toEqual(["Alice", "Bob"]);
+
+    const listRes = await getHistoryList(getCtx("e-purge"));
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json();
+    expect(JSON.stringify(list)).not.toContain("Bench Ben");
+  });
+
+  it("deletes the purged player's MVP votes (as voter and voted-for) only in that event", async () => {
+    await seedOwnerAndEvent();
+    await prisma.player.create({ data: { name: "Alice", eventId: "e-purge", createdAt: new Date() } });
+
+    const dateTime = new Date("2026-02-09");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0,
+        teamsSnapshot: JSON.stringify([
+          { team: "A", players: [{ name: "Alice", order: 0 }] },
+          { team: "B", players: [{ name: "Bob", order: 0 }] },
+        ]),
+      },
+    });
+    // Votes for the purged player (one legacy, unlinked) and cast by her.
+    await prisma.mvpVote.create({
+      data: { gameHistoryId: history.id, voterPlayerId: "p-vic", voterName: "Voter Vic", votedForPlayerId: "p-alice", votedForName: "Alice" },
+    });
+    await prisma.mvpVote.create({
+      data: { gameHistoryId: history.id, gameId: game.id, voterPlayerId: "p-alice", voterName: "Alice", votedForPlayerId: "p-bob", votedForName: "Bob" },
+    });
+    await prisma.mvpVote.create({
+      data: { gameHistoryId: history.id, gameId: game.id, voterPlayerId: "p-vic2", voterName: "Voter Vic", votedForPlayerId: "p-bob", votedForName: "Bob" },
+    });
+    // The same display name in a different event is a different identity.
+    const other = await prisma.event.create({
+      data: {
+        id: "e-purge-other", title: "Other", location: "Pitch",
+        dateTime: new Date(Date.now() + 86400000), maxPlayers: 10, ownerId: "owner-purge",
+        createdAt: new Date(), updatedAt: new Date(),
+      },
+    });
+    const otherHistory = await prisma.gameHistory.create({
+      data: {
+        eventId: other.id, dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0,
+        teamsSnapshot: JSON.stringify([
+          { team: "A", players: [{ name: "Alice", order: 0 }] },
+          { team: "B", players: [{ name: "Bob", order: 0 }] },
+        ]),
+      },
+    });
+    await prisma.mvpVote.create({
+      data: { gameHistoryId: otherHistory.id, voterPlayerId: "p-vic", voterName: "Voter Vic", votedForPlayerId: "p-alice", votedForName: "Alice" },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    const res = await DELETE(deleteCtx("e-purge", { name: "Alice" }));
+    expect(res.status).toBe(200);
+
+    const remaining = await prisma.mvpVote.findMany({ where: { gameHistoryId: history.id } });
+    expect(remaining.map((v) => [v.voterName, v.votedForName])).toEqual([["Voter Vic", "Bob"]]);
+    expect(await prisma.mvpVote.count({ where: { gameHistoryId: otherHistory.id } })).toBe(1);
+
+    const listRes = await getHistoryList(getCtx("e-purge"));
+    expect(listRes.status).toBe(200);
+    const list = await listRes.json();
+    const entry = list.data.find((e: any) => e.dateTime === dateTime.toISOString());
+    expect((entry.mvp?.mvp ?? []).map((m: any) => m.playerName)).toEqual(["Bob"]);
+  });
+
+  it("serves the durable lineup, not the frozen snapshot, in every PATCH response after a purge", async () => {
+    await seedOwnerAndEvent();
+    await prisma.event.update({ where: { id: "e-purge" }, data: { eloEnabled: false } });
+
+    const dateTime = new Date("2026-02-10");
+    const game = await prisma.game.create({
+      data: { eventId: "e-purge", dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B" },
+    });
+    for (const [name, order, team] of [["Alice", 0, "A"], ["Charlie", 1, "A"], ["Bob", 2, "B"]] as const) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: "e-purge", name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order, team } });
+    }
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }, { name: "Charlie", order: 1 }] },
+      { team: "B", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: "e-purge", dateTime, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0, teamsSnapshot: snapshot,
+        paymentsSnapshot: JSON.stringify([
+          { playerName: "Alice", amount: 5, status: "pending" },
+          { playerName: "Charlie", amount: 5, status: "pending" },
+          { playerName: "Bob", amount: 5, status: "paid" },
+        ]),
+      },
+    });
+
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: true, isAdmin: false, session: { user: { id: "owner-purge", name: "Owner" } } } as any);
+    expect((await DELETE(deleteCtx("e-purge", { name: "Alice" }))).status).toBe(200);
+
+    vi.mocked(getSession).mockResolvedValue({ user: { id: "owner-purge", name: "Owner" } } as any);
+    const friendlyRes = await patchHistoryEntry(patchCtx("e-purge", history.id, { isFriendly: true }));
+    expect(friendlyRes.status).toBe(200);
+    const friendlyBody = await friendlyRes.text();
+    expect(friendlyBody).not.toContain("Alice");
+
+    const patchRes = await patchHistoryEntry(patchCtx("e-purge", history.id, { scoreOne: 3, scoreTwo: 0 }));
+    expect(patchRes.status).toBe(200);
+    const patchBody = await patchRes.json();
+    expect(snapshotNames(patchBody.teamsSnapshot)).toEqual(["Charlie", "Bob"]);
+    expect(JSON.stringify(patchBody)).not.toContain("Alice");
+
+    // The frozen row itself is still residue: projecting the response must
+    // not rewrite it.
+    const frozen = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(frozen!.teamsSnapshot).toBe(snapshot);
   });
 
   it("skips ELO recalculation when eloEnabled is false", async () => {

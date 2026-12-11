@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
-import { namesFromTeamsSnapshot } from "./snapshotParticipants";
+import { namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import type { LeaderboardGame } from "./leaderboard";
 import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
@@ -44,9 +44,18 @@ export async function occurrenceRoster(
     const participants = await prisma.gameParticipant.findMany({
       where: activeParticipantsWhere(game.id),
       orderBy: { order: "asc" },
-      select: { eventPlayer: { select: { name: true } } },
+      select: { team: true, eventPlayer: { select: { name: true } } },
     });
-    return { gameId: game.id, names: participants.map((p) => p.eventPlayer.name), fromGame: true };
+    const names = participants.map((p) => p.eventPlayer.name);
+    // Who played is who was drawn: a participant with no team assignment sat
+    // on the bench. Same rule as participants.server's drawnParticipants —
+    // team assignments when present, else the frozen names that still match
+    // a durable row, else the whole roll (a never-drawn roster).
+    const drawn = participants.filter((p) => p.team?.trim()).map((p) => p.eventPlayer.name);
+    if (drawn.length > 0) return { gameId: game.id, names: drawn, fromGame: true };
+    const snapshotNames = new Set(namesFromTeamsSnapshot(occurrence.teamsSnapshot).map(normalizeName));
+    const inSnapshot = names.filter((name) => snapshotNames.has(normalizeName(name)));
+    return { gameId: game.id, names: inSnapshot.length > 0 ? inSnapshot : names, fromGame: true };
   }
 
   return { gameId: null, names: namesFromTeamsSnapshot(occurrence.teamsSnapshot), fromGame: false };
@@ -114,15 +123,50 @@ const SERVED_SNAPSHOT_SELECT = {
  * copy. Null means "no recorded lineup" (e.g. the occurrence's last player was
  * purged); the card renders that as an empty lineup.
  */
-export function teamsSnapshotFromGame(game: {
-  teamOneName: string | null;
-  participants: DurableParticipant[];
-}): string | null {
+export function teamsSnapshotFromGame(
+  game: {
+    teamOneName: string | null;
+    participants: DurableParticipant[];
+  },
+  frozenSnapshot?: string | null,
+): string | null {
+  // Grouping for a roll whose rows carry no team assignment (a draw that
+  // predates the team sync, or the event-level reconstruction): the frozen
+  // snapshot's team per name, still restricted to durable rows so a purged
+  // or merged-away name cannot come back through it.
+  const frozenTeamByName = new Map<string, string>();
+  if (frozenSnapshot) {
+    try {
+      const teams = JSON.parse(frozenSnapshot) as Array<{ team?: string; players?: Array<{ name?: string }> }>;
+      if (Array.isArray(teams)) {
+        for (const team of teams) {
+          const teamName = team.team?.trim();
+          if (!teamName) continue;
+          for (const player of team.players ?? []) {
+            const key = normalizeName(player.name);
+            if (key && !frozenTeamByName.has(key)) frozenTeamByName.set(key, teamName);
+          }
+        }
+      }
+    } catch { /* malformed frozen copy: no grouping to borrow */ }
+  }
+
+  const hasDrawn = game.participants.some((p) => p.team?.trim());
   const groups = new Map<string, Array<{ name: string; order: number; slot: number | null }>>();
   for (const p of game.participants) {
     const name = p.eventPlayer.name?.trim();
     if (!name) continue;
-    const team = p.team?.trim() || game.teamOneName?.trim() || "Team 1";
+    // A participant with no team was never drawn into the teams (bench):
+    // grouping them under Team 1 would serve a name that never played, and
+    // recomputed eloUpdates would credit them. Same rule as lineupFromGame.
+    // When no row carries a team, the frozen grouping above distinguishes
+    // the drawn names from the bench instead.
+    let team = p.team?.trim();
+    if (!team) {
+      if (hasDrawn) continue;
+      team = frozenTeamByName.get(normalizeName(name)) ?? game.teamOneName?.trim() ?? "Team 1";
+      if (frozenTeamByName.size > 0 && !frozenTeamByName.has(normalizeName(name))) continue;
+    }
     const rows = groups.get(team) ?? [];
     rows.push({ name, order: p.order, slot: p.slot });
     groups.set(team, rows);
@@ -176,7 +220,7 @@ export async function servedTeamsSnapshots<K extends string>(
     const game =
       (o.gameId ? byId.get(o.gameId) : undefined) ??
       (o.dateTime ? byTime.get(o.dateTime.getTime()) : undefined);
-    out.set(o.key, game ? teamsSnapshotFromGame(game) : (o.teamsSnapshot ?? null));
+    out.set(o.key, game ? teamsSnapshotFromGame(game, o.teamsSnapshot) : (o.teamsSnapshot ?? null));
   }
   return out;
 }

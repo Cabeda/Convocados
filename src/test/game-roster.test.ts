@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
-import { occurrenceRoster, occurrenceRosterNamesMap, withRosterNames } from "~/lib/gameRoster.server";
+import { occurrenceRoster, occurrenceRosterNamesMap, servedTeamsSnapshot, withRosterNames } from "~/lib/gameRoster.server";
 import { calculateAttendance } from "~/lib/attendance";
 
 async function seedEvent() {
@@ -18,14 +18,14 @@ async function seedGame(eventId: string, at: Date, status = "played") {
   return prisma.game.create({ data: { eventId, dateTime: at, status } });
 }
 
-async function addParticipant(gameId: string, eventId: string, name: string, order: number, status = "active") {
+async function addParticipant(gameId: string, eventId: string, name: string, order: number, status = "active", team: string | null = null) {
   const ep = await prisma.eventPlayer.upsert({
     where: { eventId_name: { eventId, name } },
     create: { eventId, name },
     update: {},
   });
   return prisma.gameParticipant.create({
-    data: { gameId, eventPlayerId: ep.id, order, status },
+    data: { gameId, eventPlayerId: ep.id, order, status, team },
   });
 }
 
@@ -93,6 +93,16 @@ describe("occurrenceRoster", () => {
     expect(roster.names).toEqual(["Confirmed Cleo"]);
   });
 
+  it("excludes a bench participant (team null) when teammates were drawn", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A");
+    await addParticipant(game.id, event.id, "Bench Ben", 1, "active", null);
+
+    const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
+    expect(roster.names).toEqual(["Drawn Dana"]);
+  });
+
   it("occurrenceRosterNamesMap keys names per occurrence", async () => {
     const event = await seedEvent();
     const older = new Date(Date.now() - 14 * 86400_000);
@@ -119,6 +129,52 @@ describe("occurrenceRoster", () => {
 
     const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
     expect(roster.names).toEqual([]);
+  });
+});
+
+describe("servedTeamsSnapshot", () => {
+  it("does not serve a bench player (team null) as a Team 1 player on a settled game", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A");
+    await addParticipant(game.id, event.id, "Drawn Drew", 1, "active", "B");
+    await addParticipant(game.id, event.id, "Bench Ben", 2, "active", null);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "A", players: [{ name: "Drawn Dana", order: 0 }, { name: "Bench Ben", order: 1 }] },
+        { team: "B", players: [{ name: "Drawn Drew", order: 0 }] },
+      ]),
+    });
+
+    const names = (JSON.parse(served ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+      .flatMap((team) => team.players.map((p) => p.name));
+    expect(names).toEqual(["Drawn Dana", "Drawn Drew"]);
+    expect(names).not.toContain("Bench Ben");
+  });
+
+  it("borrows the frozen grouping when no durable row carries a team (pre-sync draw)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await addParticipant(game.id, event.id, "Bench Ben", 2);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Ana", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Bruno", order: 1 }] },
+      ]),
+    });
+
+    expect(JSON.parse(served ?? "null")).toEqual([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0, slot: null }] },
+      { team: "Gunas", players: [{ name: "Bruno", order: 1, slot: null }] },
+    ]);
   });
 });
 

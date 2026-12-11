@@ -50,6 +50,19 @@ export const DELETE: APIRoute = async ({ params, request }) => {
       },
     });
     await tx.teamMember.deleteMany({ where: { name, team: { eventId } } });
+    // MVP tallies read the denormalized voter/voted-for names directly, so a
+    // purged winner (or voter) would still render on past games. Delete the
+    // identity's votes in this event only — the same display name in another
+    // event is a different identity. Both links are tried because gameId is
+    // nullable on legacy votes even after the expand links what it can.
+    await tx.mvpVote.deleteMany({
+      where: {
+        AND: [
+          { OR: [{ voterName: name }, { votedForName: name }] },
+          { OR: [{ game: { eventId } }, { gameHistory: { eventId } }] },
+        ],
+      },
+    });
     await tx.eventPlayer.deleteMany({ where: { eventId, name } });
   });
 

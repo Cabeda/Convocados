@@ -17,6 +17,9 @@ const mockCheckOwnership = vi.fn();
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: (...args: any[]) => mockGetSession(...args),
   checkOwnership: (...args: any[]) => mockCheckOwnership(...args),
+  // The history PATCH now applies the same finance gate as GET when it
+  // projects its response; participants here are not event admins.
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
 }));
 
 // Ensure route handlers use the same prisma client
