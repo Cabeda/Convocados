@@ -59,9 +59,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
-          ref: v1.4.1
+          ref: v1.5.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -146,15 +146,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
-          ref: v1.4.1
+          ref: v1.5.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+        uses: Cabeda/mordecai/.github/actions/factory-token@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -287,9 +287,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
-          ref: v1.4.1
+          ref: v1.5.1
       - name: Set the committer identity
         # The action commits whatever the agent leaves in the tree — now
         # including the Reviewer's verdict file — so every agent workflow needs
@@ -314,7 +314,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+        uses: Cabeda/mordecai/.github/actions/factory-token@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -444,14 +444,20 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 10
+    # Serialise publishers per PR: overlapping runs (PR event vs scheduled
+    # pick use different workflow groups) must not race guard→post→check.
+    concurrency:
+      group: factory-publish-${{ needs.pick.outputs.pr }}
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
-          ref: v1.4.1
+          ref: v1.5.1
       # continue-on-error mirrors the lenses download: a dead reviewer leaves
       # no artifact, and publishing must still mint and synthesize the refuse.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -461,7 +467,7 @@ jobs:
           path: .factory-review
       - name: Mint review publishing token
         id: publisher
-        uses: Cabeda/mordecai/.github/actions/factory-token@1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500 # v1.4.1
+        uses: Cabeda/mordecai/.github/actions/factory-token@bea7c113298fb18399bbfb006aa504e43cccbd34 # v1.5.1
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -485,12 +491,48 @@ jobs:
           # continue-on-error): create the dir so the synthesis below can
           # write the honest refuse instead of crashing (Convocados #2323).
           mkdir -p .factory-review
+          # Every stand-down exit funnels through this one path: superseded
+          # marker + publish-outcome=superseded together, so the check step
+          # has a single interpretation (publish nothing).
+          stand_down() {
+            mkdir -p .factory-review
+            echo "superseded" > .factory-review/superseded
+            printf 'superseded\n' > .factory-review/publish-outcome
+          }
           # A superseded run has nothing to post: the run that owns the current
           # head writes the verdict. Checked before the body test, because a
           # pre-run skip leaves no body at all.
           if [ -f .factory-review/superseded ]; then
+            stand_down
             echo "::notice title=Reviewer::superseded — the newer run owns the verdict"
             exit 0
+          fi
+          # One signed verdict per head, checked BEFORE synthesis with the
+          # verified publish guard (author-scoped, HMAC-checked): a racing
+          # run whose agent died must not synthesize a refuse over the signed
+          # verdict another run already posted for this head. Guard exit 10
+          # = stood down (signed exists or indeterminate — fail closed);
+          # a missing guard script (pin too old) also stands down.
+          head="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+          if [ ! -f scripts/factory/publish-guard.mjs ]; then
+            printf 'indeterminate\n' > .factory-review/publish-outcome
+            echo "::error title=Reviewer::publish-guard.mjs missing from pinned runtime; suppressing publish (record step will fail)"
+            exit 0
+          fi
+          rc=0
+          EXPECTED_HEAD="$head" node scripts/factory/publish-guard.mjs || rc=$?
+          if [ "$rc" -eq 10 ]; then
+            if grep -qx 'superseded' .factory-review/publish-outcome 2>/dev/null; then
+              stand_down
+              echo "::notice title=Reviewer::head $head already carries a signed verdict; leaving its check untouched"
+            else
+              echo "::error title=Reviewer::publish guard indeterminate — suppressing publish (record step will fail)"
+            fi
+            exit 0
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=Reviewer::publish guard failed rc=$rc"
+            exit 1
           fi
           body=.factory-review/review.md
           verdict="$(cat .factory-review/verdict 2>/dev/null || echo "")"
@@ -520,18 +562,31 @@ jobs:
           # guard exists to stop, so drop the post when the head has moved.
           expected="${{ needs.reviewer.outputs.expected }}"
           if [ -n "$expected" ] && [ "$head" != "$expected" ]; then
-            mkdir -p .factory-review
-            echo "superseded" > .factory-review/superseded
+            stand_down
             echo "::notice title=Reviewer::superseded — a newer push ($head) owns this review"
             exit 0
           fi
-          # One signed verdict per head. Pickers already skip a signed head;
-          # this is the belt: a queued run that started before that verdict
-          # landed must not post it a second time.
-          if gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[].body' | grep -q "factory:reviewed:$head:"; then
-            echo "::notice title=Reviewer::head $head already carries a signed verdict; not posting again"
+          # Re-run the guard immediately before posting: a verdict may have
+          # landed between the early guard and now (overlapping publishers
+          # are serialised per PR above, this closes the remaining window).
+          rc=0
+          EXPECTED_HEAD="$head" node scripts/factory/publish-guard.mjs || rc=$?
+          if [ "$rc" -eq 10 ]; then
+            if grep -qx 'superseded' .factory-review/publish-outcome 2>/dev/null; then
+              stand_down
+              echo "::notice title=Reviewer::head $head already carries a signed verdict; leaving its check untouched"
+            else
+              echo "::error title=Reviewer::publish guard indeterminate — suppressing publish (record step will fail)"
+            fi
             exit 0
           fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=Reviewer::publish guard failed rc=$rc"
+            exit 1
+          fi
+          # One signed verdict per head is owned by the verified
+          # prior-verdict guard above (same predicate, before synthesis);
+          # no second substring copy here.
           # Sign head **and** verdict: a refusal's signature replayed with an
           # approve marker was a real hole in the first draft.
           sig="$(printf '%s' "$head|$verdict" | openssl dgst -sha256 -hmac "$APP_KEY" -hex | awk '{print $NF}')"
@@ -543,6 +598,10 @@ jobs:
           } > .factory-review/post.md
           # The comment carries the whole review, in the thread a human reads.
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file .factory-review/post.md
+          # Local outcome ownership: the check step below branches only on
+          # this file, never on a remote comment re-scan (which would match
+          # this run's own just-posted marker).
+          node scripts/factory/publish-guard.mjs posted || printf 'posted\n' > .factory-review/publish-outcome
           # Then the formal review, which is what `required_approving_review_count`
           # reads and what a `REQUEST_CHANGES` blocks on. GitHub refuses a review
           # by the author. A separate reviewer identity can submit formal reviews;
@@ -566,10 +625,23 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ needs.reviewer.outputs.expected }}
           SIGN_RESULT: ${{ steps.signed.outcome }}
+          PR: ${{ needs.pick.outputs.pr }}
         with:
           github-token: ${{ steps.publisher.outputs.token }}
           script: |
             const fs = require('node:fs');
+            // Local outcome ownership: every stand-down path writes BOTH
+            // superseded and publish-outcome=superseded; either one alone
+            // (older artifacts, partial writes) also means publish nothing.
+            const outcome = fs.existsSync('.factory-review/publish-outcome')
+              ? fs.readFileSync('.factory-review/publish-outcome', 'utf8').trim() : '';
+            const stoodDown =
+              fs.existsSync('.factory-review/superseded') ||
+              outcome === 'superseded' || outcome === 'indeterminate';
+            if (stoodDown) {
+              console.log('superseded: another run owns this head; not overwriting its check');
+              return;
+            }
             const verdict = fs.existsSync('.factory-review/verdict') ? fs.readFileSync('.factory-review/verdict', 'utf8').trim() : '';
             await github.rest.checks.create({ ...context.repo, name: 'Factory Review',
               head_sha: process.env.EXPECTED_HEAD, status: 'completed',
@@ -589,6 +661,12 @@ jobs:
         id: verdict
         run: |
           set -euo pipefail
+          # Indeterminate guard outcome is a loud failure, never a silent
+          # stand-down: no check was published and no verdict exists here.
+          if grep -qx 'indeterminate' .factory-review/publish-outcome 2>/dev/null; then
+            echo "::error title=Reviewer::publish guard indeterminate — no verdict could be published"
+            exit 1
+          fi
           # An intentional supersession is a no-op, not a missing verdict: the
           # newer push's run will write the verdict for the current tree.
           if [ -f .factory-review/superseded ]; then

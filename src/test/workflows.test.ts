@@ -324,9 +324,9 @@ describe("the reviewer check is the gate, not a comment", () => {
 
   it("fails the check on refuse and on a missing verdict", () => {
     const run = verdictStep();
-    // Two `exit 1`: one for `refuse`, one for the empty verdict. An approval is
-    // the only path that leaves the check green.
-    expect([...run.matchAll(/exit 1/g)]).toHaveLength(2);
+    // Three `exit 1`: indeterminate guard outcome, `refuse`, and the empty
+    // verdict. An approval is the only path that leaves the check green.
+    expect([...run.matchAll(/exit 1/g)]).toHaveLength(3);
     expect(run).toContain("approve) echo");
   });
 });
@@ -737,7 +737,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(cap).toBeLessThanOrEqual(65);
   });
 
-  it("every job invoking scripts/factory materializes Mordecai @v1.4.1 (factory-runtime action, no submodule)", () => {
+  it("every job invoking scripts/factory materializes Mordecai @v1.5.1 (factory-runtime action, no submodule)", () => {
     for (const file of workflowFiles) {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
@@ -753,8 +753,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "1f89b563ebaf71bf0db850b7d2f5ec08b5cb1500";
-    const PIN_TAG = "v1.4.1";
+    const PIN_SHA = "bea7c113298fb18399bbfb006aa504e43cccbd34";
+    const PIN_TAG = "v1.5.1";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -819,11 +819,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.4.1");
+    expect(script).toContain("MORDECAI_REF=v1.5.1");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.4.1");
+    expect(hooks).toContain("MORDECAI_REF=v1.5.1");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1147,7 +1147,7 @@ describe("only the offer takes an Issue's lock", () => {
   });
 });
 
-describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
+describe("admission parity and reviewer publish tolerance (v1.5.1 pin)", () => {
   const loadWf = (file: string) =>
     parse(readFileSync(join(workflowsDir, file), "utf8")) as {
       jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
@@ -1249,6 +1249,42 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     const runText = sign?.run ?? "";
     expect(runText.indexOf("mkdir -p .factory-review")).toBeGreaterThanOrEqual(0);
     expect(runText.indexOf("mkdir -p .factory-review")).toBeLessThan(runText.indexOf(".factory-review/verdict"));
+  });
+
+  it("a racing publish cannot overwrite an existing signed verdict's check", () => {
+    const reviewer = loadWf("factory-reviewer.yml");
+    const publish = reviewer.jobs?.publish?.steps ?? [];
+    const sign = publish.find((s) => s.id === "signed");
+    const runText = sign?.run ?? "";
+    // The verified publish guard runs before synthesis AND again immediately
+    // before posting; a successful post records the local outcome, and the
+    // check step branches only on that local outcome / superseded marker.
+    const guard = runText.indexOf("publish-guard.mjs");
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeLessThan(runText.indexOf("printf 'refuse\\n' > .factory-review/verdict"));
+    const secondGuard = runText.indexOf("publish-guard.mjs", guard + 1);
+    expect(secondGuard).toBeGreaterThan(guard);
+    expect(secondGuard).toBeLessThan(runText.indexOf("gh pr comment"));
+    expect(runText.indexOf("gh pr comment")).toBeLessThan(runText.indexOf("publish-guard.mjs posted"));
+    expect(runText).toContain("publish-guard.mjs posted");
+    expect(runText).toContain("stand_down()");
+    // The guard script must exist in the pinned runtime this job installs —
+    // a missing predicate stands every publish down (see sign step).
+    expect(existsSync(join(repoRoot, ".factory-runtime/scripts/factory/publish-guard.mjs"))).toBe(true);
+    expect(existsSync(join(repoRoot, ".factory-runtime/scripts/factory/prior-verdict.mjs"))).toBe(true);
+    const check = publish.find((s) => (s.name ?? "").includes("Publish current-head review check"));
+    const script = String((check?.with as { script?: string } | undefined)?.script ?? "");
+    expect(script).toContain("publish-outcome");
+    expect(script).toContain("superseded");
+    expect(script).toContain("indeterminate");
+    expect(script).not.toContain("paginate");
+    expect(script).not.toContain("listComments");
+    const record = publish.find((s) => s.id === "verdict");
+    expect(record?.run ?? "").toContain("publish-outcome");
+    expect(record?.run ?? "").toContain("indeterminate");
+    const publishJob = reviewer.jobs?.publish as unknown as { concurrency?: { group?: string; queue?: string; "cancel-in-progress"?: boolean } };
+    expect(publishJob.concurrency?.group).toContain("factory-publish-");
+    expect(publishJob.concurrency?.queue).toBe("max");
   });
 });
 
