@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
-import { settledGameEligibleVoters, settledGamePlayer } from "../../../../../../lib/participants.server";
+import { settledGameEligibleVoters, settledGameId, settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
@@ -117,12 +117,17 @@ export const GET: APIRoute = async ({ params, request }) => {
   let participants: Array<{ id: string; name: string; voteCount: number }> = [];
   let eligibleVoters = 0;
   const roster = await occurrenceRoster(params.id ?? "", {
+    // Resolve the occurrence the way the voter seat does (settledGamePlayer):
+    // after a kickoff-time edit the Game moved and the history's dateTime no
+    // longer names it, so the ballot and the seat must agree on the Game.
+    gameId: await settledGameId(event, history),
+    historyId: history.id,
     dateTime: history.dateTime,
     teamsSnapshot: history.teamsSnapshot,
   });
-  if (roster.names.length > 0) {
+  if (roster.playedNames.length > 0) {
     try {
-      const names = roster.names;
+      const names = roster.playedNames;
       // Build tally map from votes
       const tally = new Map<string, number>();
       for (const v of votes) {
@@ -133,14 +138,24 @@ export const GET: APIRoute = async ({ params, request }) => {
         where: { eventId: params.id, name: { in: names } },
         select: { id: true, name: true },
       });
-      const byName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
+      const byExactName = new Map(players.map((p) => [p.name, p]));
+      const byLowerName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
+      // Vote rows are keyed by the endpoint's resolution (Player id, else
+      // EventPlayer id, else name:) — resolve the same way here or tallies
+      // for EventPlayer-only participants never land on their ballot entry.
+      const eventPlayers = await prisma.eventPlayer.findMany({
+        where: { eventId: params.id, name: { in: names } },
+        select: { id: true, name: true },
+      });
+      const byExactEventPlayer = new Map(eventPlayers.map((p) => [p.name, p]));
       const seen = new Set<string>();
       participants = names.reduce<Array<{ id: string; name: string; voteCount: number }>>((acc, n) => {
-        const key = n.toLowerCase();
-        if (seen.has(key)) return acc;
-        seen.add(key);
-        const match = byName.get(key);
-        const id = match ? match.id : `name:${n}`;
+        // Dedupe by resolved player id, not normalized name: two drawn
+        // case-variant accounts (Sam, SAM) are separate participants.
+        const match = byExactName.get(n) ?? byLowerName.get(n.toLowerCase());
+        const id = match ? match.id : (byExactEventPlayer.get(n)?.id ?? `name:${n}`);
+        if (seen.has(id)) return acc;
+        seen.add(id);
         acc.push({ id, name: match?.name ?? n, voteCount: tally.get(id) ?? 0 });
         return acc;
       }, []);

@@ -9,8 +9,8 @@ import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
-import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrenceRosterNamesMap } from "../../../../../lib/gameRoster.server";
+import { settledGameEditorsByOccurrence, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
+import { occurrenceRoster } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
@@ -236,10 +236,25 @@ export const GET: APIRoute = async ({ params, request }) => {
   // fetch /history/[id]/mvp per card — an N+1 that scaled with the page size.
   const gameHistoryIds = new Set(allHistory.map((h) => h.id));
   const mvpEntries = pageWithConfig.filter((entry) => gameHistoryIds.has(entry.id));
-  const rosterByEntry = await occurrenceRosterNamesMap(
-    event.id,
-    mvpEntries.map((e) => ({ key: e.id, dateTime: new Date(e.dateTime), teamsSnapshot: e.teamsSnapshot })),
+  // Resolve each entry's settled Game once (currentGameId before a reset, else
+  // the Game at its dateTime), exactly like the eligible-voter seat, so a
+  // rescheduled occurrence's card and its banner read the same lineup.
+  const gameIdsByEntry = await settledGameIdsByOccurrence(
+    mvpEntries.map((e) => ({
+      key: e.id,
+      event,
+      latestHistory: { dateTime: new Date(e.dateTime) },
+    })),
   );
+  const rosterByEntry = new Map(await Promise.all(mvpEntries.map(async (e) => [
+    e.id,
+    (await occurrenceRoster(event.id, {
+      gameId: gameIdsByEntry.get(e.id) ?? null,
+      historyId: e.id,
+      dateTime: new Date(e.dateTime),
+      teamsSnapshot: e.teamsSnapshot,
+    })).playedNames,
+  ] as const)));
   const mvpMap = await buildMvpSummaries(
     {
       id: event.id,

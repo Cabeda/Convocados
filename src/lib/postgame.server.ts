@@ -2,13 +2,14 @@ import { prisma } from "./db.server";
 import { isGameEnded } from "./gameStatus";
 import { getSession, checkOwnership } from "./auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
-import { isSettledGameParticipant, settledGameEligibleVoters, settledGamePlayer } from "./participants.server";
+import { isSettledGameParticipant, settledGameEligibleVoters, settledGameId, settledGamePlayer } from "./participants.server";
 import { getWrapUpGameSettlement } from "./settlement.server";
 import { occurrencePaymentRoll } from "./paymentRoll.server";
 import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type ViewerRankStanding } from "./seasonRank.server";
 import { summarizePayments } from "./paymentSummary";
-import { parseTeamsSnapshot } from "./gameSnapshot";
-import { findViewerName, isNameInList, namesFromTeamsSnapshot } from "./snapshotParticipants";
+import { occurrenceRoster } from "./gameRoster.server";
+import type { SnapshotTeams } from "./gameSnapshot";
+import { findViewerName, isNameInList } from "./snapshotParticipants";
 import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 import type { PaymentMethod } from "./paymentMethods";
@@ -176,16 +177,17 @@ export async function computePostGameStatus(
     select: { totalAmount: true, currency: true },
   });
 
-  // Resolve the payment roll for the past game. When the event has NOT reset
-  // (history dateTime == event dateTime), the past occurrence is the live
-  // currentGameId — its Game.dateTime can drift from Event.dateTime after a
-  // datetime edit. After a reset, the past occurrence is the game matching the
-  // latest history's dateTime.
+  // Resolve the occurrence's Game once, the same way the voter seat does, so
+  // the banner's payment line and its lineup never name two occurrences. A
+  // kickoff-time edit re-times the Game with the Event but leaves its
+  // GameHistory behind; the played Game is the one the advance made history,
+  // not the fresh next Game `currentGameId` now points at (#658).
   const occurrenceDt = latestHistory?.dateTime ?? event.dateTime;
+  const settledOccurrenceGameId = latestHistory
+    ? await settledGameId(event, latestHistory)
+    : event.currentGameId ?? null;
   const hasResetOccurred = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
-  const pastRoll = hasResetOccurred
-    ? await occurrencePaymentRoll(event.id, occurrenceDt)
-    : await occurrencePaymentRoll(event.id, occurrenceDt, event.currentGameId);
+  const pastRoll = await occurrencePaymentRoll(event.id, occurrenceDt, settledOccurrenceGameId);
 
   let hasCost: boolean;
   let allPaid = true;
@@ -225,7 +227,16 @@ export async function computePostGameStatus(
   // Display fields (viewerTeam, settled share) still read the names the account
   // is known by; only who may ACT is decided by the linked EventPlayer above.
   const viewerNames = session?.user ? await viewerNamesFor(event.id, session.user.id, session.user.name, light) : [];
-  const playedAs = findViewerName(viewerNames, namesFromTeamsSnapshot(latestHistory?.teamsSnapshot));
+  const lineup = latestHistory
+    ? await occurrenceRoster(event.id, {
+        // The banner resolves the occurrence like the voter seat does: the
+        // played Game the advance made history, not the fresh next one.
+        gameId: settledOccurrenceGameId,
+        historyId: latestHistory.id,
+        dateTime: latestHistory.dateTime,
+      })
+    : null;
+  const playedAs = findViewerName(viewerNames, lineup?.playedNames ?? []);
   // An ended one-off has no history row until its first score: who played is who was on the live game's roster.
   const onLiveRoster = !latestHistory && gameEnded && !event.isRecurring && !!session?.user && event.currentGameId
     ? await isLinkedOnLiveRoster(event.currentGameId, session.user.id)
@@ -486,8 +497,8 @@ export async function computePostGameStatus(
     lastGameDateTime: latestHistory
       ? latestHistory.dateTime.toISOString()
       : gameEnded ? event.dateTime.toISOString() : null,
-    viewerTeam: session?.user ? viewerTeamIndex(latestHistory?.teamsSnapshot ?? null, viewerNames) : null,
-    lastGamePlayerCount: namesFromTeamsSnapshot(latestHistory?.teamsSnapshot).length || null,
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames) : null,
+    lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };
 }
@@ -505,9 +516,8 @@ async function collectorPaymentMethods(
   }
 }
 
-/** The index of the team (0 = score one) whose snapshot lineup contains any of `names`, or null. */
-function viewerTeamIndex(teamsSnapshot: string | null, names: readonly string[]): 0 | 1 | null {
-  const teams = parseTeamsSnapshot(teamsSnapshot);
+/** The index of the team (0 = score one) whose drawn lineup contains any of `names`, or null. */
+function viewerTeamIndex(teams: SnapshotTeams | null, names: readonly string[]): 0 | 1 | null {
   if (!teams) return null;
   const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
   return idx === 0 || idx === 1 ? idx : null;
