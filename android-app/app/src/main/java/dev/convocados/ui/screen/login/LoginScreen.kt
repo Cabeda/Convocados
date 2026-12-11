@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -77,6 +79,31 @@ class LoginViewModel @Inject constructor(
                 handleResult(authManager.handleCredentialError(e))
             } catch (e: Exception) {
                 handleResult(AuthResult.Error(e.message ?: "Google sign-in failed"))
+            }
+        }
+    }
+
+    fun signInWithPasskey(credentialManager: CredentialManager, activity: android.app.Activity) {
+        viewModelScope.launch {
+            _uiState.value = LoginUiState(isLoading = true)
+            try {
+                // Challenge continuity: options and verify bridge through
+                // mobile-native, carrying the single-use challenge cookie.
+                val options = authManager.fetchPasskeySignInOptions()
+                if (options == null) {
+                    handleResult(AuthResult.Error(activity.getString(R.string.sign_in_with_passkey_unavailable)))
+                    return@launch
+                }
+                val request = dev.convocados.data.auth.buildPasskeySignInRequest(options.requestJson)
+                val response = credentialManager.getCredential(activity, request)
+                handleResult(authManager.handlePasskeyCredential(response, options.challengeCookie))
+            } catch (e: NoCredentialException) {
+                handleResult(AuthResult.Error(activity.getString(R.string.no_passkey_on_device)))
+            } catch (e: GetCredentialException) {
+                // Passkey flow: never render the raw Credential Manager text.
+                handleResult(authManager.handlePasskeyCredentialError(e))
+            } catch (e: Exception) {
+                handleResult(AuthResult.Error(activity.getString(R.string.passkey_signin_failed)))
             }
         }
     }
@@ -138,6 +165,7 @@ fun LoginScreen(
     LoginContent(
         uiState = uiState,
         onGoogleSignIn = { viewModel.signInWithGoogle(credentialManager, activity) },
+        onPasskeySignIn = { viewModel.signInWithPasskey(credentialManager, activity) },
         onSignIn = viewModel::signInWithEmail,
         onSignUp = viewModel::signUpWithEmail,
         onSendMagicLink = viewModel::sendMagicLink,
@@ -154,6 +182,7 @@ fun LoginScreen(
 fun LoginContent(
     uiState: LoginUiState,
     onGoogleSignIn: () -> Unit,
+    onPasskeySignIn: () -> Unit = {},
     onSignIn: (email: String, password: String) -> Unit,
     onSignUp: (name: String, email: String, password: String) -> Unit,
     onSendMagicLink: (email: String) -> Unit,
@@ -214,6 +243,24 @@ fun LoginContent(
             ) {
                 Text(
                     stringResource(R.string.sign_in_with_google),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ── Passkey Sign-In Button ───────────────────────────────────
+            OutlinedButton(
+                onClick = onPasskeySignIn,
+                enabled = !uiState.isLoading,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Icon(Icons.Default.Fingerprint, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.sign_in_with_passkey),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )

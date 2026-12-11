@@ -116,15 +116,21 @@ test.describe("Recap layout on a phone (390 x 667)", () => {
         const board = (await page.getByTestId("score-one").boundingBox())!;
         const names = (await page.getByTestId("last-game-recap").locator("p").first().boundingBox())!;
         expect(eyebrow.y + eyebrow.height, "eyebrow ends above the team names").toBeLessThanOrEqual(Math.min(board.y, names.y) + 1);
-        // The three tiles: same top, same height, and their label rows start at the same y.
-        // Scope to the links grid: the recap also carries task links to /payments.
-        const tiles = await page.getByTestId("recap-links").locator("a").evaluateAll((els) =>
+        // The link tiles with the share tile present are four: at phone width they
+        // wrap to two rows of two (long pt/de labels cannot share one row), and
+        // tiles aligned in a row share top, height and label y. Scope to the
+        // links grid: the recap also carries task links to /payments.
+        await expect(page.getByTestId("recap-share-result")).toBeVisible();
+        const tiles = await page.getByTestId("recap-links").locator("a, button").evaluateAll((els) =>
           els.map((el) => ({ top: el.getBoundingClientRect().top, h: el.getBoundingClientRect().height, label: (el.children[1] as HTMLElement).getBoundingClientRect().top })));
-        expect(tiles).toHaveLength(3);
+        expect(tiles).toHaveLength(4);
+        const rows = [...new Map(tiles.map((t) => [Math.round(t.top), t])).values()];
+        expect(rows).toHaveLength(2);
         for (const tile of tiles) {
-          expect(Math.abs(tile.top - tiles[0].top)).toBeLessThan(1);
-          expect(Math.abs(tile.h - tiles[0].h)).toBeLessThan(1);
-          expect(Math.abs(tile.label - tiles[0].label)).toBeLessThan(1);
+          const rowTop = Math.round(tile.top);
+          const row = tiles.filter((t) => Math.round(t.top) === rowTop);
+          expect(Math.abs(tile.h - row[0].h)).toBeLessThan(1);
+          expect(Math.abs(tile.label - row[0].label)).toBeLessThan(1);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       });

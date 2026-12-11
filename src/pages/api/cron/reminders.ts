@@ -193,7 +193,9 @@ export const POST: APIRoute = async ({ request }) => {
         continue;
       }
 
-      // ADR 0018: Auto-confirm regulars and suppress their RSVP ping
+      // ADR 0018: Auto-confirm regulars and suppress their RSVP ping. An answer
+      // the player already gave is left untouched; a decliner is already absent
+      // from recipientIds (getPingSuppressedUserIds).
       const { getAutoConfirmedUserIds, applyAutoConfirm } = await import("~/lib/autoConfirm.server");
       const autoConfirmed = await getAutoConfirmedUserIds(e.id);
       if (autoConfirmed.size > 0) {

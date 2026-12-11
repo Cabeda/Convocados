@@ -83,9 +83,24 @@ async function seedGoogleAccount(userId: string, sub: string) {
   });
 }
 
+async function seedPasskey(userId: string, credentialID = `cred-${userId}`) {
+  return testPrisma.passkey.create({
+    data: {
+      id: `pk-${credentialID}`,
+      credentialID,
+      publicKey: "pQECAyYgASFYIHtest",
+      userId,
+      counter: 0,
+      deviceType: "multiDevice",
+      backedUp: true,
+    },
+  });
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
   mockAnonymous();
+  await testPrisma.passkey.deleteMany();
   await testPrisma.session.deleteMany();
   await testPrisma.account.deleteMany();
   await testPrisma.user.deleteMany();
@@ -140,6 +155,18 @@ describe("DELETE /api/me/credentials", () => {
     expect(body.error).toContain("at least one");
     const still = await testPrisma.account.findUnique({ where: { id: acc.id } });
     expect(still).not.toBeNull();
+  });
+
+  it("unlinks the sole account credential when a passkey remains (#2311)", async () => {
+    const user = await seedUser();
+    const acc = await seedCredentialAccount(user.id);
+    await seedPasskey(user.id);
+    mockAuth(user.id);
+
+    const res = await unlinkCredential(unlinkCtx({ accountId: acc.id }));
+    expect(res.status).toBe(200);
+    expect(await testPrisma.account.findUnique({ where: { id: acc.id } })).toBeNull();
+    expect(await testPrisma.passkey.findFirst({ where: { userId: user.id } })).not.toBeNull();
   });
 
   it("unlinks google when a password credential remains", async () => {

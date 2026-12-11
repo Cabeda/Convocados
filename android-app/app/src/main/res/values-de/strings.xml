@@ -486,6 +486,10 @@
     <string name="post_game_rank_why_aria">So funktioniert der Saison-Rang</string>
     <string name="post_game_rank_dismiss">Rang ausblenden</string>
     <string name="post_game_rank_cue">Dieses Spiel aktualisiert deinen Rang — trag zuerst das Ergebnis ein</string>
+    <string name="share_result">Ergebnis teilen</string>
+    <string name="share_result_season">%1$s: +%2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_season_flat">%1$s: %2$d RP · %3$s · #%4$d</string>
+    <string name="share_result_chooser">Ergebnis teilen über</string>
     <string name="post_game_rank_view_season">Saison ansehen</string>
     <string name="post_game_rank_view_season_aria">%1$s auf der Saisonsite öffnen</string>
     <string name="post_game_rank_crew_label">Crew</string>
@@ -552,6 +556,10 @@
     <string name="channel_app_push">App-Push</string>
     <string name="sign_up">Registrieren</string>
     <string name="sign_in_with_google">Mit Google anmelden</string>
+    <string name="sign_in_with_passkey">Mit Passkey anmelden</string>
+    <string name="sign_in_with_passkey_unavailable">Die Passkey-Anmeldung ist gerade nicht verfügbar.</string>
+    <string name="no_passkey_on_device">Kein Passkey auf diesem Gerät verfügbar</string>
+    <string name="passkey_signin_failed">Passkey-Anmeldung fehlgeschlagen</string>
     <string name="magic_link">Magic-Link</string>
     <string name="send_magic_link">Magic-Link senden</string>
     <string name="email">E-Mail</string>
