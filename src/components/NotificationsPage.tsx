@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert, Box, Button, Chip, CircularProgress, Container, Dialog, DialogActions, DialogContent,
   DialogContentText, DialogTitle, IconButton, Paper, Stack, Typography,
@@ -41,7 +41,7 @@ export default function NotificationsPage() {
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("archived") === "true",
   );
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       setFeed(await apiRequest("GET /api/me/notifications", {
         query: archivedView ? { archived: true } : undefined,
@@ -51,9 +51,12 @@ export default function NotificationsPage() {
       if (loadError instanceof ApiError && loadError.status === 401) { setNeedsSignIn(true); return; }
       setError(apiErrorMessage(loadError, t("somethingWentWrong")));
     }
-  };
+  }, [archivedView, t]);
 
-  useEffect(() => { void load(); }, []);
+  // The first page is fetched once on mount; the spinner lives in `feed`, so
+  // the effect writing it is the fetch's own completion, not a render loop.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(); }, [load]);
 
   /** Tell the header bell its count is stale — it is a separate component. */
   const announceRead = () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
