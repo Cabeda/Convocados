@@ -771,8 +771,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "79c202314f9b0ed6c8af51299f6a206d46527ee4";
-    const PIN_TAG = "v1.5.2";
+    const PIN_SHA = "ab546a301c61bd278e54cdf2beb47dd99927c09e";
+    const PIN_TAG = "v1.5.3";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -790,7 +790,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
             `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
           );
           const ref = step.with?.ref;
-          if (ref !== undefined) {
+          if (step.uses.includes("factory-runtime")) {
+            // Unconditional (review #9 follow-up): a missing ref floats on
+            // the action's default and mixes runtime versions across jobs.
+            expect(String(ref), `${file} ${jobName} runtime ref`).toBe(PIN_TAG);
+          } else if (ref !== undefined) {
             expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
           }
         }
@@ -837,11 +841,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.5.2");
+    expect(script).toContain("MORDECAI_REF=v1.5.3");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.5.2");
+    expect(hooks).toContain("MORDECAI_REF=v1.5.3");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1141,7 +1145,15 @@ describe("only the offer takes an Issue's lock", () => {
   const doc = () =>
     parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as {
       concurrency?: { group?: string; "cancel-in-progress"?: boolean };
-      jobs?: Record<string, { if?: string }>;
+      jobs?: Record<string, {
+        if?: string;
+        needs?: string | string[];
+        permissions?: Record<string, string>;
+        outputs?: Record<string, string>;
+        concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string };
+        "timeout-minutes"?: number;
+        steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }>;
+      }>;
     };
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
@@ -1155,17 +1167,494 @@ describe("only the offer takes an Issue's lock", () => {
     expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
-  it("holds the lock under the predicate the work jobs run under", () => {
-    // Work jobs no longer repeat the event predicate: they run only when the
-    // admit job — the one place the offer predicate lives — says so.
-    for (const job of ["factory", "deliver"]) {
-      expect(squash(doc().jobs?.[job]?.if), `${job} must gate on admit`).toContain(
-        "needs.admit.outputs.run == 'true'",
-      );
-    }
+  it("fires only on opened/labeled issues and a required dispatch input", () => {
+    // The boundary before admit: deleting a type creates no run at all, and
+    // no downstream condition can rescue an event that never fired (#16).
+    const parsed = parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as Record<string, unknown>;
+    const trigger = (parsed.on ?? parsed[true as unknown as string]) as {
+      issues?: { types?: string[] };
+      workflow_dispatch?: { inputs?: Record<string, { required?: boolean }> };
+    };
+    expect(trigger.issues?.types, "issues trigger types").toEqual(["opened", "labeled"]);
+    expect(trigger.workflow_dispatch?.inputs?.issue?.required, "dispatch issue required").toBe(true);
+  });
+
+  it("holds the lock under the predicate delivery runs under", () => {
+    // Delivery follows the work job's verdict, not admit's snapshot: admit
+    // decides before a full-history checkout, so its decline can be stale by
+    // the time a handoff exists, and gating on it discards a whole agent run.
+    const deliver = squash(doc().jobs?.deliver?.if);
+    // Claim's verdict survives the work job failing; the work job's own output
+    // does not (review #6).
+    expect(deliver, "deliver must gate on claim").toContain(
+      "needs.claim.outputs.run == 'true'",
+    );
+    expect(deliver, "and not on the work job's unpublished output").not.toContain(
+      "needs.factory.outputs.worked",
+    );
+    expect(deliver, "and not on admit's stale decision").not.toContain(
+      "needs.admit.outputs.run",
+    );
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
+    // Evaluated, not substrings (review #14): `labeled` -> `closed` or an
+    // && -> || flip drops every labelled offer with substrings intact.
+    const admitIf = doc().jobs?.admit?.if;
+    const intakeNeeds = (queued: string): Needs => ({
+      intake: { outputs: { queued }, result: "success" },
+    });
+    const noReadyVar = { FACTORY_READY_LABEL: "" };
+    const gh = (event_name: string, action: string, label: string, sender = "User") => ({
+      event_name, event: { action, label: { name: label }, sender: { type: sender } },
+    });
+    expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("workflow_dispatch", "", "")), "admit dispatch").toBe(true);
+    expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("issues", "labeled", "ready-for-agent")), "admit labelled ready").toBe(true);
+    expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("issues", "labeled", "dex")), "admit labelled other").toBe(false);
+    expect(evaluate(admitIf, intakeNeeds("true"), noReadyVar, gh("issues", "opened", "")), "admit opened queued").toBe(true);
+    expect(evaluate(admitIf, intakeNeeds("false"), noReadyVar, gh("issues", "opened", "")), "admit opened not queued").toBe(false);
+    // Intake's own gate, evaluated (review #15): narrowing any term drops
+    // opened owner Issues silently — notice never fires for opened events.
+    const intakeIf = doc().jobs?.intake?.if;
+    const intakeVars = { FACTORY_PAUSED: "false", FACTORY_APP_ID: "configured", FACTORY_MODEL: "configured" };
+    expect(evaluate(intakeIf, {}, intakeVars, gh("issues", "opened", "", "User")), "intake opened user").toBe(true);
+    expect(evaluate(intakeIf, {}, intakeVars, gh("issues", "opened", "", "Bot")), "intake opened bot").toBe(false);
+    expect(evaluate(intakeIf, {}, intakeVars, gh("issues", "labeled", "ready-for-agent", "User")), "intake labelled").toBe(false);
+    expect(evaluate(intakeIf, {}, { ...intakeVars, FACTORY_PAUSED: "true" }, gh("issues", "opened", "")), "intake paused").toBe(false);
+    expect(evaluate(intakeIf, {}, { ...intakeVars, FACTORY_APP_ID: "" }, gh("issues", "opened", "")), "intake app unset").toBe(false);
+    expect(evaluate(intakeIf, {}, { ...intakeVars, FACTORY_MODEL: "" }, gh("issues", "opened", "")), "intake model unset").toBe(false);
+    // Notice's gate beside it (review #15 follow-up): dispatch or labelled-ready only.
+    const noticeIf = doc().jobs?.notice?.if;
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("workflow_dispatch", "", "")), "notice dispatch").toBe(true);
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("issues", "labeled", "ready-for-agent")), "notice labelled ready").toBe(true);
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("issues", "labeled", "dex")), "notice labelled other").toBe(false);
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("issues", "opened", "")), "notice opened").toBe(false);
+  });
+
+  // Evaluate a parsed job condition against needs/vars contexts, so
+  // operator/grouping mutations change the result instead of passing on
+  // substrings. House precedent: factory-repair-coordination.test.ts.
+  type Needs = Record<string, { outputs: Record<string, string>; result: string }>;
+  const evaluate = (
+    expr: string | undefined,
+    needs: Needs,
+    vars: Record<string, string>,
+    github: Record<string, unknown> = {},
+  ): boolean => {
+    const js = squash(expr)
+      .replace(/always\(\)/g, "true")
+      .replace(/cancelled\(\)/g, "false")
+      .replace(/!=/g, "__NEQ__")
+      .replace(/==/g, "===")
+      .replace(/__NEQ__/g, "!==");
+    return new Function("needs", "vars", "github", `return (${js});`)(needs, vars, github) as boolean;
+  };
+  const varsOk = { FACTORY_PAUSED: "false", FACTORY_APP_ID: "configured", FACTORY_MODEL: "configured" };
+
+  it("settles every leased run deliver did not own, and keeps the work job on offers (#2347)", () => {
+    const factory = doc().jobs?.factory;
+    expect(factory).toBeTruthy();
+    // `claim` needs `admit`, which is the only thing confining the paid work
+    // job to offer events; deleting it would let any triage label start a run.
+    expect(doc().jobs?.claim?.needs).toBe("admit");
+    expect(factory?.needs).toBe("claim");
+    // No work-job output for deliver/release to disagree over (review #6):
+    // deliver reads claim, release reads deliver's result.
+    expect(factory?.outputs?.worked).toBeUndefined();
+    const release = doc().jobs?.release;
+    expect(release).toBeTruthy();
+    expect(release?.needs).toEqual(["admit", "claim", "factory", "deliver"]);
+    const releaseIf = squash(release?.if);
+    // `always()` is load-bearing: without it GitHub applies implicit
+    // `success()`, so settlement skips exactly when claim failed or was
+    // cancelled. Pin it as the leading term (the evaluator below maps it to
+    // true and so cannot see its absence).
+    expect(releaseIf.startsWith("always() &&"), "release.if must lead with always()").toBe(true);
+    // Cleanup-only job: a pause/model flip mid-run must not strand the lease.
+    expect(releaseIf).not.toContain("vars.FACTORY_");
+    const releaseStep = (release?.steps ?? []).find((step) => (step.run ?? "").includes("admission.ts --release"));
+    expect((releaseStep?.run ?? "").trim(), "release must address the Issue").toBe(
+      'node scripts/factory/admission.ts --release "$ISSUE_NUMBER"',
+    );
+    expect(releaseStep?.["continue-on-error"], "release step must fail loudly").toBeUndefined();
+    expect(releaseStep?.if, "release step must be ungated").toBeUndefined();
+
+    // Evaluate the parsed conditions themselves over an outcome table
+    // (review #6), including the factory-failure cells (review #8).
+    const at = (c: {
+      admitRun?: string; admitResult?: string;
+      claimRun?: string; claimResult?: string;
+      factoryResult?: string; factoryWorked?: string;
+      deliverResult?: string;
+      paused?: string; appId?: string; model?: string;
+    }) => ({
+      needs: {
+        admit: { outputs: { run: c.admitRun ?? "" }, result: c.admitResult ?? "success" },
+        claim: { outputs: { run: c.claimRun ?? "" }, result: c.claimResult ?? "success" },
+        factory: { outputs: { worked: c.factoryWorked ?? "" }, result: c.factoryResult ?? "success" },
+        deliver: { outputs: {}, result: c.deliverResult ?? "skipped" },
+      } satisfies Needs,
+      vars: {
+        FACTORY_PAUSED: c.paused ?? "false",
+        FACTORY_APP_ID: c.appId ?? "configured",
+        FACTORY_MODEL: c.model ?? "configured",
+      },
+    });
+    // [name, ctx, deliverRuns, releaseRuns]
+    const table: Array<[string, ReturnType<typeof at>, boolean, boolean]> = [
+      // admit leased, re-check declined: release settles.
+      ["declined re-check", at({ admitRun: "true", claimRun: "false", factoryWorked: "false" }), false, true],
+      // claim failed/cancelled after admit leased (review #4).
+      ["failed claim", at({ admitRun: "true", claimResult: "failure", factoryResult: "skipped" }), false, true],
+      ["cancelled claim", at({ admitRun: "true", claimResult: "cancelled", factoryResult: "cancelled" }), false, true],
+      // Sole coverage for the claim-result disjuncts (review #7): the rescue
+      // path where admit declined (no lease) but claim leased, then died
+      // before publishing its outputs.
+      ["rescue claim failed", at({ admitRun: "false", claimResult: "failure", factoryResult: "skipped" }), false, true],
+      ["rescue claim cancelled", at({ admitRun: "false", claimResult: "cancelled", factoryResult: "cancelled" }), false, true],
+      // claim var-gated skipped (paused/unconfigured) after admit leased (review #5).
+      ["var-gated skipped claim", at({ admitRun: "true", claimResult: "skipped", factoryResult: "skipped" }), false, true],
+      // admit itself failed/cancelled after possibly leasing.
+      ["failed admit", at({ admitResult: "failure", claimResult: "skipped", factoryResult: "skipped" }), false, true],
+      ["cancelled admit", at({ admitResult: "cancelled", claimResult: "skipped", factoryResult: "skipped" }), false, true],
+      // Normal delivery: deliver owns the run.
+      ["delivered", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "success" }), true, false],
+      // Vars flipped while the agent ran: deliver's gates fail, release owns it.
+      ["paused during work", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", paused: "true" }), false, true],
+      ["model unset during work", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", model: "" }), false, true],
+      // Work job failed/cancelled after packaging: worked unpublished, but
+      // claim's verdict survives, so deliver still owns it (Blocked voice).
+      ["factory failed after upload", at({ admitRun: "true", claimRun: "true", factoryResult: "failure", deliverResult: "success" }), true, false],
+      ["factory cancelled after upload", at({ admitRun: "true", claimRun: "true", factoryResult: "cancelled", deliverResult: "success" }), true, false],
+      // Deliver ran but did not succeed: release settles the lease.
+      ["deliver failed", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "failure" }), true, true],
+      ["deliver cancelled", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "cancelled" }), true, true],
+      // Sole coverage for independence from the work job's result: release
+      // must settle even when factory itself failed (review #8).
+      ["factory failed, deliver failed", at({ admitRun: "true", claimRun: "true", factoryResult: "failure", deliverResult: "failure" }), true, true],
+      ["factory failed, paused at delivery", at({ admitRun: "true", claimRun: "true", factoryResult: "failure", paused: "true" }), false, true],
+      // Claim leased, work job gated off, vars fine at delivery time:
+      // deliver owns it (its no-evidence path releases the lease itself).
+      ["claimed, factory gated, deliver settles", at({ admitRun: "false", claimRun: "true", factoryResult: "skipped", deliverResult: "success" }), true, false],
+      // Claim leased, work job gated off, still paused at delivery: release owns it.
+      ["claimed, factory gated, still paused", at({ admitRun: "false", claimRun: "true", factoryResult: "skipped", paused: "true" }), false, true],
+      // Nobody leased: nothing to settle, nothing to deliver.
+      ["both declined", at({ admitRun: "false", claimRun: "false", factoryWorked: "false" }), false, false],
+      // Non-offer noise: admit skipped, so no lease exists to free.
+      ["noise run", at({ admitResult: "skipped", claimResult: "skipped", factoryResult: "skipped" }), false, false],
+    ];
+    for (const [name, ctx, deliverExpected, releaseExpected] of table) {
+      expect(evaluate(release?.if, ctx.needs, ctx.vars), `${name}: release.if`).toBe(releaseExpected);
+      expect(evaluate(doc().jobs?.deliver?.if, ctx.needs, ctx.vars), `${name}: deliver.if`).toBe(deliverExpected);
+    }
+  });
+
+  it("only references jobs it actually needs", () => {
+    // GitHub exposes direct dependencies only in `needs`. A reference to a
+    // transitive job resolves to the empty string, so `needs.admit.result ==
+    // 'success'` in a job that needs `claim` is silently false and the job
+    // never runs — which is how the lease-release job became dead code.
+    const jobs = doc().jobs ?? {};
+    for (const [name, job] of Object.entries(jobs)) {
+      const declared = new Set(
+        Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [],
+      );
+      const text = [
+        job.if ?? "",
+        ...Object.values(job.outputs ?? {}),
+        ...(job.steps ?? []).flatMap((step) => [step.if ?? "", step.run ?? ""]),
+      ].join("\n");
+      for (const match of text.matchAll(/needs\.([a-z][\w-]*)/g)) {
+        expect(declared.has(match[1]), `${name} reads needs.${match[1]} without needing it`)
+          .toBe(true);
+      }
+    }
+  });
+
+  it("grants pull-requests: read to every job that runs admission.ts", () => {
+    // `fetchQueue` builds the queue with `gh pr list`; an explicit permissions
+    // block leaves every unlisted scope `none`, so the step fails before it can
+    // decide — which is #2347's symptom again, on every offer.
+    for (const [name, job] of Object.entries(doc().jobs ?? {})) {
+      const runs = (job.steps ?? []).map((step) => step.run ?? "").join("\n");
+      if (!/scripts\/factory\/admission\.ts/.test(runs)) continue;
+      expect(job.permissions?.["pull-requests"], `job "${name}"`).toBe("read");
+      // Checkout is the first step of every admission job; without
+      // contents: read the explicit block 403s it on every offer (review #10).
+      expect(job.permissions?.["contents"], `job "${name}" checkout`).toBe("read");
+      // admission.ts is TypeScript run by node directly: it needs Node 24
+      // provisioned in this job, or it fails to load on every offer (#11).
+      const setup = (job.steps ?? []).find((step) => (step.uses ?? "").includes("actions/setup-node"));
+      expect(String(setup?.with?.["node-version"] ?? ""), `job "${name}" node version`).toBe("24");
+      // Lease writes are Issue comments: without issues: write the claim and
+      // release steps fail 403 on every offer they exist for (review #9).
+      if (/admission\.ts --(claim|release)/.test(runs)) {
+        expect(job.permissions?.["issues"], `job "${name}" lease write`).toBe("write");
+      }
+    }
+  });
+
+  it("has the work job re-read admission instead of trusting admit's output (#2347)", () => {
+    // #2347: on run 48864667075 admit logged `run=true` and leased the Issue,
+    // and `deliver` — reading that same output — ran, while `factory` skipped.
+    // A worker that takes its own execution from that channel can be held off
+    // by a value another consumer reads as true, so it may not depend on it.
+    const factory = doc().jobs?.factory;
+    expect(factory).toBeTruthy();
+    expect(squash(factory?.if), "the work job cannot gate on admit's output").not.toContain(
+      "needs.admit.outputs.run",
+    );
+
+    // It decides *and claims* in a job of its own, serialised with `admit`:
+    // a re-admitted run with no lease is invisible to the cap and the lane.
+    const claim = doc().jobs?.claim;
+    expect(claim, "a decide+claim job must exist").toBeTruthy();
+    expect(claim?.needs).toBe("admit");
+    // Identical concurrency object on both jobs: a cancelled sibling decide
+    // is the silent no-work run via cancellation (review #8).
+    for (const jobName of ["admit", "claim"] as const) {
+      expect(doc().jobs?.[jobName]?.concurrency, `${jobName} concurrency`).toEqual({
+        group: "factory-admit",
+        "cancel-in-progress": false,
+        queue: "max",
+      });
+      // Pairwise time bound too (review #14): a hung admit holds the shared
+      // group for every other Issue's decide+claim.
+      expect(doc().jobs?.[jobName]?.["timeout-minutes"], `${jobName} timeout`).toBe(5);
+    }
+    expect(squash(claim?.outputs?.run)).toBe("${{ steps.admission.outputs.run }}");
+    // Admit's twin mapping is the one release relies on alone in the
+    // var-gated-skip cell (review #12).
+    expect(squash(doc().jobs?.admit?.outputs?.run)).toBe("${{ steps.admit.outputs.run }}");
+    // Intake's twin mapping: the sole signal admitting an opened-event offer
+    // in that same run (review #13).
+    expect(squash(doc().jobs?.intake?.outputs?.queued)).toBe("${{ steps.intake.outputs.queued }}");
+    const intakeStep = (doc().jobs?.intake?.steps ?? []).find((step) => step.id === "intake");
+    expect(intakeStep, "intake step must exist").toBeTruthy();
+    expect(intakeStep?.if, "intake step must be ungated").toBeUndefined();
+    expect((intakeStep?.run ?? "").trim(), "intake invocation").toBe("node scripts/factory/intake.ts");
+    expect(intakeStep?.["continue-on-error"], "intake step must fail loudly").toBeUndefined();
+    // Its only write is the ready label; dropping the scope drops the queue.
+    // Intake addressing (review #19): the token has no fallback, and the
+    // label vars must match admission's or the queueing is invisible to it.
+    for (const [key, value] of Object.entries({
+      GH_TOKEN: "${{ github.token }}",
+      FACTORY_PAUSED: "${{ vars.FACTORY_PAUSED }}",
+      FACTORY_READY_LABEL: "${{ vars.FACTORY_READY_LABEL }}",
+      FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",
+    })) {
+      expect(intakeStep?.env?.[key], `intake env ${key}`).toBe(value);
+    }
+    expect(doc().jobs?.intake?.permissions, "intake permissions").toEqual({
+      contents: "read",
+      issues: "write",
+    });
+    const claimSteps = claim?.steps ?? [];
+    const admitStep = claimSteps.findIndex((step) => step.id === "admission");
+    expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
+    expect(claimSteps[admitStep].run).toContain(`if [ "\${{ github.event_name }}" = "workflow_dispatch" ]`);
+    // The dispatch-only difference, pinned whole (review #9): without
+    // --force a dispatched Issue behind older ready Issues silently no-ops.
+    expect(claimSteps[admitStep].run).toContain("args+=(--force)");
+    expect(claimSteps[admitStep].run).toContain('"${args[@]}"');
+    // Conditionality pinned whole (review #10): the append inside the
+    // dispatch conditional, and the Issue argument it addresses.
+    const forceLine = `if [ "\${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi`;
+    expect(claimSteps[admitStep].run, "claim force must stay conditional").toContain(forceLine);
+    expect(claimSteps[admitStep].run, "claim re-check must address the Issue").toContain('--issue "$ISSUE_NUMBER"');
+    // Admit's own dispatch append is the same load-bearing line, pinned too.
+    const admitRun = (doc().jobs?.admit?.steps ?? []).find((step) => step.id === "admit")?.run ?? "";
+    expect(admitRun, "admit step must force dispatches").toContain("args+=(--force)");
+    expect(admitRun, "admit step must expand its args").toContain('"${args[@]}"');
+    expect(admitRun, "admit force must stay conditional").toContain(forceLine);
+    expect(admitRun, "admit must address the Issue").toContain('--issue "$ISSUE_NUMBER"');
+    // The invocation itself, exact per line (review #11): a no-op or
+    // `|| true` in place of the call publishes nothing and no-ops forever,
+    // and --force in the initialiser forces every labelled offer.
+    const recheckLines = claimSteps[admitStep]!.run!.split("\n").map((line) => line.trim());
+    expect(recheckLines, "claim re-check invocation").toContain('node scripts/factory/admission.ts "${args[@]}"');
+    expect(recheckLines, "claim re-check initialiser").toContain('args=(--issue "$ISSUE_NUMBER")');
+    expect(claimSteps[admitStep]?.["continue-on-error"], "re-check must fail loudly").toBeUndefined();
+    // …and no gate of its own: if: false here no-ops every offer, green.
+    expect(claimSteps[admitStep]?.if, "re-check must be ungated").toBeUndefined();
+    const admitLines = admitRun.split("\n").map((line) => line.trim());
+    expect(admitLines, "admit invocation").toContain('node scripts/factory/admission.ts "${args[@]}"');
+    expect(admitLines, "admit initialiser").toContain('args=(--issue "$ISSUE_NUMBER")');
+    // The offer rule has one home (admission.ts): `issue-authority.ts` is
+    // owner-only and reads ISSUE, so it refused publisher-promoted Issues and
+    // threw on the rest.
+    expect(claimSteps.map((step) => step.run ?? "").join("\n")).not.toContain("issue-authority.ts");
+    // `always()` would override skip propagation from a skipped admit, letting
+    // any triage label at the queue head start a paid run.
+    expect(squash(claim?.if)).not.toContain("always()");
+    // No status function on either paid-path job (review #9): always() would
+    // override skip propagation and start ungated setup on every noise run,
+    // and the evaluator above cannot see it (it maps always() to true).
+    for (const [label, job] of [["claim", claim], ["factory", factory]] as const) {
+      expect(squash(job?.if), `${label}.if must read no status function`).not.toMatch(
+        /\b(always|cancelled|failure|success)\s*\(/,
+      );
+    }
+    // Pin both job conditions, not just their vocabulary neighbours (review
+    // #7): gating claim on admit's output restores the silent no-work rescue
+    // path, and gating the work job on any job output reopens #2347 outright.
+    const claimIf = squash(claim?.if);
+    for (const term of ["vars.FACTORY_PAUSED != 'true'", "vars.FACTORY_APP_ID != ''", "vars.FACTORY_MODEL != ''"]) {
+      expect(claimIf, `claim.if must keep ${term}`).toContain(term);
+      expect(squash(factory?.if), `factory.if must keep ${term}`).toContain(term);
+    }
+    expect(claimIf, "claim must run on a declined admit (the rescue path)").not.toContain(
+      "needs.admit.outputs.run",
+    );
+    expect(squash(factory?.if), "the work job must read no job output in its if").not.toMatch(
+      /needs\.[a-z][\w-]*\.outputs/,
+    );
+    // And by behaviour: flipping && to || in either copy must fail (review
+    // #8), and claim must run when admit declined (the rescue path).
+    const withNeeds = (admitRun: string, claimRun: string): Needs => ({
+      admit: { outputs: { run: admitRun }, result: "success" },
+      claim: { outputs: { run: claimRun }, result: "success" },
+    });
+    for (const [name, vars, expected] of [
+      ["paused", { ...varsOk, FACTORY_PAUSED: "true" }, false],
+      ["app id unset", { ...varsOk, FACTORY_APP_ID: "" }, false],
+      ["model unset", { ...varsOk, FACTORY_MODEL: "" }, false],
+      ["configured", varsOk, true],
+    ] as const) {
+      expect(evaluate(claim?.if, withNeeds("false", ""), vars), `claim.if ${name}`).toBe(expected);
+      expect(evaluate(factory?.if, withNeeds("", "false"), vars), `factory.if ${name}`).toBe(expected);
+    }
+    expect(
+      evaluate(claim?.if, withNeeds("false", ""), varsOk),
+      "claim runs on a declined admit (the rescue path)",
+    ).toBe(true);
+    // Time bounds are liveness pins: claim holds the shared factory-admit
+    // group, release bounds settlement (review #9).
+    expect(claim?.["timeout-minutes"], "claim timeout").toBe(5);
+    expect(doc().jobs?.release?.["timeout-minutes"], "release timeout").toBe(5);
+    // The other four bounds (review #16): deliver's is release's settlement
+    // bound, factory's bounds the paid work release also waits on.
+    for (const [jobName, minutes] of [["intake", 5], ["notice", 5], ["factory", 130], ["deliver", 15]] as const) {
+      expect(doc().jobs?.[jobName]?.["timeout-minutes"], `${jobName} timeout`).toBe(minutes);
+    }
+    const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
+    expect((lease?.run ?? "").trim(), "the admitted run must take the slot").toBe(
+      'node scripts/factory/admission.ts --claim "$ISSUE_NUMBER"',
+    );
+    // A swallowed refusal publishes run=true and works unleased (review #11).
+    expect(lease?.["continue-on-error"], "lease step must fail loudly").toBeUndefined();
+    expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
+    // Lease after re-check: before it, the gate reads an output that does
+    // not exist yet and the rescue path works unleased. The preamble order
+    // itself is pinned generically below (review #13).
+    const leaseAt = claimSteps.findIndex((step) => step.name === "Lease the slot this run admits");
+    expect(leaseAt, "claim must lease after re-checking").toBeGreaterThan(admitStep);
+
+    // Nothing in the paid job after its setup may run ungated on that claim: a
+    // job that starts and then ignores it is the silent no-op this bug was,
+    // and an ungated agent works outside the cap.
+    const steps = factory?.steps ?? [];
+    const firstPaid = steps.findIndex((step) => step.name === "Install dependencies");
+    expect(firstPaid, "the work job still installs for an admitted run").toBeGreaterThan(-1);
+    // Dependencies before their consumer (review #16): gate.sh has no
+    // install step, so the job's install is the contract.
+    const implementAt = steps.findIndex((step) => step.name === "Implement the ready issue");
+    const prismaAt = steps.findIndex((step) => step.name === "Generate Prisma client");
+    expect(implementAt, "factory must implement").toBeGreaterThan(-1);
+    expect(prismaAt, "factory must generate its client").toBeGreaterThan(-1);
+    expect(firstPaid, "install must precede the agent").toBeLessThan(implementAt);
+    expect(prismaAt, "prisma generate must precede the agent").toBeLessThan(implementAt);
+    for (const step of steps.slice(firstPaid)) {
+      // Exact equality, not substring (review #10): `|| true` appended to the
+      // agent step's gate would run it unleased with every substring intact.
+      const expected = step.name === "Record how the agent step ended" ||
+        step.name === "Package the work for delivery" ||
+        (step.uses ?? "").includes("upload-artifact")
+        ? "always() && needs.claim.outputs.run == 'true'"
+        : "needs.claim.outputs.run == 'true'";
+      expect(squash(step.if), `${step.name ?? step.uses} must run only on the claim`).toBe(expected);
+    }
+  });
+
+  it("provisions checkout, runtime and Node 24 before the first consumer in every paid-path job", () => {
+    // The review-#12 claim pin, generalised (review #13): a gated or
+    // reordered prerequisite in any copy breaks its consumer on every offer
+    // — dangling scripts/factory symlinks, or the runner's default Node,
+    // which cannot load admission.ts.
+    for (const jobName of ["intake", "admit", "claim", "factory", "deliver", "release", "notice"] as const) {
+      const steps = doc().jobs?.[jobName]?.steps ?? [];
+      const at = (label: string, pred: (step: NonNullable<typeof steps>[number]) => boolean) => {
+        const index = steps.findIndex(pred);
+        expect(index, `${jobName} must have a ${label} step`).toBeGreaterThan(-1);
+        return index;
+      };
+      const checkoutAt = at("checkout", (step) => (step.uses ?? "").includes("actions/checkout"));
+      const runtimeAt = at("factory-runtime", (step) => (step.uses ?? "").includes("factory-runtime"));
+      const setupAt = at("setup-node", (step) => (step.uses ?? "").includes("actions/setup-node"));
+      const consumerAt = jobName === "factory"
+        ? at("Install dependencies", (step) => step.name === "Install dependencies")
+        : at("scripts/factory consumer", (step) => (step.run ?? "").includes("scripts/factory/"));
+      expect(String(steps[checkoutAt]?.with?.["persist-credentials"] ?? ""), `${jobName} checkout credentials`).toBe("false");
+      expect(steps[checkoutAt]?.with?.["ref"], `${jobName} checkout ref`).toBe(
+        "${{ github.event.repository.default_branch }}",
+      );
+      expect(checkoutAt, `${jobName} checkout order`).toBeLessThan(runtimeAt);
+      expect(runtimeAt, `${jobName} runtime order`).toBeLessThan(setupAt);
+      expect(setupAt, `${jobName} setup-node order`).toBeLessThan(consumerAt);
+      for (const [label, step] of [["checkout", steps[checkoutAt]], ["runtime", steps[runtimeAt]], ["setup-node", steps[setupAt]]] as const) {
+        expect(step?.if, `${jobName} ${label} must be ungated`).toBeUndefined();
+        expect(step?.["continue-on-error"], `${jobName} ${label} must fail loudly`).toBeUndefined();
+      }
+      // Provisioning inputs, not just order (review #14): every consumer here
+      // is TypeScript run by node directly, and the work/deliver checkouts
+      // need full history for retained-branch merges and bundle prereqs.
+      expect(
+        String(steps[setupAt]?.with?.["node-version"] ?? ""),
+        `${jobName} node version`,
+      ).toBe("24");
+      if (jobName === "notice") {
+        // The job whose only job is to speak when an offer is declined: its
+        // consumer step must be ungated and loud (review #17).
+        const saySo = steps.find((step) => (step.name ?? "").startsWith("Say so"));
+        expect(saySo, "notice must say so").toBeTruthy();
+        expect(saySo?.if, "notice say-so must be ungated").toBeUndefined();
+        expect(saySo?.["continue-on-error"], "notice say-so must fail loudly").toBeUndefined();
+        // Addressing and scope (review #18): a step that runs, ungated and
+        // loud, but speaks to no Issue is the silence this job exists to end.
+        expect((saySo?.run ?? "").trim(), "notice invocation").toBe("node scripts/factory/decline-notice.ts");
+        for (const [key, value] of Object.entries({
+          GH_TOKEN: "${{ github.token }}",
+          EVENT_NAME: "${{ github.event_name }}",
+          EVENT_LABEL: "${{ github.event.label.name }}",
+          ISSUE_NUMBER: "${{ github.event.issue.number || inputs.issue }}",
+          FACTORY_PAUSED: "${{ vars.FACTORY_PAUSED }}",
+          FACTORY_APP_ID: "${{ vars.FACTORY_APP_ID }}",
+          FACTORY_MODEL: "${{ vars.FACTORY_MODEL }}",
+        })) {
+          expect(saySo?.env?.[key], `notice env ${key}`).toBe(value);
+        }
+        expect(doc().jobs?.notice?.permissions, "notice permissions").toEqual({
+          contents: "read",
+          issues: "write",
+        });
+      }
+      if (jobName === "factory" || jobName === "deliver") {
+        expect(
+          String(steps[checkoutAt]?.with?.["fetch-depth"] ?? ""),
+          `${jobName} checkout fetch-depth`,
+        ).toBe("0");
+      }
+      if (jobName === "factory") {
+        for (const [label, step] of [
+          ["committer identity", steps.find((st) => st.name === "Set the committer identity")],
+          ["pnpm setup", steps.find((st) => (st.uses ?? "").includes("pnpm/action-setup"))],
+        ] as const) {
+          expect(step, `factory ${label} step must exist`).toBeTruthy();
+          expect(step?.if, `factory ${label} must be ungated`).toBeUndefined();
+          expect(step?.["continue-on-error"], `factory ${label} must fail loudly`).toBeUndefined();
+        }
+      }
+    }
   });
 });
 
@@ -1209,6 +1698,33 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     // queue-shaping vars must match admit's values exactly.
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
       expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+    }
+    // And its invocation is exact too: a swallowed refusal here leases
+    // nothing while downstream reads run=true.
+    expect((claimStep?.run ?? "").trim(), "admit lease step invocation").toBe(
+      'node scripts/factory/admission.ts --claim "$ISSUE_NUMBER"',
+    );
+    expect(claimStep?.["continue-on-error"], "admit lease step must fail loudly").toBeUndefined();
+    // The claim job's lease step and the release step shape their queue the
+    // same way, or a custom label/TTL strands a lease only they can free.
+    for (const [label, step] of [
+      ["claim-job lease step", issue.jobs?.claim?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"))],
+      ["release step", issue.jobs?.release?.steps?.find((s) => (s.run ?? "").includes("admission.ts --release"))],
+    ] as const) {
+      expect(step, `${label} must exist`).toBeTruthy();
+      // Addressing vars too: deleting ISSUE_NUMBER would make --release act on
+      // no Issue at all, green (review #7 follow-up).
+      for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "GH_TOKEN", "ISSUE_NUMBER"]) {
+        expect(step!.env?.[key], `${label} must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+      }
+    }
+    // The work job's own re-check (#2347) must decide from the same inputs in
+    // the same form, or it can refuse an Issue admission has just leased.
+    const recheck = issue.jobs?.claim?.steps?.find((s) => s.id === "admission");
+    expect(recheck, "the work job must re-check admission").toBeTruthy();
+    expect(new Map(factoryEntries(recheck!))).toEqual(new Map(factoryEntries(admitStep!)));
+    for (const key of ["GH_TOKEN", "ISSUE_NUMBER"]) {
+      expect(recheck!.env?.[key], `re-check step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
     }
   });
 
@@ -1259,7 +1775,9 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     const issue = loadWf("factory-issue.yml");
     const claim = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
     expect(claim).toBeTruthy();
-    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+    expect((claim!.if ?? "").replace(/\s+/g, " ").trim(), "admit lease gate").toBe(
+      "steps.admit.outputs.run == 'true'",
+    );
   });
 
   it("tolerates a missing review artifact so publishing can synthesize the refuse", () => {

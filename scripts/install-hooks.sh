@@ -8,11 +8,11 @@ HOOKS_DIR="$(git rev-parse --git-path hooks)"
 SCRIPTS_DIR="$(dirname "$0")"
 
 # Materialize the Mordecai runtime first (pinned version, same ref the
-# workflows' factory-runtime@v1.5.2 action uses): the hooks run factory
+# workflows' factory-runtime@v1.5.3 action uses): the hooks run factory
 # scripts through the symlinks, which dangle until .factory-runtime exists.
 # Presence is not version: .mordecai-ref records what was cloned, and a pin
 # bump re-materializes instead of silently running the old runtime.
-MORDECAI_REF=v1.5.2
+MORDECAI_REF=v1.5.3
 current_ref=""
 if [ -f .factory-runtime/.mordecai-ref ]; then
   current_ref=$(cat .factory-runtime/.mordecai-ref)

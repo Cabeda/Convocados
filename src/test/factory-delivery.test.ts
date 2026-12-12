@@ -25,6 +25,10 @@ interface Job {
   steps?: Array<{
     name?: string;
     uses?: string;
+    id?: string;
+    if?: string;
+    "continue-on-error"?: boolean;
+    "timeout-minutes"?: number;
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
     run?: string;
@@ -85,14 +89,42 @@ describe("the work job cannot outlive its credential", () => {
   it("runs as the job's own read/claim token", () => {
     const agent = jobs().factory.steps?.find((s) => s.name === "Implement the ready issue");
     expect(JSON.stringify(agent?.env ?? {})).toContain("github.token");
+    // The paid invocation itself (review #18): a gated step that never runs
+    // the agent passes every gate pin above while doing no work.
+    expect((agent?.run ?? "").trim(), "agent invocation").toBe(
+      'node scripts/factory/opencode.mjs run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"',
+    );
+    expect(agent?.["timeout-minutes"], "agent timeout").toBe(45);
+    expect(agent?.env?.["MODEL"], "agent model").toBe("${{ vars.FACTORY_MODEL }}");
+    expect(
+      String(agent?.env?.["IMPLEMENT_PROMPT"] ?? ""),
+      "agent prompt addressing",
+    ).toContain("${{ github.event.issue.number || inputs.issue }}");
   });
 
   it("uploads the hidden handoff directory", () => {
     // upload-artifact skips hidden paths unless asked: run 39447497995 logged
     // "No files were found with the provided path: .factory-handoff/" and
     // delivered an empty Blocked even though the work was committed.
+    // Package loud, agent tolerated: a swallowed bundle failure loses the
+    // completed run on a green run (review #16).
+    const pkg = jobs().factory.steps?.find((s) => s.name === "Package the work for delivery");
+    expect(pkg, "factory must package its handoff").toBeTruthy();
+    expect(pkg?.["continue-on-error"], "package step must fail loudly").toBeUndefined();
+    // The bundle line itself (review #19): replacing it with `true` uploads
+    // the status files without change.bundle and loses the completed run.
+    expect(
+      (pkg?.run ?? "").split("\n").map((line) => line.trim()),
+      "package bundle line",
+    ).toContain('git bundle create .factory-handoff/change.bundle "origin/main..$branch"');
+    const agent = jobs().factory.steps?.find((s) => s.name === "Implement the ready issue");
+    expect(agent?.["continue-on-error"], "agent tolerance stays pinned").toBe(true);
     const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
     expect(upload?.with?.["include-hidden-files"]).toBe(true);
+    // Loud (review #14): a swallowed transfer loses the completed handoff
+    // while deliver's tolerated download and its own success both stand down.
+    expect(upload?.["continue-on-error"], "upload must fail loudly").toBeUndefined();
+    expect(upload?.with?.["if-no-files-found"], "upload empty-run tolerance").toBe("warn");
   });
 });
 
@@ -111,12 +143,87 @@ describe("delivery runs after the work, with a fresh token", () => {
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
     const deliver = jobs().deliver;
     expect(deliver, "factory-issue.yml must have a deliver job").toBeDefined();
-    expect(deliver.needs).toEqual(["factory", "admit"]);
+    expect(deliver.needs).toEqual(["factory", "claim"]);
     expect(deliver.if).toContain("always()");
-    // An admission skip must be a no-op: without this gate, delivery found no
-    // handoff and labelled the Issue Blocked, taking it out of the queue.
-    expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@79c202314f9b0ed6c8af51299f6a206d46527ee4");
+    // Delivery follows the work job's verdict: admit decides before the
+    // full-history checkout, so its decline can be stale by the time a handoff
+    // exists, and gating on it discarded a whole agent run (#2347 review).
+    const gate = (deliver.if ?? "").replace(/\s+/g, " ");
+    // Claim's verdict, not the work job's output (unpublished on its failure)
+    // and not admit's snapshot (stale by delivery time) — review #6.
+    expect(gate).toContain("needs.claim.outputs.run == 'true'");
+    expect(gate).not.toContain("needs.factory.outputs.worked");
+    expect(gate).not.toContain("needs.admit.outputs.run");
+    for (const term of ["vars.FACTORY_PAUSED != 'true'", "vars.FACTORY_APP_ID != ''", "vars.FACTORY_MODEL != ''"]) {
+      expect(gate, `deliver.if must keep ${term}`).toContain(term);
+    }
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@ab546a301c61bd278e54cdf2beb47dd99927c09e");
+    // Deliver's success is what owns the lease against `release`, so the step
+    // that earns it is pinned exactly: a no-op here succeeds vacuously and
+    // the completed work is never published (review #11).
+    const publish = (deliver.steps ?? []).find((step) => (step.run ?? "").includes("deliver.ts"));
+    expect((publish?.run ?? "").trim(), "deliver must run deliver.ts").toBe("node scripts/factory/deliver.ts");
+    // …and must be able to fail: either switch makes deliver succeed
+    // vacuously, release skips on that success, and the work is lost (#12).
+    expect(publish?.if, "publish step must be ungated").toBeUndefined();
+    // Addressing (review #14): on dispatch there is no event issue, and the
+    // token must be the one minted in this job — either break loses the
+    // completed run at the last step.
+    expect(publish?.env?.["ISSUE"], "publish ISSUE addressing").toBe(
+      "${{ github.event.issue.number || inputs.issue }}",
+    );
+    expect(publish?.env?.["GH_TOKEN"], "publish token").toBe("${{ steps.app-token.outputs.token }}");
+    // Queue-shaping parity with the release step (review #19): deliver.ts's
+    // own --release inherits this env, and a custom label/TTL strands the
+    // lease it exists to free when the vars are not bound here.
+    const releaseStep = (jobs().release?.steps ?? []).find((step) => (step.run ?? "").includes("admission.ts --release"));
+    for (const key of ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"]) {
+      expect(publish?.env?.[key], `publish env ${key}`).toBe(releaseStep?.env?.[key]);
+      expect(publish?.env?.[key], `publish env ${key} bound`).toBe("${{ vars." + key + " }}");
+    }
+    const mint = (deliver.steps ?? []).find((step) => (step.uses ?? "").includes("factory-token"));
+    expect(mint?.id, "mint step id").toBe("app-token");
+    expect(mint?.with?.["role"], "mint role").toBe("implementer");
+    expect(mint?.if, "mint step must be ungated").toBeUndefined();
+    expect(mint?.["continue-on-error"], "mint step must fail loudly").toBeUndefined();
+    // The minted scope is publish's ceiling (review #16): narrowing it fails
+    // every delivery at the last step, in production only.
+    expect(
+      JSON.parse(String(mint?.with?.["permissions"] ?? "{}")) as Record<string, string>,
+      "mint permissions",
+    ).toEqual({ contents: "write", pull_requests: "write", issues: "write" });
+    expect(publish?.["continue-on-error"], "publish step must fail loudly").toBeUndefined();
+  });
+
+  it("pairs the handoff artifact across upload, download and publish", () => {
+    // A one-sided rename makes the download fail, its continue-on-error
+    // swallows it, deliver succeeds on an empty handoff and release stands
+    // down — completed work lost, green (review #13).
+    const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
+    const deliver = jobs().deliver;
+    const download = deliver.steps?.find((s) => (s.uses ?? "").includes("download-artifact"));
+    const publish = deliver.steps?.find((step) => (step.run ?? "").includes("deliver.ts"));
+    expect(upload?.with?.["name"], "upload artifact name").toBe("factory-handoff");
+    expect(upload?.with?.["path"], "upload artifact path").toBe(".factory-handoff/");
+    expect(download?.with?.["name"], "download must name the upload").toBe(upload?.with?.["name"]);
+    expect(download?.with?.["path"], "download path").toBe(".factory-handoff");
+    expect(download?.uses, "download action version").toBe("actions/download-artifact@v8");
+    expect(download?.if, "download must be ungated").toBeUndefined();
+    // The one intentional tolerance: an empty run still needs a voice.
+    expect(download?.["continue-on-error"], "download tolerance").toBe(true);
+    expect(publish?.env?.["HANDOFF_DIR"], "publish must read the download path").toBe(download?.with?.["path"]);
+    const steps = deliver.steps ?? [];
+    expect(steps.indexOf(download!)).toBeLessThan(steps.indexOf(publish!));
+    // Order is the contract in both jobs (review #15): upload before package
+    // captures a bundle-less handoff, and publish before mint runs tokenless.
+    const factorySteps = jobs().factory.steps ?? [];
+    const packageAt = factorySteps.findIndex((step) => step.name === "Package the work for delivery");
+    const uploadAt = factorySteps.findIndex((step) => step.uses === "actions/upload-artifact@v7");
+    expect(packageAt, "factory must package its handoff").toBeGreaterThan(-1);
+    expect(packageAt, "package must precede upload").toBeLessThan(uploadAt);
+    const mintAt = steps.findIndex((step) => (step.uses ?? "").includes("factory-token"));
+    expect(mintAt, "deliver must mint its token").toBeGreaterThan(-1);
+    expect(mintAt, "mint must precede publish").toBeLessThan(steps.indexOf(publish!));
   });
 });
 
@@ -188,6 +295,22 @@ describe("every agent that cannot fetch reads a snapshot instead", () => {
     const names = steps.map((s) => s.name ?? "");
     const snapshot = steps.find((s) => s.name === "Fetch the issue snapshot");
     expect(snapshot?.run ?? "").toContain(".factory-context/issue.json");
+    // The bodies the agent consumes (review #18): gate.sh has no install
+    // step, and the snapshot is the agent's only fetch path.
+    const install = steps.find((s) => s.name === "Install dependencies");
+    expect((install?.run ?? "").trim(), "install body").toBe("pnpm install --frozen-lockfile --prefer-offline");
+    const prisma = steps.find((s) => s.name === "Generate Prisma client");
+    expect((prisma?.run ?? "").trim(), "prisma body").toBe("pnpm prisma generate");
+    expect(prisma?.env?.["DATABASE_URL"], "prisma database url").toBe("file:./prisma/dev.db");
+    const snapshotLines = (snapshot?.run ?? "").split("\n").map((line) => line.trim());
+    expect(snapshotLines, "snapshot mkdir line").toContain("mkdir -p .factory-context");
+    expect(snapshotLines, "snapshot fetch line").toContain('gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" \\');
+    expect(snapshotLines, "snapshot fields line").toContain(
+      "--json number,title,body,comments,labels > .factory-context/issue.json",
+    );
+    expect(snapshot?.env?.["ISSUE"], "snapshot addressing").toBe(
+      "${{ github.event.issue.number || inputs.issue }}",
+    );
     expect(names.indexOf("Fetch the issue snapshot")).toBeLessThan(
       names.indexOf("Implement the ready issue"),
     );

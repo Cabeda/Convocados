@@ -56,9 +56,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -93,9 +93,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -155,9 +155,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -193,18 +193,98 @@ jobs:
   # `deliver` below, *after* this job. An App token lives 60 minutes and this
   # step may run 110 — minting it here is how #937 finished a green change and
   # lost it to `Bad credentials`, while the job still reported success.
-  factory:
+  # Decide and claim for the work job, serialised with `admit` on the same
+  # group. The work job's decision has to be its own (`admit` runs before a
+  # full-history checkout, so its verdict can be stale), and it has to take the
+  # slot it admits: without a lease the run is invisible to the cap and to the
+  # exclusive risk lane, which is how a second `database` run starts beside it.
+  claim:
     needs: admit
-    # Read the repo and claim the Issue; this token has no push or PR scope, so
-    # the split is enforced, not merely instructed (ADR 0046).
+    # No `always()`: skip propagation from `admit` is what confines this to
+    # offer events. A *declined* admit is a successful job, so the path this
+    # PR exists to rescue still runs.
+    if: >-
+      vars.FACTORY_PAUSED != 'true' &&
+      vars.FACTORY_APP_ID != '' &&
+      vars.FACTORY_MODEL != ''
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
-    # The factory is inert until its identity exists: no App id and no model
-    # means step 2 is not finished, and an unconfigured run is a red run that
-    # teaches nobody anything. The wizard sets both, and that is the activation.
+      # `admission.ts` builds its queue with `gh pr list`.
+      pull-requests: read
+    timeout-minutes: 5
+    # Same group as `admit`: two decides for different Issues must not
+    # snapshot the same lease-free state and both pass the cap / lane.
+    concurrency:
+      group: factory-admit
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      run: ${{ steps.admission.outputs.run }}
+      reason: ${{ steps.admission.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
+        with:
+          ref: v1.5.3
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Re-check admission
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
+          FACTORY_ACTIVE_HOURS: ${{ vars.FACTORY_ACTIVE_HOURS }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        # The offer rule has one home: `admission.ts` (`FACTORY_OWNER_OFFERS_ONLY`,
+        # off here). `issue-authority.ts` enforces owner-only unconditionally and
+        # reads `ISSUE`, which this step does not set — it refused every Issue the
+        # trusted publisher queued (`promoteIssues: true`) and threw on the rest.
+        run: |
+          args=(--issue "$ISSUE_NUMBER")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi
+          node scripts/factory/admission.ts "${args[@]}"
+      # Fenced to this run: a refused claim (another run holds the lease) ends
+      # the job before any paid step.
+      - name: Lease the slot this run admits
+        if: steps.admission.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        run: node scripts/factory/admission.ts --claim "$ISSUE_NUMBER"
+
+
+  # Work. Nothing here writes to the remote: the App token is minted in
+  # `deliver` below, *after* this job. An App token lives 60 minutes and this
+  # step may run 110 — minting it here is how #937 finished a green change and
+  # lost it to `Bad credentials`, while the job still reported success.
+  factory:
+    # `claim` decides and holds the lease; `admit` is reachable through it.
+    needs: claim
+    # Read the repo; this token cannot push or open a Change, so the split is
+    # enforced, not merely instructed (ADR 0046).
+    permissions:
+      contents: read
+      issues: write
+      # `admission.ts` builds its queue with `gh pr list`; an explicit block
+      # leaves every unlisted scope `none`.
+      pull-requests: read
+    # Deliberately not gated on a job-level output (#2347: the same value read
+    # true for `deliver` and false here). The paid steps gate on the `claim`
+    # job's verdict instead, so a declined run is a clean no-op, not a skip.
     if: >-
-      needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -230,9 +310,9 @@ jobs:
           # merge needs real history; the agent then pays for one run instead of
           # re-deriving work that is already committed.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -250,19 +330,17 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Install dependencies
+        if: needs.claim.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Generate Prisma client
+        if: needs.claim.outputs.run == 'true'
         run: pnpm prisma generate
         env:
           DATABASE_URL: file:./prisma/dev.db
-
-      # The pinned agent instructions open with "Read the issue snapshot at
-      # `.factory-context/issue.json`", and that agent has no bash: without this
-      # step it cannot fetch the Issue it was told to implement, and every run
-      # reports Blocked with no retained work (run 48788536363, Issue #2339).
-      # The file is excluded rather than ignored so the packaging step's
-      # `git add -A` never commits it.
       - name: Fetch the issue snapshot
+        if: needs.claim.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
@@ -274,6 +352,7 @@ jobs:
 
       - name: Implement the ready issue
         id: agent
+        if: needs.claim.outputs.run == 'true'
         timeout-minutes: 45
         continue-on-error: true
         env:
@@ -318,7 +397,7 @@ jobs:
       # `continue-on-error` hides how the agent step ended; `deliver` quotes the
       # real result in the Blocked comment (see factory-fix.yml).
       - name: Record how the agent step ended
-        if: always()
+        if: always() && needs.claim.outputs.run == 'true'
         run: |
           mkdir -p .factory-handoff
           printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
@@ -326,7 +405,7 @@ jobs:
       # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
       # commit on the agent's branch and rides the same bundle.
       - name: Package the work for delivery
-        if: always()
+        if: always() && needs.claim.outputs.run == 'true'
         run: |
           set -euo pipefail
           mkdir -p .factory-handoff
@@ -352,7 +431,7 @@ jobs:
           git bundle create .factory-handoff/change.bundle "origin/main..$branch"
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && needs.claim.outputs.run == 'true'
         with:
           name: factory-handoff
           path: .factory-handoff/
@@ -365,13 +444,16 @@ jobs:
   # The only job that writes to GitHub. Its token is minted *here*, after the
   # agent has finished, so it is valid for the few seconds this takes no matter
   # how long the work took. #937 and #1452 both ended here with a dead token.
+
   deliver:
-    # `admit` is here so a skip can never reach delivery: without it, an
-    # admission skip left no handoff, and deliver labelled the Issue Blocked.
-    needs: [factory, admit]
+    # Delivery follows `claim`'s verdict, not `admit`'s stale snapshot and not
+    # the work job's own output (unpublished when that job fails or is
+    # cancelled after packaging): `claim` already decided this run may work
+    # and holds the lease.
+    needs: [factory, claim]
     if: >-
       always() &&
-      needs.admit.outputs.run == 'true' &&
+      needs.claim.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -387,9 +469,9 @@ jobs:
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
-          ref: v1.5.2
+          ref: v1.5.3
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -404,7 +486,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+        uses: Cabeda/mordecai/.github/actions/factory-token@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
         with:
           role: implementer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -417,4 +499,58 @@ jobs:
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff
+          # deliver.ts releases this run's lease on its no-evidence path by
+          # running admission.ts, which shapes its queue from these vars.
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: node scripts/factory/deliver.ts
+
+  # Exactly one owner per leased run: `deliver` publishes or reports Blocked
+  # (both return 0); this job settles every leased run `deliver` did not
+  # succeed — declined re-check, failed/cancelled claim or admit, a skipped
+  # work job, vars flipped while the agent ran. `--release` writes a lease
+  # marker (not a Blocked notice): the Issue is left ready, not reported.
+  #
+  # Keyed on who could have leased (`admit` run=true or failed/cancelled,
+  # `claim` run=true or failed/cancelled): a skipped claim also means "admit
+  # leased, then claim's var gates skipped it" (paused/unconfigured), which
+  # stranded the lease until the TTL. A non-offer noise run leases nothing
+  # (admit skipped, no outputs) and reaches none of these branches. No
+  # pause/model var gates here: this job only frees a lease this run holds
+  # (fenced in admission.ts), so a var flipped mid-run must not strand it.
+  release:
+    needs: [admit, claim, factory, deliver]
+    if: >-
+      always() &&
+      (needs.admit.outputs.run == 'true' ||
+       needs.admit.result == 'failure' || needs.admit.result == 'cancelled' ||
+       needs.claim.outputs.run == 'true' ||
+       needs.claim.result == 'failure' || needs.claim.result == 'cancelled') &&
+      needs.deliver.result != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      # `admission.ts` reads open Changes to build its queue.
+      pull-requests: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ab546a301c61bd278e54cdf2beb47dd99927c09e # v1.5.3
+        with:
+          ref: v1.5.3
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Release the lease this run took without working
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        run: node scripts/factory/admission.ts --release "$ISSUE_NUMBER"
