@@ -1167,6 +1167,18 @@ describe("only the offer takes an Issue's lock", () => {
     expect(doc().concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
+  it("fires only on opened/labeled issues and a required dispatch input", () => {
+    // The boundary before admit: deleting a type creates no run at all, and
+    // no downstream condition can rescue an event that never fired (#16).
+    const parsed = parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as Record<string, unknown>;
+    const trigger = (parsed.on ?? parsed[true as unknown as string]) as {
+      issues?: { types?: string[] };
+      workflow_dispatch?: { inputs?: Record<string, { required?: boolean }> };
+    };
+    expect(trigger.issues?.types, "issues trigger types").toEqual(["opened", "labeled"]);
+    expect(trigger.workflow_dispatch?.inputs?.issue?.required, "dispatch issue required").toBe(true);
+  });
+
   it("holds the lock under the predicate delivery runs under", () => {
     // Delivery follows the work job's verdict, not admit's snapshot: admit
     // decides before a full-history checkout, so its decline can be stale by
@@ -1505,6 +1517,11 @@ describe("only the offer takes an Issue's lock", () => {
     // group, release bounds settlement (review #9).
     expect(claim?.["timeout-minutes"], "claim timeout").toBe(5);
     expect(doc().jobs?.release?.["timeout-minutes"], "release timeout").toBe(5);
+    // The other four bounds (review #16): deliver's is release's settlement
+    // bound, factory's bounds the paid work release also waits on.
+    for (const [jobName, minutes] of [["intake", 5], ["notice", 5], ["factory", 130], ["deliver", 15]] as const) {
+      expect(doc().jobs?.[jobName]?.["timeout-minutes"], `${jobName} timeout`).toBe(minutes);
+    }
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
     expect((lease?.run ?? "").trim(), "the admitted run must take the slot").toBe(
       'node scripts/factory/admission.ts --claim "$ISSUE_NUMBER"',
@@ -1524,6 +1541,14 @@ describe("only the offer takes an Issue's lock", () => {
     const steps = factory?.steps ?? [];
     const firstPaid = steps.findIndex((step) => step.name === "Install dependencies");
     expect(firstPaid, "the work job still installs for an admitted run").toBeGreaterThan(-1);
+    // Dependencies before their consumer (review #16): gate.sh has no
+    // install step, so the job's install is the contract.
+    const implementAt = steps.findIndex((step) => step.name === "Implement the ready issue");
+    const prismaAt = steps.findIndex((step) => step.name === "Generate Prisma client");
+    expect(implementAt, "factory must implement").toBeGreaterThan(-1);
+    expect(prismaAt, "factory must generate its client").toBeGreaterThan(-1);
+    expect(firstPaid, "install must precede the agent").toBeLessThan(implementAt);
+    expect(prismaAt, "prisma generate must precede the agent").toBeLessThan(implementAt);
     for (const step of steps.slice(firstPaid)) {
       // Exact equality, not substring (review #10): `|| true` appended to the
       // agent step's gate would run it unleased with every substring intact.

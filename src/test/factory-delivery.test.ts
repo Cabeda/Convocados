@@ -94,6 +94,13 @@ describe("the work job cannot outlive its credential", () => {
     // upload-artifact skips hidden paths unless asked: run 39447497995 logged
     // "No files were found with the provided path: .factory-handoff/" and
     // delivered an empty Blocked even though the work was committed.
+    // Package loud, agent tolerated: a swallowed bundle failure loses the
+    // completed run on a green run (review #16).
+    const pkg = jobs().factory.steps?.find((s) => s.name === "Package the work for delivery");
+    expect(pkg, "factory must package its handoff").toBeTruthy();
+    expect(pkg?.["continue-on-error"], "package step must fail loudly").toBeUndefined();
+    const agent = jobs().factory.steps?.find((s) => s.name === "Implement the ready issue");
+    expect(agent?.["continue-on-error"], "agent tolerance stays pinned").toBe(true);
     const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
     expect(upload?.with?.["include-hidden-files"]).toBe(true);
     // Loud (review #14): a swallowed transfer loses the completed handoff
@@ -153,6 +160,12 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(mint?.with?.["role"], "mint role").toBe("implementer");
     expect(mint?.if, "mint step must be ungated").toBeUndefined();
     expect(mint?.["continue-on-error"], "mint step must fail loudly").toBeUndefined();
+    // The minted scope is publish's ceiling (review #16): narrowing it fails
+    // every delivery at the last step, in production only.
+    expect(
+      JSON.parse(String(mint?.with?.["permissions"] ?? "{}")) as Record<string, string>,
+      "mint permissions",
+    ).toEqual({ contents: "write", pull_requests: "write", issues: "write" });
     expect(publish?.["continue-on-error"], "publish step must fail loudly").toBeUndefined();
   });
 
