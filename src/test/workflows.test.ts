@@ -1183,6 +1183,21 @@ describe("only the offer takes an Issue's lock", () => {
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
   });
 
+  // Evaluate a parsed job condition against needs/vars contexts, so
+  // operator/grouping mutations change the result instead of passing on
+  // substrings. House precedent: factory-repair-coordination.test.ts.
+  type Needs = Record<string, { outputs: Record<string, string>; result: string }>;
+  const evaluate = (expr: string | undefined, needs: Needs, vars: Record<string, string>): boolean => {
+    const js = squash(expr)
+      .replace(/always\(\)/g, "true")
+      .replace(/cancelled\(\)/g, "false")
+      .replace(/!=/g, "__NEQ__")
+      .replace(/==/g, "===")
+      .replace(/__NEQ__/g, "!==");
+    return new Function("needs", "vars", `return (${js});`)(needs, vars) as boolean;
+  };
+  const varsOk = { FACTORY_PAUSED: "false", FACTORY_APP_ID: "configured", FACTORY_MODEL: "configured" };
+
   it("settles every leased run deliver did not own, and keeps the work job on offers (#2347)", () => {
     const factory = doc().jobs?.factory;
     expect(factory).toBeTruthy();
@@ -1207,19 +1222,8 @@ describe("only the offer takes an Issue's lock", () => {
     const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
     expect(run).toContain("admission.ts --release");
 
-    // Evaluate the parsed conditions themselves over an outcome table, so
-    // operator/grouping mutations change the result instead of passing on
-    // substrings (review #6). House precedent: factory-repair-coordination.
-    type Needs = Record<string, { outputs: Record<string, string>; result: string }>;
-    const evaluate = (expr: string | undefined, needs: Needs, vars: Record<string, string>): boolean => {
-      const js = squash(expr)
-        .replace(/always\(\)/g, "true")
-        .replace(/cancelled\(\)/g, "false")
-        .replace(/!=/g, "__NEQ__")
-        .replace(/==/g, "===")
-        .replace(/__NEQ__/g, "!==");
-      return new Function("needs", "vars", `return (${js});`)(needs, vars) as boolean;
-    };
+    // Evaluate the parsed conditions themselves over an outcome table
+    // (review #6), including the factory-failure cells (review #8).
     const at = (c: {
       admitRun?: string; admitResult?: string;
       claimRun?: string; claimResult?: string;
@@ -1268,6 +1272,10 @@ describe("only the offer takes an Issue's lock", () => {
       // Deliver ran but did not succeed: release settles the lease.
       ["deliver failed", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "failure" }), true, true],
       ["deliver cancelled", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "cancelled" }), true, true],
+      // Sole coverage for independence from the work job's result: release
+      // must settle even when factory itself failed (review #8).
+      ["factory failed, deliver failed", at({ admitRun: "true", claimRun: "true", factoryResult: "failure", deliverResult: "failure" }), true, true],
+      ["factory failed, paused at delivery", at({ admitRun: "true", claimRun: "true", factoryResult: "failure", paused: "true" }), false, true],
       // Claim leased, work job gated off, vars fine at delivery time:
       // deliver owns it (its no-evidence path releases the lease itself).
       ["claimed, factory gated, deliver settles", at({ admitRun: "false", claimRun: "true", factoryResult: "skipped", deliverResult: "success" }), true, false],
@@ -1333,8 +1341,15 @@ describe("only the offer takes an Issue's lock", () => {
     const claim = doc().jobs?.claim;
     expect(claim, "a decide+claim job must exist").toBeTruthy();
     expect(claim?.needs).toBe("admit");
-    expect(claim?.concurrency?.group).toBe("factory-admit");
-    expect(claim?.concurrency?.["queue"]).toBe("max");
+    // Identical concurrency object on both jobs: a cancelled sibling decide
+    // is the silent no-work run via cancellation (review #8).
+    for (const jobName of ["admit", "claim"] as const) {
+      expect(doc().jobs?.[jobName]?.concurrency, `${jobName} concurrency`).toEqual({
+        group: "factory-admit",
+        "cancel-in-progress": false,
+        queue: "max",
+      });
+    }
     expect(squash(claim?.outputs?.run)).toBe("${{ steps.admission.outputs.run }}");
     const claimSteps = claim?.steps ?? [];
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
@@ -1361,6 +1376,25 @@ describe("only the offer takes an Issue's lock", () => {
     expect(squash(factory?.if), "the work job must read no job output in its if").not.toMatch(
       /needs\.[a-z][\w-]*\.outputs/,
     );
+    // And by behaviour: flipping && to || in either copy must fail (review
+    // #8), and claim must run when admit declined (the rescue path).
+    const withNeeds = (admitRun: string, claimRun: string): Needs => ({
+      admit: { outputs: { run: admitRun }, result: "success" },
+      claim: { outputs: { run: claimRun }, result: "success" },
+    });
+    for (const [name, vars, expected] of [
+      ["paused", { ...varsOk, FACTORY_PAUSED: "true" }, false],
+      ["app id unset", { ...varsOk, FACTORY_APP_ID: "" }, false],
+      ["model unset", { ...varsOk, FACTORY_MODEL: "" }, false],
+      ["configured", varsOk, true],
+    ] as const) {
+      expect(evaluate(claim?.if, withNeeds("false", ""), vars), `claim.if ${name}`).toBe(expected);
+      expect(evaluate(factory?.if, withNeeds("", "false"), vars), `factory.if ${name}`).toBe(expected);
+    }
+    expect(
+      evaluate(claim?.if, withNeeds("false", ""), varsOk),
+      "claim runs on a declined admit (the rescue path)",
+    ).toBe(true);
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
     expect(lease?.run, "the admitted run must take the slot").toContain("admission.ts --claim");
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
