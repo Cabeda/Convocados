@@ -12,6 +12,7 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1210,16 +1211,29 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
               issues: "read",
               "pull-requests": "read",
             });
-            expect(String(job.if), `${file} job ${jobName} guard`).toContain("schedule");
-            expect(String(job.if), `${file} job ${jobName} guard`).toContain("workflow_dispatch");
+            expect(String(job.if).trim(), `${file} job ${jobName} guard`).toBe(
+              "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+            );
             for (const st of job.steps ?? []) {
               expect(String(st.uses ?? ""), `${file} job ${jobName} must mint nothing`).not.toContain("factory-token");
             }
             // The report-only check must never substitute for a dispatcher,
             // and its four verdict inputs are pinned to their vars bindings.
-            for (const key of ["FACTORY_PAUSED", "FACTORY_AUXILIARY", "FACTORY_APP_ID", "FACTORY_MODEL"]) {
+            // Normalized to this repo's wake predicate (owner decision):
+            // paused unless exactly 'true', and no auxiliary gate exists here.
+            expect(step.env?.FACTORY_PAUSED, `${file} job ${jobName} normalized paused binding`)
+              .toBe("${{ vars.FACTORY_PAUSED == 'true' && 'true' || 'false' }}");
+            expect(step.env?.FACTORY_AUXILIARY, `${file} job ${jobName} normalized auxiliary binding`).toBe("true");
+            for (const key of ["FACTORY_APP_ID", "FACTORY_MODEL"]) {
               expect(step.env?.[key], `${file} job ${jobName} must bind ${key}`).toBe("${{ vars." + key + " }}");
             }
+            // Run contract: pick queried, failures surface through pipefail,
+            // summary written, and nothing dispatching hides in the run string.
+            expect(run, `${file} job ${jobName} run contract`).toContain("queue-liveness.ts --pick");
+            expect(run, `${file} job ${jobName} run contract`).toContain("set -o pipefail");
+            expect(run, `${file} job ${jobName} run contract`).toContain("GITHUB_STEP_SUMMARY");
+            expect(run, `${file} job ${jobName} run contract`).not.toContain("wake.sh");
+            expect(run, `${file} job ${jobName} run contract`).not.toContain("gh workflow run");
           }
           const wakeEntries = new Map(factoryEntries(step));
           for (const [key, value] of factoryEntries(admitStep!)) {
@@ -1242,6 +1256,27 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     expect(janitor).toContain("do not delete branches");
     expect(janitor).not.toContain("delete `factory/*` branches whose");
     expect(janitor).not.toContain("gh auth setup-git");
+  });
+
+  it("queue-liveness states match this repo's wake eligibility for normalized inputs", () => {
+    const script = join(repoRoot, "scripts/factory/queue-liveness.ts");
+    const runLiveness = (env: Record<string, string>, extra: string[] = []) => spawnSync(
+      "node", [script, ...extra],
+      { cwd: repoRoot, encoding: "utf8", env: { ...process.env, ...env } },
+    );
+    const base = { FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "m" };
+    // Wake would dispatch (paused normalized to 'false'): enabled.
+    const on = runLiveness({ ...base, FACTORY_PAUSED: "false" });
+    expect(on.stdout).toContain("State: enabled");
+    // Wake would not dispatch: paused state, and --pick is never queried.
+    const paused = runLiveness({ ...base, FACTORY_PAUSED: "true" }, ["--pick"]);
+    expect(paused.stdout).toContain("State: paused");
+    expect(paused.stdout).not.toContain("eligible");
+    const noIdentity = runLiveness(
+      { FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "", FACTORY_MODEL: "m" },
+      ["--pick"],
+    );
+    expect(noIdentity.stdout).toContain("State: identity-unconfigured");
   });
 
   it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {

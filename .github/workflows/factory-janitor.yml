@@ -134,8 +134,13 @@ jobs:
       - name: Report queue liveness
         env:
           GH_TOKEN: ${{ github.token }}
-          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED }}
-          FACTORY_AUXILIARY: ${{ vars.FACTORY_AUXILIARY }}
+          # Normalized to this repo's wake predicate (owner decision on the
+          # v1.8.0 pin PR): wake runs unless FACTORY_PAUSED is exactly 'true'
+          # and has no auxiliary gate, unlike the Mordecai template mirror
+          # inside queue-liveness.ts. Binding the raw vars would report a
+          # stranded queue while wake dispatches.
+          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED == 'true' && 'true' || 'false' }}
+          FACTORY_AUXILIARY: "true"
           FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
           FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
