@@ -1246,6 +1246,11 @@ describe("only the offer takes an Issue's lock", () => {
       // claim failed/cancelled after admit leased (review #4).
       ["failed claim", at({ admitRun: "true", claimResult: "failure", factoryResult: "skipped" }), false, true],
       ["cancelled claim", at({ admitRun: "true", claimResult: "cancelled", factoryResult: "cancelled" }), false, true],
+      // Sole coverage for the claim-result disjuncts (review #7): the rescue
+      // path where admit declined (no lease) but claim leased, then died
+      // before publishing its outputs.
+      ["rescue claim failed", at({ admitRun: "false", claimResult: "failure", factoryResult: "skipped" }), false, true],
+      ["rescue claim cancelled", at({ admitRun: "false", claimResult: "cancelled", factoryResult: "cancelled" }), false, true],
       // claim var-gated skipped (paused/unconfigured) after admit leased (review #5).
       ["var-gated skipped claim", at({ admitRun: "true", claimResult: "skipped", factoryResult: "skipped" }), false, true],
       // admit itself failed/cancelled after possibly leasing.
@@ -1342,6 +1347,20 @@ describe("only the offer takes an Issue's lock", () => {
     // `always()` would override skip propagation from a skipped admit, letting
     // any triage label at the queue head start a paid run.
     expect(squash(claim?.if)).not.toContain("always()");
+    // Pin both job conditions, not just their vocabulary neighbours (review
+    // #7): gating claim on admit's output restores the silent no-work rescue
+    // path, and gating the work job on any job output reopens #2347 outright.
+    const claimIf = squash(claim?.if);
+    for (const term of ["vars.FACTORY_PAUSED != 'true'", "vars.FACTORY_APP_ID != ''", "vars.FACTORY_MODEL != ''"]) {
+      expect(claimIf, `claim.if must keep ${term}`).toContain(term);
+      expect(squash(factory?.if), `factory.if must keep ${term}`).toContain(term);
+    }
+    expect(claimIf, "claim must run on a declined admit (the rescue path)").not.toContain(
+      "needs.admit.outputs.run",
+    );
+    expect(squash(factory?.if), "the work job must read no job output in its if").not.toMatch(
+      /needs\.[a-z][\w-]*\.outputs/,
+    );
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
     expect(lease?.run, "the admitted run must take the slot").toContain("admission.ts --claim");
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
@@ -1408,7 +1427,9 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       ["release step", issue.jobs?.release?.steps?.find((s) => (s.run ?? "").includes("admission.ts --release"))],
     ] as const) {
       expect(step, `${label} must exist`).toBeTruthy();
-      for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
+      // Addressing vars too: deleting ISSUE_NUMBER would make --release act on
+      // no Issue at all, green (review #7 follow-up).
+      for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "GH_TOKEN", "ISSUE_NUMBER"]) {
         expect(step!.env?.[key], `${label} must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
       }
     }
@@ -1417,6 +1438,9 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     const recheck = issue.jobs?.claim?.steps?.find((s) => s.id === "admission");
     expect(recheck, "the work job must re-check admission").toBeTruthy();
     expect(new Map(factoryEntries(recheck!))).toEqual(new Map(factoryEntries(admitStep!)));
+    for (const key of ["GH_TOKEN", "ISSUE_NUMBER"]) {
+      expect(recheck!.env?.[key], `re-check step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+    }
   });
 
   it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {
