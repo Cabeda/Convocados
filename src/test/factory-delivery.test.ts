@@ -117,8 +117,14 @@ describe("delivery runs after the work, with a fresh token", () => {
     // full-history checkout, so its decline can be stale by the time a handoff
     // exists, and gating on it discarded a whole agent run (#2347 review).
     const gate = (deliver.if ?? "").replace(/\s+/g, " ");
-    expect(gate).toContain("needs.factory.outputs.worked == 'true'");
+    // Claim's verdict, not the work job's output (unpublished on its failure)
+    // and not admit's snapshot (stale by delivery time) — review #6.
+    expect(gate).toContain("needs.claim.outputs.run == 'true'");
+    expect(gate).not.toContain("needs.factory.outputs.worked");
     expect(gate).not.toContain("needs.admit.outputs.run");
+    for (const term of ["vars.FACTORY_PAUSED != 'true'", "vars.FACTORY_APP_ID != ''", "vars.FACTORY_MODEL != ''"]) {
+      expect(gate, `deliver.if must keep ${term}`).toContain(term);
+    }
     expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@ab546a301c61bd278e54cdf2beb47dd99927c09e");
   });
 });

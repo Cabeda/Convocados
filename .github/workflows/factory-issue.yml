@@ -288,11 +288,6 @@ jobs:
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
-    outputs:
-      # `deliver` follows this instead of `admit`'s snapshot: a Change merged
-      # before `claim` could free a slot `admit` declared full, and gating on
-      # the stale decline would discard the whole run.
-      worked: ${{ needs.claim.outputs.run }}
     runs-on: ubuntu-latest
     # Backstop only. The wall clock that matters is on the agent step below: a
     # *job* timeout kills the job and no continue-on-error can absorb that,
@@ -336,6 +331,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
+      - name: Install dependencies
+        if: needs.claim.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Generate Prisma client
+        if: needs.claim.outputs.run == 'true'
+        run: pnpm prisma generate
+        env:
+          DATABASE_URL: file:./prisma/dev.db
       - name: Fetch the issue snapshot
         if: needs.claim.outputs.run == 'true'
         env:
@@ -443,14 +446,14 @@ jobs:
   # how long the work took. #937 and #1452 both ended here with a dead token.
 
   deliver:
-    # Delivery follows the work job's verdict, not `admit`'s: admit decides
-    # before a full-history checkout, so its decline can be stale by the time
-    # the work job has run and produced a handoff. A skipped work job has
-    # nothing to deliver and is settled by `release` below.
+    # Delivery follows `claim`'s verdict, not `admit`'s stale snapshot and not
+    # the work job's own output (unpublished when that job fails or is
+    # cancelled after packaging): `claim` already decided this run may work
+    # and holds the lease.
     needs: [factory, claim]
     if: >-
       always() &&
-      needs.factory.outputs.worked == 'true' &&
+      needs.claim.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -498,29 +501,28 @@ jobs:
           HANDOFF_DIR: .factory-handoff
         run: node scripts/factory/deliver.ts
 
-  # A lease taken by a run that produced no work must not outlive the run.
-  # `deliver` follows the work job's verdict, so a declined re-check leaves
-  # nobody to settle the claim `admit` took; this releases it, fenced to this
-  # run. `--release` writes a lease marker (not a Blocked notice): the Issue is
-  # left ready, not reported.
+  # Exactly one owner per leased run: `deliver` publishes or reports Blocked
+  # (both return 0); this job settles every leased run `deliver` did not
+  # succeed — declined re-check, failed/cancelled claim or admit, a skipped
+  # work job, vars flipped while the agent ran. `--release` writes a lease
+  # marker (not a Blocked notice): the Issue is left ready, not reported.
   #
-  # Settlement is keyed on who could have leased — `admit` (run=true, or
-  # failed/cancelled after possibly leasing) or `claim` (run=true, or
-  # failed/cancelled) — not on claim's result alone: a skipped claim also means
-  # "admit leased, then claim's var gates skipped it" (paused or unconfigured),
-  # which stranded admit's lease until the TTL. A non-offer noise run leases
-  # nothing (admit skipped, no outputs) and reaches none of these branches.
-  # No pause/model var gates here: this job only frees a lease this run holds
+  # Keyed on who could have leased (`admit` run=true or failed/cancelled,
+  # `claim` run=true or failed/cancelled): a skipped claim also means "admit
+  # leased, then claim's var gates skipped it" (paused/unconfigured), which
+  # stranded the lease until the TTL. A non-offer noise run leases nothing
+  # (admit skipped, no outputs) and reaches none of these branches. No
+  # pause/model var gates here: this job only frees a lease this run holds
   # (fenced in admission.ts), so a var flipped mid-run must not strand it.
   release:
-    needs: [admit, claim, factory]
+    needs: [admit, claim, factory, deliver]
     if: >-
       always() &&
       (needs.admit.outputs.run == 'true' ||
        needs.admit.result == 'failure' || needs.admit.result == 'cancelled' ||
        needs.claim.outputs.run == 'true' ||
        needs.claim.result == 'failure' || needs.claim.result == 'cancelled') &&
-      needs.factory.outputs.worked != 'true'
+      needs.deliver.result != 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -544,5 +546,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: node scripts/factory/admission.ts --release "$ISSUE_NUMBER"

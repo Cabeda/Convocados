@@ -1167,8 +1167,13 @@ describe("only the offer takes an Issue's lock", () => {
     // decides before a full-history checkout, so its decline can be stale by
     // the time a handoff exists, and gating on it discards a whole agent run.
     const deliver = squash(doc().jobs?.deliver?.if);
-    expect(deliver, "deliver must gate on the work job").toContain(
-      "needs.factory.outputs.worked == 'true'",
+    // Claim's verdict survives the work job failing; the work job's own output
+    // does not (review #6).
+    expect(deliver, "deliver must gate on claim").toContain(
+      "needs.claim.outputs.run == 'true'",
+    );
+    expect(deliver, "and not on the work job's unpublished output").not.toContain(
+      "needs.factory.outputs.worked",
     );
     expect(deliver, "and not on admit's stale decision").not.toContain(
       "needs.admit.outputs.run",
@@ -1178,75 +1183,99 @@ describe("only the offer takes an Issue's lock", () => {
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
   });
 
-  it("settles the claim a declined run took, and keeps the work job on offers (#2347)", () => {
+  it("settles every leased run deliver did not own, and keeps the work job on offers (#2347)", () => {
     const factory = doc().jobs?.factory;
     expect(factory).toBeTruthy();
     // `claim` needs `admit`, which is the only thing confining the paid work
     // job to offer events; deleting it would let any triage label start a run.
     expect(doc().jobs?.claim?.needs).toBe("admit");
     expect(factory?.needs).toBe("claim");
-    expect(squash(factory?.outputs?.worked)).toBe("${{ needs.claim.outputs.run }}");
+    // No work-job output for deliver/release to disagree over (review #6):
+    // deliver reads claim, release reads deliver's result.
+    expect(factory?.outputs?.worked).toBeUndefined();
     const release = doc().jobs?.release;
     expect(release).toBeTruthy();
-    expect(release?.needs).toEqual(["admit", "claim", "factory"]);
+    expect(release?.needs).toEqual(["admit", "claim", "factory", "deliver"]);
     const releaseIf = squash(release?.if);
-    expect(releaseIf).toContain("needs.factory.outputs.worked != 'true'");
     // `always()` is load-bearing: without it GitHub applies implicit
     // `success()`, so settlement skips exactly when claim failed or was
-    // cancelled — review #4's blocker, with CI green. Pin it as the leading term.
+    // cancelled. Pin it as the leading term (the evaluator below maps it to
+    // true and so cannot see its absence).
     expect(releaseIf.startsWith("always() &&"), "release.if must lead with always()").toBe(true);
-    // Settlement keys on who could have leased (admit or claim), not claim's
-    // result alone: a var-gated skipped claim (paused/unconfigured) after
-    // admit leased must still settle — review #5's blocker. Pin every disjunct
-    // so narrowing any cell back out fails here.
-    for (const term of [
-      "needs.admit.outputs.run == 'true'",
-      "needs.admit.result == 'failure'",
-      "needs.admit.result == 'cancelled'",
-      "needs.claim.outputs.run == 'true'",
-      "needs.claim.result == 'failure'",
-      "needs.claim.result == 'cancelled'",
-    ]) {
-      expect(releaseIf, `release must branch on ${term}`).toContain(term);
-    }
     // Cleanup-only job: a pause/model flip mid-run must not strand the lease.
     expect(releaseIf).not.toContain("vars.FACTORY_");
     const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
     expect(run).toContain("admission.ts --release");
 
-    // The settlement outcome table, over the jobs that can lease.
-    const settle = (c: {
-      admitRun: string; admitResult: string;
-      claimRun: string; claimResult: string; worked: string;
-    }) =>
-      (c.admitRun === "true" || c.admitResult === "failure" || c.admitResult === "cancelled" ||
-        c.claimRun === "true" || c.claimResult === "failure" || c.claimResult === "cancelled") &&
-      c.worked !== "true";
-    const at = (patch: Partial<Parameters<typeof settle>[0]>): Parameters<typeof settle>[0] => ({
-      admitRun: "", admitResult: "success", claimRun: "", claimResult: "success", worked: "", ...patch,
+    // Evaluate the parsed conditions themselves over an outcome table, so
+    // operator/grouping mutations change the result instead of passing on
+    // substrings (review #6). House precedent: factory-repair-coordination.
+    type Needs = Record<string, { outputs: Record<string, string>; result: string }>;
+    const evaluate = (expr: string | undefined, needs: Needs, vars: Record<string, string>): boolean => {
+      const js = squash(expr)
+        .replace(/always\(\)/g, "true")
+        .replace(/cancelled\(\)/g, "false")
+        .replace(/!=/g, "__NEQ__")
+        .replace(/==/g, "===")
+        .replace(/__NEQ__/g, "!==");
+      return new Function("needs", "vars", `return (${js});`)(needs, vars) as boolean;
+    };
+    const at = (c: {
+      admitRun?: string; admitResult?: string;
+      claimRun?: string; claimResult?: string;
+      factoryResult?: string; factoryWorked?: string;
+      deliverResult?: string;
+      paused?: string; appId?: string; model?: string;
+    }) => ({
+      needs: {
+        admit: { outputs: { run: c.admitRun ?? "" }, result: c.admitResult ?? "success" },
+        claim: { outputs: { run: c.claimRun ?? "" }, result: c.claimResult ?? "success" },
+        factory: { outputs: { worked: c.factoryWorked ?? "" }, result: c.factoryResult ?? "success" },
+        deliver: { outputs: {}, result: c.deliverResult ?? "skipped" },
+      } satisfies Needs,
+      vars: {
+        FACTORY_PAUSED: c.paused ?? "false",
+        FACTORY_APP_ID: c.appId ?? "configured",
+        FACTORY_MODEL: c.model ?? "configured",
+      },
     });
-    const table: Array<[string, Parameters<typeof settle>[0], boolean]> = [
-      // admit leased, re-check declined: the original settlement cell.
-      ["declined re-check", at({ admitRun: "true", claimRun: "false", worked: "false" }), true],
-      // claim failed or was cancelled after admit leased (review #4).
-      ["failed claim", at({ admitRun: "true", claimResult: "failure" }), true],
-      ["cancelled claim", at({ admitRun: "true", claimResult: "cancelled" }), true],
+    // [name, ctx, deliverRuns, releaseRuns]
+    const table: Array<[string, ReturnType<typeof at>, boolean, boolean]> = [
+      // admit leased, re-check declined: release settles.
+      ["declined re-check", at({ admitRun: "true", claimRun: "false", factoryWorked: "false" }), false, true],
+      // claim failed/cancelled after admit leased (review #4).
+      ["failed claim", at({ admitRun: "true", claimResult: "failure", factoryResult: "skipped" }), false, true],
+      ["cancelled claim", at({ admitRun: "true", claimResult: "cancelled", factoryResult: "cancelled" }), false, true],
       // claim var-gated skipped (paused/unconfigured) after admit leased (review #5).
-      ["var-gated skipped claim", at({ admitRun: "true", claimResult: "skipped" }), true],
+      ["var-gated skipped claim", at({ admitRun: "true", claimResult: "skipped", factoryResult: "skipped" }), false, true],
       // admit itself failed/cancelled after possibly leasing.
-      ["failed admit", at({ admitResult: "failure", claimResult: "skipped" }), true],
-      ["cancelled admit", at({ admitResult: "cancelled", claimResult: "skipped" }), true],
-      // claim admitted and leased, but the work job never ran (its var gates).
-      ["claimed, factory gated", at({ admitRun: "false", claimRun: "true" }), true],
-      // Work was produced: deliver owns it, release must not interfere.
-      ["worked", at({ admitRun: "true", claimRun: "true", worked: "true" }), false],
-      // Nobody leased: nothing to settle.
-      ["both declined", at({ admitRun: "false", claimRun: "false", worked: "false" }), false],
+      ["failed admit", at({ admitResult: "failure", claimResult: "skipped", factoryResult: "skipped" }), false, true],
+      ["cancelled admit", at({ admitResult: "cancelled", claimResult: "skipped", factoryResult: "skipped" }), false, true],
+      // Normal delivery: deliver owns the run.
+      ["delivered", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "success" }), true, false],
+      // Vars flipped while the agent ran: deliver's gates fail, release owns it.
+      ["paused during work", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", paused: "true" }), false, true],
+      ["model unset during work", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", model: "" }), false, true],
+      // Work job failed/cancelled after packaging: worked unpublished, but
+      // claim's verdict survives, so deliver still owns it (Blocked voice).
+      ["factory failed after upload", at({ admitRun: "true", claimRun: "true", factoryResult: "failure", deliverResult: "success" }), true, false],
+      ["factory cancelled after upload", at({ admitRun: "true", claimRun: "true", factoryResult: "cancelled", deliverResult: "success" }), true, false],
+      // Deliver ran but did not succeed: release settles the lease.
+      ["deliver failed", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "failure" }), true, true],
+      ["deliver cancelled", at({ admitRun: "true", claimRun: "true", factoryWorked: "true", deliverResult: "cancelled" }), true, true],
+      // Claim leased, work job gated off, vars fine at delivery time:
+      // deliver owns it (its no-evidence path releases the lease itself).
+      ["claimed, factory gated, deliver settles", at({ admitRun: "false", claimRun: "true", factoryResult: "skipped", deliverResult: "success" }), true, false],
+      // Claim leased, work job gated off, still paused at delivery: release owns it.
+      ["claimed, factory gated, still paused", at({ admitRun: "false", claimRun: "true", factoryResult: "skipped", paused: "true" }), false, true],
+      // Nobody leased: nothing to settle, nothing to deliver.
+      ["both declined", at({ admitRun: "false", claimRun: "false", factoryWorked: "false" }), false, false],
       // Non-offer noise: admit skipped, so no lease exists to free.
-      ["noise run", at({ admitResult: "skipped", claimResult: "skipped" }), false],
+      ["noise run", at({ admitResult: "skipped", claimResult: "skipped", factoryResult: "skipped" }), false, false],
     ];
-    for (const [name, cell, expected] of table) {
-      expect(settle(cell), `${name} must ${expected ? "settle" : "not settle"}`).toBe(expected);
+    for (const [name, ctx, deliverExpected, releaseExpected] of table) {
+      expect(evaluate(release?.if, ctx.needs, ctx.vars), `${name}: release.if`).toBe(releaseExpected);
+      expect(evaluate(doc().jobs?.deliver?.if, ctx.needs, ctx.vars), `${name}: deliver.if`).toBe(deliverExpected);
     }
   });
 
@@ -1321,8 +1350,8 @@ describe("only the offer takes an Issue's lock", () => {
     // job that starts and then ignores it is the silent no-op this bug was,
     // and an ungated agent works outside the cap.
     const steps = factory?.steps ?? [];
-    const firstPaid = steps.findIndex((step) => step.name === "Fetch the issue snapshot");
-    expect(firstPaid, "the work job still fetches its context").toBeGreaterThan(-1);
+    const firstPaid = steps.findIndex((step) => step.name === "Install dependencies");
+    expect(firstPaid, "the work job still installs for an admitted run").toBeGreaterThan(-1);
     for (const step of steps.slice(firstPaid)) {
       expect(squash(step.if), `${step.name ?? step.uses} must run only on the claim`).toContain(
         "needs.claim.outputs.run == 'true'",
@@ -1371,6 +1400,17 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     // queue-shaping vars must match admit's values exactly.
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
       expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+    }
+    // The claim job's lease step and the release step shape their queue the
+    // same way, or a custom label/TTL strands a lease only they can free.
+    for (const [label, step] of [
+      ["claim-job lease step", issue.jobs?.claim?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"))],
+      ["release step", issue.jobs?.release?.steps?.find((s) => (s.run ?? "").includes("admission.ts --release"))],
+    ] as const) {
+      expect(step, `${label} must exist`).toBeTruthy();
+      for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
+        expect(step!.env?.[key], `${label} must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+      }
     }
     // The work job's own re-check (#2347) must decide from the same inputs in
     // the same form, or it can refuse an Issue admission has just leased.
