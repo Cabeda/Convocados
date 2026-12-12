@@ -1317,6 +1317,17 @@ exit 0
       const eligible = runPick();
       expect(eligible.status).toBe(0);
       expect(eligible.stdout).toContain("#56");
+      // Multi-eligible queues render every pick, oldest first.
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list") echo '[{"number":58,"createdAt":"2026-12-11T01:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]},{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]' ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const multi = runPick();
+      expect(multi.status).toBe(0);
+      expect(multi.stdout).toContain("#56, #58");
       writeStub(`#!/bin/sh
 case "$1 $2" in
   "issue list") echo '[]' ;;

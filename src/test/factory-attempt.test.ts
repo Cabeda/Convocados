@@ -145,6 +145,12 @@ describe("recording an Attempt", () => {
     // Fix-loop posts markers as github-actions[bot] (GITHUB_TOKEN): spent.
     stubGh({ attempts: BUDGET, author: "github-actions[bot]" });
     expect(runAttempt("1873", "review").status).toBe(1);
+    // App master spend alone reads spent (discriminating: if the master
+    // identity stopped counting, this would exit 0 like the visitor case).
+    stubGh({ attempts: BUDGET, author: "convocados-master[bot]" });
+    const masterSpent = runAttempt("1873", "review");
+    expect(masterSpent.status).toBe(1);
+    expect(masterSpent.stdout).toContain("budget spent");
     // App master spend + its own refunds: refunds restore budget.
     stubGh({
       attempts: BUDGET,
@@ -155,6 +161,12 @@ describe("recording an Attempt", () => {
         author: { login: "convocados-master[bot]" },
       })),
     });
+    const masterRefunds = spawnSync("node", ["scripts/factory/refund-count.ts"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PR: "1873", GITHUB_REPOSITORY: "example/sports", PATH: `${binDir}:${process.env.PATH}` },
+    });
+    expect(masterRefunds.stdout.trim()).toBe("2");
     expect(runAttempt("1873", "review").status).toBe(0);
   });
 
