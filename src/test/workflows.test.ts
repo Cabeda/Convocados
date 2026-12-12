@@ -790,7 +790,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
             `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
           );
           const ref = step.with?.ref;
-          if (ref !== undefined) {
+          if (step.uses.includes("factory-runtime")) {
+            // Unconditional (review #9 follow-up): a missing ref floats on
+            // the action's default and mixes runtime versions across jobs.
+            expect(String(ref), `${file} ${jobName} runtime ref`).toBe(PIN_TAG);
+          } else if (ref !== undefined) {
             expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
           }
         }
@@ -1147,6 +1151,7 @@ describe("only the offer takes an Issue's lock", () => {
         permissions?: Record<string, string>;
         outputs?: Record<string, string>;
         concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string };
+        "timeout-minutes"?: number;
         steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string }>;
       }>;
     };
@@ -1322,6 +1327,11 @@ describe("only the offer takes an Issue's lock", () => {
       const runs = (job.steps ?? []).map((step) => step.run ?? "").join("\n");
       if (!/scripts\/factory\/admission\.ts/.test(runs)) continue;
       expect(job.permissions?.["pull-requests"], `job "${name}"`).toBe("read");
+      // Lease writes are Issue comments: without issues: write the claim and
+      // release steps fail 403 on every offer they exist for (review #9).
+      if (/admission\.ts --(claim|release)/.test(runs)) {
+        expect(job.permissions?.["issues"], `job "${name}" lease write`).toBe("write");
+      }
     }
   });
 
@@ -1355,6 +1365,14 @@ describe("only the offer takes an Issue's lock", () => {
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
     expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
     expect(claimSteps[admitStep].run).toContain(`if [ "\${{ github.event_name }}" = "workflow_dispatch" ]`);
+    // The dispatch-only difference, pinned whole (review #9): without
+    // --force a dispatched Issue behind older ready Issues silently no-ops.
+    expect(claimSteps[admitStep].run).toContain("args+=(--force)");
+    expect(claimSteps[admitStep].run).toContain('"${args[@]}"');
+    // Admit's own dispatch append is the same load-bearing line, pinned too.
+    const admitRun = (doc().jobs?.admit?.steps ?? []).find((step) => step.id === "admit")?.run ?? "";
+    expect(admitRun, "admit step must force dispatches").toContain("args+=(--force)");
+    expect(admitRun, "admit step must expand its args").toContain('"${args[@]}"');
     // The offer rule has one home (admission.ts): `issue-authority.ts` is
     // owner-only and reads ISSUE, so it refused publisher-promoted Issues and
     // threw on the rest.
@@ -1362,6 +1380,14 @@ describe("only the offer takes an Issue's lock", () => {
     // `always()` would override skip propagation from a skipped admit, letting
     // any triage label at the queue head start a paid run.
     expect(squash(claim?.if)).not.toContain("always()");
+    // No status function on either paid-path job (review #9): always() would
+    // override skip propagation and start ungated setup on every noise run,
+    // and the evaluator above cannot see it (it maps always() to true).
+    for (const [label, job] of [["claim", claim], ["factory", factory]] as const) {
+      expect(squash(job?.if), `${label}.if must read no status function`).not.toMatch(
+        /\b(always|cancelled|failure|success)\s*\(/,
+      );
+    }
     // Pin both job conditions, not just their vocabulary neighbours (review
     // #7): gating claim on admit's output restores the silent no-work rescue
     // path, and gating the work job on any job output reopens #2347 outright.
@@ -1395,6 +1421,10 @@ describe("only the offer takes an Issue's lock", () => {
       evaluate(claim?.if, withNeeds("false", ""), varsOk),
       "claim runs on a declined admit (the rescue path)",
     ).toBe(true);
+    // Time bounds are liveness pins: claim holds the shared factory-admit
+    // group, release bounds settlement (review #9).
+    expect(claim?.["timeout-minutes"], "claim timeout").toBe(5);
+    expect(doc().jobs?.release?.["timeout-minutes"], "release timeout").toBe(5);
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
     expect(lease?.run, "the admitted run must take the slot").toContain("admission.ts --claim");
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
