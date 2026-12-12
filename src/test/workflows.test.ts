@@ -1434,6 +1434,11 @@ describe("only the offer takes an Issue's lock", () => {
     expect(intakeStep?.if, "intake step must be ungated").toBeUndefined();
     expect((intakeStep?.run ?? "").trim(), "intake invocation").toBe("node scripts/factory/intake.ts");
     expect(intakeStep?.["continue-on-error"], "intake step must fail loudly").toBeUndefined();
+    // Its only write is the ready label; dropping the scope drops the queue.
+    expect(doc().jobs?.intake?.permissions, "intake permissions").toEqual({
+      contents: "read",
+      issues: "write",
+    });
     const claimSteps = claim?.steps ?? [];
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
     expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
@@ -1566,7 +1571,7 @@ describe("only the offer takes an Issue's lock", () => {
     // reordered prerequisite in any copy breaks its consumer on every offer
     // — dangling scripts/factory symlinks, or the runner's default Node,
     // which cannot load admission.ts.
-    for (const jobName of ["intake", "admit", "claim", "factory", "deliver", "release"] as const) {
+    for (const jobName of ["intake", "admit", "claim", "factory", "deliver", "release", "notice"] as const) {
       const steps = doc().jobs?.[jobName]?.steps ?? [];
       const at = (label: string, pred: (step: NonNullable<typeof steps>[number]) => boolean) => {
         const index = steps.findIndex(pred);
@@ -1597,6 +1602,14 @@ describe("only the offer takes an Issue's lock", () => {
         String(steps[setupAt]?.with?.["node-version"] ?? ""),
         `${jobName} node version`,
       ).toBe("24");
+      if (jobName === "notice") {
+        // The job whose only job is to speak when an offer is declined: its
+        // consumer step must be ungated and loud (review #17).
+        const saySo = steps.find((step) => (step.name ?? "").startsWith("Say so"));
+        expect(saySo, "notice must say so").toBeTruthy();
+        expect(saySo?.if, "notice say-so must be ungated").toBeUndefined();
+        expect(saySo?.["continue-on-error"], "notice say-so must fail loudly").toBeUndefined();
+      }
       if (jobName === "factory" || jobName === "deliver") {
         expect(
           String(steps[checkoutAt]?.with?.["fetch-depth"] ?? ""),

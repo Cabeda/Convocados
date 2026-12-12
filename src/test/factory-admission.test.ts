@@ -181,4 +181,15 @@ describe("factory admission", () => {
     const expired: IssueRef = { ...issue(10, day(1)), leaseAt: hoursAgo(3), leaseRun: "42" };
     expect(decideAdmission({ ...capOne, issues: [expired, issue(11, day(2))], candidate: 10 }).run).toBe(true);
   });
+
+  it("a run's own lease neither blocks its candidate nor consumes the slot", () => {
+    // #2347/#2358: claim re-decides after admit leased this same run, at cap
+    // 1 the only slot is its own lease. Deleting either exemption (not
+    // self-blocking, not slot-occupying) declines every rescued offer.
+    const own: IssueRef = { ...issue(10, day(1)), leaseAt: hoursAgo(0.5), leaseRun: "self" };
+    const atCapOne = { ...base, maxInFlight: 1, issues: [own], openChanges: [] };
+    expect(decideAdmission({ ...atCapOne, candidate: 10, liveRunToken: "self" }).run).toBe(true);
+    expect(decideAdmission({ ...atCapOne, candidate: 10, liveRunToken: "other-run" }).run).toBe(false);
+    expect(decideAdmission({ ...atCapOne, candidate: 10 }).run).toBe(false);
+  });
 });
