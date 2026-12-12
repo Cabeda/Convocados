@@ -78,9 +78,9 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.5.2
+          ref: v1.8.0
       # admission.ts is TypeScript run by node directly: the picker needs the
       # same Node 24 the other jobs pin, not whatever the image ships.
       - uses: actions/setup-node@v7
@@ -100,6 +100,58 @@ jobs:
           FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
+
+  # Report-only liveness (Mordecai #74, runtime v1.8.0): runs even when the
+  # wake path is disabled or paused, so a stranded ready queue reads as a
+  # named reason + owner action in the run summary instead of a skipped job.
+  # Dispatches nothing, mints nothing; admission --pick is the same read the
+  # wake picker makes.
+  queue-status:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    timeout-minutes: 5
+    concurrency:
+      group: factory-queue-status
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            scripts/factory
+            factory.yaml
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+        with:
+          ref: v1.8.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Report queue liveness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Normalized to this repo's wake predicate (owner decision on the
+          # v1.8.0 pin PR): wake runs unless FACTORY_PAUSED is exactly 'true'
+          # and has no auxiliary gate, unlike the Mordecai template mirror
+          # inside queue-liveness.ts. Binding the raw vars would report a
+          # stranded queue while wake dispatches.
+          FACTORY_PAUSED: ${{ vars.FACTORY_PAUSED == 'true' && 'true' || 'false' }}
+          FACTORY_AUXILIARY: "true"
+          FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_MAX_IN_FLIGHT: ${{ vars.FACTORY_MAX_IN_FLIGHT }}
+          FACTORY_ACTIVE_HOURS: ${{ vars.FACTORY_ACTIVE_HOURS }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        run: |
+          set -o pipefail
+          node scripts/factory/queue-liveness.ts --pick | tee -a "$GITHUB_STEP_SUMMARY"
 
   janitor:
     # The factory is inert until its identity exists: no App id and no model
@@ -135,9 +187,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.5.2
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -154,7 +206,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@79c202314f9b0ed6c8af51299f6a206d46527ee4 # v1.5.2
+        uses: Cabeda/mordecai/.github/actions/factory-token@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -198,12 +250,10 @@ jobs:
           MODEL: ${{ vars.FACTORY_MODEL }}
           JANITOR_PROMPT: |
             Run one janitor pass over the factory's runtime state, following
-            `.opencode/agents/janitor.md`: reclaim stale Claims, delete `factory/*` branches whose
-            Change is merged or closed, and comment on `factory:review` Changes that have gone stale.
+            `.opencode/agents/janitor.md`: reclaim stale Claims, and comment on
+            `factory:review` Changes that have gone stale. Branch cleanup is
+            deterministic and already ran above in `housekeep.ts`; do not delete branches.
             Do not comment on Blocked Issues: a script already did, when it was due. Do nothing when there is nothing to do.
             Never touch a human branch, never merge, never open an Issue.
-        # Checkout persists no credentials. Resolve branch deletion through gh's
-        # helper using only this step's installation token; no token in the URL.
         run: |
-          gh auth setup-git --hostname github.com
           node scripts/factory/opencode.mjs run --agent janitor --model "$MODEL" "$JANITOR_PROMPT"
