@@ -1186,20 +1186,40 @@ describe("only the offer takes an Issue's lock", () => {
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
+    // Evaluated, not substrings (review #14): `labeled` -> `closed` or an
+    // && -> || flip drops every labelled offer with substrings intact.
+    const admitIf = doc().jobs?.admit?.if;
+    const intakeNeeds = (queued: string): Needs => ({
+      intake: { outputs: { queued }, result: "success" },
+    });
+    const noReadyVar = { FACTORY_READY_LABEL: "" };
+    const gh = (event_name: string, action: string, label: string) => ({
+      event_name, event: { action, label: { name: label } },
+    });
+    expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("workflow_dispatch", "", "")), "admit dispatch").toBe(true);
+    expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("issues", "labeled", "ready-for-agent")), "admit labelled ready").toBe(true);
+    expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("issues", "labeled", "dex")), "admit labelled other").toBe(false);
+    expect(evaluate(admitIf, intakeNeeds("true"), noReadyVar, gh("issues", "opened", "")), "admit opened queued").toBe(true);
+    expect(evaluate(admitIf, intakeNeeds("false"), noReadyVar, gh("issues", "opened", "")), "admit opened not queued").toBe(false);
   });
 
   // Evaluate a parsed job condition against needs/vars contexts, so
   // operator/grouping mutations change the result instead of passing on
   // substrings. House precedent: factory-repair-coordination.test.ts.
   type Needs = Record<string, { outputs: Record<string, string>; result: string }>;
-  const evaluate = (expr: string | undefined, needs: Needs, vars: Record<string, string>): boolean => {
+  const evaluate = (
+    expr: string | undefined,
+    needs: Needs,
+    vars: Record<string, string>,
+    github: Record<string, unknown> = {},
+  ): boolean => {
     const js = squash(expr)
       .replace(/always\(\)/g, "true")
       .replace(/cancelled\(\)/g, "false")
       .replace(/!=/g, "__NEQ__")
       .replace(/==/g, "===")
       .replace(/__NEQ__/g, "!==");
-    return new Function("needs", "vars", `return (${js});`)(needs, vars) as boolean;
+    return new Function("needs", "vars", "github", `return (${js});`)(needs, vars, github) as boolean;
   };
   const varsOk = { FACTORY_PAUSED: "false", FACTORY_APP_ID: "configured", FACTORY_MODEL: "configured" };
 
@@ -1370,6 +1390,9 @@ describe("only the offer takes an Issue's lock", () => {
         "cancel-in-progress": false,
         queue: "max",
       });
+      // Pairwise time bound too (review #14): a hung admit holds the shared
+      // group for every other Issue's decide+claim.
+      expect(doc().jobs?.[jobName]?.["timeout-minutes"], `${jobName} timeout`).toBe(5);
     }
     expect(squash(claim?.outputs?.run)).toBe("${{ steps.admission.outputs.run }}");
     // Admit's twin mapping is the one release relies on alone in the
@@ -1381,6 +1404,8 @@ describe("only the offer takes an Issue's lock", () => {
     const intakeStep = (doc().jobs?.intake?.steps ?? []).find((step) => step.id === "intake");
     expect(intakeStep, "intake step must exist").toBeTruthy();
     expect(intakeStep?.if, "intake step must be ungated").toBeUndefined();
+    expect((intakeStep?.run ?? "").trim(), "intake invocation").toBe("node scripts/factory/intake.ts");
+    expect(intakeStep?.["continue-on-error"], "intake step must fail loudly").toBeUndefined();
     const claimSteps = claim?.steps ?? [];
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
     expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
@@ -1519,6 +1544,29 @@ describe("only the offer takes an Issue's lock", () => {
       for (const [label, step] of [["checkout", steps[checkoutAt]], ["runtime", steps[runtimeAt]], ["setup-node", steps[setupAt]]] as const) {
         expect(step?.if, `${jobName} ${label} must be ungated`).toBeUndefined();
         expect(step?.["continue-on-error"], `${jobName} ${label} must fail loudly`).toBeUndefined();
+      }
+      // Provisioning inputs, not just order (review #14): every consumer here
+      // is TypeScript run by node directly, and the work/deliver checkouts
+      // need full history for retained-branch merges and bundle prereqs.
+      expect(
+        String(steps[setupAt]?.with?.["node-version"] ?? ""),
+        `${jobName} node version`,
+      ).toBe("24");
+      if (jobName === "factory" || jobName === "deliver") {
+        expect(
+          String(steps[checkoutAt]?.with?.["fetch-depth"] ?? ""),
+          `${jobName} checkout fetch-depth`,
+        ).toBe("0");
+      }
+      if (jobName === "factory") {
+        for (const [label, step] of [
+          ["committer identity", steps.find((st) => st.name === "Set the committer identity")],
+          ["pnpm setup", steps.find((st) => (st.uses ?? "").includes("pnpm/action-setup"))],
+        ] as const) {
+          expect(step, `factory ${label} step must exist`).toBeTruthy();
+          expect(step?.if, `factory ${label} must be ungated`).toBeUndefined();
+          expect(step?.["continue-on-error"], `factory ${label} must fail loudly`).toBeUndefined();
+        }
       }
     }
   });

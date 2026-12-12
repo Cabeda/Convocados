@@ -25,6 +25,7 @@ interface Job {
   steps?: Array<{
     name?: string;
     uses?: string;
+    id?: string;
     if?: string;
     "continue-on-error"?: boolean;
     with?: Record<string, unknown>;
@@ -95,6 +96,10 @@ describe("the work job cannot outlive its credential", () => {
     // delivered an empty Blocked even though the work was committed.
     const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
     expect(upload?.with?.["include-hidden-files"]).toBe(true);
+    // Loud (review #14): a swallowed transfer loses the completed handoff
+    // while deliver's tolerated download and its own success both stand down.
+    expect(upload?.["continue-on-error"], "upload must fail loudly").toBeUndefined();
+    expect(upload?.with?.["if-no-files-found"], "upload empty-run tolerance").toBe("warn");
   });
 });
 
@@ -136,6 +141,18 @@ describe("delivery runs after the work, with a fresh token", () => {
     // …and must be able to fail: either switch makes deliver succeed
     // vacuously, release skips on that success, and the work is lost (#12).
     expect(publish?.if, "publish step must be ungated").toBeUndefined();
+    // Addressing (review #14): on dispatch there is no event issue, and the
+    // token must be the one minted in this job — either break loses the
+    // completed run at the last step.
+    expect(publish?.env?.["ISSUE"], "publish ISSUE addressing").toBe(
+      "${{ github.event.issue.number || inputs.issue }}",
+    );
+    expect(publish?.env?.["GH_TOKEN"], "publish token").toBe("${{ steps.app-token.outputs.token }}");
+    const mint = (deliver.steps ?? []).find((step) => (step.uses ?? "").includes("factory-token"));
+    expect(mint?.id, "mint step id").toBe("app-token");
+    expect(mint?.with?.["role"], "mint role").toBe("implementer");
+    expect(mint?.if, "mint step must be ungated").toBeUndefined();
+    expect(mint?.["continue-on-error"], "mint step must fail loudly").toBeUndefined();
     expect(publish?.["continue-on-error"], "publish step must fail loudly").toBeUndefined();
   });
 
@@ -151,6 +168,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(upload?.with?.["path"], "upload artifact path").toBe(".factory-handoff/");
     expect(download?.with?.["name"], "download must name the upload").toBe(upload?.with?.["name"]);
     expect(download?.with?.["path"], "download path").toBe(".factory-handoff");
+    expect(download?.uses, "download action version").toBe("actions/download-artifact@v8");
     expect(download?.if, "download must be ungated").toBeUndefined();
     // The one intentional tolerance: an empty run still needs a voice.
     expect(download?.["continue-on-error"], "download tolerance").toBe(true);
