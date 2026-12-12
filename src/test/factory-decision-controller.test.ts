@@ -140,12 +140,17 @@ describe("owner decision controller CLI", () => {
   });
 
   it("treats a foreign decision marker as not notified (target still picked, notice posted)", () => {
-    const f = fixture(undefined, undefined, { decisionAuthor: "bot" });
+    // No owner decision in the fixture: a stranger's undecided comment only.
+    // If the visitor marker counted as notified, no decision notice would post.
+    const f = fixture("visitor-person", "this work is undecided", { decisionAuthor: "bot" });
     try {
       expect(f.run("", true)).toContain("targets=[7,8]");
       const before = f.state().comments["7"].length;
       f.run("7");
-      expect(f.state().comments["7"].length).toBe(before + 1);
+      const posted = f.state().comments["7"].slice(before);
+      expect(posted).toHaveLength(1);
+      expect(posted[0].body).toContain("<!-- factory:decision:501 -->");
+      expect(posted[0].body).not.toContain("factory:resuming");
     } finally { f.cleanup(); }
   });
 

@@ -13,7 +13,8 @@
  * commit happening to re-validate the file.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -791,7 +792,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
             `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
           );
           const ref = step.with?.ref;
-          if (ref !== undefined) {
+          if (step.uses?.includes("factory-runtime")) {
+            // The action's ref defaults to floating v1: a runtime step
+            // without it silently materializes the latest v1.x tree.
+            expect(String(ref), `${file} ${jobName} runtime ref input`).toBe(PIN_TAG);
+          } else if (ref !== undefined) {
             expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
           }
         }
@@ -1277,6 +1282,55 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       ["--pick"],
     );
     expect(noIdentity.stdout).toContain("State: identity-unconfigured");
+    const noModel = runLiveness(
+      { FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "" },
+      ["--pick"],
+    );
+    expect(noModel.stdout).toContain("State: identity-unconfigured");
+  });
+
+  it("queue-liveness --pick executes admission and renders its verdict", () => {
+    const dir = mkdtempSync(join(tmpdir(), "liveness-pick-"));
+    try {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir, { recursive: true });
+      const writeStub = (body: string) => {
+        writeFileSync(join(binDir, "gh"), body, { mode: 0o755 });
+        chmodSync(join(binDir, "gh"), 0o755);
+      };
+      const runPick = () => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "prov/model",
+          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`,
+        },
+      });
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list") echo '[{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]' ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const eligible = runPick();
+      expect(eligible.status).toBe(0);
+      expect(eligible.stdout).toContain("#56");
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list") echo '[]' ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const empty = runPick();
+      expect(empty.stdout).toContain("admission --pick is empty");
+      writeStub("#!/bin/sh\nexit 1\n");
+      expect(runPick().status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {

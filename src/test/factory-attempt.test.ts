@@ -141,6 +141,23 @@ describe("recording an Attempt", () => {
     expect(result.status).toBe(0);
   });
 
+  it("counts the production ledger identities (github-actions and the App master)", () => {
+    // Fix-loop posts markers as github-actions[bot] (GITHUB_TOKEN): spent.
+    stubGh({ attempts: BUDGET, author: "github-actions[bot]" });
+    expect(runAttempt("1873", "review").status).toBe(1);
+    // App master spend + its own refunds: refunds restore budget.
+    stubGh({
+      attempts: BUDGET,
+      commentExit: 0,
+      author: "convocados-master[bot]",
+      extraComments: Array.from({ length: 2 }, () => ({
+        body: "factory:attempt-refund",
+        author: { login: "convocados-master[bot]" },
+      })),
+    });
+    expect(runAttempt("1873", "review").status).toBe(0);
+  });
+
   it("exits 0 when a normal round is recorded", () => {
     stubGh({ attempts: 0, commentExit: 0 });
     const result = runAttempt("1873", "review", "--set");
