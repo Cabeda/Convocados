@@ -771,8 +771,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "79c202314f9b0ed6c8af51299f6a206d46527ee4";
-    const PIN_TAG = "v1.5.2";
+    const PIN_SHA = "2727fe113e5ce27b83517cc8d53f8990b839d167";
+    const PIN_TAG = "v1.6.0";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -837,11 +837,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.5.2");
+    expect(script).toContain("MORDECAI_REF=v1.6.0");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.5.2");
+    expect(hooks).toContain("MORDECAI_REF=v1.6.0");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
