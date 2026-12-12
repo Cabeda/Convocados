@@ -502,17 +502,24 @@ jobs:
   # `deliver` follows the work job's verdict, so a declined re-check leaves
   # nobody to settle the claim `admit` took; this releases it, fenced to this
   # run. `--release` writes a lease marker (not a Blocked notice): the Issue is
-  # left ready, not reported. It must also settle when `claim` itself failed or
-  # was cancelled — admit already leased the Issue before claim ran, and a
-  # claim failure otherwise strands that lease until the TTL. Only a skipped
-  # claim (a non-offer noise run) is excluded. No pause/model var gates here:
-  # this job only frees a lease this run holds (fenced in admission.ts), so a
-  # var flipped mid-run must not strand it.
+  # left ready, not reported.
+  #
+  # Settlement is keyed on who could have leased — `admit` (run=true, or
+  # failed/cancelled after possibly leasing) or `claim` (run=true, or
+  # failed/cancelled) — not on claim's result alone: a skipped claim also means
+  # "admit leased, then claim's var gates skipped it" (paused or unconfigured),
+  # which stranded admit's lease until the TTL. A non-offer noise run leases
+  # nothing (admit skipped, no outputs) and reaches none of these branches.
+  # No pause/model var gates here: this job only frees a lease this run holds
+  # (fenced in admission.ts), so a var flipped mid-run must not strand it.
   release:
-    needs: [claim, factory]
+    needs: [admit, claim, factory]
     if: >-
       always() &&
-      (needs.claim.result == 'success' || needs.claim.result == 'failure' || needs.claim.result == 'cancelled') &&
+      (needs.admit.outputs.run == 'true' ||
+       needs.admit.result == 'failure' || needs.admit.result == 'cancelled' ||
+       needs.claim.outputs.run == 'true' ||
+       needs.claim.result == 'failure' || needs.claim.result == 'cancelled') &&
       needs.factory.outputs.worked != 'true'
     runs-on: ubuntu-latest
     permissions:

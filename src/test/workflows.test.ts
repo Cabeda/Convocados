@@ -1188,21 +1188,66 @@ describe("only the offer takes an Issue's lock", () => {
     expect(squash(factory?.outputs?.worked)).toBe("${{ needs.claim.outputs.run }}");
     const release = doc().jobs?.release;
     expect(release).toBeTruthy();
+    expect(release?.needs).toEqual(["admit", "claim", "factory"]);
     const releaseIf = squash(release?.if);
     expect(releaseIf).toContain("needs.factory.outputs.worked != 'true'");
-    // `admit` leases before `claim` runs, so a failed or cancelled claim must
-    // still settle that lease. Reverting to `== 'success'` alone strands it
-    // until the TTL — review #4's blocker.
-    for (const result of ["success", "failure", "cancelled"]) {
-      expect(releaseIf, `release must settle a ${result} claim`).toContain(
-        `needs.claim.result == '${result}'`,
-      );
+    // `always()` is load-bearing: without it GitHub applies implicit
+    // `success()`, so settlement skips exactly when claim failed or was
+    // cancelled — review #4's blocker, with CI green. Pin it as the leading term.
+    expect(releaseIf.startsWith("always() &&"), "release.if must lead with always()").toBe(true);
+    // Settlement keys on who could have leased (admit or claim), not claim's
+    // result alone: a var-gated skipped claim (paused/unconfigured) after
+    // admit leased must still settle — review #5's blocker. Pin every disjunct
+    // so narrowing any cell back out fails here.
+    for (const term of [
+      "needs.admit.outputs.run == 'true'",
+      "needs.admit.result == 'failure'",
+      "needs.admit.result == 'cancelled'",
+      "needs.claim.outputs.run == 'true'",
+      "needs.claim.result == 'failure'",
+      "needs.claim.result == 'cancelled'",
+    ]) {
+      expect(releaseIf, `release must branch on ${term}`).toContain(term);
     }
-    expect(releaseIf).not.toContain("needs.claim.result == 'skipped'");
     // Cleanup-only job: a pause/model flip mid-run must not strand the lease.
     expect(releaseIf).not.toContain("vars.FACTORY_");
     const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
     expect(run).toContain("admission.ts --release");
+
+    // The settlement outcome table, over the jobs that can lease.
+    const settle = (c: {
+      admitRun: string; admitResult: string;
+      claimRun: string; claimResult: string; worked: string;
+    }) =>
+      (c.admitRun === "true" || c.admitResult === "failure" || c.admitResult === "cancelled" ||
+        c.claimRun === "true" || c.claimResult === "failure" || c.claimResult === "cancelled") &&
+      c.worked !== "true";
+    const at = (patch: Partial<Parameters<typeof settle>[0]>): Parameters<typeof settle>[0] => ({
+      admitRun: "", admitResult: "success", claimRun: "", claimResult: "success", worked: "", ...patch,
+    });
+    const table: Array<[string, Parameters<typeof settle>[0], boolean]> = [
+      // admit leased, re-check declined: the original settlement cell.
+      ["declined re-check", at({ admitRun: "true", claimRun: "false", worked: "false" }), true],
+      // claim failed or was cancelled after admit leased (review #4).
+      ["failed claim", at({ admitRun: "true", claimResult: "failure" }), true],
+      ["cancelled claim", at({ admitRun: "true", claimResult: "cancelled" }), true],
+      // claim var-gated skipped (paused/unconfigured) after admit leased (review #5).
+      ["var-gated skipped claim", at({ admitRun: "true", claimResult: "skipped" }), true],
+      // admit itself failed/cancelled after possibly leasing.
+      ["failed admit", at({ admitResult: "failure", claimResult: "skipped" }), true],
+      ["cancelled admit", at({ admitResult: "cancelled", claimResult: "skipped" }), true],
+      // claim admitted and leased, but the work job never ran (its var gates).
+      ["claimed, factory gated", at({ admitRun: "false", claimRun: "true" }), true],
+      // Work was produced: deliver owns it, release must not interfere.
+      ["worked", at({ admitRun: "true", claimRun: "true", worked: "true" }), false],
+      // Nobody leased: nothing to settle.
+      ["both declined", at({ admitRun: "false", claimRun: "false", worked: "false" }), false],
+      // Non-offer noise: admit skipped, so no lease exists to free.
+      ["noise run", at({ admitResult: "skipped", claimResult: "skipped" }), false],
+    ];
+    for (const [name, cell, expected] of table) {
+      expect(settle(cell), `${name} must ${expected ? "settle" : "not settle"}`).toBe(expected);
+    }
   });
 
   it("only references jobs it actually needs", () => {
