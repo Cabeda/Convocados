@@ -1193,14 +1193,30 @@ describe("only the offer takes an Issue's lock", () => {
       intake: { outputs: { queued }, result: "success" },
     });
     const noReadyVar = { FACTORY_READY_LABEL: "" };
-    const gh = (event_name: string, action: string, label: string) => ({
-      event_name, event: { action, label: { name: label } },
+    const gh = (event_name: string, action: string, label: string, sender = "User") => ({
+      event_name, event: { action, label: { name: label }, sender: { type: sender } },
     });
     expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("workflow_dispatch", "", "")), "admit dispatch").toBe(true);
     expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("issues", "labeled", "ready-for-agent")), "admit labelled ready").toBe(true);
     expect(evaluate(admitIf, intakeNeeds(""), noReadyVar, gh("issues", "labeled", "dex")), "admit labelled other").toBe(false);
     expect(evaluate(admitIf, intakeNeeds("true"), noReadyVar, gh("issues", "opened", "")), "admit opened queued").toBe(true);
     expect(evaluate(admitIf, intakeNeeds("false"), noReadyVar, gh("issues", "opened", "")), "admit opened not queued").toBe(false);
+    // Intake's own gate, evaluated (review #15): narrowing any term drops
+    // opened owner Issues silently — notice never fires for opened events.
+    const intakeIf = doc().jobs?.intake?.if;
+    const intakeVars = { FACTORY_PAUSED: "false", FACTORY_APP_ID: "configured", FACTORY_MODEL: "configured" };
+    expect(evaluate(intakeIf, {}, intakeVars, gh("issues", "opened", "", "User")), "intake opened user").toBe(true);
+    expect(evaluate(intakeIf, {}, intakeVars, gh("issues", "opened", "", "Bot")), "intake opened bot").toBe(false);
+    expect(evaluate(intakeIf, {}, intakeVars, gh("issues", "labeled", "ready-for-agent", "User")), "intake labelled").toBe(false);
+    expect(evaluate(intakeIf, {}, { ...intakeVars, FACTORY_PAUSED: "true" }, gh("issues", "opened", "")), "intake paused").toBe(false);
+    expect(evaluate(intakeIf, {}, { ...intakeVars, FACTORY_APP_ID: "" }, gh("issues", "opened", "")), "intake app unset").toBe(false);
+    expect(evaluate(intakeIf, {}, { ...intakeVars, FACTORY_MODEL: "" }, gh("issues", "opened", "")), "intake model unset").toBe(false);
+    // Notice's gate beside it (review #15 follow-up): dispatch or labelled-ready only.
+    const noticeIf = doc().jobs?.notice?.if;
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("workflow_dispatch", "", "")), "notice dispatch").toBe(true);
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("issues", "labeled", "ready-for-agent")), "notice labelled ready").toBe(true);
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("issues", "labeled", "dex")), "notice labelled other").toBe(false);
+    expect(evaluate(noticeIf, {}, noReadyVar, gh("issues", "opened", "")), "notice opened").toBe(false);
   });
 
   // Evaluate a parsed job condition against needs/vars contexts, so
@@ -1538,6 +1554,10 @@ describe("only the offer takes an Issue's lock", () => {
       const consumerAt = jobName === "factory"
         ? at("Install dependencies", (step) => step.name === "Install dependencies")
         : at("scripts/factory consumer", (step) => (step.run ?? "").includes("scripts/factory/"));
+      expect(String(steps[checkoutAt]?.with?.["persist-credentials"] ?? ""), `${jobName} checkout credentials`).toBe("false");
+      expect(steps[checkoutAt]?.with?.["ref"], `${jobName} checkout ref`).toBe(
+        "${{ github.event.repository.default_branch }}",
+      );
       expect(checkoutAt, `${jobName} checkout order`).toBeLessThan(runtimeAt);
       expect(runtimeAt, `${jobName} runtime order`).toBeLessThan(setupAt);
       expect(setupAt, `${jobName} setup-node order`).toBeLessThan(consumerAt);

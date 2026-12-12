@@ -175,6 +175,16 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(publish?.env?.["HANDOFF_DIR"], "publish must read the download path").toBe(download?.with?.["path"]);
     const steps = deliver.steps ?? [];
     expect(steps.indexOf(download!)).toBeLessThan(steps.indexOf(publish!));
+    // Order is the contract in both jobs (review #15): upload before package
+    // captures a bundle-less handoff, and publish before mint runs tokenless.
+    const factorySteps = jobs().factory.steps ?? [];
+    const packageAt = factorySteps.findIndex((step) => step.name === "Package the work for delivery");
+    const uploadAt = factorySteps.findIndex((step) => step.uses === "actions/upload-artifact@v7");
+    expect(packageAt, "factory must package its handoff").toBeGreaterThan(-1);
+    expect(packageAt, "package must precede upload").toBeLessThan(uploadAt);
+    const mintAt = steps.findIndex((step) => (step.uses ?? "").includes("factory-token"));
+    expect(mintAt, "deliver must mint its token").toBeGreaterThan(-1);
+    expect(mintAt, "mint must precede publish").toBeLessThan(steps.indexOf(publish!));
   });
 });
 
