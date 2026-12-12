@@ -1225,7 +1225,7 @@ describe("only the offer takes an Issue's lock", () => {
     // Cleanup-only job: a pause/model flip mid-run must not strand the lease.
     expect(releaseIf).not.toContain("vars.FACTORY_");
     const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
-    expect(run).toContain("admission.ts --release");
+    expect(run, "release must address the Issue").toContain('admission.ts --release "$ISSUE_NUMBER"');
 
     // Evaluate the parsed conditions themselves over an outcome table
     // (review #6), including the factory-failure cells (review #8).
@@ -1327,6 +1327,9 @@ describe("only the offer takes an Issue's lock", () => {
       const runs = (job.steps ?? []).map((step) => step.run ?? "").join("\n");
       if (!/scripts\/factory\/admission\.ts/.test(runs)) continue;
       expect(job.permissions?.["pull-requests"], `job "${name}"`).toBe("read");
+      // Checkout is the first step of every admission job; without
+      // contents: read the explicit block 403s it on every offer (review #10).
+      expect(job.permissions?.["contents"], `job "${name}" checkout`).toBe("read");
       // Lease writes are Issue comments: without issues: write the claim and
       // release steps fail 403 on every offer they exist for (review #9).
       if (/admission\.ts --(claim|release)/.test(runs)) {
@@ -1369,10 +1372,17 @@ describe("only the offer takes an Issue's lock", () => {
     // --force a dispatched Issue behind older ready Issues silently no-ops.
     expect(claimSteps[admitStep].run).toContain("args+=(--force)");
     expect(claimSteps[admitStep].run).toContain('"${args[@]}"');
+    // Conditionality pinned whole (review #10): the append inside the
+    // dispatch conditional, and the Issue argument it addresses.
+    const forceLine = `if [ "\${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi`;
+    expect(claimSteps[admitStep].run, "claim force must stay conditional").toContain(forceLine);
+    expect(claimSteps[admitStep].run, "claim re-check must address the Issue").toContain('--issue "$ISSUE_NUMBER"');
     // Admit's own dispatch append is the same load-bearing line, pinned too.
     const admitRun = (doc().jobs?.admit?.steps ?? []).find((step) => step.id === "admit")?.run ?? "";
     expect(admitRun, "admit step must force dispatches").toContain("args+=(--force)");
     expect(admitRun, "admit step must expand its args").toContain('"${args[@]}"');
+    expect(admitRun, "admit force must stay conditional").toContain(forceLine);
+    expect(admitRun, "admit must address the Issue").toContain('--issue "$ISSUE_NUMBER"');
     // The offer rule has one home (admission.ts): `issue-authority.ts` is
     // owner-only and reads ISSUE, so it refused publisher-promoted Issues and
     // threw on the rest.
@@ -1426,7 +1436,7 @@ describe("only the offer takes an Issue's lock", () => {
     expect(claim?.["timeout-minutes"], "claim timeout").toBe(5);
     expect(doc().jobs?.release?.["timeout-minutes"], "release timeout").toBe(5);
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
-    expect(lease?.run, "the admitted run must take the slot").toContain("admission.ts --claim");
+    expect(lease?.run, "the admitted run must take the slot").toContain('admission.ts --claim "$ISSUE_NUMBER"');
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
 
     // Nothing in the paid job after its setup may run ungated on that claim: a
@@ -1436,9 +1446,14 @@ describe("only the offer takes an Issue's lock", () => {
     const firstPaid = steps.findIndex((step) => step.name === "Install dependencies");
     expect(firstPaid, "the work job still installs for an admitted run").toBeGreaterThan(-1);
     for (const step of steps.slice(firstPaid)) {
-      expect(squash(step.if), `${step.name ?? step.uses} must run only on the claim`).toContain(
-        "needs.claim.outputs.run == 'true'",
-      );
+      // Exact equality, not substring (review #10): `|| true` appended to the
+      // agent step's gate would run it unleased with every substring intact.
+      const expected = step.name === "Record how the agent step ended" ||
+        step.name === "Package the work for delivery" ||
+        (step.uses ?? "").includes("upload-artifact")
+        ? "always() && needs.claim.outputs.run == 'true'"
+        : "needs.claim.outputs.run == 'true'";
+      expect(squash(step.if), `${step.name ?? step.uses} must run only on the claim`).toBe(expected);
     }
   });
 });
