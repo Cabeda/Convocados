@@ -1193,6 +1193,28 @@ describe("only the offer takes an Issue's lock", () => {
     expect(run).toContain("admission.ts --release");
   });
 
+  it("only references jobs it actually needs", () => {
+    // GitHub exposes direct dependencies only in `needs`. A reference to a
+    // transitive job resolves to the empty string, so `needs.admit.result ==
+    // 'success'` in a job that needs `claim` is silently false and the job
+    // never runs — which is how the lease-release job became dead code.
+    const jobs = doc().jobs ?? {};
+    for (const [name, job] of Object.entries(jobs)) {
+      const declared = new Set(
+        Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [],
+      );
+      const text = [
+        job.if ?? "",
+        ...Object.values(job.outputs ?? {}),
+        ...(job.steps ?? []).flatMap((step) => [step.if ?? "", step.run ?? ""]),
+      ].join("\n");
+      for (const match of text.matchAll(/needs\.([a-z][\w-]*)/g)) {
+        expect(declared.has(match[1]), `${name} reads needs.${match[1]} without needing it`)
+          .toBe(true);
+      }
+    }
+  });
+
   it("grants pull-requests: read to every job that runs admission.ts", () => {
     // `fetchQueue` builds the queue with `gh pr list`; an explicit permissions
     // block leaves every unlisted scope `none`, so the step fails before it can
@@ -1226,8 +1248,14 @@ describe("only the offer takes an Issue's lock", () => {
     const claimSteps = claim?.steps ?? [];
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
     expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
-    expect(claimSteps[admitStep].run).toContain("issue-authority.ts");
     expect(claimSteps[admitStep].run).toContain(`if [ "\${{ github.event_name }}" = "workflow_dispatch" ]`);
+    // The offer rule has one home (admission.ts): `issue-authority.ts` is
+    // owner-only and reads ISSUE, so it refused publisher-promoted Issues and
+    // threw on the rest.
+    expect(claimSteps.map((step) => step.run ?? "").join("\n")).not.toContain("issue-authority.ts");
+    // `always()` would override skip propagation from a skipped admit, letting
+    // any triage label at the queue head start a paid run.
+    expect(squash(claim?.if)).not.toContain("always()");
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
     expect(lease?.run, "the admitted run must take the slot").toContain("admission.ts --claim");
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");

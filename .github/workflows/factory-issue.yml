@@ -200,8 +200,10 @@ jobs:
   # exclusive risk lane, which is how a second `database` run starts beside it.
   claim:
     needs: admit
+    # No `always()`: skip propagation from `admit` is what confines this to
+    # offer events. A *declined* admit is a successful job, so the path this
+    # PR exists to rescue still runs.
     if: >-
-      always() && !cancelled() &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
       vars.FACTORY_MODEL != ''
@@ -243,10 +245,13 @@ jobs:
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           FACTORY_RISK_LABELS: ${{ vars.FACTORY_RISK_LABELS }}
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        # The offer rule has one home: `admission.ts` (`FACTORY_OWNER_OFFERS_ONLY`,
+        # off here). `issue-authority.ts` enforces owner-only unconditionally and
+        # reads `ISSUE`, which this step does not set — it refused every Issue the
+        # trusted publisher queued (`promoteIssues: true`) and threw on the rest.
         run: |
           args=(--issue "$ISSUE_NUMBER")
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi
-          node scripts/factory/issue-authority.ts
           node scripts/factory/admission.ts "${args[@]}"
       # Fenced to this run: a refused claim (another run holds the lease) ends
       # the job before any paid step.
@@ -496,12 +501,13 @@ jobs:
   # A lease taken by a run that produced no work must not outlive the run.
   # `deliver` follows the work job's verdict, so a declined re-check leaves
   # nobody to settle the claim `admit` took; this releases it, fenced to this
-  # run, and posts nothing on the Issue.
+  # run. `--release` writes a lease marker (not a Blocked notice): the Issue is
+  # left ready, not reported.
   release:
     needs: [claim, factory]
     if: >-
       always() &&
-      needs.admit.result == 'success' &&
+      needs.claim.result == 'success' &&
       needs.factory.outputs.worked != 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
