@@ -1188,7 +1188,19 @@ describe("only the offer takes an Issue's lock", () => {
     expect(squash(factory?.outputs?.worked)).toBe("${{ needs.claim.outputs.run }}");
     const release = doc().jobs?.release;
     expect(release).toBeTruthy();
-    expect(squash(release?.if)).toContain("needs.factory.outputs.worked != 'true'");
+    const releaseIf = squash(release?.if);
+    expect(releaseIf).toContain("needs.factory.outputs.worked != 'true'");
+    // `admit` leases before `claim` runs, so a failed or cancelled claim must
+    // still settle that lease. Reverting to `== 'success'` alone strands it
+    // until the TTL — review #4's blocker.
+    for (const result of ["success", "failure", "cancelled"]) {
+      expect(releaseIf, `release must settle a ${result} claim`).toContain(
+        `needs.claim.result == '${result}'`,
+      );
+    }
+    expect(releaseIf).not.toContain("needs.claim.result == 'skipped'");
+    // Cleanup-only job: a pause/model flip mid-run must not strand the lease.
+    expect(releaseIf).not.toContain("vars.FACTORY_");
     const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
     expect(run).toContain("admission.ts --release");
   });
