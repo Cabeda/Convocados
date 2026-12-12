@@ -122,6 +122,25 @@ describe("recording an Attempt", () => {
     expect(refunds.stdout.trim()).toBe("0");
   });
 
+  it("counts writer refunds: a spent budget is restored by its own refunds", () => {
+    stubGh({
+      attempts: BUDGET,
+      commentExit: 0,
+      extraComments: Array.from({ length: 2 }, () => ({
+        body: "factory:attempt-refund",
+        author: { login: "Cabeda" },
+      })),
+    });
+    const refunds = spawnSync("node", ["scripts/factory/refund-count.ts"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PR: "1873", GITHUB_REPOSITORY: "example/sports", PATH: `${binDir}:${process.env.PATH}` },
+    });
+    expect(refunds.stdout.trim()).toBe("2");
+    const result = runAttempt("1873", "review");
+    expect(result.status).toBe(0);
+  });
+
   it("exits 0 when a normal round is recorded", () => {
     stubGh({ attempts: 0, commentExit: 0 });
     const result = runAttempt("1873", "review", "--set");

@@ -1172,7 +1172,7 @@ describe("only the offer takes an Issue's lock", () => {
 describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
   const loadWf = (file: string) =>
     parse(readFileSync(join(workflowsDir, file), "utf8")) as {
-      jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
+      jobs?: Record<string, { permissions?: Record<string, string>; if?: string; steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
     };
   const factoryEntries = (step: { env?: Record<string, string> }) =>
     Object.entries(step.env ?? {}).filter(([k]) => k.startsWith("FACTORY_"));
@@ -1203,6 +1203,18 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
           if (isWake) wakeCallers++;
           if (isLiveness) {
             livenessCallers++;
+            // Report-only authority is pinned, not just commented: read-only
+            // scopes, schedule/dispatch guard, and no token minting step.
+            expect(job.permissions, `${file} job ${jobName} report-only scopes`).toEqual({
+              contents: "read",
+              issues: "read",
+              "pull-requests": "read",
+            });
+            expect(String(job.if), `${file} job ${jobName} guard`).toContain("schedule");
+            expect(String(job.if), `${file} job ${jobName} guard`).toContain("workflow_dispatch");
+            for (const st of job.steps ?? []) {
+              expect(String(st.uses ?? ""), `${file} job ${jobName} must mint nothing`).not.toContain("factory-token");
+            }
             // The report-only check must never substitute for a dispatcher,
             // and its four verdict inputs are pinned to their vars bindings.
             for (const key of ["FACTORY_PAUSED", "FACTORY_AUXILIARY", "FACTORY_APP_ID", "FACTORY_MODEL"]) {
