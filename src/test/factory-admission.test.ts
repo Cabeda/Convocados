@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   decideAdmission,
@@ -191,5 +192,13 @@ describe("factory admission", () => {
     expect(decideAdmission({ ...atCapOne, candidate: 10, liveRunToken: "self" }).run).toBe(true);
     expect(decideAdmission({ ...atCapOne, candidate: 10, liveRunToken: "other-run" }).run).toBe(false);
     expect(decideAdmission({ ...atCapOne, candidate: 10 }).run).toBe(false);
+  });
+
+  it("wires GITHUB_RUN_ID as the live-run token at both CLI sites", () => {
+    // The exemption above is only live in production if main() passes the
+    // Actions run id in: dropping either wiring site silently declines
+    // every rescued offer while the pure-decision test stays green (#18).
+    const runtime = readFileSync(new URL("../../scripts/factory/admission.ts", import.meta.url), "utf8");
+    expect(runtime.match(/liveRunToken: process\.env\.GITHUB_RUN_ID \|\| undefined/g)).toHaveLength(2);
   });
 });

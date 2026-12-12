@@ -1152,7 +1152,7 @@ describe("only the offer takes an Issue's lock", () => {
         outputs?: Record<string, string>;
         concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string };
         "timeout-minutes"?: number;
-        steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; "continue-on-error"?: boolean }>;
+        steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }>;
       }>;
     };
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
@@ -1609,6 +1609,24 @@ describe("only the offer takes an Issue's lock", () => {
         expect(saySo, "notice must say so").toBeTruthy();
         expect(saySo?.if, "notice say-so must be ungated").toBeUndefined();
         expect(saySo?.["continue-on-error"], "notice say-so must fail loudly").toBeUndefined();
+        // Addressing and scope (review #18): a step that runs, ungated and
+        // loud, but speaks to no Issue is the silence this job exists to end.
+        expect((saySo?.run ?? "").trim(), "notice invocation").toBe("node scripts/factory/decline-notice.ts");
+        for (const [key, value] of Object.entries({
+          GH_TOKEN: "${{ github.token }}",
+          EVENT_NAME: "${{ github.event_name }}",
+          EVENT_LABEL: "${{ github.event.label.name }}",
+          ISSUE_NUMBER: "${{ github.event.issue.number || inputs.issue }}",
+          FACTORY_PAUSED: "${{ vars.FACTORY_PAUSED }}",
+          FACTORY_APP_ID: "${{ vars.FACTORY_APP_ID }}",
+          FACTORY_MODEL: "${{ vars.FACTORY_MODEL }}",
+        })) {
+          expect(saySo?.env?.[key], `notice env ${key}`).toBe(value);
+        }
+        expect(doc().jobs?.notice?.permissions, "notice permissions").toEqual({
+          contents: "read",
+          issues: "write",
+        });
       }
       if (jobName === "factory" || jobName === "deliver") {
         expect(

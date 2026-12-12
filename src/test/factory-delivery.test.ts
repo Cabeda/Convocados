@@ -28,6 +28,7 @@ interface Job {
     id?: string;
     if?: string;
     "continue-on-error"?: boolean;
+    "timeout-minutes"?: number;
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
     run?: string;
@@ -88,6 +89,17 @@ describe("the work job cannot outlive its credential", () => {
   it("runs as the job's own read/claim token", () => {
     const agent = jobs().factory.steps?.find((s) => s.name === "Implement the ready issue");
     expect(JSON.stringify(agent?.env ?? {})).toContain("github.token");
+    // The paid invocation itself (review #18): a gated step that never runs
+    // the agent passes every gate pin above while doing no work.
+    expect((agent?.run ?? "").trim(), "agent invocation").toBe(
+      'node scripts/factory/opencode.mjs run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"',
+    );
+    expect(agent?.["timeout-minutes"], "agent timeout").toBe(45);
+    expect(agent?.env?.["MODEL"], "agent model").toBe("${{ vars.FACTORY_MODEL }}");
+    expect(
+      String(agent?.env?.["IMPLEMENT_PROMPT"] ?? ""),
+      "agent prompt addressing",
+    ).toContain("${{ github.event.issue.number || inputs.issue }}");
   });
 
   it("uploads the hidden handoff directory", () => {
@@ -269,6 +281,21 @@ describe("every agent that cannot fetch reads a snapshot instead", () => {
     const names = steps.map((s) => s.name ?? "");
     const snapshot = steps.find((s) => s.name === "Fetch the issue snapshot");
     expect(snapshot?.run ?? "").toContain(".factory-context/issue.json");
+    // The bodies the agent consumes (review #18): gate.sh has no install
+    // step, and the snapshot is the agent's only fetch path.
+    const install = steps.find((s) => s.name === "Install dependencies");
+    expect((install?.run ?? "").trim(), "install body").toBe("pnpm install --frozen-lockfile --prefer-offline");
+    const prisma = steps.find((s) => s.name === "Generate Prisma client");
+    expect((prisma?.run ?? "").trim(), "prisma body").toBe("pnpm prisma generate");
+    expect(prisma?.env?.["DATABASE_URL"], "prisma database url").toBe("file:./prisma/dev.db");
+    const snapshotLines = (snapshot?.run ?? "").split("\n").map((line) => line.trim());
+    expect(snapshotLines, "snapshot fetch line").toContain('gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" \\');
+    expect(snapshotLines, "snapshot fields line").toContain(
+      "--json number,title,body,comments,labels > .factory-context/issue.json",
+    );
+    expect(snapshot?.env?.["ISSUE"], "snapshot addressing").toBe(
+      "${{ github.event.issue.number || inputs.issue }}",
+    );
     expect(names.indexOf("Fetch the issue snapshot")).toBeLessThan(
       names.indexOf("Implement the ready issue"),
     );
