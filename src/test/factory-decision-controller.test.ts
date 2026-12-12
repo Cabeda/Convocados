@@ -25,7 +25,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
     ],
     comments: Object.fromEntries([7, 8].map(number => [number, [
       ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:01:00Z" : "2026-12-05T09:59:58Z" }] : []),
-      ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: "bot" }, created_at: "2026-12-05T10:01:00Z" }]),
+      ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: "github-actions[bot]" }, created_at: "2026-12-05T10:01:00Z" }]),
       ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
     ]])),

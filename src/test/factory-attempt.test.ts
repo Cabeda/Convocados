@@ -29,6 +29,9 @@ let binDir: string;
 function stubGh({ attempts = 0, commentExit = 1 }: { attempts?: number; commentExit?: number } = {}) {
   const comments = Array.from({ length: attempts }, (_, i) => ({
     body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
+    // Ledger markers count only from writer identities since the
+    // author-scoped netAttempts hardening (Mordecai v1.8.0).
+    author: { login: "Cabeda" },
   }));
   const path = join(binDir, "gh");
   writeFileSync(
