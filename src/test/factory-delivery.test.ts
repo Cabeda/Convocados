@@ -138,6 +138,26 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(publish?.if, "publish step must be ungated").toBeUndefined();
     expect(publish?.["continue-on-error"], "publish step must fail loudly").toBeUndefined();
   });
+
+  it("pairs the handoff artifact across upload, download and publish", () => {
+    // A one-sided rename makes the download fail, its continue-on-error
+    // swallows it, deliver succeeds on an empty handoff and release stands
+    // down — completed work lost, green (review #13).
+    const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
+    const deliver = jobs().deliver;
+    const download = deliver.steps?.find((s) => (s.uses ?? "").includes("download-artifact"));
+    const publish = deliver.steps?.find((step) => (step.run ?? "").includes("deliver.ts"));
+    expect(upload?.with?.["name"], "upload artifact name").toBe("factory-handoff");
+    expect(upload?.with?.["path"], "upload artifact path").toBe(".factory-handoff/");
+    expect(download?.with?.["name"], "download must name the upload").toBe(upload?.with?.["name"]);
+    expect(download?.with?.["path"], "download path").toBe(".factory-handoff");
+    expect(download?.if, "download must be ungated").toBeUndefined();
+    // The one intentional tolerance: an empty run still needs a voice.
+    expect(download?.["continue-on-error"], "download tolerance").toBe(true);
+    expect(publish?.env?.["HANDOFF_DIR"], "publish must read the download path").toBe(download?.with?.["path"]);
+    const steps = deliver.steps ?? [];
+    expect(steps.indexOf(download!)).toBeLessThan(steps.indexOf(publish!));
+  });
 });
 
 describe("a handoff pushes without opening a Change", () => {

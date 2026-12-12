@@ -1375,6 +1375,12 @@ describe("only the offer takes an Issue's lock", () => {
     // Admit's twin mapping is the one release relies on alone in the
     // var-gated-skip cell (review #12).
     expect(squash(doc().jobs?.admit?.outputs?.run)).toBe("${{ steps.admit.outputs.run }}");
+    // Intake's twin mapping: the sole signal admitting an opened-event offer
+    // in that same run (review #13).
+    expect(squash(doc().jobs?.intake?.outputs?.queued)).toBe("${{ steps.intake.outputs.queued }}");
+    const intakeStep = (doc().jobs?.intake?.steps ?? []).find((step) => step.id === "intake");
+    expect(intakeStep, "intake step must exist").toBeTruthy();
+    expect(intakeStep?.if, "intake step must be ungated").toBeUndefined();
     const claimSteps = claim?.steps ?? [];
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
     expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
@@ -1465,23 +1471,11 @@ describe("only the offer takes an Issue's lock", () => {
     // A swallowed refusal publishes run=true and works unleased (review #11).
     expect(lease?.["continue-on-error"], "lease step must fail loudly").toBeUndefined();
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
-    // Load-bearing order (review #12): checkout < runtime < setup-node <
-    // re-check < lease, prerequisites ungated. Lease before re-check reads a
-    // nonexistent output and works unleased on the rescue path.
-    const checkoutAt = claimSteps.findIndex((step) => (step.uses ?? "").includes("actions/checkout"));
-    const runtimeAt = claimSteps.findIndex((step) => (step.uses ?? "").includes("factory-runtime"));
-    const setupAt = claimSteps.findIndex((step) => (step.uses ?? "").includes("actions/setup-node"));
+    // Lease after re-check: before it, the gate reads an output that does
+    // not exist yet and the rescue path works unleased. The preamble order
+    // itself is pinned generically below (review #13).
     const leaseAt = claimSteps.findIndex((step) => step.name === "Lease the slot this run admits");
-    for (const [label, at] of [["checkout", checkoutAt], ["runtime", runtimeAt], ["setup-node", setupAt], ["lease", leaseAt]] as const) {
-      expect(at, `claim must have a ${label} step`).toBeGreaterThan(-1);
-    }
-    expect(checkoutAt).toBeLessThan(runtimeAt);
-    expect(runtimeAt).toBeLessThan(setupAt);
-    expect(setupAt).toBeLessThan(admitStep);
-    expect(admitStep).toBeLessThan(leaseAt);
-    for (const [label, step] of [["checkout", claimSteps[checkoutAt]], ["runtime", claimSteps[runtimeAt]], ["setup-node", claimSteps[setupAt]]] as const) {
-      expect(step?.if, `${label} prerequisite must be ungated`).toBeUndefined();
-    }
+    expect(leaseAt, "claim must lease after re-checking").toBeGreaterThan(admitStep);
 
     // Nothing in the paid job after its setup may run ungated on that claim: a
     // job that starts and then ignores it is the silent no-op this bug was,
@@ -1498,6 +1492,34 @@ describe("only the offer takes an Issue's lock", () => {
         ? "always() && needs.claim.outputs.run == 'true'"
         : "needs.claim.outputs.run == 'true'";
       expect(squash(step.if), `${step.name ?? step.uses} must run only on the claim`).toBe(expected);
+    }
+  });
+
+  it("provisions checkout, runtime and Node 24 before the first consumer in every paid-path job", () => {
+    // The review-#12 claim pin, generalised (review #13): a gated or
+    // reordered prerequisite in any copy breaks its consumer on every offer
+    // — dangling scripts/factory symlinks, or the runner's default Node,
+    // which cannot load admission.ts.
+    for (const jobName of ["intake", "admit", "claim", "factory", "deliver", "release"] as const) {
+      const steps = doc().jobs?.[jobName]?.steps ?? [];
+      const at = (label: string, pred: (step: NonNullable<typeof steps>[number]) => boolean) => {
+        const index = steps.findIndex(pred);
+        expect(index, `${jobName} must have a ${label} step`).toBeGreaterThan(-1);
+        return index;
+      };
+      const checkoutAt = at("checkout", (step) => (step.uses ?? "").includes("actions/checkout"));
+      const runtimeAt = at("factory-runtime", (step) => (step.uses ?? "").includes("factory-runtime"));
+      const setupAt = at("setup-node", (step) => (step.uses ?? "").includes("actions/setup-node"));
+      const consumerAt = jobName === "factory"
+        ? at("Install dependencies", (step) => step.name === "Install dependencies")
+        : at("scripts/factory consumer", (step) => (step.run ?? "").includes("scripts/factory/"));
+      expect(checkoutAt, `${jobName} checkout order`).toBeLessThan(runtimeAt);
+      expect(runtimeAt, `${jobName} runtime order`).toBeLessThan(setupAt);
+      expect(setupAt, `${jobName} setup-node order`).toBeLessThan(consumerAt);
+      for (const [label, step] of [["checkout", steps[checkoutAt]], ["runtime", steps[runtimeAt]], ["setup-node", steps[setupAt]]] as const) {
+        expect(step?.if, `${jobName} ${label} must be ungated`).toBeUndefined();
+        expect(step?.["continue-on-error"], `${jobName} ${label} must fail loudly`).toBeUndefined();
+      }
     }
   });
 });
