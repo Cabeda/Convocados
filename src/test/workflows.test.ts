@@ -1229,6 +1229,7 @@ describe("only the offer takes an Issue's lock", () => {
       'node scripts/factory/admission.ts --release "$ISSUE_NUMBER"',
     );
     expect(releaseStep?.["continue-on-error"], "release step must fail loudly").toBeUndefined();
+    expect(releaseStep?.if, "release step must be ungated").toBeUndefined();
 
     // Evaluate the parsed conditions themselves over an outcome table
     // (review #6), including the factory-failure cells (review #8).
@@ -1371,6 +1372,9 @@ describe("only the offer takes an Issue's lock", () => {
       });
     }
     expect(squash(claim?.outputs?.run)).toBe("${{ steps.admission.outputs.run }}");
+    // Admit's twin mapping is the one release relies on alone in the
+    // var-gated-skip cell (review #12).
+    expect(squash(doc().jobs?.admit?.outputs?.run)).toBe("${{ steps.admit.outputs.run }}");
     const claimSteps = claim?.steps ?? [];
     const admitStep = claimSteps.findIndex((step) => step.id === "admission");
     expect(admitStep, "the claim job must re-check admission").toBeGreaterThan(-1);
@@ -1397,6 +1401,8 @@ describe("only the offer takes an Issue's lock", () => {
     expect(recheckLines, "claim re-check invocation").toContain('node scripts/factory/admission.ts "${args[@]}"');
     expect(recheckLines, "claim re-check initialiser").toContain('args=(--issue "$ISSUE_NUMBER")');
     expect(claimSteps[admitStep]?.["continue-on-error"], "re-check must fail loudly").toBeUndefined();
+    // …and no gate of its own: if: false here no-ops every offer, green.
+    expect(claimSteps[admitStep]?.if, "re-check must be ungated").toBeUndefined();
     const admitLines = admitRun.split("\n").map((line) => line.trim());
     expect(admitLines, "admit invocation").toContain('node scripts/factory/admission.ts "${args[@]}"');
     expect(admitLines, "admit initialiser").toContain('args=(--issue "$ISSUE_NUMBER")');
@@ -1459,6 +1465,23 @@ describe("only the offer takes an Issue's lock", () => {
     // A swallowed refusal publishes run=true and works unleased (review #11).
     expect(lease?.["continue-on-error"], "lease step must fail loudly").toBeUndefined();
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
+    // Load-bearing order (review #12): checkout < runtime < setup-node <
+    // re-check < lease, prerequisites ungated. Lease before re-check reads a
+    // nonexistent output and works unleased on the rescue path.
+    const checkoutAt = claimSteps.findIndex((step) => (step.uses ?? "").includes("actions/checkout"));
+    const runtimeAt = claimSteps.findIndex((step) => (step.uses ?? "").includes("factory-runtime"));
+    const setupAt = claimSteps.findIndex((step) => (step.uses ?? "").includes("actions/setup-node"));
+    const leaseAt = claimSteps.findIndex((step) => step.name === "Lease the slot this run admits");
+    for (const [label, at] of [["checkout", checkoutAt], ["runtime", runtimeAt], ["setup-node", setupAt], ["lease", leaseAt]] as const) {
+      expect(at, `claim must have a ${label} step`).toBeGreaterThan(-1);
+    }
+    expect(checkoutAt).toBeLessThan(runtimeAt);
+    expect(runtimeAt).toBeLessThan(setupAt);
+    expect(setupAt).toBeLessThan(admitStep);
+    expect(admitStep).toBeLessThan(leaseAt);
+    for (const [label, step] of [["checkout", claimSteps[checkoutAt]], ["runtime", claimSteps[runtimeAt]], ["setup-node", claimSteps[setupAt]]] as const) {
+      expect(step?.if, `${label} prerequisite must be ungated`).toBeUndefined();
+    }
 
     // Nothing in the paid job after its setup may run ungated on that claim: a
     // job that starts and then ignores it is the silent no-op this bug was,
@@ -1596,7 +1619,9 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     const issue = loadWf("factory-issue.yml");
     const claim = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
     expect(claim).toBeTruthy();
-    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+    expect((claim!.if ?? "").replace(/\s+/g, " ").trim(), "admit lease gate").toBe(
+      "steps.admit.outputs.run == 'true'",
+    );
   });
 
   it("tolerates a missing review artifact so publishing can synthesize the refuse", () => {

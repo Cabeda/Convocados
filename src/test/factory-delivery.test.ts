@@ -25,6 +25,8 @@ interface Job {
   steps?: Array<{
     name?: string;
     uses?: string;
+    if?: string;
+    "continue-on-error"?: boolean;
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
     run?: string;
@@ -131,6 +133,10 @@ describe("delivery runs after the work, with a fresh token", () => {
     // the completed work is never published (review #11).
     const publish = (deliver.steps ?? []).find((step) => (step.run ?? "").includes("deliver.ts"));
     expect((publish?.run ?? "").trim(), "deliver must run deliver.ts").toBe("node scripts/factory/deliver.ts");
+    // …and must be able to fail: either switch makes deliver succeed
+    // vacuously, release skips on that success, and the work is lost (#12).
+    expect(publish?.if, "publish step must be ungated").toBeUndefined();
+    expect(publish?.["continue-on-error"], "publish step must fail loudly").toBeUndefined();
   });
 });
 
