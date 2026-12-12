@@ -1191,12 +1191,24 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       "FACTORY_MAX_IN_FLIGHT", "FACTORY_READY_LABEL", "FACTORY_RISK_LABELS",
     ]);
     let wakeCallers = 0;
+    let livenessCallers = 0;
     for (const file of workflowFiles) {
       const wf = loadWf(file);
       for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
         for (const step of job.steps ?? []) {
-          if (!((step.run ?? "").includes("wake.sh") || (step.run ?? "").includes("queue-liveness.ts"))) continue;
-          wakeCallers++;
+          const run = step.run ?? "";
+          const isWake = run.includes("wake.sh");
+          const isLiveness = run.includes("queue-liveness.ts");
+          if (!isWake && !isLiveness) continue;
+          if (isWake) wakeCallers++;
+          if (isLiveness) {
+            livenessCallers++;
+            // The report-only check must never substitute for a dispatcher,
+            // and its four verdict inputs are pinned to their vars bindings.
+            for (const key of ["FACTORY_PAUSED", "FACTORY_AUXILIARY", "FACTORY_APP_ID", "FACTORY_MODEL"]) {
+              expect(step.env?.[key], `${file} job ${jobName} must bind ${key}`).toBe("${{ vars." + key + " }}");
+            }
+          }
           const wakeEntries = new Map(factoryEntries(step));
           for (const [key, value] of factoryEntries(admitStep!)) {
             expect(wakeEntries.get(key), `${file} job ${jobName} must bind ${key} to the admit value`).toBe(value);
@@ -1205,6 +1217,7 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       }
     }
     expect(wakeCallers).toBeGreaterThanOrEqual(2);
+    expect(livenessCallers).toBe(1);
     // The claim step reads the same queue admission decided from: its
     // queue-shaping vars must match admit's values exactly.
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {

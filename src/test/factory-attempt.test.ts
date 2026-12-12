@@ -26,13 +26,16 @@ let binDir: string;
  * A `gh` that answers `pr view` and fails `pr comment`.
  * `attempts` is how many attempt comments already exist on the Change.
  */
-function stubGh({ attempts = 0, commentExit = 1, author = "Cabeda" }: { attempts?: number; commentExit?: number; author?: string } = {}) {
-  const comments = Array.from({ length: attempts }, (_, i) => ({
-    body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
-    // Ledger markers count only from writer identities since the
-    // author-scoped netAttempts hardening (Mordecai v1.8.0).
-    author: { login: author },
-  }));
+function stubGh({ attempts = 0, commentExit = 1, author = "Cabeda", extraComments = [] }: { attempts?: number; commentExit?: number; author?: string; extraComments?: Array<{ body: string; author: { login: string } }> } = {}) {
+  const comments = [
+    ...Array.from({ length: attempts }, (_, i) => ({
+      body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
+      // Ledger markers count only from writer identities since the
+      // author-scoped netAttempts hardening (Mordecai v1.8.0).
+      author: { login: author },
+    })),
+    ...extraComments,
+  ];
   const path = join(binDir, "gh");
   writeFileSync(
     path,
@@ -97,6 +100,26 @@ describe("recording an Attempt", () => {
     const result = runAttempt("1873", "review", "--set");
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Attempt 1 recorded");
+  });
+
+  it("ignores visitor refund markers: a spent budget stays spent", () => {
+    stubGh({
+      attempts: BUDGET,
+      commentExit: 0,
+      extraComments: Array.from({ length: 3 }, () => ({
+        body: "factory:attempt-refund",
+        author: { login: "visitor-person" },
+      })),
+    });
+    const spent = runAttempt("1873", "review");
+    expect(spent.status).toBe(1);
+    expect(spent.stdout).toContain("budget spent");
+    const refunds = spawnSync("node", ["scripts/factory/refund-count.ts"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PR: "1873", GITHUB_REPOSITORY: "example/sports", PATH: `${binDir}:${process.env.PATH}` },
+    });
+    expect(refunds.stdout.trim()).toBe("0");
   });
 
   it("exits 0 when a normal round is recorded", () => {
