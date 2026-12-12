@@ -126,6 +126,11 @@ describe("delivery runs after the work, with a fresh token", () => {
       expect(gate, `deliver.if must keep ${term}`).toContain(term);
     }
     expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@ab546a301c61bd278e54cdf2beb47dd99927c09e");
+    // Deliver's success is what owns the lease against `release`, so the step
+    // that earns it is pinned exactly: a no-op here succeeds vacuously and
+    // the completed work is never published (review #11).
+    const publish = (deliver.steps ?? []).find((step) => (step.run ?? "").includes("deliver.ts"));
+    expect((publish?.run ?? "").trim(), "deliver must run deliver.ts").toBe("node scripts/factory/deliver.ts");
   });
 });
 

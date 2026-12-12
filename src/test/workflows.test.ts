@@ -1152,7 +1152,7 @@ describe("only the offer takes an Issue's lock", () => {
         outputs?: Record<string, string>;
         concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string };
         "timeout-minutes"?: number;
-        steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string }>;
+        steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; "continue-on-error"?: boolean }>;
       }>;
     };
   const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
@@ -1224,8 +1224,11 @@ describe("only the offer takes an Issue's lock", () => {
     expect(releaseIf.startsWith("always() &&"), "release.if must lead with always()").toBe(true);
     // Cleanup-only job: a pause/model flip mid-run must not strand the lease.
     expect(releaseIf).not.toContain("vars.FACTORY_");
-    const run = (release?.steps ?? []).map((step) => step.run ?? "").join("\n");
-    expect(run, "release must address the Issue").toContain('admission.ts --release "$ISSUE_NUMBER"');
+    const releaseStep = (release?.steps ?? []).find((step) => (step.run ?? "").includes("admission.ts --release"));
+    expect((releaseStep?.run ?? "").trim(), "release must address the Issue").toBe(
+      'node scripts/factory/admission.ts --release "$ISSUE_NUMBER"',
+    );
+    expect(releaseStep?.["continue-on-error"], "release step must fail loudly").toBeUndefined();
 
     // Evaluate the parsed conditions themselves over an outcome table
     // (review #6), including the factory-failure cells (review #8).
@@ -1330,6 +1333,10 @@ describe("only the offer takes an Issue's lock", () => {
       // Checkout is the first step of every admission job; without
       // contents: read the explicit block 403s it on every offer (review #10).
       expect(job.permissions?.["contents"], `job "${name}" checkout`).toBe("read");
+      // admission.ts is TypeScript run by node directly: it needs Node 24
+      // provisioned in this job, or it fails to load on every offer (#11).
+      const setup = (job.steps ?? []).find((step) => (step.uses ?? "").includes("actions/setup-node"));
+      expect(String(setup?.with?.["node-version"] ?? ""), `job "${name}" node version`).toBe("24");
       // Lease writes are Issue comments: without issues: write the claim and
       // release steps fail 403 on every offer they exist for (review #9).
       if (/admission\.ts --(claim|release)/.test(runs)) {
@@ -1383,6 +1390,16 @@ describe("only the offer takes an Issue's lock", () => {
     expect(admitRun, "admit step must expand its args").toContain('"${args[@]}"');
     expect(admitRun, "admit force must stay conditional").toContain(forceLine);
     expect(admitRun, "admit must address the Issue").toContain('--issue "$ISSUE_NUMBER"');
+    // The invocation itself, exact per line (review #11): a no-op or
+    // `|| true` in place of the call publishes nothing and no-ops forever,
+    // and --force in the initialiser forces every labelled offer.
+    const recheckLines = claimSteps[admitStep]!.run!.split("\n").map((line) => line.trim());
+    expect(recheckLines, "claim re-check invocation").toContain('node scripts/factory/admission.ts "${args[@]}"');
+    expect(recheckLines, "claim re-check initialiser").toContain('args=(--issue "$ISSUE_NUMBER")');
+    expect(claimSteps[admitStep]?.["continue-on-error"], "re-check must fail loudly").toBeUndefined();
+    const admitLines = admitRun.split("\n").map((line) => line.trim());
+    expect(admitLines, "admit invocation").toContain('node scripts/factory/admission.ts "${args[@]}"');
+    expect(admitLines, "admit initialiser").toContain('args=(--issue "$ISSUE_NUMBER")');
     // The offer rule has one home (admission.ts): `issue-authority.ts` is
     // owner-only and reads ISSUE, so it refused publisher-promoted Issues and
     // threw on the rest.
@@ -1436,7 +1453,11 @@ describe("only the offer takes an Issue's lock", () => {
     expect(claim?.["timeout-minutes"], "claim timeout").toBe(5);
     expect(doc().jobs?.release?.["timeout-minutes"], "release timeout").toBe(5);
     const lease = claimSteps.find((step) => step.name === "Lease the slot this run admits");
-    expect(lease?.run, "the admitted run must take the slot").toContain('admission.ts --claim "$ISSUE_NUMBER"');
+    expect((lease?.run ?? "").trim(), "the admitted run must take the slot").toBe(
+      'node scripts/factory/admission.ts --claim "$ISSUE_NUMBER"',
+    );
+    // A swallowed refusal publishes run=true and works unleased (review #11).
+    expect(lease?.["continue-on-error"], "lease step must fail loudly").toBeUndefined();
     expect(squash(lease?.if)).toBe("steps.admission.outputs.run == 'true'");
 
     // Nothing in the paid job after its setup may run ungated on that claim: a
@@ -1499,6 +1520,12 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
       expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
     }
+    // And its invocation is exact too: a swallowed refusal here leases
+    // nothing while downstream reads run=true.
+    expect((claimStep?.run ?? "").trim(), "admit lease step invocation").toBe(
+      'node scripts/factory/admission.ts --claim "$ISSUE_NUMBER"',
+    );
+    expect(claimStep?.["continue-on-error"], "admit lease step must fail loudly").toBeUndefined();
     // The claim job's lease step and the release step shape their queue the
     // same way, or a custom label/TTL strands a lease only they can free.
     for (const [label, step] of [
