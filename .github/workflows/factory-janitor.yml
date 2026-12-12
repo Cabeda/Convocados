@@ -245,12 +245,10 @@ jobs:
           MODEL: ${{ vars.FACTORY_MODEL }}
           JANITOR_PROMPT: |
             Run one janitor pass over the factory's runtime state, following
-            `.opencode/agents/janitor.md`: reclaim stale Claims, delete `factory/*` branches whose
-            Change is merged or closed, and comment on `factory:review` Changes that have gone stale.
+            `.opencode/agents/janitor.md`: reclaim stale Claims, and comment on
+            `factory:review` Changes that have gone stale. Branch cleanup is
+            deterministic and already ran above in `housekeep.ts`; do not delete branches.
             Do not comment on Blocked Issues: a script already did, when it was due. Do nothing when there is nothing to do.
             Never touch a human branch, never merge, never open an Issue.
-        # Checkout persists no credentials. Resolve branch deletion through gh's
-        # helper using only this step's installation token; no token in the URL.
         run: |
-          gh auth setup-git --hostname github.com
           node scripts/factory/opencode.mjs run --agent janitor --model "$MODEL" "$JANITOR_PROMPT"

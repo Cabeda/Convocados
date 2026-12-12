@@ -26,12 +26,12 @@ let binDir: string;
  * A `gh` that answers `pr view` and fails `pr comment`.
  * `attempts` is how many attempt comments already exist on the Change.
  */
-function stubGh({ attempts = 0, commentExit = 1 }: { attempts?: number; commentExit?: number } = {}) {
+function stubGh({ attempts = 0, commentExit = 1, author = "Cabeda" }: { attempts?: number; commentExit?: number; author?: string } = {}) {
   const comments = Array.from({ length: attempts }, (_, i) => ({
     body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
     // Ledger markers count only from writer identities since the
     // author-scoped netAttempts hardening (Mordecai v1.8.0).
-    author: { login: "Cabeda" },
+    author: { login: author },
   }));
   const path = join(binDir, "gh");
   writeFileSync(
@@ -90,6 +90,13 @@ describe("recording an Attempt", () => {
     const result = runAttempt("1873", "review", "--set");
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("recorded");
+  });
+
+  it("ignores attempt markers from non-writer authors (author-scoped ledger)", () => {
+    stubGh({ attempts: BUDGET + 5, commentExit: 0, author: "visitor-person" });
+    const result = runAttempt("1873", "review", "--set");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Attempt 1 recorded");
   });
 
   it("exits 0 when a normal round is recorded", () => {

@@ -1195,7 +1195,7 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       const wf = loadWf(file);
       for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
         for (const step of job.steps ?? []) {
-          if (!(step.run ?? "").includes("wake.sh")) continue;
+          if (!((step.run ?? "").includes("wake.sh") || (step.run ?? "").includes("queue-liveness.ts"))) continue;
           wakeCallers++;
           const wakeEntries = new Map(factoryEntries(step));
           for (const [key, value] of factoryEntries(admitStep!)) {
@@ -1210,6 +1210,13 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
       expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
     }
+  });
+
+  it("the janitor prompt never deletes branches housekeep.ts already reconciled", () => {
+    const janitor = readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
+    expect(janitor).toContain("do not delete branches");
+    expect(janitor).not.toContain("delete `factory/*` branches whose");
+    expect(janitor).not.toContain("gh auth setup-git");
   });
 
   it("scripts/factory is exactly the runtime set plus the consumer gate.sh", () => {
@@ -1233,7 +1240,7 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       const wf = loadWf(file);
       for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
         const runs = (job.steps ?? []).map((s) => s.run ?? "").join("\n");
-        if (!/wake\.sh|admission\.ts|claAllowlist|config\.mjs|doctor\.mjs/.test(runs)) continue;
+        if (!/wake\.sh|admission\.ts|queue-liveness\.ts|claAllowlist|config\.mjs|doctor\.mjs/.test(runs)) continue;
         for (const step of job.steps ?? []) {
           const sparse = step.with?.["sparse-checkout"];
           if (sparse === undefined) continue;
