@@ -499,6 +499,11 @@ jobs:
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff
+          # deliver.ts releases this run's lease on its no-evidence path by
+          # running admission.ts, which shapes its queue from these vars.
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: node scripts/factory/deliver.ts
 
   # Exactly one owner per leased run: `deliver` publishes or reports Blocked

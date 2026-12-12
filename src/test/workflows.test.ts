@@ -1435,6 +1435,16 @@ describe("only the offer takes an Issue's lock", () => {
     expect((intakeStep?.run ?? "").trim(), "intake invocation").toBe("node scripts/factory/intake.ts");
     expect(intakeStep?.["continue-on-error"], "intake step must fail loudly").toBeUndefined();
     // Its only write is the ready label; dropping the scope drops the queue.
+    // Intake addressing (review #19): the token has no fallback, and the
+    // label vars must match admission's or the queueing is invisible to it.
+    for (const [key, value] of Object.entries({
+      GH_TOKEN: "${{ github.token }}",
+      FACTORY_PAUSED: "${{ vars.FACTORY_PAUSED }}",
+      FACTORY_READY_LABEL: "${{ vars.FACTORY_READY_LABEL }}",
+      FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",
+    })) {
+      expect(intakeStep?.env?.[key], `intake env ${key}`).toBe(value);
+    }
     expect(doc().jobs?.intake?.permissions, "intake permissions").toEqual({
       contents: "read",
       issues: "write",

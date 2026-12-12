@@ -111,6 +111,12 @@ describe("the work job cannot outlive its credential", () => {
     const pkg = jobs().factory.steps?.find((s) => s.name === "Package the work for delivery");
     expect(pkg, "factory must package its handoff").toBeTruthy();
     expect(pkg?.["continue-on-error"], "package step must fail loudly").toBeUndefined();
+    // The bundle line itself (review #19): replacing it with `true` uploads
+    // the status files without change.bundle and loses the completed run.
+    expect(
+      (pkg?.run ?? "").split("\n").map((line) => line.trim()),
+      "package bundle line",
+    ).toContain('git bundle create .factory-handoff/change.bundle "origin/main..$branch"');
     const agent = jobs().factory.steps?.find((s) => s.name === "Implement the ready issue");
     expect(agent?.["continue-on-error"], "agent tolerance stays pinned").toBe(true);
     const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
@@ -167,6 +173,14 @@ describe("delivery runs after the work, with a fresh token", () => {
       "${{ github.event.issue.number || inputs.issue }}",
     );
     expect(publish?.env?.["GH_TOKEN"], "publish token").toBe("${{ steps.app-token.outputs.token }}");
+    // Queue-shaping parity with the release step (review #19): deliver.ts's
+    // own --release inherits this env, and a custom label/TTL strands the
+    // lease it exists to free when the vars are not bound here.
+    const releaseStep = (jobs().release?.steps ?? []).find((step) => (step.run ?? "").includes("admission.ts --release"));
+    for (const key of ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"]) {
+      expect(publish?.env?.[key], `publish env ${key}`).toBe(releaseStep?.env?.[key]);
+      expect(publish?.env?.[key], `publish env ${key} bound`).toBe("${{ vars." + key + " }}");
+    }
     const mint = (deliver.steps ?? []).find((step) => (step.uses ?? "").includes("factory-token"));
     expect(mint?.id, "mint step id").toBe("app-token");
     expect(mint?.with?.["role"], "mint role").toBe("implementer");
@@ -289,6 +303,7 @@ describe("every agent that cannot fetch reads a snapshot instead", () => {
     expect((prisma?.run ?? "").trim(), "prisma body").toBe("pnpm prisma generate");
     expect(prisma?.env?.["DATABASE_URL"], "prisma database url").toBe("file:./prisma/dev.db");
     const snapshotLines = (snapshot?.run ?? "").split("\n").map((line) => line.trim());
+    expect(snapshotLines, "snapshot mkdir line").toContain("mkdir -p .factory-context");
     expect(snapshotLines, "snapshot fetch line").toContain('gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" \\');
     expect(snapshotLines, "snapshot fields line").toContain(
       "--json number,title,body,comments,labels > .factory-context/issue.json",
