@@ -110,6 +110,8 @@ describe("loadConfig precedence: env > factory.yaml > factory.json", () => {
     // The unset-var fallback values: mutating these silently loses the
     // admission policy (cap 10 + exclusive database lane).
     expect(config.limits.concurrentChanges).toBe(10);
+    expect(config.limits.concurrentReviews).toBe(10);
+    expect(config.limits.issuesPerDay).toBe(100);
     expect(config.limits.riskLabels).toEqual(["database"]);
   });
 });
