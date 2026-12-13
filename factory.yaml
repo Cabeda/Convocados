@@ -56,9 +56,10 @@ autonomy:
   mergeTwoWayDoors: true
   resolveConflicts: true
 limits:
-  concurrentChanges: 3
+  concurrentChanges: 10
+  concurrentReviews: 10
   attemptsPerTask: 10
-  issuesPerDay: 6
+  issuesPerDay: 100
   # Exclusive risk lane: at most one database-labelled issue in flight.
   riskLabels:
     - database

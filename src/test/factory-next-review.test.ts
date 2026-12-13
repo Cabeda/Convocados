@@ -1,4 +1,4 @@
-import { roleLogin } from "../../scripts/factory/config.mjs";
+import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
 /**
  * A scheduled review must not re-read the same commit twice, and must re-read a
  * Change the moment it moves. Both rules live here so a wrong predicate cannot
@@ -106,7 +106,7 @@ console.log(JSON.stringify(candidates.map(pr => Object.fromEntries(fields.map(fi
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output },
         stdio: "pipe",
       });
-      expect(readFileSync(output, "utf8")).toBe("pr=1800\nprs=[1800]\ncap=3\n");
+      expect(readFileSync(output, "utf8")).toBe(`pr=1800\nprs=[1800]\ncap=${loadConfig().limits.concurrentReviews}\n`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
