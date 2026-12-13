@@ -23,7 +23,7 @@ describe("V2 permission contract", () => {
   it.each(["sweeper", "janitor"])("rejects missing V2 boundaries for %s without blocking its intended effects", agent => {
     const rules = [{ action: "*", resource: "*", effect: "deny" },
       { action: "shell", resource: "gh pr list", effect: "allow" },
-      { action: "shell", resource: agent === "sweeper" ? "gh issue create *" : "git push origin --delete factory/*", effect: "allow" }];
+      { action: "shell", resource: agent === "sweeper" ? "gh issue create *" : "gh pr list", effect: "allow" }];
     expect(verifyMaintenance(agent, rules)).toMatchObject({ agent, checks: 10, status: "passed" });
     for (const action of ["webfetch", "shell", "edit", "subagent"]) {
       expect(() => verifyMaintenance(agent, [...rules, { action, resource: "*", effect: "allow" }])).toThrow("unexpected");

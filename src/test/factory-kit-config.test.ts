@@ -112,7 +112,7 @@ describe("pipeline config", () => {
     ["an empty branch prefix", edit("branchPrefix: feat/agent-", 'branchPrefix: ""'), "pipeline.branchPrefix"],
     [
       "a gatedPaths string instead of a list",
-      example.replace(/ {2}gatedPaths:\n(?: {4}- .*\n)+/, "  gatedPaths: prisma/migrations/**\n"),
+      example.replace(/ {2}gatedPaths:\n(?: {4}(?:- .*|#.*)\n)+/, "  gatedPaths: prisma/migrations/**\n"),
       "pipeline.gatedPaths",
     ],
     ["an unknown submit value", edit("submit: comment", "submit: comment-only"), "review.submit"],
