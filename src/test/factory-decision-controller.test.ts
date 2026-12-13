@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; parked?: "closed" | "open" | "stale"; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -25,7 +25,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
     ],
     comments: Object.fromEntries([7, 8].map(number => [number, [
       ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:01:00Z" : "2026-12-05T09:59:58Z" }] : []),
-      ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: "bot" }, created_at: "2026-12-05T10:01:00Z" }]),
+      ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: options.decisionAuthor ?? "github-actions[bot]" }, created_at: "2026-12-05T10:01:00Z" }]),
       ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
     ]])),
@@ -136,6 +136,21 @@ describe("owner decision controller CLI", () => {
       expect(f.run("", true)).toContain("targets=[]");
       expect(f.run("7")).toContain("resumed=false");
       expect(f.calls().some(args => args.includes("DELETE") || args[0] === "issue")).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("treats a foreign decision marker as not notified (target still picked, notice posted)", () => {
+    // No owner decision in the fixture: a stranger's undecided comment only.
+    // If the visitor marker counted as notified, no decision notice would post.
+    const f = fixture("visitor-person", "this work is undecided", { decisionAuthor: "bot" });
+    try {
+      expect(f.run("", true)).toContain("targets=[7,8]");
+      const before = f.state().comments["7"].length;
+      f.run("7");
+      const posted = f.state().comments["7"].slice(before);
+      expect(posted).toHaveLength(1);
+      expect(posted[0].body).toContain("<!-- factory:decision:501 -->");
+      expect(posted[0].body).not.toContain("factory:resuming");
     } finally { f.cleanup(); }
   });
 
