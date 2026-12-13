@@ -208,6 +208,7 @@ jobs:
     # !cancelled()) said run — wake-dispatched work then never starts.
     if: >-
       !cancelled() &&
+      needs.admit.result == 'success' &&
       needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
