@@ -44,6 +44,8 @@ android {
         abortOnError = true
     }
     compileSdk = 37
+    // Coil 3.7 AARs require compileSdk 37.1+ (minor platform revision).
+    compileSdkMinor = 1
 
     signingConfigs {
         create("release") {

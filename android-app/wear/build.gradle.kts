@@ -44,6 +44,8 @@ val wearEnv = Properties().apply {
 android {
     namespace = "dev.convocados.wear"
     compileSdk = 37
+    // Coil 3.7 AARs require compileSdk 37.1+ (minor platform revision).
+    compileSdkMinor = 1
 
     lint {
         lintConfig = rootProject.file("wear/lint.xml")
