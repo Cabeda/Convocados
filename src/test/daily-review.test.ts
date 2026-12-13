@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { loadConfig } from "../../scripts/factory/config.mjs";
+
+const DAILY_CAP = loadConfig().limits.issuesPerDay;
 import path from "node:path";
 import {
   fileFinding,
@@ -178,7 +181,7 @@ describe("daily-review filing", () => {
 
   it("enforces the daily cap", () => {
     const { run, calls } = fakeRun();
-    const filed = Array.from({ length: 6 }, (_, index) => ({
+    const filed = Array.from({ length: DAILY_CAP }, (_, index) => ({
       role: "ux",
       number: index + 1,
       fingerprint: `ux:src/pages/${index}.ts:thing`,
@@ -308,7 +311,7 @@ describe("GitHub-backed daily caps", () => {
   });
 
   it.each([
-    { roles: ["ux", "architecture", "qa", "security", "sre", "product"], reason: "daily cap of 6" },
+    { roles: Array.from({ length: DAILY_CAP }, (_, i) => ["ux", "architecture", "qa", "security", "sre", "product"][i % 6]), reason: `daily cap of ${DAILY_CAP}` },
     { roles: ["qa", "qa"], reason: "role cap of 2 issues for qa" },
   ])("enforces $reason after restarting with an empty local cache", ({ roles, reason }) => {
     const { run, calls } = fakeRun({ "gh issue list": JSON.stringify(published(roles)) });
