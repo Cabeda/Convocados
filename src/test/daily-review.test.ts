@@ -346,7 +346,7 @@ else console.log(JSON.stringify(args.includes('created:2026-12-05') ? ${JSON.str
     // return cap-1 countable issues and undercount.
     const valid = published(Array.from({ length: DAILY_CAP }, (_, i) => ["ux", "architecture", "qa", "security", "sre", "product"][i % 6]));
     const crowded = [{ number: 9999, url: "https://github.com/Cabeda/Convocados/issues/9999", body: "no fingerprint here" }, ...valid];
-    const run = vi.fn((command: string, args: string[]) => {
+    const run = vi.fn((_command: string, args: string[]) => {
       if (args[0] === "issue" && args[1] === "list") {
         const limit = Number(args[args.indexOf("--limit") + 1]);
         return JSON.stringify(crowded.slice(0, limit));
