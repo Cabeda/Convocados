@@ -1169,6 +1169,10 @@ describe("only the offer takes an Issue's lock", () => {
         "needs.admit.outputs.run == 'true'",
       );
     }
+    // Intake is skipped on dispatch/label paths; without !cancelled() that
+    // skip propagates through admit and silently skips the work job even
+    // when admit said run (observed live 2026-12-13: leases taken, no work).
+    expect(squash(doc().jobs?.factory?.if)).toContain("!cancelled()");
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
