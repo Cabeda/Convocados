@@ -203,7 +203,12 @@ jobs:
     # The factory is inert until its identity exists: no App id and no model
     # means step 2 is not finished, and an unconfigured run is a red run that
     # teaches nobody anything. The wizard sets both, and that is the activation.
+    # !cancelled(): intake is skipped on dispatch/label paths, and a skipped
+    # need otherwise skips this job even though admit (which ran via its own
+    # !cancelled()) said run — wake-dispatched work then never starts.
     if: >-
+      !cancelled() &&
+      needs.admit.result == 'success' &&
       needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&

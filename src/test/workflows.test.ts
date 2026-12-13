@@ -1169,6 +1169,18 @@ describe("only the offer takes an Issue's lock", () => {
         "needs.admit.outputs.run == 'true'",
       );
     }
+    // Intake is skipped on dispatch/label paths; without !cancelled() that
+    // skip propagates through admit and silently skips the work job even
+    // when admit said run (observed live 2026-12-13: leases taken, no work).
+    // The admit result conjunct keeps a failed lease claim from starting work.
+    expect(squash(doc().jobs?.factory?.if)).toContain("!cancelled()");
+    expect(squash(doc().jobs?.factory?.if)).toContain("needs.admit.result == 'success'");
+    expect(squash(doc().jobs?.factory?.if)).not.toContain("success()");
+    // The whole chain's status guards, pinned together: admit's !cancelled()
+    // is what lets it run past the skipped intake; deliver's always() is
+    // what lets it report declines. Removing any one silently re-stalls.
+    expect(squash(doc().jobs?.admit?.if)).toContain("!cancelled()");
+    expect(squash(doc().jobs?.deliver?.if)).toContain("always()");
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
