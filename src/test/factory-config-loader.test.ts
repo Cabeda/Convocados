@@ -108,8 +108,8 @@ describe("loadConfig precedence: env > factory.yaml > factory.json", () => {
     expect(config.owner).toBeTruthy();
     expect(config.runtime.modelChain[0]).toBe("opencode-go/muse-ember-1.1-free");
     // The unset-var fallback values: mutating these silently loses the
-    // pilot admission policy (cap 3 + exclusive database lane).
-    expect(config.limits.concurrentChanges).toBe(3);
+    // admission policy (cap 10 + exclusive database lane).
+    expect(config.limits.concurrentChanges).toBe(10);
     expect(config.limits.riskLabels).toEqual(["database"]);
   });
 });
