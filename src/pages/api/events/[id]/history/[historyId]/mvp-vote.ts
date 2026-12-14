@@ -111,11 +111,16 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   const voterName = voterEventPlayer.name;
-  // Try to find the Player record for this user (may exist if they signed up)
-  const voterPlayer = await prisma.player.findFirst({
+  // Try to find the Player record for this user (may exist if they signed up).
+  // Every key this voter may be stored under — linked Player ids plus the
+  // `name:` fallback — matters at write time: a linked row appearing between
+  // votes changes the upsert key, and the old-key row would keep counting.
+  const voterPlayers = await prisma.player.findMany({
     where: { eventId: params.id, userId },
+    select: { id: true },
   });
-  const voterPlayerId = voterPlayer?.id ?? `name:${voterName}`;
+  const voterPlayerId = voterPlayers[0]?.id ?? `name:${voterName}`;
+  const voterKeys = [...voterPlayers.map((p) => p.id), `name:${voterName}`];
 
   // Parse body
   const body = await request.json();
@@ -236,11 +241,26 @@ export const POST: APIRoute = async ({ params, request }) => {
     }
   }
 
-  // Upsert vote (swap if already voted)
-  const vote = await prisma.mvpVote.upsert({
-    where: { gameHistoryId_voterPlayerId: { gameHistoryId: history.id, voterPlayerId } },
-    create: { gameHistoryId: history.id, gameId: roster.gameId, voterPlayerId, voterName: voterName as string, votedForPlayerId: targetPlayerId, votedForName: targetPlayerName },
-    update: { votedForPlayerId: targetPlayerId, votedForName: targetPlayerName, gameId: roster.gameId },
-  });
+  // Upsert vote (swap if already voted). The swap must retire rows stored
+  // under this voter's other key (e.g. `name:{name}` from before a linked
+  // Player row existed) in the same write, or the withdrawn choice keeps
+  // its vote in every tally.
+  const alternateKeys = voterKeys.filter((k) => k !== voterPlayerId);
+  const [, vote] = alternateKeys.length > 0
+    ? await prisma.$transaction([
+        prisma.mvpVote.deleteMany({
+          where: { gameHistoryId: history.id, voterPlayerId: { in: alternateKeys } },
+        }),
+        prisma.mvpVote.upsert({
+          where: { gameHistoryId_voterPlayerId: { gameHistoryId: history.id, voterPlayerId } },
+          create: { gameHistoryId: history.id, gameId: roster.gameId, voterPlayerId, voterName: voterName as string, votedForPlayerId: targetPlayerId, votedForName: targetPlayerName },
+          update: { votedForPlayerId: targetPlayerId, votedForName: targetPlayerName, gameId: roster.gameId },
+        }),
+      ])
+    : [null, await prisma.mvpVote.upsert({
+        where: { gameHistoryId_voterPlayerId: { gameHistoryId: history.id, voterPlayerId } },
+        create: { gameHistoryId: history.id, gameId: roster.gameId, voterPlayerId, voterName: voterName as string, votedForPlayerId: targetPlayerId, votedForName: targetPlayerName },
+        update: { votedForPlayerId: targetPlayerId, votedForName: targetPlayerName, gameId: roster.gameId },
+      })];
   return Response.json({ ok: true, vote: { id: vote.id, votedForName: vote.votedForName } });
 };

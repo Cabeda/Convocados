@@ -114,11 +114,17 @@ function playedFromGame(
  * pre-drift pairing.
  */
 export async function occurrenceRoster(eventId: string, occurrence: Occurrence): Promise<RosterOccurrence> {
-  const game = occurrence.gameId
-    ? await prisma.game.findFirst({
-        where: { id: occurrence.gameId, eventId },
-        select: { id: true, teamOneName: true, teamTwoName: true },
-      })
+  // An explicit `gameId: null` is a resolved "no Game for this occurrence"
+  // (the chooser failed closed): the dateTime lookup must not resurrect the
+  // excluded Game. Only an absent `gameId` leaves the occurrence unresolved,
+  // and only then does the dateTime pairing apply.
+  const game = occurrence.gameId !== undefined
+    ? (occurrence.gameId
+      ? await prisma.game.findFirst({
+          where: { id: occurrence.gameId, eventId },
+          select: { id: true, teamOneName: true, teamTwoName: true },
+        })
+      : null)
     : occurrence.dateTime
       ? await prisma.game.findFirst({
           where: { eventId, dateTime: occurrence.dateTime },
@@ -201,10 +207,12 @@ export async function occurrencePlayedNamesMap<K extends string>(
   }
 
   // Games by id, plus by dateTime for occurrences the caller left unresolved
-  // (the latest-created Game at a time, mirroring `occurrenceRoster`).
+  // (`gameId` absent — the latest-created Game at a time, mirroring
+  // `occurrenceRoster`). An explicit `gameId: null` is a resolved no-Game and
+  // must not resurrect an excluded Game through the dateTime fallback.
   const gameIds = [...new Set(occurrences.map((o) => o.gameId).filter((id): id is string => !!id))];
   const times = occurrences
-    .filter((o) => !o.gameId && o.dateTime)
+    .filter((o) => o.gameId === undefined && o.dateTime)
     .map((o) => o.dateTime as Date);
   const games = (gameIds.length || times.length)
     ? await prisma.game.findMany({
@@ -227,7 +235,7 @@ export async function occurrencePlayedNamesMap<K extends string>(
 
   const foundGameIds = [...new Set(
     occurrences
-      .map((o) => (o.gameId ? gameById.get(o.gameId) : o.dateTime ? gameByTime.get(o.dateTime.getTime()) : undefined)?.id)
+      .map((o) => (o.gameId ? gameById.get(o.gameId) : o.gameId === undefined && o.dateTime ? gameByTime.get(o.dateTime.getTime()) : undefined)?.id)
       .filter((id): id is string => !!id),
   )];
   const participantRows = foundGameIds.length
@@ -249,7 +257,7 @@ export async function occurrencePlayedNamesMap<K extends string>(
   }
 
   for (const o of occurrences) {
-    const game = o.gameId ? gameById.get(o.gameId) : o.dateTime ? gameByTime.get(o.dateTime.getTime()) : undefined;
+    const game = o.gameId ? gameById.get(o.gameId) : o.gameId === undefined && o.dateTime ? gameByTime.get(o.dateTime.getTime()) : undefined;
     const frozen = frozenByKey.get(o.key) ?? null;
     if (!game) {
       // No Game yet (pre-backfill): the frozen snapshot is the only record.
@@ -452,7 +460,12 @@ export async function servedTeamsSnapshots<K extends string>(
   if (occurrences.length === 0) return out;
 
   const ids = occurrences.map((o) => o.gameId).filter((id): id is string => !!id);
-  const times = occurrences.map((o) => o.dateTime).filter((d): d is Date => !!d);
+  // By dateTime only for occurrences left unresolved (`gameId` absent); an
+  // explicit `gameId: null` is a resolved no-Game whose frozen snapshot stands.
+  const times = occurrences
+    .filter((o) => o.gameId === undefined)
+    .map((o) => o.dateTime)
+    .filter((d): d is Date => !!d);
   if (ids.length === 0 && times.length === 0) {
     for (const o of occurrences) out.set(o.key, o.teamsSnapshot ?? null);
     return out;
@@ -476,7 +489,7 @@ export async function servedTeamsSnapshots<K extends string>(
   for (const o of occurrences) {
     const game =
       (o.gameId ? byId.get(o.gameId) : undefined) ??
-      (o.dateTime ? byTime.get(o.dateTime.getTime()) : undefined);
+      (o.gameId === undefined && o.dateTime ? byTime.get(o.dateTime.getTime()) : undefined);
     out.set(o.key, game ? teamsSnapshotFromGame(game, o.teamsSnapshot) : (o.teamsSnapshot ?? null));
   }
   return out;

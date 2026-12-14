@@ -225,7 +225,10 @@ export async function computeHomeActions(
       const eventPlayer = playerByHistory.get(h.id);
       if (!eventPlayer) continue;
       const playerIds = playerRows.filter((p) => p.eventId === h.event.id).map((p) => p.id);
-      const voterKeys = playerIds.length > 0 ? playerIds : [`name:${eventPlayer.name}`];
+      // Both stored keys, exactly like the ballot readers: a vote cast as
+      // `name:{name}` before a linked Player row existed is still this
+      // viewer's vote once the row appears.
+      const voterKeys = [...playerIds, `name:${eventPlayer.name}`];
       if (votes.some((v) => v.gameHistoryId === h.id && voterKeys.includes(v.voterPlayerId))) continue;
       actions.push({
         type: "vote_mvp",

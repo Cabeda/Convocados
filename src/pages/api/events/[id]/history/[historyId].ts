@@ -309,9 +309,14 @@ async function servedPatchSnapshots(
   mirrorGameId: string | null | undefined,
   canReadFinances: boolean,
 ): Promise<{ teamsSnapshot: string | null; paymentsSnapshot: string | null }> {
+  // An explicit null mirror/chooser result is a resolved no-Game: only an
+  // absent argument may fall back to the dateTime pairing, or the PATCH
+  // response would resurrect a Game the chooser excluded.
   const sourceGame = mirrorGameId
     ? await prisma.game.findFirst({ where: { id: mirrorGameId, eventId }, select: { id: true, status: true } })
-    : await prisma.game.findFirst({ where: { eventId, dateTime: occurrence.dateTime }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } });
+    : mirrorGameId === undefined
+      ? await prisma.game.findFirst({ where: { eventId, dateTime: occurrence.dateTime }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } })
+      : null;
   const paymentConfig = sourceGame?.status === "played" && canReadFinances
     ? await getGameSettlement(eventId, sourceGame.id)
     : null;

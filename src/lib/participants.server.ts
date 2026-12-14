@@ -117,10 +117,6 @@ function chooseOccurrenceGame(
 ): string | null {
   const forEvent = games.filter((g) => g.eventId === event.id);
   const occurrenceCreatedAt = occurrenceHistory?.createdAt ?? null;
-  const atOccurrence = forEvent
-    .filter((g) => g.dateTime.getTime() === occurrenceDt.getTime())
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-  if (atOccurrence) return atOccurrence.id;
 
   // An advance duplicate sits AT its outgoing Game's (moved) time and was
   // materialised after the fresh successor Game the advance created. A
@@ -156,6 +152,44 @@ function chooseOccurrenceGame(
     }
     return false;
   };
+
+  // At its own time, with the same guards the off-time branches carry: a later
+  // occurrence's Game re-timed exactly onto this occurrence sits at its time
+  // too, and the latest-created pick would hand this occurrence's seat and
+  // ballot to that later roster. In production this occurrence's own Game was
+  // created when it became current — before its history materialised and
+  // before the next genuine occurrence existed (its Game or history, whichever
+  // came first) — while a later occurrence's Game was created when THAT
+  // occurrence became current, after both. A candidate claimed backward by a
+  // later genuine occurrence, or created after either bound, is excluded and
+  // adoption fails closed to the snapshot bridge instead of falling through
+  // to a branch that could re-adopt it.
+  const atCandidates = forEvent.filter((g) => g.dateTime.getTime() === occurrenceDt.getTime());
+  if (atCandidates.length > 0) {
+    const thisExistedAt = occurrenceHistory ? occurrenceHistory.createdAt.getTime() : Infinity;
+    let nextGenuine: OccurrenceHistoryRow | null = null;
+    for (const h of histories) {
+      const t = h.dateTime.getTime();
+      if (t <= occurrenceDt.getTime() || isAdvanceDuplicate(h)) continue;
+      if (!nextGenuine || t < nextGenuine.dateTime.getTime()) nextGenuine = h;
+    }
+    const nextAtTimeGame = nextGenuine
+      ? forEvent
+          .filter((g) => g.dateTime.getTime() === nextGenuine.dateTime.getTime())
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]
+      : undefined;
+    const nextExistedAt = nextGenuine
+      ? Math.min(nextGenuine.createdAt.getTime(), nextAtTimeGame?.createdAt.getTime() ?? Infinity)
+      : Infinity;
+    const eligible = atCandidates.filter((g) => {
+      if (g.createdAt.getTime() > thisExistedAt) return false;
+      if (g.createdAt.getTime() > nextExistedAt) return false;
+      if (claimedBackwardByLaterThan(occurrenceDt, g.dateTime.getTime())) return false;
+      return true;
+    });
+    const atOccurrence = eligible.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    return atOccurrence ? atOccurrence.id : null;
+  }
 
   // Backward re-timing first: an occurrence whose kickoff was edited earlier
   // owns the single Game between the previous occurrence and its own time —
