@@ -5,7 +5,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -15,6 +14,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
 import dev.convocados.wear.ui.RememberKeepScreenOn
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.roundListContentPadding
@@ -87,28 +87,26 @@ internal fun AddPlayerContent(
                             text = stringResource(R.string.no_known_players),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                            modifier = Modifier.fillMaxWidth().roundListInset().padding(vertical = 8.dp),
                         )
                     }
                 } else {
                     items(state.known, key = { it.name }) { player ->
                         val queued = player.name in state.queuedNames
-                        Button(
+                        WearListChip(
                             onClick = { onAdd(player.name) },
-                            modifier = Modifier.fillMaxWidth().roundListInset(),
                             enabled = state.adding == null && !queued,
+                            // The Queued label carries the state; dimming
+                            // would also drop the queued row's text below
+                            // AA contrast on the sage container.
+                            dimWhenDisabled = false,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             label = {
                                 Text(
                                     text = player.name,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    // Disabled buttons dim their content; a
-                                    // queued row must still be readable.
-                                    color = if (queued) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        Color.Unspecified
-                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                             },
                             secondaryLabel = {
@@ -116,11 +114,12 @@ internal fun AddPlayerContent(
                                     queued -> Text(
                                         text = stringResource(R.string.queued_label),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
                                     state.adding == player.name -> Text(
                                         text = stringResource(R.string.adding_label),
                                         style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
                                 }
                             },
@@ -134,7 +133,7 @@ internal fun AddPlayerContent(
                             text = stringResource(R.string.sign_in_again),
                             style = MaterialTheme.typography.labelSmall,
                             color = Warning,
-                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                            modifier = Modifier.fillMaxWidth().roundListInset().padding(vertical = 8.dp),
                         )
                     }
                 }
@@ -145,7 +144,7 @@ internal fun AddPlayerContent(
                             text = error,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                            modifier = Modifier.fillMaxWidth().roundListInset().padding(vertical = 8.dp),
                         )
                     }
                 }

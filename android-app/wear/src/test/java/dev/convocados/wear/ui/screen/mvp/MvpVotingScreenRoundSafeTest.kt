@@ -12,7 +12,6 @@ import dev.convocados.wear.data.api.MvpParticipant
 import dev.convocados.wear.data.api.MvpResponse
 import dev.convocados.wear.ui.ROUND_SAFE_ANCHOR_LIST_TAG
 import dev.convocados.wear.ui.RoundListContentReferenceRow
-import dev.convocados.wear.ui.assertEllipsised
 import dev.convocados.wear.ui.assertFillsDisplay
 import dev.convocados.wear.ui.assertNotLineLimited
 import dev.convocados.wear.ui.assertRowInsideBezel
@@ -133,14 +132,17 @@ class MvpVotingScreenRoundSafeTest {
         assertWraps(composeRule, "error message", hasText(errorText, substring = true), atLeastLines = 2)
     }
 
+    // Play rejected the Wear app for text cut off inside controls at the
+    // default font size, so the round-only ellipsis bargain is reversed:
+    // rows wrap on round too, inside the round-safe inset band above.
     @Test
     @Config(qualifiers = "w390dp-h390dp-round")
-    fun `round vote prompt and names stay on one ellipsised line`() {
+    fun `round vote prompt and names keep their full line budget`() {
         setContent()
         render(votingOpen())
 
-        assertEllipsised(composeRule, "vote prompt", hasText(VOTE_PROMPT), roundLines = 1)
-        assertEllipsised(composeRule, "vote button", hasText(longNameOne, substring = true), roundLines = 1)
+        assertNotLineLimited(composeRule, "vote prompt", hasText(VOTE_PROMPT))
+        assertNotLineLimited(composeRule, "vote button", hasText(longNameOne, substring = true))
     }
 
     // ── states ──────────────────────────────────────────────────────────

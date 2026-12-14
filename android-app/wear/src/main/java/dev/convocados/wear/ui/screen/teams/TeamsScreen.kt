@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -30,10 +29,10 @@ import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.ui.RememberKeepScreenOn
 import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.WearChoiceRow
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.WearStepButton
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundListContentPadding
-import dev.convocados.wear.ui.roundSafeTextLines
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
 import java.time.Instant
@@ -129,8 +128,6 @@ fun TeamsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.fillMaxWidth().roundListInset(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -168,8 +165,6 @@ fun TeamsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.fillMaxWidth().roundListInset(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -207,8 +202,6 @@ fun TeamsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             items(state.unassigned, key = { "u-${it.id}" }) { player ->
@@ -239,8 +232,6 @@ fun TeamsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -275,8 +266,6 @@ fun TeamsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
@@ -303,8 +292,6 @@ fun TeamsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         item {
@@ -315,11 +302,7 @@ fun TeamsScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth().roundListInset(),
                             ) {
-                                Text(
-                                    "Kick off now",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Text("Kick off now")
                             }
                         }
                         item {
@@ -474,8 +457,6 @@ private fun ReadOnlyPlayerChip(player: WearPlayerEntity) {
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().roundListInset().padding(vertical = 2.dp),
         textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -505,17 +486,12 @@ private fun PlayerChip(
             text = if (isArrived) "✓ ${player.name}" else player.name,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
-        val targetLines = roundSafeTextLines()
         Text(
             text = stringResource(R.string.move_to_team, targetTeam) +
                 if (isArrived) " · " + stringResource(R.string.arrived_label) else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
-            maxLines = targetLines.maxLines,
-            overflow = targetLines.overflow,
         )
     }
 }
@@ -535,37 +511,28 @@ private fun UnassignedPlayerChip(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
             WearChoiceRow {
-                val destinationLines = roundSafeTextLines()
-                Button(
+                WearListChip(
                     onClick = onMoveToOne,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.move_to_team, teamOneName),
-                        maxLines = destinationLines.maxLines,
-                        overflow = destinationLines.overflow,
-                    )
-                }
-                Button(
+                    inset = false,
+                    label = {
+                        Text(text = stringResource(R.string.move_to_team, teamOneName))
+                    },
+                )
+                WearListChip(
                     onClick = onMoveToTwo,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.move_to_team, teamTwoName),
-                        maxLines = destinationLines.maxLines,
-                        overflow = destinationLines.overflow,
-                    )
-                }
+                    inset = false,
+                    label = {
+                        Text(text = stringResource(R.string.move_to_team, teamTwoName))
+                    },
+                )
             }
         }
     }

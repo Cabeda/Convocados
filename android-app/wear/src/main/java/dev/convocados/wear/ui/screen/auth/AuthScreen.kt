@@ -133,11 +133,14 @@ fun AuthScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.filledTonalButtonColors(),
                             ) {
+                                // Capped at two lines: a Wear Button caps its
+                                // content height, so an unbounded long email
+                                // wraps past the pill and paints outside it.
                                 Text(
                                     text = uiState.email.ifBlank { "Email" },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
 
@@ -284,7 +287,7 @@ private fun BackendSelector(viewModel: AuthViewModel) {
     ) {
         Button(
             onClick = { expanded = !expanded },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().roundListInset(),
             colors = ButtonDefaults.filledTonalButtonColors(),
         ) {
             Text(
@@ -301,7 +304,7 @@ private fun BackendSelector(viewModel: AuthViewModel) {
                     serverUrl = newUrl
                     viewModel.setServerUrl(newUrl)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().roundListInset(),
             ) {
                 Text(
                     text = stringResource(if (isLocal) R.string.set_to_prod else R.string.set_to_local),

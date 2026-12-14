@@ -14,11 +14,11 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
 import dev.convocados.designsystem.ExpressiveSemanticRole
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundSafeWidth
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundListInset
-import dev.convocados.wear.ui.roundSafeTextLines
 import dev.convocados.wear.ui.theme.expressiveTokens
 
 @Composable
@@ -109,16 +109,15 @@ internal fun SaveQuickGameContent(
                     }
 
                     items(state.events, key = { it.id }) { event ->
-                        val titleLines = roundSafeTextLines()
-                        Button(
+                        WearListChip(
                             onClick = { onSave(event.id) },
-                            modifier = Modifier.fillMaxWidth().roundListInset(),
                             enabled = state.saving == null,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             label = {
                                 Text(
                                     text = event.title,
-                                    maxLines = titleLines.maxLines,
-                                    overflow = titleLines.overflow,
+                                    style = MaterialTheme.typography.labelLarge,
                                 )
                             },
                         )

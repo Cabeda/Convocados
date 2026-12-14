@@ -216,22 +216,30 @@ private fun boundsOfNode(
 }
 
 /**
- * The ellipsis is a round-only affordance: on a square display the row is full
- * width and the label must keep the default budget, wrapping as it did before
- * the inset fix.
+ * The label must keep the platform default budget (unlimited lines, Clip
+ * overflow) on either shape: Play's font-size review rejects text cut off
+ * inside controls, so wrapping inside the round-safe inset replaced the old
+ * round-only ellipsis everywhere.
  */
 fun assertNotLineLimited(rule: ComposeContentTestRule, label: String, matcher: SemanticsMatcher) {
     val layout = textLayout(rule, label, matcher)
     assertEquals(
-        "$label is limited to ${layout.layoutInput.maxLines} line(s) on a square display — " +
-            "the round-only ellipsis clips text that used to wrap",
+        "$label is limited to ${layout.layoutInput.maxLines} line(s) — " +
+            "a line limit clips text that should wrap",
         Int.MAX_VALUE,
         layout.layoutInput.maxLines,
     )
     assertEquals(
-        "$label clips on a square display",
+        "$label clips instead of wrapping",
         TextOverflow.Clip,
         layout.layoutInput.overflow,
+    )
+    // The budget alone is not the invariant: a fixed-height container (a
+    // Wear Button caps its content this way) can clip lines 2+ of a
+    // nominally unlimited text, which only visual overflow reveals.
+    assertTrue(
+        "$label has visual overflow — text is cut off inside its container",
+        !layout.hasVisualOverflow,
     )
 }
 
@@ -251,21 +259,3 @@ fun assertWraps(
     )
 }
 
-/** The round half of the same bargain: [roundLines] ellipsised lines at most. */
-fun assertEllipsised(
-    rule: ComposeContentTestRule,
-    label: String,
-    matcher: SemanticsMatcher,
-    roundLines: Int,
-) {
-    val layout = textLayout(rule, label, matcher)
-    assertEquals(
-        "$label must be ellipsised on a round display",
-        TextOverflow.Ellipsis,
-        layout.layoutInput.overflow,
-    )
-    assertTrue(
-        "$label is allowed ${layout.layoutInput.maxLines} line(s), expected at most $roundLines",
-        layout.layoutInput.maxLines <= roundLines,
-    )
-}
