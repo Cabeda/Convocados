@@ -177,6 +177,8 @@ internal fun QuickScoreContent(
                             onDecrementTwo = onDecrementTwo,
                             onNextSet = onNextSet,
                             onToggleTiebreak = onToggleTiebreak,
+                            onEnd = onEnd,
+                            onSave = onSave,
                         )
                     }
                 } else {
@@ -231,16 +233,11 @@ internal fun QuickScoreContent(
                 }
                 // Swipe hint (no numeric countdown — ADR 0027). Clears the
                 // 12-o'clock progress marker on round screens; pill background
-                // keeps it legible where the marker crosses. Hidden in the
-                // compact structured layout: the tiles start at the top there
-                // (no header to clear), and on a 227dp display at 2x the name
-                // would sit under the pill — the visible Next/Tie row below
-                // carries the affordance instead, as live tennis hides its
-                // hint in compact too.
-                val compactStructured = isQuickStructuredSport(state.sport) &&
-                    LocalDensity.current.fontScale >= LARGE_FONT_SCALE &&
-                    LocalConfiguration.current.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
-                if (!compactStructured) Text(
+                // keeps it legible where the marker crosses. Visible in every
+                // layout including compact structured, where the editor's top
+                // padding clears it: these are the only on-screen cues for the
+                // terminal End/Save swipes, which have no buttons anywhere.
+                Text(
                     text = stringResource(R.string.quick_swipe_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -269,6 +266,8 @@ private fun QuickSetScoreEditor(
     onDecrementTwo: () -> Unit,
     onNextSet: () -> Unit,
     onToggleTiebreak: () -> Unit,
+    onEnd: () -> Unit = {},
+    onSave: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currentSet = state.scoreSets.lastOrNull()
@@ -297,11 +296,16 @@ private fun QuickSetScoreEditor(
 
     val nextSetLabel = stringResource(R.string.next_set)
     val tiebreakLabel = stringResource(if (isTiebreak) R.string.games else R.string.tiebreak)
+    val endGameLabel = stringResource(R.string.quick_end_action)
+    val saveGameLabel = stringResource(R.string.quick_save_action)
     Column(
         modifier = modifier
-            // Compact drops the Next/Tie buttons, so the same actions are
-            // exposed as TalkBack custom actions: a drag-only control is
-            // unreachable without sighted touch (WCAG 2.5.7 / 4.1.2).
+            // Compact keeps Next/Tie visible as buttons, but End/Save have
+            // no buttons in any layout — only swipes. All four actions are
+            // exposed as TalkBack custom actions in compact so no terminal
+            // action is gesture-only for non-sighted players (WCAG 2.5.7 /
+            // 4.1.2); the visible pill above teaches sighted players the
+            // same swipes.
             .semantics {
                 if (compact) {
                     customActions = listOfNotNull(
@@ -311,6 +315,8 @@ private fun QuickSetScoreEditor(
                             null
                         },
                         CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true },
+                        CustomAccessibilityAction(endGameLabel) { onEnd(); true },
+                        CustomAccessibilityAction(saveGameLabel) { onSave(); true },
                     )
                 }
             }
@@ -334,12 +340,13 @@ private fun QuickSetScoreEditor(
             // scale, so the header clears it at every scale: the old fixed
             // 28dp left the pill overlapping the header at the default font
             // size, and 54dp still ate tile height at 2x on small displays.
-            // Compact has no header to clear, so the tiles start at the top
-            // and the pill draws over their background.
+            // Compact drops the header but not the pill: this same padding
+            // clears the pill there too, and the stepped-down compact score
+            // is what leaves the tiles their height (see TeamScoreButton).
             .padding(
                 start = 4.dp,
                 end = 4.dp,
-                top = if (compact) 4.dp else 30.dp + 14.dp * LocalDensity.current.fontScale,
+                top = 30.dp + 14.dp * LocalDensity.current.fontScale,
                 bottom = 28.dp,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,

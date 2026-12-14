@@ -150,11 +150,13 @@ class WearLargeFontTest {
             )
         }
         // The compact layout the swipes supplement: the Next/Tie buttons stay
-        // visible (short labels at this size), and both actions also exist as
-        // semantics custom actions for TalkBack.
+        // visible (short labels at this size), the End/Save hint pill is
+        // visible above the tiles, and all four actions also exist as
+        // semantics custom actions for TalkBack (End/Save have no buttons).
         assertText("Next")
         assertText("Tie")
-        assertCustomActions("Next set", "Tiebreak")
+        assertText("↑ End · ↓ Save")
+        assertCustomActions("Next set", "Tiebreak", "End game", "Save game")
         composeRule.onRoot().performTouchInput { swipeLeft() }
         composeRule.onRoot().performTouchInput { swipeRight() }
         assertEquals(listOf("next", "tiebreak"), calls)

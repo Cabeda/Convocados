@@ -44,7 +44,9 @@ import dev.convocados.wear.ui.theme.ConvocadosWearTheme
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +89,26 @@ class WearFontScaleTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    private var defaultTimezone: java.util.TimeZone? = null
+
+    /**
+     * The Teams kickoff row renders an absolute HH:mm from the fixture
+     * instant in the system zone, so the goldens encode the recorder's
+     * timezone (Europe/Lisbon: "11:30") while CI runs UTC ("10:30") — a
+     * pixel diff with no layout meaning. Pin the zone the goldens were
+     * recorded in; restored after each test.
+     */
+    @Before
+    fun pinGoldenTimezone() {
+        defaultTimezone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Lisbon"))
+    }
+
+    @After
+    fun restoreTimezone() {
+        defaultTimezone?.let { java.util.TimeZone.setDefault(it) }
+    }
 
     // ── Smallest round display ───────────────────────────────────────────
 
@@ -199,8 +221,8 @@ class WearFontScaleTest {
      *
      * [sentinel] must be among the rendered texts at the top, so an empty or
      * loading-only fixture cannot pass vacuously. [allowOverflow] names the
-     * texts whose truncation is deliberate (score-tile team names, the set
-     * summary header, the auth email field) — everything else must lay out
+     * texts whose truncation is deliberate (score-tile team names and the
+     * set summary header) — everything else must lay out
      * with no visual overflow.
      */
     private fun sweep(

@@ -272,11 +272,13 @@ internal fun TeamScoreButton(
     } else {
         MaterialTheme.typography.displaySmall.fontSize
     }
-    // titleMedium, not titleLarge: the quick-tennis compact layout keeps its
-    // visible Next/Tie row on a 227dp display, and the extra grade is what
-    // pays for that row's height (measured by the sweep's overlap checks).
+    // titleSmall, not titleLarge/titleMedium: the compact layouts keep
+    // visible action rows and the swipe-hint pill on a 227dp display, and
+    // this grade is what pays for their height (measured by the sweep's
+    // overlap checks). At a 2x font scale titleSmall still renders at an
+    // effective 28sp.
     val scoreEndSize = if (compactScore) {
-        MaterialTheme.typography.titleMedium.fontSize
+        MaterialTheme.typography.titleSmall.fontSize
     } else {
         MaterialTheme.typography.displayMedium.fontSize
     }
