@@ -187,7 +187,15 @@ export async function computePostGameStatus(
     ? await settledGameId(event, latestHistory)
     : event.currentGameId ?? null;
   const hasResetOccurred = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
-  const pastRoll = await occurrencePaymentRoll(event.id, occurrenceDt, settledOccurrenceGameId);
+  // With a history row, a null resolution is the chooser's "no Game": the
+  // payment line must fall back to the frozen snapshot, never resurrect an
+  // excluded Game by dateTime. With no history yet the occurrence is still
+  // unresolved, so an absent current Game keeps the dateTime lookup.
+  const pastRoll = await occurrencePaymentRoll(
+    event.id,
+    occurrenceDt,
+    latestHistory ? settledOccurrenceGameId : settledOccurrenceGameId ?? undefined,
+  );
 
   let hasCost: boolean;
   let allPaid = true;

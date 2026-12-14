@@ -174,6 +174,19 @@ export function resolveBallotName<T extends BallotRow>(
       ) {
         return undefined;
       }
+      // An unlinked counterpart entry (a guest Sam beside a linked SAM)
+      // cannot be the row of the account this exact row links to when that
+      // account's own counterpart row sits in the event under another
+      // spelling: the row is that account's pre-rename residue, so the
+      // guest entry is named by its EventPlayer row instead.
+      if (
+        counterpartExact &&
+        !counterpartExact.userId &&
+        exact.userId &&
+        counterpartRows.some((r) => r.id !== counterpartExact.id && r.userId === exact.userId)
+      ) {
+        return undefined;
+      }
     }
     return exact;
   }

@@ -140,6 +140,7 @@ function chooseOccurrenceGame(
   histories: readonly OccurrenceHistoryRow[],
   occurrenceHistory: OccurrenceHistoryRow | null,
   participantsByGame?: ReadonlyMap<string, readonly { name: string; team: string | null }[]>,
+  allowBackfillAdmission = true,
 ): string | null {
   const forEvent = games.filter((g) => g.eventId === event.id);
   const occurrenceCreatedAt = occurrenceHistory?.createdAt ?? null;
@@ -254,9 +255,22 @@ function chooseOccurrenceGame(
       })
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
     if (eligible.length > 0) return eligible[0].id;
-    if (atCandidates.length === 1 && occurrenceHistory) {
+    if (atCandidates.length === 1 && occurrenceHistory && allowBackfillAdmission) {
       const sole = atCandidates[0];
-      if (!claimed(sole) && isBackfillDerived(sole, occurrenceHistory)) return sole.id;
+      if (!claimed(sole) && isBackfillDerived(sole, occurrenceHistory)) {
+        // One Game, one occurrence: a later occurrence's Game re-timed
+        // exactly onto this time is backfill-shaped here (equal score,
+        // vacuous creation order), but that later occurrence still
+        // resolves the same Game through its own branches. Admitting it
+        // here would seat and mirror two occurrences onto one Game, so
+        // the admission fails closed to this occurrence's snapshot.
+        const resolvesElsewhere = histories.some(
+          (h) =>
+            h.id !== occurrenceHistory.id &&
+            chooseOccurrenceGame(event, h.dateTime, games, histories, h, participantsByGame, false) === sole.id,
+        );
+        if (!resolvesElsewhere) return sole.id;
+      }
     }
     return null;
   }

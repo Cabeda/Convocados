@@ -179,6 +179,27 @@ export const POST: APIRoute = async ({ params, request }) => {
       return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
     }
 
+    // Store the vote under the entry the checks above resolved, not under
+    // a legacy Player row spelled differently from that entry (SAM's
+    // pre-rename `Sam` row resolves by its linked EventPlayer to SAM):
+    // the ballot readers alias the resolved entry's ids, so the legacy
+    // spelling would tally to nobody while My Stats keys it by the row's
+    // account. A legacy row with no linked EventPlayer in this event
+    // resolves by its exact name instead, so it stores under the
+    // same-named EventPlayer entry when that entry is another account's.
+    if (targetPlayer && targetRow && targetPlayer.name !== targetRow.name && rosterNames.includes(targetRow.name)) {
+      targetPlayerId = targetRow.id;
+      targetPlayerName = targetRow.name;
+    } else if (targetPlayer && targetPlayer.userId && rosterNames.includes(targetPlayerName)) {
+      const byName = await prisma.eventPlayer.findFirst({
+        where: { eventId: params.id, name: targetPlayerName },
+        select: { id: true, userId: true },
+      });
+      if (byName && byName.userId !== targetPlayer.userId && (byName.userId !== null || targetRow)) {
+        targetPlayerId = byName.id;
+      }
+    }
+
     // Prevent self-vote: check by userId or by playerId. An unlinked legacy
     // Player target has neither (userId null, and its id never equals the
     // voter's `name:` fallback), yet the ballot offers that very id for the
