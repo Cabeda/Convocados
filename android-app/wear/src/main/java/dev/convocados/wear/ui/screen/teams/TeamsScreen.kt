@@ -30,6 +30,7 @@ import dev.convocados.wear.ui.RememberKeepScreenOn
 import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.WearChoiceRow
 import dev.convocados.wear.ui.WearListChip
+import dev.convocados.wear.ui.WearSwitchRow
 import dev.convocados.wear.ui.WearStepButton
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundListContentPadding
@@ -329,31 +330,28 @@ fun TeamsScreen(
 
                         // Keep Screen On Toggle
                         item {
-                            SwitchButton(
+                            WearSwitchRow(
+                                label = stringResource(R.string.keep_screen_on_label),
                                 checked = settingsState.keepScreenOn,
                                 onCheckedChange = { settingsViewModel.setKeepScreenOn(it) },
-                                label = { Text(stringResource(R.string.keep_screen_on_label)) },
-                                modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                             )
                         }
 
                         // Full-time chime toggle
                         item {
-                            SwitchButton(
+                            WearSwitchRow(
+                                label = stringResource(R.string.game_end_vibration_label),
                                 checked = settingsState.gameEndVibration,
                                 onCheckedChange = { settingsViewModel.setGameEndVibration(it) },
-                                label = { Text(stringResource(R.string.game_end_vibration_label)) },
-                                modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                             )
                         }
 
                         // Vibration alerts toggle
                         item {
-                            SwitchButton(
+                            WearSwitchRow(
+                                label = "Vibration alerts",
                                 checked = settingsState.vibrationEnabled,
                                 onCheckedChange = { settingsViewModel.setVibrationEnabled(it) },
-                                label = { Text("Vibration alerts") },
-                                modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                             )
                         }
 

@@ -20,6 +20,7 @@ import dev.convocados.wear.data.local.QuickGameState
 import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.WearChoiceRow
 import dev.convocados.wear.ui.WearStepButton
+import dev.convocados.wear.ui.WearSwitchRow
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.roundListContentPadding
@@ -158,11 +159,10 @@ fun QuickSetupScreen(
 
                 // Vibration toggle
                 item {
-                    SwitchButton(
+                    WearSwitchRow(
+                        label = "Vibration alerts",
                         checked = vibrationEnabled,
                         onCheckedChange = { vibrationEnabled = it },
-                        label = { Text("Vibration alerts") },
-                        modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                     )
                 }
 

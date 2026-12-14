@@ -4,12 +4,18 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -17,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -108,6 +115,81 @@ fun WearListChip(
                 secondaryLabel()
             }
         }
+    }
+}
+
+/**
+ * A labelled switch row whose label wraps without bound.
+ *
+ * Wear's `SwitchButton` caps its label at 3 lines internally, so a label
+ * that needs a fourth line at a large font scale is clipped inside the row
+ * (CI caught "Keep screen on" sitting exactly on that boundary — wider
+ * Linux font metrics tip it over). Same shape as [WearListChip] plus a
+ * `Switch`, with the row itself toggleable so the whole row is the target
+ * and TalkBack announces one switch with its full label.
+ */
+@Composable
+fun WearSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .roundListInset()
+            .clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = MIN_TOUCH_TARGET)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        SwitchGraphic(checked = checked)
+    }
+}
+
+/**
+ * The switch track/thumb. Wear Material3 1.7 exposes no standalone
+ * `Switch` (only `SwitchButton`, whose label cap is the problem above), so
+ * the graphic is drawn here and cleared from semantics — the row's
+ * toggleable carries the switch role and state.
+ */
+@Composable
+private fun SwitchGraphic(checked: Boolean) {
+    val trackColor = if (checked) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val thumbColor = if (checked) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = Modifier
+            .size(width = 44.dp, height = 28.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .clearAndSetSemantics {},
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .padding(horizontal = 3.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(thumbColor),
+        )
     }
 }
 
