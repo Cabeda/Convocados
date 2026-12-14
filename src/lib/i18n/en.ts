@@ -458,7 +458,7 @@ const en = {
   balancedTeams: "ELO-balanced teams",
   balancedTeamsTooltip: "Use ELO ratings to balance teams when randomizing",
   hideEloInTeams: "Hide ELO in teams",
-  hideEloInTeamsTooltip: "Use ELO to balance teams but hide ratings from the team view",
+  hideEloInTeamsTooltip: "Use ELO to balance teams but hide ratings from players in the team view (the owner and admins still see them)",
   ratings: "Skill Rating",
   rating: "Rating",
   gamesPlayed: "Games",

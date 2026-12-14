@@ -68,8 +68,13 @@ fun drawStep(hasTeams: Boolean, count: Int, max: Int): DrawStep = when {
     else -> DrawStep.Now
 }
 
-/** The rating next to a name shows only for a balanced game, and only when the organizer has not hidden it. */
-fun showRatings(balanced: Boolean, hideEloInTeams: Boolean): Boolean = balanced && !hideEloInTeams
+/**
+ * The rating next to a name shows for a balanced game whose organizer has not hidden it — and always to
+ * the owner/admin while Elo is on, so the organizer can see the numbers behind a draw that looks uneven.
+ * (The ratings endpoint itself already refuses everyone else.)
+ */
+fun showRatings(balanced: Boolean, hideEloInTeams: Boolean, eloEnabled: Boolean = false, isManager: Boolean = false): Boolean =
+    (balanced && !hideEloInTeams) || (isManager && eloEnabled)
 
 /**
  * The teams block exists only while the game is open or being played. Between a weekly game's end and its reset the

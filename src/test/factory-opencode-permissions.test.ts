@@ -10,7 +10,8 @@ describe("V2 permission contract", () => {
   });
   it("checks core token and editing boundaries, including ignored V1 guards", () => {
     for (const agent of ["factory", "fixer", "reviewer"]) {
-      const rules = [{ action: "*", resource: "*", effect: "deny" }, { action: "edit", resource: "src/*", effect: agent === "reviewer" ? "deny" : "allow" }];
+      const rules = [{ action: "*", resource: "*", effect: "deny" }, { action: "edit", resource: "src/*", effect: agent === "reviewer" ? "deny" : "allow" },
+        { action: "edit", resource: ".github/workflows/*", effect: agent === "factory" ? "allow" : "deny" }];
       expect(verifyCore(agent, rules)).toMatchObject({ agent, status: "passed" });
       expect(() => verifyCore(agent, [...rules, { action: "webfetch", resource: "*", effect: "allow" }])).toThrow("webfetch");
       // Re-admitting a lens subagent to the Reviewer must trip the contract:

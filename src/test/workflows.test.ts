@@ -773,8 +773,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "916cec1295ec7140c638142a3ff476ca6372280a";
-    const PIN_TAG = "v1.8.0";
+    const PIN_SHA = "ade1cfe97d07710ac11d9e2db5adf15c5042f21a";
+    const PIN_TAG = "v1.12.0";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -843,11 +843,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.8.0");
+    expect(script).toContain("MORDECAI_REF=v1.12.0");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.8.0");
+    expect(hooks).toContain("MORDECAI_REF=v1.12.0");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -941,7 +941,7 @@ describe("the Reviewer can approve or send a Change back", () => {
 /** The three events that carry a reason for a round, exactly as `kick` and the lock write them. */
 const ROUND_EVENT_CLAUSES = [
   "(github.event_name == 'pull_request_review' && contains(github.event.review.body, '<!-- factory:findings -->'))",
-  "(github.event_name == 'issue_comment' && github.event.issue.pull_request != null && contains(github.event.comment.body, '<!-- factory:findings -->'))",
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request != null && (contains(github.event.comment.body, '<!-- factory:findings -->') || (github.event.comment.user.type != 'Bot' && vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG))))",
   "(github.event_name == 'check_suite' && github.event.check_suite.conclusion == 'failure' && startsWith(github.event.check_suite.head_branch, 'factory/') && github.event.check_suite.pull_requests[0] != null)",
 ];
 
@@ -1096,7 +1096,7 @@ describe("only the events the agent action supports reach a round", () => {
 
   it("turns the other three events into a dispatch of this file, nothing more", () => {
     const kick = loop().jobs?.kick;
-    expect(kick?.permissions).toEqual({ actions: "write" });
+    expect(kick?.permissions).toEqual({ actions: "write", issues: "write" });
     const condition = squash(kick?.if);
     for (const event of ["pull_request_review", "issue_comment", "check_suite"]) {
       expect(condition).toContain(`github.event_name == '${event}'`);

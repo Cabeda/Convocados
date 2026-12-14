@@ -17,6 +17,8 @@ const fromEvent = (event: EventData): Imatch[] | null => event.teamResults.lengt
 
 interface Input {
   event: EventData;
+  /** Owner/admin: sees ratings in the teams even when they are hidden from players. */
+  isManager: boolean;
   refetch: () => Promise<void>;
   notify: (message: string) => void;
   /** Words for the errors; the hook has no copy of its own. */
@@ -28,7 +30,7 @@ interface Input {
  * replaces it on the next read), the renamed team names, who is rated, and what the stakes would be.
  * Moved here from `EventPage` so the page only renders.
  */
-export function useTeamsState({ event, refetch, notify, failed }: Input) {
+export function useTeamsState({ event, isManager, refetch, notify, failed }: Input) {
   // Read while rendering, so the first frame already has the teams (nothing pops in and moves the page).
   const [matches, setMatches] = useState<Imatch[] | null>(() => fromEvent(event));
   const [names, setNames] = useState({ one: event.teamOneName, two: event.teamTwoName });
@@ -48,8 +50,8 @@ export function useTeamsState({ event, refetch, notify, failed }: Input) {
     ...m, team: m.team === event.teamOneName ? names.one : m.team === event.teamTwoName ? names.two : m.team,
   })) ?? null, [matches, event.teamOneName, event.teamTwoName, names]);
 
-  // Ratings, for a balanced game that shows them.
-  const wantsRatings = showRatings(event) && !!shown;
+  // Ratings, for a balanced game that shows them (always for the owner/admin while ELO is on).
+  const wantsRatings = showRatings({ ...event, isManager }) && !!shown;
   const [ratings, setRatings] = useState<Record<string, number> | undefined>();
   useEffect(() => {
     if (!wantsRatings) { setRatings(undefined); return; }

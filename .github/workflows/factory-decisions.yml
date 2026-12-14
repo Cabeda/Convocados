@@ -19,19 +19,26 @@ on:
 
 permissions: {}
 
+env:
+  FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+  FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+
 jobs:
   pick:
     if: >-
       vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' &&
       (github.event_name != 'issue_comment' ||
-       (github.event.comment.user.type != 'Bot' && contains(github.event.comment.body, '/factory resume'))) &&
+       (github.event.comment.user.type != 'Bot' &&
+        (contains(github.event.comment.body, '/factory resume') ||
+         contains(github.event.comment.body, '/factory agree') ||
+         (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG))))) &&
       ((github.event_name != 'issues' && github.event_name != 'pull_request_target') ||
        github.event.label.name == 'factory:blocked' || github.event.label.name == 'needs-human')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: read
+      issues: write
       pull-requests: read
     outputs:
       targets: ${{ steps.pick.outputs.targets }}
@@ -41,9 +48,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -53,6 +60,52 @@ jobs:
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_DECISION_TARGET: ${{ inputs.issue || github.event.issue.number || github.event.pull_request.number || '' }}
         run: node scripts/factory/decisions.ts --pick
+      # Acknowledge the wake on the comment itself, so a mention or command
+      # never leaves the human doubting whether anything ran. Best-effort.
+      - name: Acknowledge the comment
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${{ github.event.comment.id }}/reactions" \
+            --method POST -f content=eyes --silent || true
+
+  triage:
+    if: >-
+      vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot' &&
+        (contains(github.event.comment.body, '/factory agree') ||
+         (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
+        with:
+          ref: v1.12.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - id: app-token
+        uses: Cabeda/mordecai/.github/actions/factory-token@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
+        with:
+          role: janitor
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"issues":"write"}'
+      - name: Apply triage offers under the configured autonomy level
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+        run: node scripts/factory/triage.ts
 
   decide:
     needs: pick
@@ -76,14 +129,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -121,9 +174,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24

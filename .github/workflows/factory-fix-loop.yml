@@ -71,7 +71,9 @@ concurrency:
         contains(github.event.review.body, '<!-- factory:findings -->')) ||
        (github.event_name == 'issue_comment' &&
         github.event.issue.pull_request != null &&
-        contains(github.event.comment.body, '<!-- factory:findings -->')) ||
+        (contains(github.event.comment.body, '<!-- factory:findings -->') ||
+         (github.event.comment.user.type != 'Bot' && vars.FACTORY_APP_SLUG != '' &&
+          contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))) ||
        (github.event_name == 'check_suite' &&
         github.event.check_suite.conclusion == 'failure' &&
         startsWith(github.event.check_suite.head_branch, 'factory/') &&
@@ -106,9 +108,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -144,7 +146,9 @@ jobs:
          contains(github.event.review.body, '<!-- factory:findings -->')) ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request != null &&
-         contains(github.event.comment.body, '<!-- factory:findings -->')) ||
+         (contains(github.event.comment.body, '<!-- factory:findings -->') ||
+          (github.event.comment.user.type != 'Bot' && vars.FACTORY_APP_SLUG != '' &&
+           contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))) ||
         (github.event_name == 'check_suite' &&
          github.event.check_suite.conclusion == 'failure' &&
          startsWith(github.event.check_suite.head_branch, 'factory/') &&
@@ -152,8 +156,18 @@ jobs:
       )
     permissions:
       actions: write
+      issues: write
     timeout-minutes: 5
     steps:
+      # Acknowledge a human mention on the comment itself (best-effort), so
+      # tagging the bot never leaves doubt about whether anything ran.
+      - name: Acknowledge the comment
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${{ github.event.comment.id }}/reactions" \
+            --method POST -f content=eyes --silent || true
       - name: Start the round for this Change
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,9 +216,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -305,9 +319,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -333,7 +347,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -507,9 +521,9 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
-          ref: v1.8.0
+          ref: v1.12.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -518,7 +532,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@ade1cfe97d07710ac11d9e2db5adf15c5042f21a # v1.12.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}

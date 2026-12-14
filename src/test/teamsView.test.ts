@@ -51,6 +51,13 @@ describe("showRatings", () => {
     expect(showRatings({ balanced: true, hideEloInTeams: true })).toBe(false);
     expect(showRatings({ balanced: false, hideEloInTeams: false })).toBe(false);
   });
+
+  it("always shows numbers to the owner/admin when ELO is on, even hidden or unbalanced", () => {
+    expect(showRatings({ balanced: true, hideEloInTeams: true, eloEnabled: true, isManager: true })).toBe(true);
+    expect(showRatings({ balanced: false, hideEloInTeams: true, eloEnabled: true, isManager: true })).toBe(true);
+    expect(showRatings({ balanced: true, hideEloInTeams: true, eloEnabled: false, isManager: true })).toBe(false);
+    expect(showRatings({ balanced: true, hideEloInTeams: true, eloEnabled: true, isManager: false })).toBe(false);
+  });
 });
 
 describe("playAgainView", () => {
