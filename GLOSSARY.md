@@ -25,7 +25,7 @@ _Avoid_: Role, slot, place, formation
 ### Season
 
 **Crew**:
-A team inside a Season — the group that plays together across the season's games.
+A persistent, Event-scoped team identity — the group that plays together across seasons. Entering a Season is a **Season Entry**, not the Crew itself.
 _Avoid_: Team, squad, group, roster (the roster is the Event's)
 
 **Captain**:

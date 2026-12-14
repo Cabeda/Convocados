@@ -64,10 +64,18 @@ A Season moves through registration, active competition, result review, and comp
 _Avoid_: league (a possible competition format, not the time boundary), Skill Rating season
 
 ## Crew
-A named, Season-specific group of three to five confirmed **Season** participants competing as one entry in the Season standings. Players form Crews themselves; unassigned participants may enter registration as free agents.
+A persistent, **Event**-scoped identity with a name, a Captain and an optional deputy, a status (`active`, `dormant`, `archived`) and a looking-for-players flag. A Crew outlives any one **Season**: registering it into a Season is a separate **Season Entry**, never the Crew row itself. Within one Event, the same normalized name (case, whitespace and accents folded) is the same Crew; Crews of cancelled Seasons never merge into it. The per-Season Crew rows written by the setup and proposal flows are the legacy origin of that identity until the entry flows replace them.
 
 Crew membership is independent of **Game** participation and match-team assignment. It creates a shared competitive identity, not an obligation to attend or a guarantee that Crew members always play on the same side. Crew assignment is read at calculation time: moving a member between Crews, adding or removing members, or editing the Season window recomputes every affected **Crew Round Score** (pure replay, ADR 0037).
 _Avoid_: Team (the side fielded in one Game), squad (implies a fixed lineup)
+
+## Crew Pool
+The between-Season candidate list of a **Crew**: account-linked **EventPlayers** who stand ready to be confirmed into a **Season Entry** roster. Pool membership is not a roster spot and creates no obligation to attend; a player may stand in several Crews' pools, but confirms into at most one entry per Season.
+_Avoid_: free agents (Season registration's unassigned participants), bench
+
+## Season Entry
+A persistent **Crew** registered into one **Season**: the distinct concept that carries the entry state (`draft`, `pending`, `approved`, `rejected`, `withdrawn`), an optional goal, and the display name frozen at approval — renaming the Crew later never rewrites an approved entry. Its confirmed roster is the **SeasonMemberships** linked to it; a participant with a membership but no entry link is a free agent for that Season.
+_Avoid_: registration (the Season's window), entry fee
 
 ## Season Round
 One of the first eight eligible **Games** after a Season becomes active. An eligible Game is played, non-friendly, and has two immutable match-team lineups. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the active Season sequence; a later eligible Game takes its place.

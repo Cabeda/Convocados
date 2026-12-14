@@ -147,8 +147,8 @@ export const POST: APIRoute = async ({ params, request }) => {
       const savedCrews: Array<{ id: string; membershipIds: string[] }> = [];
       for (const [sortOrder, crew] of crews.entries()) {
         const saved = crew.id
-          ? await tx.crew.update({ where: { id: crew.id }, data: { name: crew.name, sortOrder } })
-          : await tx.crew.create({ data: { seasonId: season.id, name: crew.name, sortOrder } });
+          ? await tx.crew.update({ where: { id: crew.id }, data: { name: crew.name, sortOrder, eventId: season.eventId } })
+          : await tx.crew.create({ data: { seasonId: season.id, eventId: season.eventId, name: crew.name, sortOrder } });
         savedCrews.push({ id: saved.id, membershipIds: crew.membershipIds });
       }
       for (const savedCrew of savedCrews) {
@@ -162,7 +162,7 @@ export const POST: APIRoute = async ({ params, request }) => {
         // instead of leaving the crew pointing at a non-member.
         const captain = existingCrews.find((existing) => existing.id === savedCrew.id)?.captainMembershipId;
         if (captain && !savedCrew.membershipIds.includes(captain)) {
-          await tx.crew.update({ where: { id: savedCrew.id }, data: { captainMembershipId: null } });
+          await tx.crew.update({ where: { id: savedCrew.id }, data: { captainMembershipId: null, captainEventPlayerId: null } });
         }
       }
     });

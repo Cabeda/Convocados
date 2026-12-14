@@ -230,6 +230,8 @@ describe("Crew Season setup", () => {
 
     expect(response.status).toBe(200);
     expect(await prisma.crew.count({ where: { seasonId: season.id } })).toBe(2);
+    // Saved Crews carry their Event scope from birth (#2385).
+    expect((await prisma.crew.findMany({ where: { seasonId: season.id }, orderBy: { sortOrder: "asc" } })).map((crew) => crew.eventId)).toEqual([event.id, event.id]);
     expect(await prisma.gameParticipant.count()).toBe(0);
   });
 
@@ -316,6 +318,8 @@ describe("Crew Season setup", () => {
     const approved = await decideProposal(context({ id: event.id, seasonId: season.id, proposalId: (await pending.json()).proposal.id }, "PATCH", { decision: "approve" }));
     expect(approved.status).toBe(200);
     const approvedCrew = await prisma.crew.findFirstOrThrow({ where: { seasonId: season.id } });
+    // A proposal-approved Crew is Event-scoped too (#2385).
+    expect(approvedCrew.eventId).toBe(event.id);
     const replacingSave = await saveCrews(context({ id: event.id, seasonId: season.id }, "POST", {
       crews: [{ name: "South", membershipIds: memberships.slice(3).map((membership) => membership.id) }, { name: "Other", membershipIds: memberships.slice(0, 3).map((membership) => membership.id) }],
     }));

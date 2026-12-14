@@ -77,7 +77,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
           select: { id: true },
         });
         if (!stillMember) throw new ProposalDecisionError(409, "The nominated participant is no longer an active member of this Crew.");
-        await tx.crew.update({ where: { id: crew.id }, data: { captainMembershipId: nominee.seasonMembershipId } });
+        await tx.crew.update({ where: { id: crew.id }, data: { captainMembershipId: nominee.seasonMembershipId, captainEventPlayerId: nominee.seasonMembership.eventPlayerId } });
         return tx.crewProposal.update({
           where: { id: proposal.id },
           data: { status: "approved", reviewedByUserId: session.user.id, reviewedAt: new Date() },
@@ -156,7 +156,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
         throw new ProposalDecisionError(409, "A Crew with this name already exists.");
       }
       const sortOrder = existingCrews.reduce((max, crew) => Math.max(max, crew.sortOrder), -1) + 1;
-      const crew = await tx.crew.create({ data: { seasonId: season.id, name: proposal.name, sortOrder } });
+      const crew = await tx.crew.create({ data: { seasonId: season.id, eventId: season.eventId, name: proposal.name, sortOrder } });
       await tx.seasonMembership.updateMany({ where: { id: { in: membershipIds }, seasonId: season.id }, data: { crewId: crew.id } });
       return tx.crewProposal.update({
         where: { id: proposal.id },

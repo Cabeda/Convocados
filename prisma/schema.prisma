@@ -186,6 +186,8 @@ model Event {
   games           Game[]
   eventPlayers    EventPlayer[]
   seasons         Season[]
+  // Persistent Crews scoped to this Event (#2385).
+  crews           Crew[] @relation("CrewEvent")
   // ADR 0059: fixed Season calendar, created automatically. Null = manual dates.
   // "quarterly" | "yearly" | "portuguese-league"
   seasonCadence   String?
@@ -485,6 +487,11 @@ model EventPlayer {
   playerInvites  PlayerInvite[]
   paidGames      Game[]          @relation("GamePayer")
   seasonMemberships SeasonMembership[]
+  // Persistent Crew pool and roles (#2385). Pool rows key on the
+  // account-linked EventPlayer; captain/deputy are the persistent roles.
+  crewPoolMemberships CrewPoolMember[]
+  captainedCrews Crew[]          @relation("CrewCaptainEventPlayer")
+  deputyCrews    Crew[]          @relation("CrewDeputyEventPlayer")
 
   // ADR 0025: per-event invite opt-out — "not interested in this event anymore".
   // Reversible; cleared automatically on rejoin. Excluded from RSVP/recruitment
@@ -520,6 +527,7 @@ model Season {
   updatedAt             DateTime  @updatedAt
   memberships           SeasonMembership[]
   crews                 Crew[]
+  entries               SeasonEntry[]
   crewProposals         CrewProposal[]
   crewProposalInvites   CrewProposalInvite[]
   rankSnapshot          SeasonRankSnapshot?
@@ -550,6 +558,11 @@ model SeasonMembership {
   eventPlayer    EventPlayer  @relation(fields: [eventPlayerId], references: [id], onDelete: Cascade)
   crewId         String?
   crew           Crew?        @relation(fields: [crewId], references: [id], onDelete: SetNull)
+  // Confirmed roster link for a SeasonEntry (#2385): the entry this
+  // membership counts toward in this Season. Legacy rows have neither
+  // entry nor a second link; when both are set they name the same Crew.
+  seasonEntryId  String?
+  seasonEntry    SeasonEntry? @relation(fields: [seasonEntryId], references: [id], onDelete: SetNull)
   userId         String
   user           User         @relation("SeasonMembershipUser", fields: [userId], references: [id], onDelete: Cascade)
   proposedCrewProposals CrewProposal[] @relation("CrewProposalProposer")
@@ -565,15 +578,39 @@ model SeasonMembership {
   @@unique([seasonId, userId])
   @@index([eventPlayerId])
   @@index([userId])
+  @@index([seasonEntryId])
 }
 
+// A persistent, Event-scoped identity (#2385, slice 1 of #2339): a Crew
+// outlives any one Season. `eventId` is its home scope; `seasonId` is only
+// the legacy origin Season — null for a Crew that has never been created
+// inside one, and kept while the per-Season setup/proposal flows still
+// write it. Registering the Crew into a Season is a SeasonEntry, not this
+// row. Identity within an Event is the normalized name (see
+// src/lib/persistentCrews.ts); the (eventId, name) uniqueness arrives with
+// the slice-7 merge run, because legacy rows reuse names across Seasons.
 model Crew {
   id           String             @id @default(cuid())
-  seasonId     String
-  season       Season             @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  eventId      String?
+  event        Event?             @relation("CrewEvent", fields: [eventId], references: [id], onDelete: Cascade)
+  seasonId     String?
+  season       Season?            @relation(fields: [seasonId], references: [id], onDelete: Cascade)
   name         String
   sortOrder    Int                @default(0)
+  status       String             @default("active") // "active" | "dormant" | "archived"
+  lookingForPlayers Boolean      @default(false)
   memberships  SeasonMembership[]
+  poolMembers  CrewPoolMember[]
+  seasonEntries SeasonEntry[]
+  // Persistent captain/deputy: the EventPlayer holding the role between
+  // Seasons. The legacy per-Season captaincy stays on captainMembershipId
+  // below; accepting a captain nomination syncs both, and clearing the
+  // legacy captain clears this one too. These are not unique: one person
+  // may captain in more than one Season.
+  captainEventPlayerId String?
+  captainEventPlayer   EventPlayer? @relation("CrewCaptainEventPlayer", fields: [captainEventPlayerId], references: [id], onDelete: SetNull)
+  deputyEventPlayerId  String?
+  deputyEventPlayer    EventPlayer? @relation("CrewDeputyEventPlayer", fields: [deputyEventPlayerId], references: [id], onDelete: SetNull)
   // At most one captain per crew (#1442). "The captain is a member of this crew"
   // is application code: SQLite cannot express it.
   captainMembershipId String?             @unique
@@ -589,7 +626,51 @@ model Crew {
   @@unique([seasonId, name])
   @@unique([seasonId, sortOrder])
   @@index([seasonId])
+  @@index([eventId])
+  @@index([captainEventPlayerId])
+  @@index([deputyEventPlayerId])
   @@index([standingTeamId])
+}
+
+// Between-Season candidate list of a persistent Crew (#2385): the M2M
+// between Crews and account-linked EventPlayers. "Account-linked" is
+// application code (canJoinCrewPool in persistentCrews.ts) because SQLite
+// cannot condition a foreign key on EventPlayer.userId being non-null.
+model CrewPoolMember {
+  id            String      @id @default(cuid())
+  crewId        String
+  crew          Crew        @relation(fields: [crewId], references: [id], onDelete: Cascade)
+  eventPlayerId String
+  eventPlayer   EventPlayer @relation(fields: [eventPlayerId], references: [id], onDelete: Cascade)
+  joinedAt      DateTime    @default(now())
+
+  @@unique([crewId, eventPlayerId])
+  @@index([eventPlayerId])
+}
+
+// A persistent Crew registered into one Season (#2385). The confirmed
+// roster is SeasonMembership.seasonEntryId; activation gates keep reading
+// the legacy per-Season Crews until a later slice repoints them here.
+model SeasonEntry {
+  id            String    @id @default(cuid())
+  seasonId      String
+  season        Season    @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  crewId        String
+  crew          Crew      @relation(fields: [crewId], references: [id], onDelete: Cascade)
+  state         String    @default("draft") // "draft" | "pending" | "approved" | "rejected" | "withdrawn"
+  // The Crew's name as approved for this Season. Set once at approval and
+  // frozen thereafter: renaming the Crew later never rewrites an entry.
+  displayName   String?
+  goal          String?
+  submittedAt   DateTime?
+  approvedAt    DateTime?
+  memberships   SeasonMembership[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([seasonId, crewId])
+  @@index([seasonId, state])
+  @@index([crewId])
 }
 
 // A team that lives between seasons: its identity is the row (#1481).

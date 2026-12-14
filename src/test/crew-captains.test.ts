@@ -141,6 +141,8 @@ describe("Crew captains", () => {
     expect(accepted.status).toBe(200);
     expect((await accepted.json()).proposal.status).toBe("approved");
     expect((await prisma.crew.findUniqueOrThrow({ where: { id: crew.id } })).captainMembershipId).toBe(memberships[0].id);
+    // Accepting also records the persistent captain (#2385).
+    expect((await prisma.crew.findUniqueOrThrow({ where: { id: crew.id } })).captainEventPlayerId).toBe(memberships[0].eventPlayerId);
     expect(await prisma.crewProposalMember.count({ where: { proposalId, action: "add" } })).toBe(1);
 
     const repeated = await decideProposal(context(path, "PATCH", { decision: "accept" }));
@@ -409,6 +411,8 @@ describe("Crew captains", () => {
 
     expect(saved.status).toBe(200);
     expect((await prisma.crew.findUniqueOrThrow({ where: { id: crew.id } })).captainMembershipId).toBeNull();
+    // Clearing the legacy captain clears the persistent one too (#2385).
+    expect((await prisma.crew.findUniqueOrThrow({ where: { id: crew.id } })).captainEventPlayerId).toBeNull();
   });
 
   it("tells the nominee and, on acceptance, the crew and the admins (#1558)", async () => {
