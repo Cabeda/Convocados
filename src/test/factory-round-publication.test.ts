@@ -106,14 +106,20 @@ describe("repair publication follows validated work", () => {
     const run2 = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
     expect(() => repairBody(dir, target, run2, true)).toThrow();
   });
-  it("parks an unrelated blocker before it can spend the round budget or ask the owner", () => {
+  it("parks an unrelated blocker, escalating to the owner only when it is not pickable", () => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
-    const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    expect(step.env.FACTORY_READY_LABEL).toBe("${{ vars.FACTORY_READY_LABEL }}");
+    const publish = step.run;
     const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("kind="));
     expect(failure).toContain("blocker.md");
     expect(failure).toContain("factory:blocked-by:#");
+    expect(failure).toContain('ready_label="${FACTORY_READY_LABEL:-ready-for-agent}"');
+    expect(failure).toContain('grep -Fxq -- "$ready_label"');
     expect(failure).toContain("--add-label factory:blocked");
-    expect(failure).not.toContain("--add-label needs-human");
+    expect(failure).not.toContain("no owner action needed");
+    const escalation = failure.slice(failure.indexOf('if [ -n "$escalate" ]'));
+    expect(escalation).toContain("--add-label factory:blocked --add-label needs-human");
   });
   it("accepts the section headings in the casing the Change already uses", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
@@ -124,7 +130,7 @@ describe("repair publication follows validated work", () => {
   it("retries a mechanical round on its remaining budget instead of holding it for the owner", () => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
-    const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("if [ ! -f \"$HANDOFF_DIR/reply.md\" ]"));
+    const failure = publish.slice(publish.indexOf("# What failed decides who answers it"), publish.indexOf("if [ ! -f \"$HANDOFF_DIR/reply.md\" ]"));
     expect(failure).toContain("attempt.ts \"$PR\" review");
     expect(failure).toContain("factory:retry");
     expect(failure.indexOf("attempt.ts \"$PR\" review")).toBeLessThan(failure.indexOf("--add-label needs-human"));

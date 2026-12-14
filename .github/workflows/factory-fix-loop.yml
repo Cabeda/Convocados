@@ -108,9 +108,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
         with:
-          ref: v1.15.0
+          ref: v1.16.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -216,9 +216,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
         with:
-          ref: v1.15.0
+          ref: v1.16.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -319,9 +319,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
         with:
-          ref: v1.15.0
+          ref: v1.16.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -347,7 +347,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -521,9 +521,9 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
         with:
-          ref: v1.15.0
+          ref: v1.16.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -532,7 +532,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -548,6 +548,7 @@ jobs:
           HANDOFF_DIR: .factory-handoff
           ROUND_RESULT: ${{ needs.round.result }}
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
         run: |
           set -euo pipefail
           set +e
@@ -570,15 +571,35 @@ jobs:
                 url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
                 blocker="$(printf '%s' "$url" | grep -o '[0-9]*$')"
               fi
+              owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)')"
+              ready_label="${FACTORY_READY_LABEL:-ready-for-agent}"
+              # A blocker the picker can already see drains on its own; one that
+              # is not in the ready queue needs the owner to put it there
+              # (#2406: the park used to promise the owner need not act). An
+              # unreadable label list escalates rather than parking silently.
+              blocker_labels="$(gh issue view "$blocker" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')" || blocker_labels=""
+              if printf '%s\n' "$blocker_labels" | grep -Fxq -- "$ready_label"; then
+                pickup="**Queued for the factory.** #$blocker already carries \`$ready_label\`, so the factory resumes this Change on its own when it closes."
+                escalate=""
+              else
+                pickup="@$owner #$blocker is not in the ready queue: only you can label it \`$ready_label\`. Fix it, or label it so the factory can; until then this Change cannot move."
+                escalate=1
+              fi
               {
                 echo "<!-- factory:blocked-by:#$blocker -->"
-                echo "**Parked on an unrelated blocker.** This round cannot proceed until #$blocker is resolved; the work is retained, not lost. The factory resumes this Change on its own when #$blocker closes — no owner action needed."
+                echo "**Parked on an unrelated blocker.** This round cannot proceed until #$blocker is resolved; the work is retained, not lost. The factory resumes this Change on its own when #$blocker closes."
+                echo
+                echo "$pickup"
                 echo
                 echo "Blocked by #$blocker. Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               } > "$HANDOFF_DIR/decision.md"
               if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
               gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
-              gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked
+              if [ -n "$escalate" ]; then
+                gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human
+              else
+                gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked
+              fi
               exit 0
             fi
             # What failed decides who answers it. A round that died mechanically
