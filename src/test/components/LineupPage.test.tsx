@@ -130,6 +130,50 @@ describe("Manage lineup — the order", () => {
   });
 });
 
+describe("Manage lineup — swap, and Undo", () => {
+  const applyOrder = (s: ReturnType<typeof fakeServer>, playerIds: string[]) => {
+    s.state.event.players = playerIds.map((id) => s.state.event.players.find((p: Row) => p.id === id));
+  };
+  const rosterOrder = () => screen.getAllByRole("listitem").map((li) =>
+    within(li).getByRole("button", { name: /^Move .+ up$/ }).getAttribute("aria-label")?.replace(/^Move (.+) up$/, "$1"));
+
+  it("swaps a player across the split and offers Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({}, (s) => s.on("PUT", "/reorder-players", (c) => { applyOrder(s, c.body?.playerIds as string[]); return { ok: true }; }));
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "b", "c", "a"] });
+    expect(rosterOrder()).toEqual(["Duda", "Beto", "Cris", "Ana"]);
+    const toast = await screen.findByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Players swapped");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["a", "b", "c", "d"] });
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda"]));
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+  });
+
+  it("does not offer a player as their own swap partner", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    expect(await screen.findByRole("menuitem", { name: "Swap with Beto" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Swap with Ana" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+  });
+
+  it("says a failed swap in plain words and offers no Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({}, (s) => s.on("PUT", "/reorder-players", () => respond(400, { error: "playerIds must contain exactly the current players." })));
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda"]));
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+  });
+});
+
 describe("Manage lineup — arrows first, and a tap is never lost", () => {
   it("leads with the arrows: the hint says use them, or drag on a desktop", async () => {
     renderPage();

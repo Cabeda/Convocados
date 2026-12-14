@@ -32,8 +32,8 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const [confirm, setConfirm] = useState<{ player: Player; benchEmptyAfter: boolean; within48h: boolean } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [askingReset, setAskingReset] = useState(false);
-  /** The order before a reset, offered back for a minute. */
-  const [resetUndo, setResetUndo] = useState<string[] | null>(null);
+  /** An earlier order offered back for a minute after a reset or a swap. */
+  const [orderUndo, setOrderUndo] = useState<{ ids: string[]; message: string } | null>(null);
 
   // A poll that lands while the organizer's own change is in flight must not undo it.
   const writesRef = useRef({ active: 0, lastEnd: 0 });
@@ -113,26 +113,40 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     saveOrder(ids);
   };
 
+  const swap = (playerId: string, otherId: string) => {
+    const ids = [...orderRef.current];
+    const from = ids.indexOf(playerId);
+    const other = ids.indexOf(otherId);
+    if (from < 0 || other < 0 || from === other) return;
+    const previous = [...ids];
+    [ids[from], ids[other]] = [ids[other], ids[from]];
+    applyOrder(ids);
+    send(async () => {
+      await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
+      setOrderUndo({ ids: previous, message: t("ngOrderSwapped") });
+    });
+  };
+
   const reset = () => {
     setAskingReset(false);
     const previous = [...orderRef.current];
     send(async () => {
       await apiRequest("POST /api/events/{id}/reset-player-order", { params: { id: eventId } });
-      setResetUndo(previous);
+      setOrderUndo({ ids: previous, message: t("ngOrderReset") });
     });
   };
-  const undoReset = () => {
-    if (!resetUndo) return;
-    const ids = resetUndo;
-    setResetUndo(null);
+  const undoOrder = () => {
+    if (!orderUndo) return;
+    const ids = orderUndo.ids;
+    setOrderUndo(null);
     applyOrder(ids);
     saveOrder(ids);
   };
   useEffect(() => {
-    if (!resetUndo) return;
-    const id = setTimeout(() => setResetUndo(null), UNDO_WINDOW_MS);
+    if (!orderUndo) return;
+    const id = setTimeout(() => setOrderUndo(null), UNDO_WINDOW_MS);
     return () => clearTimeout(id);
-  }, [resetUndo]);
+  }, [orderUndo]);
 
   const setPosition = (name: string, position: string | null) =>
     send(() => apiRequest("PATCH /api/events/{id}/players", { params: { id: eventId }, body: { name, position } }));
@@ -192,11 +206,11 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       <>
         <ManageLineup
           players={event.players} maxPlayers={event.maxPlayers} positionsEnabled={!!event.positionsEnabled}
-          onMove={move} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
+          onMove={move} onSwap={swap} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
           onRemove={ask} error={error ?? removal.error} onDismissError={() => { setError(null); removal.clearError(); }}
         />
         {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
-        {resetUndo && <UndoToast message={t("ngOrderReset")} onUndo={undoReset} onDismiss={() => setResetUndo(null)} />}
+        {orderUndo && <UndoToast message={orderUndo.message} onUndo={undoOrder} onDismiss={() => setOrderUndo(null)} />}
       </>
     );
   }
