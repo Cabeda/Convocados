@@ -44,12 +44,11 @@ describe("recapPhase", () => {
     expect(phase({ role: "signedOut", seen: true })).toBe("strip");
   });
 
-  it.each(["benched", "absent"] as const)("gives a %s viewer the strip, never the full card", (role) => {
-    expect(phase({ role, taskCount: 0, seen: false })).toBe("strip");
-  });
-
-  it("gives an admin who did not play the full card while a task (add the score) is left", () => {
-    expect(phase({ role: "absent", taskCount: 1, seen: true })).toBe("full");
+  it.each(["benched", "absent"] as const)("hides the banner from a %s viewer even with tasks", (role) => {
+    expect(phase({ role, taskCount: 0, seen: false })).toBe("hidden");
+    expect(phase({ role, taskCount: 1, seen: true })).toBe("hidden");
+    expect(phase({ role, owesShare: true })).toBe("hidden");
+    expect(phase({ role, addScorePending: true, nextKickoff: new Date(NOW.getTime() + 2 * HOUR) })).toBe("hidden");
   });
 
   it("is hidden for a weekly event within 6h of the next kickoff", () => {
