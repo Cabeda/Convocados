@@ -46,9 +46,13 @@ export function drawStep(i: { hasTeams: boolean; count: number; max: number }): 
   return i.count < i.max ? "early" : "now";
 }
 
-/** The rating next to a name shows only for a balanced game, and only when the organizer has not hidden it. */
-export function showRatings(e: { balanced: boolean; hideEloInTeams: boolean }): boolean {
-  return e.balanced && !e.hideEloInTeams;
+/**
+ * The rating next to a name shows for a balanced game whose organizer has not hidden it — and always to
+ * the owner/admin while ELO is on, so the organizer can see the numbers behind a draw that looks uneven.
+ * (The ratings endpoint itself already refuses everyone else.)
+ */
+export function showRatings(e: { balanced: boolean; hideEloInTeams: boolean; eloEnabled?: boolean; isManager?: boolean }): boolean {
+  return (e.balanced && !e.hideEloInTeams) || !!(e.isManager && e.eloEnabled);
 }
 
 export type PlayAgainView = { kind: "manage" } | { kind: "ask"; owner: string | null };

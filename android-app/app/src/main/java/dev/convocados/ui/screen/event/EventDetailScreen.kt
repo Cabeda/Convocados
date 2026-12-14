@@ -527,8 +527,10 @@ class EventDetailViewModel @Inject constructor(
             val balance = runCatching { api.fetchBalance(eventId) }.getOrNull()
             // ADR 0025: co-play suggestions are owner/admin-only (server-gated).
             val ev = repository.getEventDetail(eventId).firstOrNull() ?: event.value
+            val isOwner = _user.value?.id != null && ev?.ownerId == _user.value?.id
+            val isManager = isOwner || following?.isAdmin == true
             val teamRatings = if (
-                ev?.eloEnabled == true && !ev.hideEloInTeams && ev.showCompetitiveData
+                ev?.eloEnabled == true && (isManager || (!ev.hideEloInTeams && ev.showCompetitiveData))
             ) {
                 runCatching {
                     api.fetchRatings(eventId).data.associate { it.name to it.rating }
@@ -536,7 +538,6 @@ class EventDetailViewModel @Inject constructor(
             } else {
                 null
             }
-            val isOwner = _user.value?.id != null && ev?.ownerId == _user.value?.id
             val coPlay = if (isOwner || following?.isAdmin == true)
                 runCatching { api.fetchEventSuggestions(eventId) }.getOrNull()?.suggestions ?: emptyList()
             else emptyList()
@@ -2095,7 +2096,7 @@ fun EventDetailScreen(
                                         viewerTeam = viewerTeamIndex(teams, ev.players, effectiveUser),
                                         viewerName = myPlayer?.name,
                                         canMove = canMoveTeams,
-                                        ratings = state.teamRatings?.takeIf { showRatings(ev.balanced, ev.hideEloInTeams) },
+                                        ratings = state.teamRatings?.takeIf { showRatings(ev.balanced, ev.hideEloInTeams, ev.eloEnabled, isOwner || ds.isAdmin) },
                                         positions = ev.players.mapNotNull { p -> p.position?.let { p.name to it } }.toMap(),
                                         playerIds = ev.players.associate { it.name to it.id },
                                         userIds = ev.players.mapNotNull { p -> p.userId?.let { p.name to it } }.toMap(),

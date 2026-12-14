@@ -42,7 +42,8 @@ interface Props {
  */
 export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOptions, children, adminActions }: Props) {
   const { t } = useLocale();
-  const teams = useTeamsState({ event, refetch, notify, failed: { teams: t("tbSaveFailed"), names: t("tbRenameFailed"), draw: t("somethingWentWrong") } });
+  const isManager = perms.isOwner || perms.isAdmin;
+  const teams = useTeamsState({ event, isManager, refetch, notify, failed: { teams: t("tbSaveFailed"), names: t("tbRenameFailed"), draw: t("somethingWentWrong") } });
   const matches = teams.matches;
   const hasTeams = !!matches && matches.length > 0;
   // The server's word decides when teams appear, not the copy this block keeps for a move in flight.
@@ -63,7 +64,7 @@ export function TeamsBlock({ event, perms, viewer, refetch, notify, count, rowOp
     const title = teamTitle(name, index);
     return title.custom ? title.name : t(index === 0 ? "tbTeam1" : "tbTeam2");
   };
-  const ratings = showRatings(event) ? teams.ratings : undefined;
+  const ratings = showRatings({ ...event, isManager }) ? teams.ratings : undefined;
   const crews = useMemo(() => {
     // Only when the server sent stakes for this lineup, and only the people it put in a crew.
     if (!stakes.hasLineups || !stakes.data) return undefined;

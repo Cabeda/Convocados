@@ -85,6 +85,13 @@ class TeamsLogicTest {
         assertFalse(showRatings(balanced = false, hideEloInTeams = false))
     }
 
+    @Test fun `ratings always show to the owner or admin while elo is on`() {
+        assertTrue(showRatings(balanced = true, hideEloInTeams = true, eloEnabled = true, isManager = true))
+        assertTrue(showRatings(balanced = false, hideEloInTeams = true, eloEnabled = true, isManager = true))
+        assertFalse(showRatings(balanced = true, hideEloInTeams = true, eloEnabled = false, isManager = true))
+        assertFalse(showRatings(balanced = true, hideEloInTeams = true, eloEnabled = true, isManager = false))
+    }
+
     @Test fun `the teams block is drawn only while the game is ahead or running`() {
         assertTrue(teamsBlockVisible(NextGamePhase.Open))
         assertTrue(teamsBlockVisible(NextGamePhase.Live))
