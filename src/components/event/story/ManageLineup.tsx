@@ -66,7 +66,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       {player.userId
         ? <PlayerAvatar userId={player.userId} name={player.name} image={player.image} size={24} clickable={false} />
         : <span title={t("anonymousPlayer")}><AnonymousPlayerIcon /></span>}
-      <Typography sx={{ flex: "1 1 4rem", minWidth: 0, ...typo.caption, overflowWrap: "anywhere" }}>
+      <Typography sx={{ flex: "1 1 4rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...typo.caption }}>
         {index < maxPlayers ? `${index + 1}. ` : `${index - maxPlayers + 1}. `}{player.name}
       </Typography>
       {positionsEnabled && (
@@ -87,7 +87,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
           {POSITIONS.map(([value, key]) => <MenuItem key={value} value={value}>{t(key)}</MenuItem>)}
         </TextField>
       )}
-      <Box sx={{ display: "flex", marginLeft: "auto" }}>
+      <Box data-testid="row-actions" sx={{ display: "flex", marginLeft: "auto", flex: "none" }}>
         <IconButton
           aria-label={t("ngManageSwapAria", { name: player.name })}
           title={t("ngManageSwapAria", { name: player.name })}

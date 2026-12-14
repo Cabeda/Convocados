@@ -18,6 +18,35 @@ import { deriveEventPermissions } from "~/lib/eventView";
 import { isGameEnded } from "~/lib/gameStatus";
 import { splitRoster } from "~/lib/rosterCapacity";
 
+type OrderTarget = { by: number } | { to: number };
+type OrderOp =
+  | { kind: "move"; playerId: string; target: OrderTarget }
+  | { kind: "swap"; playerId: string; otherId: string; version: number }
+  | { kind: "set"; ids: string[] }
+  | { kind: "reset"; version: number };
+
+/** Apply an order intent to a confirmed order without sending anything. */
+function applyOrderOp(base: string[], op: OrderOp): string[] | null {
+  if (op.kind === "reset") return null;
+  const ids = [...base];
+  if (op.kind === "move") {
+    const from = ids.indexOf(op.playerId);
+    const to = "by" in op.target ? from + op.target.by : op.target.to;
+    if (from < 0 || to < 0 || to >= ids.length || to === from) return null;
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    return ids;
+  }
+  if (op.kind === "swap") {
+    const from = ids.indexOf(op.playerId);
+    const other = ids.indexOf(op.otherId);
+    if (from < 0 || other < 0 || from === other) return null;
+    [ids[from], ids[other]] = [ids[other], ids[from]];
+    return ids;
+  }
+  const wanted = op.ids.filter((id) => base.includes(id));
+  return wanted.length === base.length && base.every((id) => wanted.includes(id)) ? wanted : null;
+}
+
 /** /events/[id]/lineup — the organizer's page for the list: order, positions, remove. Not part of the game page. */
 export default function LineupPage({ eventId }: { eventId: string }) {
   const { t, locale } = useLocale();
@@ -36,6 +65,8 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const [orderUndo, setOrderUndo] = useState<{ ids: string[]; message: string } | null>(null);
   // Bumped on every order or roster change so a swap/reset that resolves late cannot install a stale Undo.
   const orderUndoVersionRef = useRef(0);
+  // The last order the server confirmed; queued intents apply to it so a failed write cannot leak into the next.
+  const confirmedOrderRef = useRef<string[]>([]);
   const invalidateOrderUndo = () => {
     orderUndoVersionRef.current += 1;
     setOrderUndo(null);
@@ -56,7 +87,10 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       setFailed(false);
       setNotFound(false);
       setLocked(!!data.locked);
-      if (!data.locked) setEvent(data);
+      if (!data.locked) {
+        confirmedOrderRef.current = data.players.map((p) => p.id);
+        setEvent(data);
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) { setNotFound(true); setEvent(null); } else setFailed(true);
     } finally {
@@ -89,14 +123,17 @@ export default function LineupPage({ eventId }: { eventId: string }) {
 
   // Requests go out one after the other, in the order they were tapped, so the last tap is the one that stands.
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingOpsRef = useRef<OrderOp[]>([]);
   const send = (request: () => Promise<unknown>) => {
-    setError(null);
     const end = beginWrite();
-    chainRef.current = chainRef.current.then(request).then(() => true, () => false).then(async (ok) => {
-      if (!ok) setError(t("ngManageError"));
-      end();
-      await refetch();
-    });
+    chainRef.current = chainRef.current.then(async () => {
+      setError(null);
+      try {
+        await request();
+      } catch {
+        setError(t("ngManageError"));
+      }
+    }).then(async () => { end(); await refetch(); });
   };
 
   const applyOrder = (ids: string[]) => {
@@ -107,51 +144,78 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       return { ...e, players: ids.flatMap((id) => byId.get(id) ?? []) };
     });
   };
-  const saveOrder = (ids: string[]) => send(() => apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } }));
+  const recomputeOrder = () => {
+    const roster = new Set(orderRef.current);
+    let ids = confirmedOrderRef.current.filter((id) => roster.has(id));
+    for (const pending of pendingOpsRef.current) {
+      const next = applyOrderOp(ids, pending);
+      if (next) ids = next;
+    }
+    applyOrder(ids);
+  };
+  const enqueueOrder = (op: OrderOp) => {
+    pendingOpsRef.current.push(op);
+    const end = beginWrite();
+    const run = async () => {
+      setError(null);
+      try {
+        if (op.kind === "reset") {
+          const previous = [...confirmedOrderRef.current.filter((id) => orderRef.current.includes(id))];
+          await apiRequest("POST /api/events/{id}/reset-player-order", { params: { id: eventId } });
+          const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
+          confirmedOrderRef.current = data.players.map((p) => p.id);
+          if (orderUndoVersionRef.current === op.version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
+          return;
+        }
+        const base = confirmedOrderRef.current.filter((id) => orderRef.current.includes(id));
+        const previous = [...base];
+        const ids = applyOrderOp(base, op);
+        if (!ids) return;
+        await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
+        confirmedOrderRef.current = ids;
+        if (op.kind === "swap" && orderUndoVersionRef.current === op.version) {
+          setOrderUndo({ ids: previous, message: t("ngOrderSwapped") });
+        }
+      } catch {
+        setError(t("ngManageError"));
+      } finally {
+        pendingOpsRef.current = pendingOpsRef.current.filter((pending) => pending !== op);
+        recomputeOrder();
+      }
+    };
+    chainRef.current = chainRef.current.then(run).then(async () => { end(); await refetch(); });
+  };
 
-  const move = (playerId: string, target: { by: number } | { to: number }) => {
-    const ids = [...orderRef.current];
-    const from = ids.indexOf(playerId);
-    const to = "by" in target ? from + target.by : target.to;
-    if (from < 0 || to < 0 || to >= ids.length || to === from) return;
-    ids.splice(to, 0, ...ids.splice(from, 1));
+  const move = (playerId: string, target: OrderTarget) => {
+    const op: OrderOp = { kind: "move", playerId, target };
+    const ids = applyOrderOp(orderRef.current, op);
+    if (!ids) return;
     invalidateOrderUndo();
     applyOrder(ids);
-    saveOrder(ids);
+    enqueueOrder(op);
   };
 
   const swap = (playerId: string, otherId: string) => {
-    const ids = [...orderRef.current];
-    const from = ids.indexOf(playerId);
-    const other = ids.indexOf(otherId);
-    if (from < 0 || other < 0 || from === other) return;
-    const previous = [...ids];
-    [ids[from], ids[other]] = [ids[other], ids[from]];
+    const probe: OrderOp = { kind: "swap", playerId, otherId, version: 0 };
+    const ids = applyOrderOp(orderRef.current, probe);
+    if (!ids) return;
     invalidateOrderUndo();
-    const version = orderUndoVersionRef.current;
+    const op: OrderOp = { kind: "swap", playerId, otherId, version: orderUndoVersionRef.current };
     applyOrder(ids);
-    send(async () => {
-      await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
-      if (orderUndoVersionRef.current === version) setOrderUndo({ ids: previous, message: t("ngOrderSwapped") });
-    });
+    enqueueOrder(op);
   };
 
   const reset = () => {
     setAskingReset(false);
-    const previous = [...orderRef.current];
     invalidateOrderUndo();
-    const version = orderUndoVersionRef.current;
-    send(async () => {
-      await apiRequest("POST /api/events/{id}/reset-player-order", { params: { id: eventId } });
-      if (orderUndoVersionRef.current === version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
-    });
+    enqueueOrder({ kind: "reset", version: orderUndoVersionRef.current });
   };
   const undoOrder = () => {
     if (!orderUndo) return;
     const ids = orderUndo.ids;
     invalidateOrderUndo();
     applyOrder(ids);
-    saveOrder(ids);
+    enqueueOrder({ kind: "set", ids });
   };
   useEffect(() => {
     if (!orderUndo) return;
