@@ -16,7 +16,7 @@ import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { createLogger } from "../../../../../lib/logger.server";
-import { isSettledGameParticipant } from "../../../../../lib/participants.server";
+import { isSettledGameParticipant, settledGameId, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
 import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
 import { getGameSettlement, settlementPaymentsSnapshot, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
@@ -139,11 +139,22 @@ export const GET: APIRoute = async ({ params, request }) => {
     // The replay deltas are derived from the same durable lineups the roster
     // read serves, so a purged/merged name cannot survive in eloUpdates.
     let eloUpdates = null;
+    // The occurrence's Game through the shared chooser: a kickoff edit
+    // re-times the Game away from its history's dateTime, so a dateTime
+    // lookup would serve the frozen snapshot for a drifted occurrence.
+    const sourceGameId = await settledGameId(event, gh);
     if (!hideCompetitive) {
       const historyRows = await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } });
+      const gameIdByHistory = await settledGameIdsByOccurrence(
+        historyRows.map((h) => ({
+          key: h.id,
+          event,
+          latestHistory: { id: h.id, teamsSnapshot: h.teamsSnapshot, dateTime: h.dateTime, createdAt: h.createdAt },
+        })),
+      );
       const served = await servedTeamsSnapshots(
         eventId,
-        historyRows.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+        historyRows.map((h) => ({ key: h.id, gameId: gameIdByHistory.get(h.id) ?? null, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
       );
       eloUpdates = computeHistoryDeltas(
         historyRows.map((h) => ({ ...h, teamsSnapshot: served.get(h.id) ?? null })),
@@ -152,11 +163,12 @@ export const GET: APIRoute = async ({ params, request }) => {
     }
     // Resolve the source Game (same occurrence) so payments read from the
     // durable GamePayment rows instead of the stale legacy snapshot.
-    const sourceGame = await prisma.game.findFirst({
-      where: { eventId, dateTime: gh.dateTime },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, status: true },
-    });
+    const sourceGame = sourceGameId
+      ? await prisma.game.findFirst({
+          where: { id: sourceGameId, eventId },
+          select: { id: true, status: true },
+        })
+      : null;
     const paymentConfig = sourceGame?.status === "played" && canReadFinances
       ? await getGameSettlement(eventId, sourceGame.id)
       : null;
@@ -443,7 +455,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     servedPatchSnapshots(
       params.id!,
       row,
-      mirrorGame?.id,
+      // Read projection only: when the write mirror (by id/dateTime) found
+      // no Game, a kickoff edit may still have re-timed this occurrence's
+      // Game — resolve it through the chooser so the response serves the
+      // durable roll, not the frozen snapshot. The write mirror above is
+      // unchanged.
+      mirrorGame?.id ?? (await settledGameId(event, row)),
       isOwner || isAdmin || await canReadEventFinances(request, event, session.user.id),
     );
 
