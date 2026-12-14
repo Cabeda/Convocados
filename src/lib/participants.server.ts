@@ -1,5 +1,5 @@
 import { prisma, type Prisma } from "./db.server";
-import { namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
+import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import { occurrenceRoster } from "./gameRoster.server";
 import { parseTeamsSnapshot } from "./gameSnapshot";
@@ -93,10 +93,14 @@ function prevHistoryCutoff(
  * strictly between it and the Event's current time for a forward edit, or
  * before it for a backward edit. That stays true after the series advances:
  * the re-timed Game becomes the played one and `currentGameId` moves on to
- * the next occurrence. But a single Game in the forward interval is not
- * enough on its own — a snapshot-only older history would otherwise adopt a
- * later occurrence's played Game sitting at that later history's own time —
- * so a later history claiming a Game vetoes the adoption (below). Never
+ * the next occurrence. A forward candidate therefore counts only in the
+ * interval up to the next genuine later history — a snapshot-only older
+ * history's next genuine history is the later occurrence itself, whose Game
+ * sits at that history's time and so never enters the interval, while a
+ * drifted occurrence's own Game sits before it however many advances have
+ * passed. The advance's outgoing duplicate (created after the fresh Game
+ * the advance made, at the outgoing Game's moved time) is not a genuine
+ * later history, snapshot or no snapshot. Never
  * adopt a Game the occurrence did not point to (issue #658): the current
  * Game is adopted only while no snapshot history was materialised after this
  * occurrence's own history, which is what an advance past it looks like.
@@ -129,43 +133,52 @@ function chooseOccurrenceGame(
   if (movedBackward.length === 1) return movedBackward[0].id;
   if (movedBackward.length > 1) return null;
 
-  // Forward re-timing: after the series advances, the advance's own outgoing
-  // snapshot is a LATER history than this occurrence, so a guard placed above
-  // this branch would null the chooser before the moved Game (single Game in
-  // (occurrence, current event time)) is ever considered. The interval is
-  // exclusive of the current Game's time, so an older normal history still
-  // cannot adopt the next occurrence's Game (issue #658).
+  // Forward re-timing: the moved Game sits in (occurrence, current event
+  // time), but so does every later occurrence's Game once the series has
+  // advanced past it. What separates this occurrence's Game is the next
+  // GENUINE later history: only Games before it can belong here. A genuine
+  // later occurrence claims its own Game (at its history's time, excluded by
+  // the strict bound), a snapshot-only older row therefore finds no
+  // candidate, and a drifted occurrence keeps its Game after any number of
+  // advances because later Games sit at or after that next history. The
+  // advance's outgoing duplicate is not genuine: the advance creates the
+  // fresh next Game first and materialises its snapshot at the outgoing
+  // (moved) time afterwards, so a history created after the earliest Game
+  // following it is that duplicate — whatever snapshot it carries, which in
+  // production is the teamResults lineup, not a blank.
   const movedForward = forEvent.filter(
     (g) =>
       g.dateTime.getTime() > occurrenceDt.getTime() &&
       g.dateTime.getTime() < event.dateTime.getTime(),
   );
-  if (movedForward.length === 1) {
-    // Never cross a later played occurrence. A later history claims the
-    // candidate Game when it sits at or before the Game's time — the normal
-    // later occurrence (`H2` at its Game's own dateTime) as much as a
-    // predecessor whose later history sits before a forward-moved Game — so
-    // a snapshot-only older row stays on its own snapshot bridge instead of
-    // adopting that Game's roster. The one later row that does not claim it
-    // is the advance's outgoing snapshot at the moved Game's time carrying
-    // no lineup: that row is this occurrence's own duplicate, materialised
-    // by the advance that created the current Game (hence after it), not a
-    // separate occurrence.
-    const candidate = movedForward[0];
-    const movedAt = candidate.dateTime.getTime();
-    const current = forEvent.find((g) => g.id === event.currentGameId);
-    const claimingLater = histories.some((h) => {
-      if (h.dateTime.getTime() <= occurrenceDt.getTime()) return false;
-      const isAdvanceDuplicate = h.dateTime.getTime() === movedAt
-        && !h.teamsSnapshot?.trim()
-        && (!current || h.createdAt.getTime() > current.createdAt.getTime());
-      return !isAdvanceDuplicate;
-    });
-    return claimingLater ? null : candidate.id;
+  if (movedForward.length > 0) {
+    const isAdvanceDuplicate = (h: OccurrenceHistoryRow): boolean => {
+      let successor: OccurrenceGameRow | null = null;
+      for (const g of forEvent) {
+        if (g.dateTime.getTime() <= h.dateTime.getTime()) continue;
+        if (
+          !successor ||
+          g.dateTime.getTime() < successor.dateTime.getTime() ||
+          (g.dateTime.getTime() === successor.dateTime.getTime() &&
+            g.createdAt.getTime() < successor.createdAt.getTime())
+        ) {
+          successor = g;
+        }
+      }
+      return !!successor && h.createdAt.getTime() > successor.createdAt.getTime();
+    };
+    let nextGenuineAt = Infinity;
+    for (const h of histories) {
+      const t = h.dateTime.getTime();
+      if (t <= occurrenceDt.getTime() || isAdvanceDuplicate(h)) continue;
+      nextGenuineAt = Math.min(nextGenuineAt, t);
+    }
+    const unclaimed = movedForward.filter((g) => g.dateTime.getTime() < nextGenuineAt);
+    // Exactly one unclaimed Game is this occurrence's; none means every
+    // candidate belongs to a later genuine occurrence, and more than one
+    // cannot be attributed — both stay on the snapshot bridge.
+    return unclaimed.length === 1 ? unclaimed[0].id : null;
   }
-  // More than one Game between the history and the current occurrence: the
-  // history cannot be attributed to one of them, so stay on the snapshot bridge.
-  if (movedForward.length > 1) return null;
 
   // A history with a later history after it was superseded by the series
   // advancing. Only a re-timed *latest* occurrence may adopt a Game that is
@@ -294,9 +307,8 @@ async function settledGameEventPlayer(
       where: activeParticipantsWhere(game.id),
       select: { team: true, eventPlayer: { select: { id: true, name: true, userId: true } } },
     });
-    const frozenNames = new Set(
-      (latestHistory?.lineupNames ?? namesFromTeamsSnapshot(latestHistory?.teamsSnapshot)).map(normalizeName),
-    );
+    const frozenExactNames = latestHistory?.lineupNames ?? namesFromTeamsSnapshot(latestHistory?.teamsSnapshot);
+    const frozenNames = new Set(frozenExactNames.map(normalizeName));
     const drawn = authorizedDrawnParticipants(
       {
         gameId: game.id,
@@ -304,6 +316,7 @@ async function settledGameEventPlayer(
         participants: gameParticipants,
         legacyNames: frozenNames,
         frozenNames,
+        frozenExactNames,
         linked: [],
         paymentUserIds: new Set<string>(),
         payerUserIds: new Set<string>(),
@@ -476,25 +489,6 @@ async function resolveOccurrenceGames(
 }
 
 /**
- * The players a settled Game drew, as names: its durable team assignments
- * when present. A Game whose rows carry no team (a live roster that was
- * never drawn) falls back to the frozen names to separate the drawn players
- * from the bench. Authorization seats use the row-based
- * `authorizedDrawnParticipants` below; this name-set form remains the
- * durable-roll reading `drawnParticipants` filters by.
- */
-function playedNamesFromDurableRoster<T extends { team: string | null; eventPlayer: { name: string } }>(
-  roster: T[],
-  teamsSnapshot: string | null | undefined,
-): Set<string> {
-  const drawn = roster.filter((p) => !!p.team?.trim());
-  if (drawn.length > 0) return new Set(drawn.map((p) => normalizeName(p.eventPlayer.name)));
-  const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
-  if (names.size > 0) return names;
-  return new Set(roster.map((p) => normalizeName(p.eventPlayer.name)));
-}
-
-/**
  * The participants actually drawn into the settled teams. Being on the roster
  * is not the same as having played: a settled lineup is the authority, and the
  * single and batched lookups must apply that rule identically.
@@ -509,18 +503,33 @@ function drawnParticipants(
   if (roster.gameId && roster.durable) {
     return drawnFromDurableRoster(roster.participants, teamsSnapshot);
   }
-  const names = new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
-  if (names.size === 0) return roster.participants;
-  return roster.participants.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+  const snapshotNames = namesFromTeamsSnapshot(teamsSnapshot);
+  if (snapshotNames.length === 0) return roster.participants;
+  const admitted = new Set(
+    drawnNamesFromSnapshot(roster.participants.map((p) => p.eventPlayer.name), snapshotNames),
+  );
+  return roster.participants.filter((p) => admitted.has(p.eventPlayer.name));
 }
 
+/**
+ * The players a settled Game drew, as rows: its durable team assignments
+ * when present (the assigned rows themselves, never a name set a
+ * case-variant namesake could collide into). A Game whose rows carry no
+ * team falls back to the frozen names, matched exact-case first, to
+ * separate the drawn players from the bench.
+ */
 function drawnFromDurableRoster<T extends { team: string | null; eventPlayer: { name: string } }>(
   roster: T[],
   teamsSnapshot: string | null | undefined,
 ): T[] {
-  const names = playedNamesFromDurableRoster(roster, teamsSnapshot);
-  if (names.size === 0) return roster;
-  return roster.filter((p) => names.has(normalizeName(p.eventPlayer.name)));
+  const assigned = roster.filter((p) => !!p.team?.trim());
+  if (assigned.length > 0) return assigned;
+  const snapshotNames = namesFromTeamsSnapshot(teamsSnapshot);
+  if (snapshotNames.length === 0) return roster;
+  const admitted = new Set(
+    drawnNamesFromSnapshot(roster.map((p) => p.eventPlayer.name), snapshotNames),
+  );
+  return roster.filter((p) => admitted.has(p.eventPlayer.name));
 }
 
 /**
@@ -541,16 +550,21 @@ function authorizedDrawnParticipants(
   if (assigned.length > 0) return assigned;
   // No side assigned: the frozen names separate drawn players from the
   // bench, restricted to durable rows (the caller's resolved lineup counts
-  // as those names when it carried them). A *complete* frozen lineup that
-  // matches no durable row means nobody on the roll was drawn; an
-  // incomplete snapshot cannot name the lineup, so the whole never-drawn
-  // roll stands. The same rule `occurrenceRoster` displays, so the seat
-  // and the ballot cannot disagree on a never-drawn roster.
-  const frozen = roster.frozenNames.size > 0
-    ? roster.frozenNames
-    : new Set(namesFromTeamsSnapshot(teamsSnapshot).map(normalizeName));
-  if (frozen.size === 0) return roster.participants;
-  const inFrozen = roster.participants.filter((p) => frozen.has(normalizeName(p.eventPlayer.name)));
+  // as those names when it carried them), matched exact-case first so an
+  // undrawn case-variant namesake (SAM beside drawn Sam) keeps no seat. A
+  // *complete* frozen lineup that matches no durable row means nobody on
+  // the roll was drawn; an incomplete snapshot cannot name the lineup, so
+  // the whole never-drawn roll stands. The same rule `occurrenceRoster`
+  // displays, so the seat and the ballot cannot disagree on a never-drawn
+  // roster.
+  const frozenExact = roster.frozenExactNames.length > 0
+    ? roster.frozenExactNames
+    : namesFromTeamsSnapshot(teamsSnapshot);
+  if (frozenExact.length === 0) return roster.participants;
+  const admitted = new Set(
+    drawnNamesFromSnapshot(roster.participants.map((p) => p.eventPlayer.name), frozenExact),
+  );
+  const inFrozen = roster.participants.filter((p) => admitted.has(p.eventPlayer.name));
   const completeFrozen = parseTeamsSnapshot(teamsSnapshot ?? null) !== null;
   return inFrozen.length > 0 || completeFrozen ? inFrozen : roster.participants;
 }
@@ -583,6 +597,8 @@ interface SettledOccurrenceRoster {
   legacyNames: Set<string>;
   /** Frozen names (or the caller's resolved lineup), for the no-side fallback. */
   frozenNames: Set<string>;
+  /** The same frozen names with their exact case, to disambiguate a case-variant namesake. */
+  frozenExactNames: string[];
   linked: Array<{ id: string; name: string; userId: string | null }>;
   /** Accounts linked to a row on this Game's payment roll (`includePayments`). */
   paymentUserIds: Set<string>;
@@ -681,6 +697,7 @@ async function settledOccurrenceRosters(
       participants: gameId ? participantsByGame.get(gameId) ?? [] : [],
       legacyNames: new Set(legacy.map(normalizeName)),
       frozenNames: new Set(frozen.map(normalizeName)),
+      frozenExactNames: frozen,
       linked: linkedByEvent.get(o.event.id) ?? [],
       paymentUserIds: (gameId && paymentUserIdsByGame.get(gameId)) || new Set<string>(),
       payerUserIds: (gameId && payerUserIdsByGame.get(gameId)) || new Set<string>(),

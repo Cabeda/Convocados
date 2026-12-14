@@ -1,6 +1,7 @@
 import { prisma } from "./db.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
 import { settledGameEligibleVotersByOccurrence, settledGamePlayersByOccurrence } from "./participants.server";
+import { normalizeName } from "./snapshotParticipants";
 
 export interface MvpSummary {
   mvp: { playerId: string; playerName: string; voteCount: number }[] | null;
@@ -79,17 +80,27 @@ export async function buildMvpSummaries(
         select: { id: true, name: true },
       })
     : [];
-  const playerByName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
   // Vote rows are keyed by the endpoint's resolution (Player id, else
   // EventPlayer id, else name:) — resolve both or tallies for
-  // EventPlayer-only participants land on no ballot entry.
+  // EventPlayer-only participants land on no ballot entry. Resolution is
+  // exact-case first, normalized only when it resolves to exactly one row:
+  // a lowercase-keyed map collapses two drawn case-variant participants
+  // (Sam, SAM) into one entry carrying the merged tally.
+  const byExactAndUnique = <T extends { id: string; name: string }>(rows: T[]) => {
+    const exact = new Map(rows.map((p) => [p.name, p]));
+    const counts = new Map<string, number>();
+    for (const p of rows) counts.set(normalizeName(p.name), (counts.get(normalizeName(p.name)) ?? 0) + 1);
+    const unique = new Map(rows.filter((p) => counts.get(normalizeName(p.name)) === 1).map((p) => [normalizeName(p.name), p]));
+    return (name: string): T | undefined => exact.get(name) ?? unique.get(normalizeName(name));
+  };
+  const resolvePlayer = byExactAndUnique(players);
   const eventPlayers = nameList.length
     ? await prisma.eventPlayer.findMany({
         where: { eventId: event.id, name: { in: nameList } },
         select: { id: true, name: true },
       })
     : [];
-  const eventPlayerByName = new Map(eventPlayers.map((p) => [p.name, p]));
+  const resolveEventPlayer = byExactAndUnique(eventPlayers);
 
   // Same eligible-voter seam as the post-game banner and GET …/mvp.
   const voterCountByEntry = await settledGameEligibleVotersByOccurrence(
@@ -177,8 +188,8 @@ export async function buildMvpSummaries(
     for (const n of names) {
       // Dedupe by resolved id, not normalized name: two drawn case-variant
       // accounts (Sam, SAM) are separate participants.
-      const match = playerByName.get(n.toLowerCase());
-      const id = match ? match.id : (eventPlayerByName.get(n)?.id ?? `name:${n}`);
+      const match = resolvePlayer(n);
+      const id = match ? match.id : (resolveEventPlayer(n)?.id ?? `name:${n}`);
       if (seen.has(id)) continue;
       seen.add(id);
       participants.push({ id, name: match?.name ?? n, voteCount: tallyByName.get(id) ?? 0 });
@@ -191,7 +202,7 @@ export async function buildMvpSummaries(
     if (viewerPlayer) {
       let voterIds = sessionPlayerIds;
       if (voterIds.length === 0) {
-        const player = playerByName.get(viewerPlayer.name.toLowerCase());
+        const player = resolvePlayer(viewerPlayer.name);
         if (player) voterIds = [player.id];
       }
       if (voterIds.length > 0) {

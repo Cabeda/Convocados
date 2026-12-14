@@ -9,7 +9,7 @@ import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type Vie
 import { summarizePayments } from "./paymentSummary";
 import { occurrenceRoster } from "./gameRoster.server";
 import type { SnapshotTeams } from "./gameSnapshot";
-import { findViewerName, isNameInList } from "./snapshotParticipants";
+import { findViewerName, isNameInList, normalizeName } from "./snapshotParticipants";
 import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 import type { PaymentMethod } from "./paymentMethods";
@@ -497,7 +497,7 @@ export async function computePostGameStatus(
     lastGameDateTime: latestHistory
       ? latestHistory.dateTime.toISOString()
       : gameEnded ? event.dateTime.toISOString() : null,
-    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames) : null,
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false) : null,
     lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };
@@ -516,9 +516,35 @@ async function collectorPaymentMethods(
   }
 }
 
-/** The index of the team (0 = score one) whose drawn lineup contains any of `names`, or null. */
-function viewerTeamIndex(teams: SnapshotTeams | null, names: readonly string[]): 0 | 1 | null {
+/**
+ * The index of the team (0 = score one) whose drawn lineup contains any of
+ * `names`, or null. With no Game row the frozen snapshot is the only record
+ * and the viewer's name matches it case-insensitively, as before. On a
+ * durable Game, exact-case wins first and a normalized match counts only
+ * when the viewer's own roster spelling is among who played
+ * (`playedNames`) and it resolves to exactly one lineup player — so an
+ * undrawn case-variant namesake (SAM beside drawn Sam) is not placed on
+ * Sam's side while `isPlayer` says he did not play.
+ */
+function viewerTeamIndex(
+  teams: SnapshotTeams | null,
+  names: readonly string[],
+  playedNames: readonly string[] = [],
+  fromGame = false,
+): 0 | 1 | null {
   if (!teams) return null;
-  const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
-  return idx === 0 || idx === 1 ? idx : null;
+  if (!fromGame) {
+    const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
+    return idx === 0 || idx === 1 ? idx : null;
+  }
+  const exactIdx = teams.findIndex((team) => team.players.some((p) => names.includes(p)));
+  if (exactIdx === 0 || exactIdx === 1) return exactIdx;
+  if (!names.some((n) => playedNames.includes(n))) return null;
+  const matches: number[] = [];
+  teams.forEach((team, ti) => {
+    for (const p of team.players) {
+      if (names.some((n) => normalizeName(n) === normalizeName(p))) matches.push(ti);
+    }
+  });
+  return matches.length === 1 && (matches[0] === 0 || matches[0] === 1) ? matches[0] : null;
 }

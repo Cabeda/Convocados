@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
-import { namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
+import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import type { LeaderboardGame } from "./leaderboard";
 import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
@@ -78,8 +78,10 @@ function playedFromGame(
       .filter((name): name is string => !!name),
   )];
   if (assignedNames.length > 0) return { playedNames: assignedNames, teams: null };
-  const frozenNameSet = new Set(namesFromTeamsSnapshot(frozen).map(normalizeName));
-  const inSnapshot = rosterNames.filter((name) => frozenNameSet.has(normalizeName(name)));
+  // Exact-case names its own row; a normalized match counts only when it
+  // resolves to one roster row, so an undrawn case-variant namesake (SAM
+  // beside drawn Sam) never enters the ballot through the snapshot.
+  const inSnapshot = drawnNamesFromSnapshot(rosterNames, namesFromTeamsSnapshot(frozen));
   const frozenTeams = parseTeamsSnapshot(frozen);
   // A *complete* frozen lineup is a credible drawn record even when it
   // matches no durable row (the roster row was never drawn): nobody on the
@@ -334,24 +336,54 @@ export function teamsSnapshotFromGame(
   // predates the team sync, or the event-level reconstruction): the frozen
   // snapshot's team per name, still restricted to durable rows so a purged
   // or merged-away name cannot come back through it.
-  const frozenTeamByName = new Map<string, string>();
+  // Borrowed grouping is matched exact-case first (Sam's frozen side is
+  // Sam's, never the undrawn namesake SAM's); a normalized match counts
+  // only when the frozen copy names that normalized name once.
+  const frozenTeamByExactName = new Map<string, string>();
+  const frozenTeamByUniqueNormalized = new Map<string, string>();
   const frozenTeamOrder: string[] = [];
+  const frozenPlayerNames: string[] = [];
   if (frozenSnapshot) {
     try {
       const teams = JSON.parse(frozenSnapshot) as Array<{ team?: string; players?: Array<{ name?: string }> }>;
       if (Array.isArray(teams)) {
+        const frozenPlayers: Array<{ name: string; team: string }> = [];
         for (const team of teams) {
           const teamName = team.team?.trim();
           if (!teamName) continue;
           if (!frozenTeamOrder.includes(teamName)) frozenTeamOrder.push(teamName);
           for (const player of team.players ?? []) {
-            const key = normalizeName(player.name);
-            if (key && !frozenTeamByName.has(key)) frozenTeamByName.set(key, teamName);
+            if (typeof player.name !== "string" || !player.name.trim()) continue;
+            frozenPlayers.push({ name: player.name.trim(), team: teamName });
+            frozenPlayerNames.push(player.name.trim());
+            if (!frozenTeamByExactName.has(player.name.trim())) {
+              frozenTeamByExactName.set(player.name.trim(), teamName);
+            }
           }
+        }
+        const normalizedCounts = new Map<string, number>();
+        for (const p of frozenPlayers) {
+          const key = normalizeName(p.name);
+          normalizedCounts.set(key, (normalizedCounts.get(key) ?? 0) + 1);
+        }
+        for (const p of frozenPlayers) {
+          const key = normalizeName(p.name);
+          if (normalizedCounts.get(key) === 1) frozenTeamByUniqueNormalized.set(key, p.team);
         }
       }
     } catch { /* malformed frozen copy: no grouping to borrow */ }
   }
+  const frozenTeamFor = (name: string): string | undefined =>
+    frozenTeamByExactName.get(name) ?? frozenTeamByUniqueNormalized.get(normalizeName(name));
+  // Which durable rows the frozen copy drew at all, by the shared rule: a
+  // normalized match is unique among ROSTER rows, so SAM beside Sam is not
+  // admitted merely because the frozen copy names "sam" once.
+  const frozenAdmitted = new Set(
+    drawnNamesFromSnapshot(
+      game.participants.map((p) => p.eventPlayer.name?.trim() ?? "").filter(Boolean),
+      frozenPlayerNames,
+    ),
+  );
 
   const hasDrawn = game.participants.some((p) => p.team?.trim());
   const groups = new Map<string, Array<{ name: string; order: number; slot: number | null }>>();
@@ -366,8 +398,9 @@ export function teamsSnapshotFromGame(
     let team = p.team?.trim();
     if (!team) {
       if (hasDrawn) continue;
-      team = frozenTeamByName.get(normalizeName(name)) ?? game.teamOneName?.trim() ?? "Team 1";
-      if (frozenTeamByName.size > 0 && !frozenTeamByName.has(normalizeName(name))) continue;
+      const frozenTeam = frozenTeamFor(name);
+      team = frozenTeam ?? game.teamOneName?.trim() ?? "Team 1";
+      if (frozenTeamByExactName.size > 0 && !frozenAdmitted.has(name)) continue;
     }
     const rows = groups.get(team) ?? [];
     rows.push({ name, order: p.order, slot: p.slot });

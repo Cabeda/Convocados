@@ -292,6 +292,27 @@ describe("servedTeamsSnapshot", () => {
       { team: "Gunas", players: [{ name: "Bruno", order: 1, slot: null }] },
     ]);
   });
+
+  it("does not serve an undrawn case-variant namesake from the borrowed grouping", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Sam", 0);
+    await addParticipant(game.id, event.id, "SAM", 1);
+    await addParticipant(game.id, event.id, "Kim", 2);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Foxes", players: [{ name: "Sam", order: 0 }] },
+        { team: "Lions", players: [{ name: "Kim", order: 2 }] },
+      ]),
+    });
+
+    const names = (JSON.parse(served ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+      .flatMap((team) => team.players.map((p) => p.name));
+    expect(names).toEqual(["Sam", "Kim"]);
+  });
 });
 
 describe("calculateAttendance with injected roster names", () => {

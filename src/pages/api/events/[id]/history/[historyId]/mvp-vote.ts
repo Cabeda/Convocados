@@ -5,7 +5,7 @@ import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
 import { settledGameId, settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
-import { isNameInList } from "../../../../../../lib/snapshotParticipants";
+import { normalizeName } from "../../../../../../lib/snapshotParticipants";
 
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
@@ -109,6 +109,13 @@ export const POST: APIRoute = async ({ params, request }) => {
     const targetEventPlayer = !targetPlayer
       ? await prisma.eventPlayer.findFirst({ where: { id: votedForPlayerId, eventId: params.id } })
       : null;
+    // A legacy Player target is the same account as its linked EventPlayer
+    // row in this event: that row, not the Player's name, decides whether
+    // the target played — the normalized-name fallback would admit an
+    // undrawn case-variant namesake (Sam drawn, SAM undrawn).
+    const targetRow = targetEventPlayer ?? (targetPlayer?.userId
+      ? await prisma.eventPlayer.findFirst({ where: { eventId: params.id, userId: targetPlayer.userId } })
+      : null);
     if (!targetPlayer && !targetEventPlayer) {
       return Response.json({ error: "Target player not found in this event." }, { status: 400 });
     }
@@ -116,24 +123,27 @@ export const POST: APIRoute = async ({ params, request }) => {
     targetPlayerName = targetPlayer?.name ?? targetEventPlayer!.name;
     // The ID path must obey the same rule as the name path: a roster row that
     // was never drawn did not play, so it is not a candidate (mrcokrf9). For
-    // an EventPlayer target the check is row-based — its own participant row
-    // must be drawn — because the normalized-name check admits an undrawn
-    // case-variant namesake (Sam drawn, SAM undrawn: normalized names collide).
-    // A legacy Player target with no settled-game row keeps the name fallback.
-    if (targetEventPlayer && roster.gameId) {
+    // a row-backed target the check is row-based — its own participant row
+    // must be drawn. On a no-side Game the drawn rows are exactly those the
+    // resolved ballot names, matched exact-case (rosterNames are roster
+    // spellings), so a namesake row cannot slip in by normalized name. A
+    // legacy Player with no linked row in this event keeps an exact-name
+    // fallback: its own spelling must be on the ballot.
+    if (targetRow && roster.gameId) {
       const rows = await prisma.gameParticipant.findMany({
         where: { gameId: roster.gameId },
         select: { team: true, status: true, archivedAt: true, eventPlayerId: true, eventPlayer: { select: { name: true } } },
       });
       const active = rows.filter((r) => r.status !== "pending" && !r.archivedAt);
       const assigned = active.filter((r) => r.team?.trim());
+      const playedNames = new Set(rosterNames);
       const drawnIds = assigned.length > 0
         ? new Set(assigned.map((r) => r.eventPlayerId))
-        : new Set(active.filter((r) => isNameInList(rosterNames, r.eventPlayer.name)).map((r) => r.eventPlayerId));
-      if (!drawnIds.has(targetEventPlayer.id)) {
+        : new Set(active.filter((r) => playedNames.has(r.eventPlayer.name)).map((r) => r.eventPlayerId));
+      if (!drawnIds.has(targetRow.id)) {
         return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
       }
-    } else if (rosterNames.length > 0 && !isNameInList(rosterNames, targetPlayerName)) {
+    } else if (rosterNames.length > 0 && !rosterNames.includes(targetPlayerName)) {
       return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
     }
 
@@ -148,9 +158,15 @@ export const POST: APIRoute = async ({ params, request }) => {
     if (!nameToVoteFor || rosterNames.length === 0) {
       return Response.json({ error: "Target player not found." }, { status: 400 });
     }
-    const match = rosterNames.find(
-      (n) => n.toLowerCase() === nameToVoteFor.toLowerCase(),
+    // Exact-case names its own ballot entry; a normalized match counts only
+    // when it resolves to exactly one played name, so a typed name cannot
+    // land on an ambiguous case-variant pair. The stored vote carries the
+    // matched spelling, never the typed one.
+    const exactMatch = rosterNames.find((n) => n === nameToVoteFor);
+    const normalizedMatches = rosterNames.filter(
+      (n) => normalizeName(n) === normalizeName(nameToVoteFor),
     );
+    const match = exactMatch ?? (normalizedMatches.length === 1 ? normalizedMatches[0] : undefined);
     if (!match) {
       return Response.json({ error: "Target player not found in this game." }, { status: 400 });
     }

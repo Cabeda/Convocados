@@ -101,6 +101,38 @@ export function isNameInList(
 }
 
 /**
+ * The roster names a frozen snapshot drew, disambiguating a case collision.
+ * An exact-case match names its own row (Sam in the snapshot is the row
+ * spelled Sam, never the undrawn namesake SAM on another account); a
+ * normalized match counts only when it resolves to exactly one roster row,
+ * so a single participant renamed in case alone is still admitted while an
+ * ambiguous collision admits neither. Returns roster spellings, in roster
+ * order.
+ */
+export function drawnNamesFromSnapshot(
+  rosterNames: readonly string[],
+  snapshotNames: readonly string[],
+): string[] {
+  const admitted = new Set<number>();
+  for (const snapshotName of snapshotNames) {
+    if (!snapshotName?.trim()) continue;
+    const exact = rosterNames
+      .map((name, i) => (name?.trim() === snapshotName.trim() ? i : -1))
+      .filter((i) => i >= 0);
+    if (exact.length > 0) {
+      for (const i of exact) admitted.add(i);
+      continue;
+    }
+    const needle = normalizeName(snapshotName);
+    const normalized = rosterNames
+      .map((name, i) => (normalizeName(name) === needle ? i : -1))
+      .filter((i) => i >= 0);
+    if (normalized.length === 1) admitted.add(normalized[0]);
+  }
+  return rosterNames.filter((_, i) => admitted.has(i));
+}
+
+/**
  * The entry of `roster` that any of the viewer's names points at (the roster's own spelling), or null.
  * `viewerNames` is the server-resolved list from `viewerRosterNames`, never a client-supplied name.
  */
