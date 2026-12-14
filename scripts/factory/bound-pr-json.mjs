@@ -1,0 +1,1 @@
+../../.factory-runtime/scripts/factory/bound-pr-json.mjs

@@ -126,7 +126,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@862d0489ca57ee1c5abfa69d4b3ac18755a60a6d");
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@ade1cfe97d07710ac11d9e2db5adf15c5042f21a");
   });
 });
 

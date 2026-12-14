@@ -18,7 +18,8 @@ describe("repair routing before the PR lock", () => {
     expect(ledgerRuns(event, "")).toBe(false);
     expect(workflow.jobs.pick.permissions).toEqual({ contents: "read", issues: "read", "pull-requests": "read" });
     expect(workflow.jobs.kick.needs).toBe("pick");
-    expect(workflow.jobs.kick.steps[0].env.PR).toContain("needs.pick.outputs.pr");
+    const dispatch = workflow.jobs.kick.steps.find((s: { name?: string }) => s.name === "Start the round for this Change");
+    expect(dispatch.env.PR).toContain("needs.pick.outputs.pr");
   });
   it("keeps explicit dispatches under the existing whole-workflow PR lock", () => {
     expect(ledgerRuns("workflow_dispatch", "77")).toBe(true);
