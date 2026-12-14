@@ -2,6 +2,7 @@ package dev.convocados.wear.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -168,7 +169,9 @@ private fun SwitchGraphic(checked: Boolean) {
     val trackColor = if (checked) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        // Darker than the row's surfaceContainerHigh so the off track keeps
+        // a visible boundary instead of dissolving into the row.
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
     val thumbColor = if (checked) {
         MaterialTheme.colorScheme.onPrimary
@@ -180,6 +183,11 @@ private fun SwitchGraphic(checked: Boolean) {
             .size(width = 44.dp, height = 28.dp)
             .clip(CircleShape)
             .background(trackColor)
+            .border(
+                width = 1.dp,
+                color = if (checked) trackColor else MaterialTheme.colorScheme.outlineVariant,
+                shape = CircleShape,
+            )
             .clearAndSetSemantics {},
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {

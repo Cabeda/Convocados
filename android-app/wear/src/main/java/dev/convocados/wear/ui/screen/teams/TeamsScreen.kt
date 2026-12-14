@@ -296,34 +296,65 @@ fun TeamsScreen(
                             )
                         }
                         item {
-                            Button(
+                            // A chip, not a Button: every remaining Button in
+                            // this section caps its content height, which is
+                            // what made the 2x sweep platform-borderline here.
+                            WearListChip(
                                 onClick = {
                                     settingsViewModel.kickoffNow()
                                     onKickoff()
                                 },
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
-                            ) {
-                                Text("Kick off now")
-                            }
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                label = {
+                                    Text(
+                                        "Kick off now",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                },
+                            )
                         }
                         item {
                             WearChoiceRow(modifier = Modifier.roundListInset()) {
-                                Button(
+                                WearListChip(
                                     onClick = { settingsViewModel.nudgeKickoff(-1) },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.filledTonalButtonColors(),
-                                ) { Text("−1m") }
-                                Button(
+                                    inset = false,
+                                    label = {
+                                        Text(
+                                            "−1m",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    },
+                                )
+                                WearListChip(
                                     onClick = { settingsViewModel.nudgeKickoff(1) },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.filledTonalButtonColors(),
-                                ) { Text("+1m") }
+                                    inset = false,
+                                    label = {
+                                        Text(
+                                            "+1m",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    },
+                                )
                                 if (settingsState.isKickoffOverridden) {
-                                    Button(
+                                    WearListChip(
                                         onClick = { settingsViewModel.resetKickoff() },
                                         modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.filledTonalButtonColors(),
-                                    ) { Text("Reset") }
+                                        inset = false,
+                                        label = {
+                                            Text(
+                                                "Reset",
+                                                modifier = Modifier.fillMaxWidth(),
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -398,7 +429,7 @@ fun TeamsScreen(
                                             color = MaterialTheme.colorScheme.error,
                                             textAlign = TextAlign.Center,
                                         )
-                                        Button(
+                                        WearListChip(
                                             onClick = {
                                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                                                     runCatching {
@@ -410,8 +441,14 @@ fun TeamsScreen(
                                                     }
                                                 }
                                             },
-                                            colors = ButtonDefaults.filledTonalButtonColors(),
-                                        ) { Text("Allow") }
+                                            label = {
+                                                Text(
+                                                    "Allow",
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -420,24 +457,35 @@ fun TeamsScreen(
                         // Add player button
                         item {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Button(
+                            WearListChip(
                                 onClick = onAddPlayer,
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
-                            ) {
-                                Text(stringResource(R.string.add_player_button))
-                            }
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                label = {
+                                    Text(
+                                        stringResource(R.string.add_player_button),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                },
+                            )
                         }
 
                         // Done button
                         item {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Button(
+                            WearListChip(
                                 onClick = onDone,
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
-                                colors = ButtonDefaults.filledTonalButtonColors(),
-                            ) {
-                                Text(stringResource(R.string.done))
-                            }
+                                label = {
+                                    Text(
+                                        stringResource(R.string.done),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                },
+                            )
                         }
                     }
                 }
