@@ -117,10 +117,47 @@ export const POST: APIRoute = async ({ params, request }) => {
   // votes changes the upsert key, and the old-key row would keep counting.
   const voterPlayers = await prisma.player.findMany({
     where: { eventId: params.id, userId },
-    select: { id: true },
+    select: { id: true, name: true },
   });
   const voterPlayerId = voterPlayers[0]?.id ?? `name:${voterName}`;
   const voterKeys = [...voterPlayers.map((p) => p.id), `name:${voterName}`];
+  // Names this account may have cast an older vote under: the current
+  // EventPlayer spelling, its linked Player spellings, the session account
+  // name, and the persisted User name. A pre-fix merge deleted the source
+  // Player row and missed snapshot votes (gameId null), leaving them keyed by
+  // the deleted id and the old voterName; only dangling rows matching one of
+  // these names are retired on re-vote, never a live Player-id row of
+  // another voter.
+  const persistedUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true },
+  });
+  const voterNames = new Set(
+    [
+      voterName,
+      session.user?.name ?? "",
+      persistedUser?.name ?? "",
+      ...voterPlayers.map((p) => p.name),
+    ].map((n) => n?.trim()).filter((n): n is string => !!n),
+  );
+  const staleAliasRows = await prisma.mvpVote.findMany({
+    where: {
+      gameHistoryId: history.id,
+      voterName: { in: [...voterNames] },
+      voterPlayerId: { not: voterPlayerId },
+    },
+    select: { id: true, voterPlayerId: true },
+  });
+  const stalePlayerIds = staleAliasRows
+    .map((row) => row.voterPlayerId)
+    .filter((id) => !id.startsWith("name:"));
+  const existingStalePlayers = stalePlayerIds.length > 0
+    ? await prisma.player.findMany({ where: { id: { in: stalePlayerIds } }, select: { id: true } })
+    : [];
+  const existingStaleIds = new Set(existingStalePlayers.map((p) => p.id));
+  const retireVoteIds = staleAliasRows
+    .filter((row) => row.voterPlayerId.startsWith("name:") || !existingStaleIds.has(row.voterPlayerId))
+    .map((row) => row.id);
 
   // Parse body
   const body = await request.json();
@@ -277,6 +314,7 @@ export const POST: APIRoute = async ({ params, request }) => {
         OR: [
           { voterPlayerId: { in: alternateKeys } },
           { voterName: voterName as string, voterPlayerId: { not: voterPlayerId } },
+          ...(retireVoteIds.length > 0 ? [{ id: { in: retireVoteIds } }] : []),
         ],
       },
     }),

@@ -338,6 +338,20 @@ export function buildBallotParticipants<V extends { votedForPlayerId: string; vo
     canonical ??= aliasToId.get(`name:${player.name}`);
     if (canonical) aliasToId.set(player.id, canonical);
   }
+  // A deleted legacy Player row's exact spelling can still name its entry
+  // through the ballot: exact spelling first, then a normalized ballot name
+  // only when it resolves to one entry (so a drawn Sam/SAM pair never
+  // normalized-merges).
+  const normalizedBallotEntry = (name: string): string | undefined => {
+    const needle = normalizeName(name);
+    const ids = new Set<string>();
+    for (const ballotName of ballotNames) {
+      if (normalizeName(ballotName) !== needle) continue;
+      const id = aliasToId.get(`name:${ballotName}`);
+      if (id) ids.add(id);
+    }
+    return ids.size === 1 ? [...ids][0] : undefined;
+  };
   const tally = new Map<string, BallotMvpEntry>();
   for (const vote of votes) {
     // A stored id whose row was since deleted (a merge) still names its
@@ -345,6 +359,7 @@ export function buildBallotParticipants<V extends { votedForPlayerId: string; vo
     const canonical =
       aliasToId.get(vote.votedForPlayerId) ??
       aliasToId.get(`name:${vote.votedForName}`) ??
+      normalizedBallotEntry(vote.votedForName) ??
       vote.votedForPlayerId;
     const existing = tally.get(canonical);
     if (existing) existing.voteCount++;
