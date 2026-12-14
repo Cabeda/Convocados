@@ -118,6 +118,17 @@ describe("repair publication follows validated work", () => {
     expect(failure).toContain('grep -Fxq -- "$ready_label"');
     expect(failure).toContain("--add-label factory:blocked");
     expect(failure).not.toContain("no owner action needed");
+    // Only the unpickable branch escalates: the ready branch leaves escalate
+    // empty, and needs-human appears exactly once, inside the escalate guard.
+    const branchStart = failure.indexOf('grep -Fxq -- "$ready_label"');
+    const elseAt = failure.indexOf("else", branchStart);
+    const readyBranch = failure.slice(branchStart, elseAt);
+    expect(readyBranch).toContain('escalate=""');
+    expect(readyBranch).not.toContain("needs-human");
+    const ownerBranch = failure.slice(elseAt, failure.indexOf('if [ -n "$escalate" ]'));
+    expect(ownerBranch).toContain("escalate=1");
+    expect(ownerBranch).toContain("@$owner");
+    expect(failure.match(/needs-human/g)).toHaveLength(1);
     const escalation = failure.slice(failure.indexOf('if [ -n "$escalate" ]'));
     expect(escalation).toContain("--add-label factory:blocked --add-label needs-human");
   });
