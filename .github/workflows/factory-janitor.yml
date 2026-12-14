@@ -78,9 +78,9 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@862d0489ca57ee1c5abfa69d4b3ac18755a60a6d # v1.10.0
         with:
-          ref: v1.8.0
+          ref: v1.10.0
       # admission.ts is TypeScript run by node directly: the picker needs the
       # same Node 24 the other jobs pin, not whatever the image ships.
       - uses: actions/setup-node@v7
@@ -101,7 +101,7 @@ jobs:
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
 
-  # Report-only liveness (Mordecai #74, runtime v1.8.0): runs even when the
+  # Report-only liveness (Mordecai #74, runtime v1.10.0): runs even when the
   # wake path is disabled or paused, so a stranded ready queue reads as a
   # named reason + owner action in the run summary instead of a skipped job.
   # Dispatches nothing, mints nothing; admission --pick is the same read the
@@ -125,9 +125,9 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@862d0489ca57ee1c5abfa69d4b3ac18755a60a6d # v1.10.0
         with:
-          ref: v1.8.0
+          ref: v1.10.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -135,7 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Normalized to this repo's wake predicate (owner decision on the
-          # v1.8.0 pin PR): wake runs unless FACTORY_PAUSED is exactly 'true'
+          # v1.10.0 pin PR): wake runs unless FACTORY_PAUSED is exactly 'true'
           # and has no auxiliary gate, unlike the Mordecai template mirror
           # inside queue-liveness.ts. Binding the raw vars would report a
           # stranded queue while wake dispatches.
@@ -187,9 +187,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@862d0489ca57ee1c5abfa69d4b3ac18755a60a6d # v1.10.0
         with:
-          ref: v1.8.0
+          ref: v1.10.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -206,7 +206,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@862d0489ca57ee1c5abfa69d4b3ac18755a60a6d # v1.10.0
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}

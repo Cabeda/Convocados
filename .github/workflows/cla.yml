@@ -39,9 +39,9 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@862d0489ca57ee1c5abfa69d4b3ac18755a60a6d # v1.10.0
         with:
-          ref: v1.8.0
+          ref: v1.10.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
