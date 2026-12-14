@@ -65,14 +65,11 @@ describe("EventRecap", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("gives someone who did not play the strip only, with the result", async () => {
-    mount({ ...base, isPlayer: false, viewerTeam: null, isParticipant: false, gamePayments: null },
+  it("renders nothing for someone who did not play the game", async () => {
+    const { container } = mount({ ...base, isPlayer: false, viewerTeam: null, isParticipant: false, gamePayments: null },
       { viewerName: "Zed" });
-    expect(await screen.findByRole("button", { name: "Show details of the last game" })).toBeInTheDocument();
-    expect(screen.queryByTestId("recap-strip-outcome")).toBeNull(); // the score line already says who won; the strip adds a word only about the viewer
-    expect(screen.getByTestId("score-one")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show details of the last game" }));
-    expect(screen.queryByRole("button", { name: "I've paid" })).toBeNull();
+    await waitFor(() => expect(container.querySelector("[data-testid='last-game-recap']")).toBeNull());
+    expect(container.firstChild).toBeNull();
   });
 
   it("gives a signed-out visitor the result and a sign-in row", async () => {
@@ -275,8 +272,8 @@ describe("EventRecap", () => {
     });
 
     it("goes nowhere for somebody who may not add the score", async () => {
-      mount({ ...missing, isPlayer: false, viewerTeam: null }, { deepLinkAction: "add-score", sport: "tennis", viewerName: "Zed" });
-      await screen.findByTestId("last-game-recap");
+      const { container } = mount({ ...missing, isPlayer: false, viewerTeam: null }, { deepLinkAction: "add-score", sport: "tennis", viewerName: "Zed" });
+      await waitFor(() => expect(container.firstChild).toBeNull());
       expect(assign).not.toHaveBeenCalled();
     });
 
@@ -318,9 +315,10 @@ describe("EventRecap", () => {
       expect(screen.getByText("You still owe €5")).toBeInTheDocument();
     });
 
-    it("lets the owner who did not play add it too", async () => {
-      mount({ ...missing, isPlayer: false, viewerTeam: null }, { nextKickoff: hours(2), canManage: true, viewerName: "Zed" });
-      expect(await screen.findByTestId("recap-score-reminder")).toBeInTheDocument();
+    it("renders nothing for an owner who did not play, even with the score missing", async () => {
+      const { container } = mount({ ...missing, isPlayer: false, viewerTeam: null }, { nextKickoff: hours(2), canManage: true, viewerName: "Zed" });
+      await waitFor(() => expect(container.firstChild).toBeNull());
+      expect(container.querySelector("[data-testid='recap-score-reminder']")).toBeNull();
     });
 
     it("shows nothing for somebody who may not add the score", async () => {

@@ -34,15 +34,16 @@ data class RecapPhaseInput(
 
 fun recapPhase(i: RecapPhaseInput): RecapPhase {
     if (!i.hasLastGame || i.cancelled) return RecapPhase.Hidden
+    // The post-game banner is for people who played the game (plus signed-out
+    // visitors, who get the result and a sign-in row). Benched or absent viewers
+    // get nothing, even if they manage the event or appear on a payment roll.
+    if (i.role != RecapRole.Played && i.role != RecapRole.SignedOut) return RecapPhase.Hidden
     // A one-off never hides the recap: there is no next game to make room for.
     if (i.weekly && i.nextKickoffMs != null && i.nowMs >= i.nextKickoffMs - RECAP_HIDE_BEFORE_KICKOFF_MS) {
         // The MVP vote and the money fold into one small reminder, but a missing score never disappears.
         return if (i.owesShare || i.addScorePending) RecapPhase.Reminder else RecapPhase.Hidden
     }
-    // Players and signed-out visitors see the full card until they have seen it and have nothing left.
-    // Anyone else (an admin who did not play) gets it only while they have something to do.
-    val engaged = i.role == RecapRole.Played || i.role == RecapRole.SignedOut
-    return if (i.taskCount > 0 || (engaged && !i.seen)) RecapPhase.Full else RecapPhase.Strip
+    return if (i.taskCount > 0 || !i.seen) RecapPhase.Full else RecapPhase.Strip
 }
 
 /** The next moment the clock alone changes the recap phase, or null when it never can. */
