@@ -148,6 +148,22 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
     expect(admit?.outputs?.run).toBe("${{ steps.reserve.outputs.run }}");
   });
+
+  it("surfaces a refused attempt on the Issue instead of stranding it green", () => {
+    // issue-attempt.ts exits 0 with run=false when a budget is spent. Without
+    // this step the picker re-offers the Issue forever and nothing records why.
+    const steps = jobs().admit?.steps ?? [];
+    const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
+    expect(deferral).toBeDefined();
+    expect(String(deferral?.if ?? "")).toContain("steps.admit.outputs.run == 'true'");
+    expect(String(deferral?.if ?? "")).toContain("steps.reserve.outputs.run != 'true'");
+    const script = String(deferral?.run ?? "");
+    expect(script).toContain("gh issue comment");
+    expect(script).toContain("gh issue edit");
+    expect(script).toContain("--add-label");
+    const reserve = steps.find((s) => s.id === "reserve");
+    expect(String(reserve?.run ?? "")).toContain("reason=");
+  });
 });
 
 describe("a handoff pushes without opening a Change", () => {

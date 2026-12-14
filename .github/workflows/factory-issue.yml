@@ -185,7 +185,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
-        run: node scripts/factory/issue-attempt.ts
+        run: |
+          output="$(node scripts/factory/issue-attempt.ts)"
+          if [ -n "$output" ]; then
+            printf '%s\n' "$output"
+            printf 'reason=%s\n' "$output" >> "$GITHUB_OUTPUT"
+          fi
+      # A refused reservation (attempt or daily budget spent) otherwise ends as
+      # a silent green skip that the picker re-offers forever; surface it and
+      # label the Issue blocked so admission stops offering it until resume.
+      - name: Surface a refused attempt on the Issue
+        if: steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}
+          REASON: ${{ steps.reserve.outputs.reason }}
+        run: |
+          gh issue comment "$ISSUE" --body "**Blocked.** The factory could not reserve an attempt: ${REASON:-budget exhausted}. Renew the attempt window with \`/factory resume\` to unblock it."
+          gh issue edit "$ISSUE" --add-label "$BLOCKED_LABEL"
       # Durable lease: stops the heartbeat re-offering this Issue and counts
       # it against the slots until the TTL expires. No model sees this token.
       - name: Lease the issue to this run
