@@ -24,8 +24,8 @@
 
 import { readFileSync } from "node:fs";
 
-/** GitHub's closing keywords followed by an issue reference. */
-export const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#\d+\b/i;
+/** GitHub's closing keywords followed by an issue reference, bare or cross-repo (`owner/repo#123`). */
+export const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:[\w.-]+\/[\w.-]+)?#\d+\b/i;
 
 /** The escape hatch: a PR that legitimately closes no issue. */
 export const EXEMPT_LABEL = "no-issue";
