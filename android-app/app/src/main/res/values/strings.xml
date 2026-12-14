@@ -641,6 +641,7 @@
     <string name="match_events_add_goal">Add goal</string>
     <string name="match_events_no_events">No goals logged yet.</string>
     <string name="match_events_goal_by">Goal — %1$s</string>
+    <string name="match_events_no_scorer">Goal (no scorer)</string>
     <string name="match_events_assist_by">Assist: %1$s</string>
     <string name="match_events_own_goal">Own goal</string>
     <string name="match_events_penalty">Penalty</string>

@@ -99,6 +99,30 @@ data class PendingRosterChangeEntity(
 )
 
 /**
+ * A goal captured live on the watch for an event's game history.
+ *
+ * `serverId == null` is a create still waiting to sync; `pendingDelete == true`
+ * hides a removed goal whose server delete is still queued. Unattributed goals
+ * have no scorer id/name.
+ */
+@Entity(tableName = "wear_match_events")
+data class WearMatchEventEntity(
+    @PrimaryKey(autoGenerate = true) val localId: Long = 0,
+    val serverId: String? = null,
+    val eventId: String,
+    val historyId: String,
+    val team: String, // "one" | "two"
+    val minute: Int? = null,
+    val count: Int = 1,
+    val ownGoal: Boolean = false,
+    val scorerEventPlayerId: String? = null,
+    val scorerName: String? = null,
+    val pendingDelete: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val retryCount: Int = 0,
+)
+
+/**
  * A watch mutation queued while offline and replayed on reconnect (#1343).
  * Score edits and roster swaps have their own queues; this one covers the
  * create-shaped actions: starting a game and adding a player.

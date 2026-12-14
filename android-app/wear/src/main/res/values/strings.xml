@@ -52,6 +52,13 @@
     <string name="game_get_ready">Set up teams or check players while you wait</string>
     <string name="open_teams">Open teams</string>
     <string name="view_game">View game</string>
+    <!-- Live goal capture -->
+    <string name="goal_picker_title">Who scored for %1$s?</string>
+    <string name="goal_no_scorer">No scorer</string>
+    <string name="goal_pick_scorer_for">Pick scorer for %1$s</string>
+    <string name="goal_flash">Goal · %1$s</string>
+    <string name="undo_goal_flash">Undid: %1$s</string>
+    <string name="goal_save_failed">Couldn\'t save goal</string>
 
     <!-- Quick Game -->
     <string name="quick_game">Quick Game</string>

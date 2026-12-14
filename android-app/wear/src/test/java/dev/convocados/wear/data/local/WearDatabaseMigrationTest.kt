@@ -27,6 +27,32 @@ class WearDatabaseMigrationTest {
     }
 
     @Test
+    fun `v9 to v10 creates the live match events table`() {
+        val db = mockk<SupportSQLiteDatabase>(relaxed = true)
+
+        WearDatabase.MIGRATION_9_10.migrate(db)
+
+        verify(exactly = 1) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `wear_match_events` (" +
+                    "`localId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`serverId` TEXT, " +
+                    "`eventId` TEXT NOT NULL, " +
+                    "`historyId` TEXT NOT NULL, " +
+                    "`team` TEXT NOT NULL, " +
+                    "`minute` INTEGER, " +
+                    "`count` INTEGER NOT NULL, " +
+                    "`ownGoal` INTEGER NOT NULL, " +
+                    "`scorerEventPlayerId` TEXT, " +
+                    "`scorerName` TEXT, " +
+                    "`pendingDelete` INTEGER NOT NULL, " +
+                    "`createdAt` INTEGER NOT NULL, " +
+                    "`retryCount` INTEGER NOT NULL)",
+            )
+        }
+    }
+
+    @Test
     fun `v7 to v8 creates the pending actions queue without dropping existing queues`() {
         val db = mockk<SupportSQLiteDatabase>(relaxed = true)
 

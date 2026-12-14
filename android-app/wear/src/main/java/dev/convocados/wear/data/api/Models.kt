@@ -132,6 +132,49 @@ data class WatchGameResponse(
     val created: Boolean = false,
 )
 
+@Serializable
+data class MatchEvent(
+    val id: String,
+    val type: String = "goal",
+    val team: String = "unknown",
+    val minute: Int? = null,
+    val count: Int = 1,
+    val ownGoal: Boolean = false,
+    val penalty: Boolean = false,
+    val scorerEventPlayerId: String? = null,
+    val scorerName: String? = null,
+    val assistEventPlayerId: String? = null,
+    val assistName: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class MatchEventScore(val teamOne: Int = 0, val teamTwo: Int = 0)
+
+@Serializable
+data class MatchEventsResponse(
+    val events: List<MatchEvent> = emptyList(),
+    val score: MatchEventScore? = null,
+    val scoringType: String = "standard",
+)
+
+@Serializable
+data class MatchEventRequest(
+    val type: String = "goal",
+    val team: String,
+    val minute: Int? = null,
+    val count: Int = 1,
+    val scorerEventPlayerId: String? = null,
+    val scorerName: String? = null,
+)
+
+@Serializable
+data class MatchEventResponse(
+    val ok: Boolean = true,
+    val event: MatchEvent? = null,
+    val score: MatchEventScore? = null,
+)
+
 
 @Serializable
 data class MvpParticipant(

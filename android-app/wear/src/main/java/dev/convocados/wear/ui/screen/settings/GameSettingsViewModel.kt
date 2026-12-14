@@ -26,7 +26,7 @@ data class GameSettingsUiState(
     val isKickoffOverridden: Boolean = false,
     val alarms: List<GameAlarm> = emptyList(),
     val canScheduleExact: Boolean = true,
-    val keepScreenOn: Boolean = true,
+    val keepScreenOn: Boolean = false,
     val vibrationEnabled: Boolean = false,
     val vibrationIntervalMinutes: Int = 5,
     val gameEndVibration: Boolean = false,
@@ -107,7 +107,7 @@ class GameSettingsViewModel @Inject constructor(
     }
 
     fun setKeepScreenOn(enabled: Boolean) = apply {
-        it.copy(keepScreenOn = enabled)
+        it.copy(keepScreenOn = enabled, keepScreenOnTouched = true)
     }
 
     fun setGameEndVibration(enabled: Boolean) = apply {

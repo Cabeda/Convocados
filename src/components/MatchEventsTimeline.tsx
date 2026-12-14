@@ -21,7 +21,7 @@ export interface MatchEventSummary {
   count?: number;
   ownGoal: boolean;
   penalty: boolean;
-  scorerName: string;
+  scorerName: string | null;
   assistName: string | null;
 }
 
@@ -134,7 +134,7 @@ export function MatchEventsTimeline({
               {goal.minute !== null ? t("matchEventsMinute", { minute: goal.minute }) : "—"}
             </Typography>
             <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              {goal.scorerName}
+              {goal.scorerName ?? t("matchEventsNoScorer")}
             </Typography>
             {(goal.count ?? 1) > 1 && (
               <Chip

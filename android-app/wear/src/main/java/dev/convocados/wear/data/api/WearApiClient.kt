@@ -195,6 +195,27 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
     suspend fun getMvp(eventId: String, historyId: String): MvpResponse =
         get("/api/events/$eventId/history/$historyId/mvp")
 
+    suspend fun getMatchEvents(eventId: String, historyId: String): MatchEventsResponse =
+        get("/api/events/$eventId/history/$historyId/match-events")
+
+    suspend fun addMatchEvent(
+        eventId: String,
+        historyId: String,
+        request: MatchEventRequest,
+    ): MatchEventResponse = postForResult(
+        "/api/events/$eventId/history/$historyId/match-events",
+        request,
+    )
+
+    suspend fun deleteMatchEvent(
+        eventId: String,
+        historyId: String,
+        matchEventId: String,
+    ): MatchEventResponse = authenticatedRequest(
+        HttpMethod.Delete,
+        "/api/events/$eventId/history/$historyId/match-events/$matchEventId",
+    ).body()
+
     suspend fun getPostGameStatus(eventId: String): PostGameStatus =
         get("/api/events/$eventId/post-game-status")
 

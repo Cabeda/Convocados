@@ -910,7 +910,7 @@ data class MatchEvent(
     val ownGoal: Boolean = false,
     val penalty: Boolean = false,
     val scorerEventPlayerId: String? = null,
-    val scorerName: String = "",
+    val scorerName: String? = null,
     val assistEventPlayerId: String? = null,
     val assistName: String? = null,
     val createdAt: String = "",

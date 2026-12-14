@@ -83,7 +83,7 @@ export async function loadGameStats(
 
   for (const e of events) {
     if (!gameIds.has(e.gameHistoryId) || e.type !== "goal") continue;
-    if (!e.ownGoal) {
+    if (!e.ownGoal && e.scorerName) {
       const scorer = entry(e.gameHistoryId, e.scorerName);
       if (scorer) scorer.goals += e.count ?? 1;
     }

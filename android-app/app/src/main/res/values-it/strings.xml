@@ -500,6 +500,7 @@
     <string name="match_events_add_goal">Aggiungi gol</string>
     <string name="match_events_no_events">Nessun gol registrato finora.</string>
     <string name="match_events_goal_by">Gol — %1$s</string>
+    <string name="match_events_no_scorer">Gol (senza marcatore)</string>
     <string name="match_events_assist_by">Assist: %1$s</string>
     <string name="match_events_own_goal">Autogol</string>
     <string name="match_events_penalty">Rigore</string>

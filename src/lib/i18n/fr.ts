@@ -1719,6 +1719,7 @@ statsGoals: "Buts",
   matchEventsShowDetails: "Ajouter minute, passe ou csc",
   matchEventsHideDetails: "Masquer les détails",
   matchEventsTimes: "×{count}",
+  matchEventsNoScorer: "But (sans buteur)",
   // ADR 0055 — a person's own Payment Details
   myPaymentDetails: "Comment on te paie",
   myPaymentDetailsDesc: "Enregistre tes coordonnees une fois. Quand tu es le payeur d'un match, le groupe voit comment t'envoyer l'argent, au lieu du compte de l'organisateur.",

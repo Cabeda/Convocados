@@ -16,6 +16,7 @@ import dev.convocados.wear.data.local.dao.PendingActionDao
 import dev.convocados.wear.data.local.dao.PendingScoreDao
 import dev.convocados.wear.data.local.dao.WearGameDao
 import dev.convocados.wear.data.local.dao.WearHistoryDao
+import dev.convocados.wear.data.local.dao.WearMatchEventDao
 import dev.convocados.wear.data.local.entity.PendingActionEntity
 import dev.convocados.wear.data.local.entity.PendingScoreEntity
 import dev.convocados.wear.data.local.entity.WearGameEntity
@@ -39,13 +40,16 @@ class WearGameRepositoryTest {
     private val historyDao = mockk<WearHistoryDao>(relaxed = true)
     private val pendingScoreDao = mockk<PendingScoreDao>(relaxed = true)
     private val pendingActionDao = mockk<PendingActionDao>(relaxed = true)
+    private val matchEventDao = mockk<WearMatchEventDao>(relaxed = true)
     private val teamRepository = mockk<WearTeamRepository>(relaxUnitFun = true)
 
     private lateinit var repository: WearGameRepository
 
     @Before
     fun setup() {
-        repository = WearGameRepository(client, gameDao, historyDao, teamRepository, pendingScoreDao, pendingActionDao)
+        repository = WearGameRepository(
+            client, gameDao, historyDao, teamRepository, pendingScoreDao, pendingActionDao, matchEventDao,
+        )
     }
 
     @Test

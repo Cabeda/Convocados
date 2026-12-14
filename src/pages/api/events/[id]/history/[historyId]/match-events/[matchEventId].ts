@@ -9,7 +9,8 @@ import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } f
 
 /**
  * DELETE — remove a Match Event and re-derive the game's score from what is
- * left. When the last goal goes, the manually entered score stands again.
+ * left. When the last goal goes: if the stored score was derived from goals it
+ * resets to 0-0; a manually entered score stands.
  *
  * Same authorization as creating one (ADR 0039): Owner, Admin, Statistician,
  * or a participant of that Game.
@@ -51,6 +52,20 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   });
   if (!existing) return Response.json({ error: "Match event not found." }, { status: 404 });
 
+  const beforeDelete = await prisma.matchEvent.findMany({
+    where: { gameHistoryId: history.id, type: "goal" },
+  });
+  const derivedBefore = deriveScoreFromGoals(
+    beforeDelete.map((g) => ({ team: g.team as MatchEventTeam, ownGoal: g.ownGoal, count: g.count })),
+  );
+  // True when the stored score was last written by goal derivation, not typed
+  // in by hand. Removing the last goal then resets it instead of resurrecting
+  // the one-goal score as if it had been manual.
+  const scoreWasDerived =
+    derivedBefore !== null &&
+    history.scoreOne === derivedBefore.teamOne &&
+    history.scoreTwo === derivedBefore.teamTwo;
+
   await prisma.matchEvent.delete({ where: { id: existing.id } });
 
   const remaining = await prisma.matchEvent.findMany({
@@ -64,7 +79,12 @@ export const DELETE: APIRoute = async ({ params, request }) => {
         where: { id: history.id },
         data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo },
       })
-    : history;
+    : scoreWasDerived
+      ? await prisma.gameHistory.update({
+          where: { id: history.id },
+          data: { scoreOne: 0, scoreTwo: 0 },
+        })
+      : history;
 
   logEvent(
     params.id ?? "",

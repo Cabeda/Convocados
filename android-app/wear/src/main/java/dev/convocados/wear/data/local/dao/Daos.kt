@@ -6,6 +6,7 @@ import dev.convocados.wear.data.local.entity.PendingRosterChangeEntity
 import dev.convocados.wear.data.local.entity.PendingScoreEntity
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.local.entity.WearHistoryEntity
+import dev.convocados.wear.data.local.entity.WearMatchEventEntity
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -116,6 +117,54 @@ interface PendingScoreDao {
 
     @Query("DELETE FROM pending_scores WHERE id = :id")
     suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface WearMatchEventDao {
+    @Query("SELECT * FROM wear_match_events WHERE eventId = :eventId AND historyId = :historyId AND pendingDelete = 0 ORDER BY createdAt ASC, localId ASC")
+    fun observeGoals(eventId: String, historyId: String): Flow<List<WearMatchEventEntity>>
+
+    @Query("SELECT * FROM wear_match_events WHERE eventId = :eventId AND historyId = :historyId ORDER BY createdAt ASC, localId ASC")
+    suspend fun getAllForHistory(eventId: String, historyId: String): List<WearMatchEventEntity>
+
+    @Query("SELECT * FROM wear_match_events WHERE serverId IS NULL AND pendingDelete = 0 ORDER BY createdAt ASC, localId ASC")
+    suspend fun getPendingCreates(): List<WearMatchEventEntity>
+
+    @Query("SELECT * FROM wear_match_events WHERE pendingDelete = 1 ORDER BY createdAt ASC, localId ASC")
+    suspend fun getPendingDeletes(): List<WearMatchEventEntity>
+
+    @Query("SELECT * FROM wear_match_events WHERE localId = :localId LIMIT 1")
+    suspend fun getById(localId: Long): WearMatchEventEntity?
+
+    @Query("SELECT COUNT(*) FROM wear_match_events WHERE eventId = :eventId AND (serverId IS NULL OR pendingDelete = 1)")
+    fun observePendingCount(eventId: String): Flow<Int>
+
+    @Insert
+    suspend fun insert(event: WearMatchEventEntity): Long
+
+    @Query("UPDATE wear_match_events SET serverId = :serverId WHERE localId = :localId")
+    suspend fun setServerId(localId: Long, serverId: String)
+
+    @Query("UPDATE wear_match_events SET pendingDelete = 1 WHERE localId = :localId")
+    suspend fun markPendingDelete(localId: Long)
+
+    @Query("UPDATE wear_match_events SET pendingDelete = 0 WHERE localId = :localId")
+    suspend fun clearPendingDelete(localId: Long)
+
+    @Query("DELETE FROM wear_match_events WHERE localId = :localId")
+    suspend fun deleteByLocalId(localId: Long)
+
+    @Query("DELETE FROM wear_match_events WHERE eventId = :eventId AND historyId = :historyId AND serverId IS NOT NULL AND pendingDelete = 0")
+    suspend fun deleteSyncedForHistory(eventId: String, historyId: String)
+
+    @Query("DELETE FROM wear_match_events WHERE eventId = :eventId AND historyId = :historyId")
+    suspend fun deleteForHistory(eventId: String, historyId: String)
+
+    @Query("UPDATE wear_match_events SET retryCount = retryCount + 1 WHERE localId = :localId")
+    suspend fun incrementRetry(localId: Long)
+
+    @Query("UPDATE wear_match_events SET historyId = :toHistoryId WHERE historyId = :fromHistoryId")
+    suspend fun rekeyHistory(fromHistoryId: String, toHistoryId: String)
 }
 
 @Dao

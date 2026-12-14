@@ -28,7 +28,9 @@ data class GameSettings(
     val scheduledKickoffMs: Long? = null,
     val durationMinutes: Int = 60,
     val alarms: List<GameAlarm> = emptyList(),
-    val keepScreenOn: Boolean = true,
+    val keepScreenOn: Boolean = false,
+    /** True once the user has explicitly toggled keep-screen-on. */
+    val keepScreenOnTouched: Boolean = false,
     val vibrationEnabled: Boolean = false,
     val vibrationIntervalMinutes: Int = 5,
     val gameEndVibration: Boolean = false,

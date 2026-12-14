@@ -166,8 +166,18 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "count must be a positive integer." }, { status: 400 });
   }
 
-  const scorer = await resolveScorer(params.id ?? "", body.scorerEventPlayerId, body.scorerName);
-  if (!scorer) {
+  // A goal may be unattributed (team score, no scorer); an assist still needs
+  // one. Supplying a scorer that cannot be resolved is rejected as before.
+  const hasScorerInput =
+    (typeof body.scorerEventPlayerId === "string" && body.scorerEventPlayerId.length > 0) ||
+    (typeof body.scorerName === "string" && body.scorerName.trim().length > 0);
+  const scorer = hasScorerInput
+    ? await resolveScorer(params.id ?? "", body.scorerEventPlayerId, body.scorerName)
+    : null;
+  if (hasScorerInput && !scorer) {
+    return Response.json({ error: "Scorer not found." }, { status: 400 });
+  }
+  if (type !== "goal" && !scorer) {
     return Response.json({ error: "scorerEventPlayerId or scorerName is required." }, { status: 400 });
   }
 
@@ -185,8 +195,8 @@ export const POST: APIRoute = async ({ params, request }) => {
       count: type === "goal" ? count : 1,
       ownGoal: body.ownGoal === true,
       penalty: body.penalty === true,
-      scorerEventPlayerId: scorer.id,
-      scorerName: scorer.name,
+      scorerEventPlayerId: scorer?.id ?? null,
+      scorerName: scorer?.name ?? null,
       assistEventPlayerId: assist?.id ?? null,
       assistName: assist?.name ?? null,
       createdById: userId,
@@ -212,7 +222,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     "history_match_event_created",
     session?.user?.name ?? null,
     userId,
-    { historyId: history.id, type, team: team ?? "unknown", scorerName: scorer.name },
+    { historyId: history.id, type, team: team ?? "unknown", scorerName: scorer?.name ?? null },
   ).catch(() => {});
 
   return Response.json({

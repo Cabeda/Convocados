@@ -37,9 +37,21 @@ class GameSettingsStoreTest {
         val s = store.current("missing")
         assertNull(s.kickoffEpochMs)
         assertTrue(s.alarms.isEmpty())
-        assertTrue(s.keepScreenOn)
+        assertFalse(s.keepScreenOn)
         assertFalse(s.vibrationEnabled)
         assertEquals(5, s.vibrationIntervalMinutes)
+    }
+
+    @Test
+    fun `legacy persisted default keepScreenOn loads as off`() {
+        every { prefs.getString("legacy", null) } returns """{"keepScreenOn":true}"""
+        assertFalse(store.current("legacy").keepScreenOn)
+    }
+
+    @Test
+    fun `explicit keepScreenOn choice survives reload`() {
+        every { prefs.getString("e2", null) } returns """{"keepScreenOn":true,"keepScreenOnTouched":true}"""
+        assertTrue(store.current("e2").keepScreenOn)
     }
 
     @Test

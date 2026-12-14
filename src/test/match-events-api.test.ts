@@ -197,7 +197,7 @@ describe("POST match-events", () => {
     expect(res.status).toBe(400);
   });
 
-  it("rejects a missing scorer name", async () => {
+  it("allows an unattributed goal without a scorer", async () => {
     const owner = await seedUser("Owner");
     mockAuth(owner.id, "Owner");
     const event = await seedEvent({ ownerId: owner.id });
@@ -205,7 +205,25 @@ describe("POST match-events", () => {
 
     const res = await createEvent(postCtx(
       { id: event.id, historyId: history.id },
-      { type: "goal", team: "one" },
+      { type: "goal", team: "one", minute: 7 },
+    ));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.event.scorerName).toBeNull();
+    expect(body.event.scorerEventPlayerId).toBeNull();
+    expect(body.event.team).toBe("one");
+    expect(body.score).toEqual({ teamOne: 1, teamTwo: 0 });
+  });
+
+  it("still requires a scorer for an assist", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+
+    const res = await createEvent(postCtx(
+      { id: event.id, historyId: history.id },
+      { type: "assist", team: "one" },
     ));
     expect(res.status).toBe(400);
   });

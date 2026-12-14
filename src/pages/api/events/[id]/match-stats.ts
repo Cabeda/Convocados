@@ -72,10 +72,12 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   for (const e of events) {
     if (e.type === "goal") {
-      const scorer = tally(e.scorerEventPlayerId, e.scorerName);
-      scorer.goals += e.count ?? 1;
-      if (e.ownGoal) scorer.ownGoals += e.count ?? 1;
-      if (e.penalty) scorer.penalties += e.count ?? 1;
+      if (e.scorerName) {
+        const scorer = tally(e.scorerEventPlayerId, e.scorerName);
+        scorer.goals += e.count ?? 1;
+        if (e.ownGoal) scorer.ownGoals += e.count ?? 1;
+        if (e.penalty) scorer.penalties += e.count ?? 1;
+      }
       if (e.assistName) tally(e.assistEventPlayerId, e.assistName).assists += 1;
     }
   }

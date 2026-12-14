@@ -1719,6 +1719,7 @@ statsGoals: "Goal",
   matchEventsShowDetails: "Aggiungi minuto, assist o autogol",
   matchEventsHideDetails: "Nascondi dettagli",
   matchEventsTimes: "×{count}",
+  matchEventsNoScorer: "Gol (senza marcatore)",
   // ADR 0055 — a person's own Payment Details
   myPaymentDetails: "Come ti pagano",
   myPaymentDetailsDesc: "Salva i tuoi dati una volta. Quando sei il pagatore di una partita, il gruppo vede come mandarti il denaro, invece del conto dell'organizzatore.",

@@ -168,7 +168,7 @@ export const GET: APIRoute = async ({ request }) => {
     const playerName = playerNameByEvent.get(eventId);
     if (!playerName) continue;
     const lower = playerName.toLowerCase();
-    if (e.type === "goal" && e.scorerName.toLowerCase() === lower) {
+    if (e.type === "goal" && e.scorerName?.toLowerCase() === lower) {
       const n = e.count ?? 1;
       totalGoals += n;
       goalsByEvent.set(eventId, (goalsByEvent.get(eventId) ?? 0) + n);
@@ -294,7 +294,7 @@ export const GET: APIRoute = async ({ request }) => {
   const goalsPerMonth = new Map<string, number>();
   for (const e of myMatchEvents) {
     const mine = (playerNameByEvent.get(e.gameHistory.eventId) ?? "").toLowerCase();
-    if (e.type !== "goal" || e.scorerName.toLowerCase() !== mine) continue;
+    if (e.type !== "goal" || !e.scorerName || e.scorerName.toLowerCase() !== mine) continue;
     const n = e.count ?? 1;
     if (e.gameHistory.dateTime >= monthStart) questScoredThisMonth = true;
     goalsPerGame.set(e.gameHistoryId, (goalsPerGame.get(e.gameHistoryId) ?? 0) + n);

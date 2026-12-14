@@ -6,6 +6,7 @@ import androidx.work.*
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dev.convocados.wear.data.repository.WearGameRepository
+import dev.convocados.wear.data.repository.WearMatchEventRepository
 import dev.convocados.wear.data.repository.WearScoreRepository
 import dev.convocados.wear.data.repository.WearTeamRepository
 import java.util.concurrent.TimeUnit
@@ -21,6 +22,7 @@ class ScoreSyncWorker @AssistedInject constructor(
     private val scoreRepository: WearScoreRepository,
     private val teamRepository: WearTeamRepository,
     private val gameRepository: WearGameRepository,
+    private val matchEventRepository: WearMatchEventRepository,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -31,9 +33,10 @@ class ScoreSyncWorker @AssistedInject constructor(
             val syncedAdds = teamRepository.syncPendingAddPlayers()
             val syncedScores = scoreRepository.syncPendingScores()
             val syncedRosters = teamRepository.syncPendingRosterChanges()
+            val syncedGoals = matchEventRepository.syncPendingGoals()
             Log.d(
                 "ScoreSyncWorker",
-                "Synced $syncedStarts starts, $syncedAdds adds, $syncedScores scores, $syncedRosters roster changes",
+                "Synced $syncedStarts starts, $syncedAdds adds, $syncedScores scores, $syncedRosters roster changes, $syncedGoals goals",
             )
             Result.success()
         } catch (e: Exception) {

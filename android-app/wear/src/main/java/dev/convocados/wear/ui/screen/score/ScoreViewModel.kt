@@ -19,13 +19,21 @@ import dev.convocados.wear.data.alarm.computeAlarmFractions
 import dev.convocados.wear.data.alarm.computeAlarmTimes
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.local.entity.WearHistoryEntity
+import dev.convocados.wear.data.local.entity.WearMatchEventEntity
+import dev.convocados.wear.data.repository.ScorePlayer
+import dev.convocados.wear.data.repository.ScoreRoster
 import dev.convocados.wear.data.repository.WearGameRepository
+import dev.convocados.wear.data.repository.WearMatchEventRepository
 import dev.convocados.wear.data.repository.StartOutcome
 import dev.convocados.wear.data.repository.WearScoreRepository
+import dev.convocados.wear.data.repository.WearTeamRepository
+import dev.convocados.wear.data.repository.deriveScoreFromGoals
 import dev.convocados.wear.data.sync.ScoreSyncWorker
 import dev.convocados.wear.util.parseInstant
 import dev.convocados.wear.util.sportDurationMinutes
 import dev.convocados.wear.util.tickFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
@@ -33,6 +41,20 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
 enum class Team { ONE, TWO }
+
+@Immutable
+data class ScoreFlash(
+    val scorerName: String? = null,
+    val undo: Boolean = false,
+    val failed: Boolean = false,
+)
+
+private data class ScoreLoadSnapshot(
+    val history: WearHistoryEntity?,
+    val settings: dev.convocados.wear.data.alarm.GameSettings,
+    val now: Long,
+    val pendingGoals: Int,
+)
 
 @Immutable
 data class ScoreUiState(
@@ -58,11 +80,17 @@ data class ScoreUiState(
     val kickoffEpochMs: Long? = null,
     val nextAlarmAtMs: Long? = null,
     val error: String? = null,
-    val keepScreenOn: Boolean = true,
+    val keepScreenOn: Boolean = false,
     // ADR 0027: alarm tick positions on the progress ring (fraction 0..1 of the
     // game window, from computeAlarmTimes) + the next upcoming tick to emphasise.
     val alarmFractions: List<Float> = emptyList(),
     val nextAlarmFraction: Float? = null,
+    /** Roster for live goal capture; goal mode is active when it has players. */
+    val goalRoster: ScoreRoster = ScoreRoster(),
+    val isGoalMode: Boolean = false,
+    /** Team whose scorer picker is open, or null when scoring directly. */
+    val pickerTeam: Team? = null,
+    val goalFlash: ScoreFlash? = null,
 )
 
 @HiltViewModel
@@ -72,6 +100,8 @@ class ScoreViewModel @Inject constructor(
     private val settingsStore: GameSettingsStore,
     private val workManager: WorkManager,
     private val client: WearApiClient,
+    private val teamRepository: WearTeamRepository,
+    private val matchEventRepository: WearMatchEventRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScoreUiState())
@@ -83,6 +113,17 @@ class ScoreViewModel @Inject constructor(
 
     @Volatile
     var tickProvider: () -> Flow<java.time.Instant> = { tickFlow() }
+
+    @Volatile
+    var nowProvider: () -> Long = { System.currentTimeMillis() }
+
+    private data class GoalUndoEntry(val localId: Long, val scorerName: String?)
+
+    private val goalUndoStack = ArrayDeque<GoalUndoEntry>()
+    private var flashSeq = 0
+    private var observedHistoryId: String? = null
+    private var goalEventsJob: Job? = null
+    private val goalEvents = MutableStateFlow<List<WearMatchEventEntity>>(emptyList())
 
     private var eventId: String = ""
 
@@ -99,6 +140,10 @@ class ScoreViewModel @Inject constructor(
             val scheduledKickoffMs = game?.dateTime?.let { parseInstant(it)?.toEpochMilli() }
             val durationMinutes = game?.let { sportDurationMinutes(it.sport) } ?: 60
             repository.refreshHistory(eventId)
+            val todayHistory = repository.getLatestTodayHistory(eventId)
+            val roster = teamRepository.rosterForScore(eventId, todayHistory)
+            val goalMode = roster.hasPlayers && !isStructuredTennisScore(game?.sport)
+            _uiState.update { it.copy(goalRoster = roster, isGoalMode = goalMode) }
 
             // Observe the flag, not a one-shot read: a background sync that
             // drains the queue must clear the sign-in message on its own.
@@ -112,9 +157,11 @@ class ScoreViewModel @Inject constructor(
                 repository.observeLatestHistoryForEvent(eventId),
                 settingsStore.settings(eventId),
                 tickProvider(),
-            ) { history, settings, _ ->
-                Triple(history, settings, System.currentTimeMillis())
-            }.collect { (history, settings, now) ->
+                matchEventRepository.observePendingCount(eventId),
+            ) { history, settings, _, pendingGoals ->
+                ScoreLoadSnapshot(history, settings, System.currentTimeMillis(), pendingGoals)
+            }.collect { (history, settings, now, pendingGoals) ->
+                if (_uiState.value.isGoalMode) observeGoalEvents(history?.id)
                 val kickoffMs = settings.kickoffEpochMs ?: scheduledKickoffMs
                 val nextAlarm = kickoffMs?.let {
                     computeAlarmTimes(it, settings.alarms, durationMinutes, now).firstOrNull()?.triggerAtMs
@@ -132,15 +179,16 @@ class ScoreViewModel @Inject constructor(
                     }
                     val tennisScoring = isStructuredTennisScore(game?.sport)
                     val hasStructuredScore = tennisScoring && parsedScoreSets.isNotEmpty()
+                    val goalDerived = if (state.isGoalMode) deriveScoreFromGoals(goalEvents.value) else null
                     state.copy(
                         game = game,
                         history = history,
-                        scoreOne = if (hasStructuredScore) matchScoreFromSets(parsedScoreSets).first else if (history == null) state.scoreOne else history.scoreOne ?: 0,
-                        scoreTwo = if (hasStructuredScore) matchScoreFromSets(parsedScoreSets).second else if (history == null) state.scoreTwo else history.scoreTwo ?: 0,
+                        scoreOne = if (goalDerived != null) goalDerived.first else if (hasStructuredScore) matchScoreFromSets(parsedScoreSets).first else if (history == null) state.scoreOne else history.scoreOne ?: 0,
+                        scoreTwo = if (goalDerived != null) goalDerived.second else if (hasStructuredScore) matchScoreFromSets(parsedScoreSets).second else if (history == null) state.scoreTwo else history.scoreTwo ?: 0,
                         // Nullable scalar scores are deliberately retained by the
                         // API while a structured match is incomplete. Do not
                         // turn the local fallback 0-0 values into a final result.
-                        hasFinalScore = if (hasStructuredScore) hasCompletedMatch(parsedScoreSets)
+                        hasFinalScore = if (goalDerived != null) true else if (hasStructuredScore) hasCompletedMatch(parsedScoreSets)
                             else history?.scoreOne != null && history.scoreTwo != null,
                         scoreSets = parsedScoreSets,
                         legacyScalarScore = if (tennisScoring && history?.scoreSetsJson == null && history?.scoreOne != null && history.scoreTwo != null) {
@@ -163,9 +211,98 @@ class ScoreViewModel @Inject constructor(
                         keepScreenOn = settings.keepScreenOn,
                         isLocalStart = history?.id?.startsWith(WearHistoryEntity.LOCAL_START_PREFIX) == true,
                         signInRequired = state.signInRequired,
+                        isOfflineQueued = if (state.isGoalMode) pendingGoals > 0 else state.isOfflineQueued,
                         isLoading = false,
                     )
                 }
+            }
+        }
+    }
+
+    /** Re-read the roster when the score screen resumes (e.g. back from Teams). */
+    fun refreshRoster(forEventId: String = eventId) {
+        if (forEventId.isBlank()) return
+        viewModelScope.launch {
+            val todayHistory = repository.getLatestTodayHistory(forEventId)
+            val roster = teamRepository.rosterForScore(forEventId, todayHistory)
+            val goalMode = roster.hasPlayers && !isStructuredTennisScore(_uiState.value.game?.sport)
+            _uiState.update { it.copy(goalRoster = roster, isGoalMode = goalMode) }
+            if (goalMode) observeGoalEvents(_uiState.value.history?.id)
+        }
+    }
+
+    private fun observeGoalEvents(historyId: String?) {
+        if (historyId == null || observedHistoryId == historyId) return
+        observedHistoryId = historyId
+        goalEventsJob?.cancel()
+        goalEvents.value = emptyList()
+        goalEventsJob = viewModelScope.launch {
+            matchEventRepository.refresh(eventId, historyId)
+            matchEventRepository.observeGoals(eventId, historyId).collect { events ->
+                goalEvents.value = events
+                val derived = deriveScoreFromGoals(events)
+                if (derived != null) {
+                    _uiState.update { state ->
+                        if (state.isGoalMode && state.history?.id == historyId) {
+                            state.copy(
+                                scoreOne = derived.first,
+                                scoreTwo = derived.second,
+                                hasFinalScore = true,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectTeamForGoal(team: Team) {
+        if (!_uiState.value.isGoalMode) return
+        _uiState.update { it.copy(pickerTeam = team) }
+    }
+
+    fun closeScorerPicker() {
+        _uiState.update { it.copy(pickerTeam = null) }
+    }
+
+    fun recordGoal(team: Team, scorer: ScorePlayer?) {
+        val state = _uiState.value
+        val historyId = state.history?.id ?: return
+        if (!state.isGoalMode) return
+        val side = if (team == Team.ONE) "one" else "two"
+        val minute = state.kickoffEpochMs?.let { kickoff ->
+            val elapsed = nowProvider() - kickoff
+            if (elapsed >= 0) (elapsed / 60_000L).coerceIn(0, 200).toInt() else null
+        }
+        _uiState.update { it.copy(pickerTeam = null) }
+        viewModelScope.launch {
+            val outcome = matchEventRepository.recordGoal(
+                eventId = eventId,
+                historyId = historyId,
+                team = side,
+                minute = minute,
+                scorerPlayerId = scorer?.id,
+                scorerName = scorer?.name,
+            )
+            if (outcome.localId != null) {
+                goalUndoStack.addLast(GoalUndoEntry(outcome.localId, scorer?.name))
+                emitFlash(ScoreFlash(scorerName = scorer?.name))
+            } else {
+                emitFlash(ScoreFlash(failed = true))
+            }
+            ScoreSyncWorker.enqueueOneTime(workManager)
+        }
+    }
+
+    private fun emitFlash(flash: ScoreFlash) {
+        val seq = ++flashSeq
+        _uiState.update { it.copy(goalFlash = flash) }
+        viewModelScope.launch {
+            delay(GOAL_FLASH_MS)
+            _uiState.update { state ->
+                if (flashSeq == seq) state.copy(goalFlash = null) else state
             }
         }
     }
@@ -197,6 +334,7 @@ class ScoreViewModel @Inject constructor(
     fun decrementScoreTwo() = changeScoreTwo(-1)
 
     private fun changeScoreOne(delta: Int) {
+        if (_uiState.value.isGoalMode) return
         if (_uiState.value.isTennisScoring) changeActiveSet("one", delta) else {
             rememberScore()
             _uiState.update { it.copy(scoreOne = maxOf(0, it.scoreOne + delta)) }
@@ -205,6 +343,7 @@ class ScoreViewModel @Inject constructor(
     }
 
     private fun changeScoreTwo(delta: Int) {
+        if (_uiState.value.isGoalMode) return
         if (_uiState.value.isTennisScoring) changeActiveSet("two", delta) else {
             rememberScore()
             _uiState.update { it.copy(scoreTwo = maxOf(0, it.scoreTwo + delta)) }
@@ -301,8 +440,12 @@ class ScoreViewModel @Inject constructor(
         previousLegacyScalarScore = _uiState.value.legacyScalarScore
     }
 
-    /** Revert the last score edit (single-level undo). */
+    /** Revert the last score edit (single-level undo), or last goal in goal mode. */
     fun undoLastScore() {
+        if (_uiState.value.isGoalMode) {
+            undoLastGoal()
+            return
+        }
         val prev = previousScore ?: return
         previousScore = null
         val sets = previousScoreSets ?: emptyList()
@@ -323,6 +466,20 @@ class ScoreViewModel @Inject constructor(
         previousScoreSets = null
         previousLegacyScalarScore = null
         persist()
+    }
+
+    private fun undoLastGoal() {
+        val entry = goalUndoStack.removeLastOrNull() ?: return
+        val historyId = _uiState.value.history?.id ?: return
+        viewModelScope.launch {
+            val outcome = matchEventRepository.undoGoal(eventId, historyId, entry.localId)
+            if (outcome.removed) {
+                emitFlash(ScoreFlash(scorerName = entry.scorerName, undo = true))
+            } else {
+                emitFlash(ScoreFlash(failed = true))
+            }
+            ScoreSyncWorker.enqueueOneTime(workManager)
+        }
     }
 
     private var saving = false
@@ -378,6 +535,8 @@ class ScoreViewModel @Inject constructor(
         _tierUp.tryEmit(Unit)
     }
 }
+
+private const val GOAL_FLASH_MS = 2000L
 
 private fun isTennisSport(sport: String?): Boolean = sport?.lowercase() in setOf("tennis", "tennis-singles", "tennis-doubles", "padel")
 

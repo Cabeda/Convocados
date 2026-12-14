@@ -5,8 +5,12 @@ import dev.convocados.wear.data.local.QUICK_SPORT_TENNIS
 import dev.convocados.wear.data.local.QuickGameState
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.local.entity.WearHistoryEntity
+import dev.convocados.wear.data.repository.ScorePlayer
+import dev.convocados.wear.data.repository.ScoreRoster
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameUiState
+import dev.convocados.wear.ui.screen.score.ScoreFlash
 import dev.convocados.wear.ui.screen.score.ScoreUiState
+import dev.convocados.wear.ui.screen.score.Team
 import java.time.Instant
 
 /**
@@ -60,6 +64,19 @@ internal object WearFixtures {
         isOfflineQueued = true,
         kickoffEpochMs = Instant.parse(liveGame.dateTime).toEpochMilli(),
     )
+
+    val goalRoster = ScoreRoster(
+        teamOne = listOf(ScorePlayer("p1", "Alice"), ScorePlayer("p2", "Bob")),
+        teamTwo = listOf(ScorePlayer("p3", "Cara"), ScorePlayer("p4", "Dan")),
+    )
+
+    val goalScore = liveScore.copy(
+        isGoalMode = true,
+        goalRoster = goalRoster,
+        goalFlash = ScoreFlash(scorerName = "Alice"),
+    )
+
+    val goalPicker = goalScore.copy(pickerTeam = Team.ONE)
 
     val quickGame = liveScore.copy(
         game = liveGame.copy(id = "fixture-quick", title = "Quick Game · Futsal"),

@@ -508,6 +508,7 @@
     <string name="match_events_add_goal">Tor hinzufügen</string>
     <string name="match_events_no_events">Noch keine Tore erfasst.</string>
     <string name="match_events_goal_by">Tor — %1$s</string>
+    <string name="match_events_no_scorer">Tor (kein Torschütze)</string>
     <string name="match_events_assist_by">Vorlage: %1$s</string>
     <string name="match_events_own_goal">Eigentor</string>
     <string name="match_events_penalty">Elfmeter</string>

@@ -43,7 +43,13 @@ class GameSettingsStore @Inject constructor(
     private fun load(eventId: String): GameSettings =
         prefs.getString(eventId, null)
             ?.let { runCatching { json.decodeFromString<GameSettings>(it) }.getOrNull() }
+            ?.migrateLegacyKeepScreenOn()
             ?: GameSettings()
+
+    /** Before this flag existed the default was `true` and got persisted, so
+     *  an untoggled legacy entry must not keep the screen awake. */
+    private fun GameSettings.migrateLegacyKeepScreenOn(): GameSettings =
+        if (keepScreenOnTouched) this else copy(keepScreenOn = false)
 
     /** All persisted event settings (for boot-time rescheduling).
      *  Prunes entries whose game ended more than 24h ago. */
@@ -54,7 +60,8 @@ class GameSettingsStore @Inject constructor(
         val staleKeys = mutableListOf<String>()
         for ((key, value) in prefs.all) {
             val raw = value as? String ?: continue
-            val s = runCatching { json.decodeFromString<GameSettings>(raw) }.getOrNull() ?: continue
+            val s = runCatching { json.decodeFromString<GameSettings>(raw) }.getOrNull()
+                ?.migrateLegacyKeepScreenOn() ?: continue
             val gameEnd = (s.effectiveKickoffMs ?: 0) + s.durationMinutes * 60_000L
             if (gameEnd < cutoff) { staleKeys += key; continue }
             result[key] = s

@@ -14,6 +14,7 @@ import dev.convocados.wear.data.local.dao.PendingRosterChangeDao
 import dev.convocados.wear.data.local.dao.PendingScoreDao
 import dev.convocados.wear.data.local.dao.WearGameDao
 import dev.convocados.wear.data.local.dao.WearHistoryDao
+import dev.convocados.wear.data.local.dao.WearMatchEventDao
 import dev.convocados.wear.data.local.dao.WearPlayerDao
 import javax.inject.Singleton
 
@@ -25,7 +26,13 @@ object WearDatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): WearDatabase =
         Room.databaseBuilder(context, WearDatabase::class.java, "convocados_wear.db")
-            .addMigrations(WearDatabase.MIGRATION_5_6, WearDatabase.MIGRATION_6_7, WearDatabase.MIGRATION_7_8, WearDatabase.MIGRATION_8_9)
+            .addMigrations(
+                WearDatabase.MIGRATION_5_6,
+                WearDatabase.MIGRATION_6_7,
+                WearDatabase.MIGRATION_7_8,
+                WearDatabase.MIGRATION_8_9,
+                WearDatabase.MIGRATION_9_10,
+            )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
@@ -46,6 +53,9 @@ object WearDatabaseModule {
 
     @Provides
     fun providePendingActionDao(db: WearDatabase): PendingActionDao = db.pendingActionDao()
+
+    @Provides
+    fun provideMatchEventDao(db: WearDatabase): WearMatchEventDao = db.matchEventDao()
 
     @Provides
     @Singleton

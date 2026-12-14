@@ -9,12 +9,14 @@ import dev.convocados.wear.data.local.dao.PendingRosterChangeDao
 import dev.convocados.wear.data.local.dao.PendingScoreDao
 import dev.convocados.wear.data.local.dao.WearGameDao
 import dev.convocados.wear.data.local.dao.WearHistoryDao
+import dev.convocados.wear.data.local.dao.WearMatchEventDao
 import dev.convocados.wear.data.local.dao.WearPlayerDao
 import dev.convocados.wear.data.local.entity.PendingActionEntity
 import dev.convocados.wear.data.local.entity.PendingRosterChangeEntity
 import dev.convocados.wear.data.local.entity.PendingScoreEntity
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.local.entity.WearHistoryEntity
+import dev.convocados.wear.data.local.entity.WearMatchEventEntity
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 
 @Database(
@@ -25,8 +27,9 @@ import dev.convocados.wear.data.local.entity.WearPlayerEntity
         WearPlayerEntity::class,
         PendingRosterChangeEntity::class,
         PendingActionEntity::class,
+        WearMatchEventEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class WearDatabase : RoomDatabase() {
@@ -36,8 +39,31 @@ abstract class WearDatabase : RoomDatabase() {
     abstract fun playerDao(): WearPlayerDao
     abstract fun pendingRosterChangeDao(): PendingRosterChangeDao
     abstract fun pendingActionDao(): PendingActionDao
+    abstract fun matchEventDao(): WearMatchEventDao
 
     companion object {
+        /** v9 to v10: live watch goal capture queue. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `wear_match_events` (" +
+                        "`localId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`serverId` TEXT, " +
+                        "`eventId` TEXT NOT NULL, " +
+                        "`historyId` TEXT NOT NULL, " +
+                        "`team` TEXT NOT NULL, " +
+                        "`minute` INTEGER, " +
+                        "`count` INTEGER NOT NULL, " +
+                        "`ownGoal` INTEGER NOT NULL, " +
+                        "`scorerEventPlayerId` TEXT, " +
+                        "`scorerName` TEXT, " +
+                        "`pendingDelete` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`retryCount` INTEGER NOT NULL)",
+                )
+            }
+        }
+
         /** v8 to v9: cache the Event's duration so the watch and Home agree on the game phase. */
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
