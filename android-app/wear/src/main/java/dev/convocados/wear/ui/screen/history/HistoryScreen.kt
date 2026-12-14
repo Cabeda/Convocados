@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -13,6 +12,7 @@ import androidx.wear.compose.material3.*
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.roundListContentPadding
@@ -64,14 +64,12 @@ fun HistoryScreen(
                     }
                 } else {
                     items(state.rows, key = { it.historyId }) { row ->
-                        Button(
+                        WearListChip(
                             onClick = { onHistorySelected(row.eventId, row.historyId) },
-                            modifier = Modifier.fillMaxWidth().roundListInset(),
                             label = {
                                 Text(
                                     text = row.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelLarge,
                                 )
                             },
                             secondaryLabel = {
@@ -80,8 +78,6 @@ fun HistoryScreen(
                                     text = "${row.teamOneName} $score ${row.teamTwoName}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             },
                         )

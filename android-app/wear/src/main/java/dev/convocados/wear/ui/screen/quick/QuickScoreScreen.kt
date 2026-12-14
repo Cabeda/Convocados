@@ -1,5 +1,6 @@
 package dev.convocados.wear.ui.screen.quick
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,6 +16,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -173,6 +177,8 @@ internal fun QuickScoreContent(
                             onDecrementTwo = onDecrementTwo,
                             onNextSet = onNextSet,
                             onToggleTiebreak = onToggleTiebreak,
+                            onEnd = onEnd,
+                            onSave = onSave,
                         )
                     }
                 } else {
@@ -194,6 +200,7 @@ internal fun QuickScoreContent(
                             enabled = true,
                             modifier = Modifier.weight(1f),
                             shape = RectangleShape,
+                            nameStyle = tennisNameStyle(),
                         )
                         TeamScoreButton(
                             teamName = stringResource(R.string.team_default_2),
@@ -205,6 +212,7 @@ internal fun QuickScoreContent(
                             enabled = true,
                             modifier = Modifier.weight(1f),
                             shape = RectangleShape,
+                            nameStyle = tennisNameStyle(),
                         )
                     }
                 }
@@ -225,7 +233,10 @@ internal fun QuickScoreContent(
                 }
                 // Swipe hint (no numeric countdown — ADR 0027). Clears the
                 // 12-o'clock progress marker on round screens; pill background
-                // keeps it legible where the marker crosses.
+                // keeps it legible where the marker crosses. Visible in every
+                // layout including compact structured, where the editor's top
+                // padding clears it: these are the only on-screen cues for the
+                // terminal End/Save swipes, which have no buttons anywhere.
                 Text(
                     text = stringResource(R.string.quick_swipe_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -255,6 +266,8 @@ private fun QuickSetScoreEditor(
     onDecrementTwo: () -> Unit,
     onNextSet: () -> Unit,
     onToggleTiebreak: () -> Unit,
+    onEnd: () -> Unit = {},
+    onSave: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currentSet = state.scoreSets.lastOrNull()
@@ -271,20 +284,74 @@ private fun QuickSetScoreEditor(
     // The sets won are the only place the match history appears, so the
     // history only steps aside where the score needs the room.
     val showHistory = !largeFont || LocalConfiguration.current.screenHeightDp >= MIN_DISPLAY_DP_FOR_SET_HISTORY
+    // Same compact concession as the live tennis editor (#1463), minus the
+    // dropped action row: on a 227dp round display at 2x the header plus
+    // action row leave the tiles shorter than their content (the score
+    // painted over the buttons), but the buttons stay visible here — unlike
+    // live tennis, which drops two rows, quick tennis has only one, and the
+    // stepped-down score (see TeamScoreButton) pays for it. The header is
+    // what goes, and horizontal swipes carry Next/Tie as a supplement
+    // (vertical swipes stay End/Save, owned by the parent box).
+    val compact = largeFont && LocalConfiguration.current.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
 
+    val nextSetLabel = stringResource(R.string.next_set)
+    val tiebreakLabel = stringResource(if (isTiebreak) R.string.games else R.string.tiebreak)
+    val endGameLabel = stringResource(R.string.quick_end_action)
+    val saveGameLabel = stringResource(R.string.quick_save_action)
     Column(
         modifier = modifier
-            // The swipe hint pill sits at the top of the screen and grows with
-            // the font, so the header clears it at a large font scale.
+            // Compact keeps Next/Tie visible as buttons, but End/Save have
+            // no buttons in any layout — only swipes. All four actions are
+            // exposed as TalkBack custom actions in compact so no terminal
+            // action is gesture-only for non-sighted players (WCAG 2.5.7 /
+            // 4.1.2); the visible pill above teaches sighted players the
+            // same swipes.
+            .semantics {
+                if (compact) {
+                    customActions = listOfNotNull(
+                        if (state.scoreSets.size < 5) {
+                            CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
+                        } else {
+                            null
+                        },
+                        CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true },
+                        CustomAccessibilityAction(endGameLabel) { onEnd(); true },
+                        CustomAccessibilityAction(saveGameLabel) { onSave(); true },
+                    )
+                }
+            }
+            .pointerInput(compact) {
+                if (compact) {
+                    val threshold = 64.dp.toPx()
+                    var dragX = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragX = 0f },
+                        onDragEnd = {
+                            when {
+                                dragX < -threshold && state.scoreSets.size < 5 -> onNextSet()
+                                dragX > threshold -> onToggleTiebreak()
+                            }
+                        },
+                    ) { _, dx -> dragX += dx }
+                }
+            }
+            // The swipe hint pill sits at the top of the screen (20dp offset,
+            // labelSmall line + 4dp pill padding) and grows with the font
+            // scale, so the header clears it at every scale: the old fixed
+            // 28dp left the pill overlapping the header at the default font
+            // size, and 54dp still ate tile height at 2x on small displays.
+            // Compact drops the header but not the pill: this same padding
+            // clears the pill there too, and the stepped-down compact score
+            // is what leaves the tiles their height (see TeamScoreButton).
             .padding(
                 start = 4.dp,
                 end = 4.dp,
-                top = if (largeFont) 54.dp else 28.dp,
+                top = 30.dp + 14.dp * LocalDensity.current.fontScale,
                 bottom = 28.dp,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (largeFont) {
+        if (!compact && largeFont) {
             // One line at a large font scale: the set number and the sets won.
             // The hint pill owns the top of the quick screen, so a second
             // header line would sit under it.
@@ -311,7 +378,7 @@ private fun QuickSetScoreEditor(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        } else {
+        } else if (!compact) {
             Text(
                 text = "$setSummary  ·  ${state.scoreOne}-${state.scoreTwo}  ·  ${displayTennisPoint(currentGame)}",
                 style = MaterialTheme.typography.titleMedium,
@@ -354,6 +421,10 @@ private fun QuickSetScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 nameStyle = tennisNameStyle(),
+                // Compact keeps the button row below the tiles, and the
+                // editor's bottom padding already reserves the clock band:
+                // don't pay the reserve twice.
+                bottomPadding = if (compact) 12.dp else 10.dp,
             )
             TeamScoreButton(
                 teamName = stringResource(R.string.team_default_2),
@@ -370,9 +441,17 @@ private fun QuickSetScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 nameStyle = tennisNameStyle(),
+                // Compact keeps the button row below the tiles, and the
+                // editor's bottom padding already reserves the clock band:
+                // don't pay the reserve twice.
+                bottomPadding = if (compact) 12.dp else 10.dp,
             )
         }
         // Expressive connected actions instead of loose CompactButtons.
+        // Compact keeps the row visible: hiding Next/Tie behind swipes alone
+        // leaves sighted players at 227dp/2x with no control to tap. The
+        // height comes from the header above (dropped in compact) and the
+        // stepped-down score, not from the buttons.
         val nextSetSource = remember { MutableInteractionSource() }
         val tiebreakSource = remember { MutableInteractionSource() }
         ButtonGroup(Modifier.fillMaxWidth().roundListInset()) {

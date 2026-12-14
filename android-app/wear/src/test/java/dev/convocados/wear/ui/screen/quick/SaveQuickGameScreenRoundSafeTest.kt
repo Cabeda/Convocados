@@ -12,7 +12,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import dev.convocados.wear.data.local.QuickGameState
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.ui.RoundListContentReferenceRow
-import dev.convocados.wear.ui.assertEllipsised
 import dev.convocados.wear.ui.assertFillsDisplay
 import dev.convocados.wear.ui.assertNotLineLimited
 import dev.convocados.wear.ui.assertRowInsideBezel
@@ -98,12 +97,15 @@ class SaveQuickGameScreenRoundSafeTest {
         assertNotLineLimited(composeRule, "event button", hasText(EVENT_TITLE))
     }
 
+    // Play rejected the Wear app for text cut off inside controls at the
+    // default font size, so the round-only ellipsis bargain is reversed:
+    // the event row wraps on round too, inside the round-safe band above.
     @Test
     @Config(qualifiers = "w390dp-h390dp-round")
-    fun `round event button stays on one ellipsised line`() {
+    fun `round event button keeps its full line budget`() {
         setContent()
 
-        assertEllipsised(composeRule, "event button", hasText(EVENT_TITLE), roundLines = 1)
+        assertNotLineLimited(composeRule, "event button", hasText(EVENT_TITLE))
     }
 
     // ── states ──────────────────────────────────────────────────────────

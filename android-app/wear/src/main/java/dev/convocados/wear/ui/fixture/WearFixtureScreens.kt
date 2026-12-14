@@ -15,6 +15,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
 import dev.convocados.wear.data.local.entity.WearGameEntity
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundBezelClip
@@ -149,19 +150,19 @@ fun WearHistoryFixtureContent(
                            }
     }
                 items(histories, key = { it.id }) { history ->
-                    Button(
+                    WearListChip(
                         onClick = {},
-                        modifier = Modifier.fillMaxWidth().roundListInset(),
                         label = {
                             Text(
                                 text = "${history.teamOneName} · ${history.teamTwoName}",
-                                maxLines = 1,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         },
                         secondaryLabel = {
                             Text(
                                 text = "${formatRelativeTime(history.dateTime, now)} · ${history.scoreOne ?: 0} – ${history.scoreTwo ?: 0}",
                                 style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
                     )

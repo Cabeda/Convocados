@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -30,10 +29,11 @@ import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.ui.RememberKeepScreenOn
 import dev.convocados.wear.ui.MIN_TOUCH_TARGET
 import dev.convocados.wear.ui.WearChoiceRow
+import dev.convocados.wear.ui.WearListChip
+import dev.convocados.wear.ui.WearSwitchRow
 import dev.convocados.wear.ui.WearStepButton
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundListContentPadding
-import dev.convocados.wear.ui.roundSafeTextLines
 import dev.convocados.wear.ui.roundBezelClip
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
 import java.time.Instant
@@ -129,8 +129,6 @@ fun TeamsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.fillMaxWidth().roundListInset(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -168,8 +166,6 @@ fun TeamsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.fillMaxWidth().roundListInset(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -207,8 +203,6 @@ fun TeamsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             items(state.unassigned, key = { "u-${it.id}" }) { player ->
@@ -239,8 +233,6 @@ fun TeamsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -275,8 +267,6 @@ fun TeamsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
                                 )
                             }
@@ -303,74 +293,96 @@ fun TeamsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         item {
-                            Button(
+                            // A chip, not a Button: every remaining Button in
+                            // this section caps its content height, which is
+                            // what made the 2x sweep platform-borderline here.
+                            WearListChip(
                                 onClick = {
                                     settingsViewModel.kickoffNow()
                                     onKickoff()
                                 },
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
-                            ) {
-                                Text(
-                                    "Kick off now",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                label = {
+                                    Text(
+                                        "Kick off now",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                },
+                            )
                         }
                         item {
                             WearChoiceRow(modifier = Modifier.roundListInset()) {
-                                Button(
+                                WearListChip(
                                     onClick = { settingsViewModel.nudgeKickoff(-1) },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.filledTonalButtonColors(),
-                                ) { Text("−1m") }
-                                Button(
+                                    inset = false,
+                                    label = {
+                                        Text(
+                                            "−1m",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    },
+                                )
+                                WearListChip(
                                     onClick = { settingsViewModel.nudgeKickoff(1) },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.filledTonalButtonColors(),
-                                ) { Text("+1m") }
+                                    inset = false,
+                                    label = {
+                                        Text(
+                                            "+1m",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    },
+                                )
                                 if (settingsState.isKickoffOverridden) {
-                                    Button(
+                                    WearListChip(
                                         onClick = { settingsViewModel.resetKickoff() },
                                         modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.filledTonalButtonColors(),
-                                    ) { Text("Reset") }
+                                        inset = false,
+                                        label = {
+                                            Text(
+                                                "Reset",
+                                                modifier = Modifier.fillMaxWidth(),
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        },
+                                    )
                                 }
                             }
                         }
 
                         // Keep Screen On Toggle
                         item {
-                            SwitchButton(
+                            WearSwitchRow(
+                                label = stringResource(R.string.keep_screen_on_label),
                                 checked = settingsState.keepScreenOn,
                                 onCheckedChange = { settingsViewModel.setKeepScreenOn(it) },
-                                label = { Text(stringResource(R.string.keep_screen_on_label)) },
-                                modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                             )
                         }
 
                         // Full-time chime toggle
                         item {
-                            SwitchButton(
+                            WearSwitchRow(
+                                label = stringResource(R.string.game_end_vibration_label),
                                 checked = settingsState.gameEndVibration,
                                 onCheckedChange = { settingsViewModel.setGameEndVibration(it) },
-                                label = { Text(stringResource(R.string.game_end_vibration_label)) },
-                                modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                             )
                         }
 
                         // Vibration alerts toggle
                         item {
-                            SwitchButton(
+                            WearSwitchRow(
+                                label = "Vibration alerts",
                                 checked = settingsState.vibrationEnabled,
                                 onCheckedChange = { settingsViewModel.setVibrationEnabled(it) },
-                                label = { Text("Vibration alerts") },
-                                modifier = Modifier.fillMaxWidth().roundListInset().heightIn(min = MIN_TOUCH_TARGET),
                             )
                         }
 
@@ -417,7 +429,7 @@ fun TeamsScreen(
                                             color = MaterialTheme.colorScheme.error,
                                             textAlign = TextAlign.Center,
                                         )
-                                        Button(
+                                        WearListChip(
                                             onClick = {
                                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                                                     runCatching {
@@ -429,8 +441,14 @@ fun TeamsScreen(
                                                     }
                                                 }
                                             },
-                                            colors = ButtonDefaults.filledTonalButtonColors(),
-                                        ) { Text("Allow") }
+                                            label = {
+                                                Text(
+                                                    "Allow",
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -439,24 +457,35 @@ fun TeamsScreen(
                         // Add player button
                         item {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Button(
+                            WearListChip(
                                 onClick = onAddPlayer,
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
-                            ) {
-                                Text(stringResource(R.string.add_player_button))
-                            }
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                label = {
+                                    Text(
+                                        stringResource(R.string.add_player_button),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                },
+                            )
                         }
 
                         // Done button
                         item {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Button(
+                            WearListChip(
                                 onClick = onDone,
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
-                                colors = ButtonDefaults.filledTonalButtonColors(),
-                            ) {
-                                Text(stringResource(R.string.done))
-                            }
+                                label = {
+                                    Text(
+                                        stringResource(R.string.done),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -474,8 +503,6 @@ private fun ReadOnlyPlayerChip(player: WearPlayerEntity) {
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().roundListInset().padding(vertical = 2.dp),
         textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -505,17 +532,12 @@ private fun PlayerChip(
             text = if (isArrived) "✓ ${player.name}" else player.name,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
-        val targetLines = roundSafeTextLines()
         Text(
             text = stringResource(R.string.move_to_team, targetTeam) +
                 if (isArrived) " · " + stringResource(R.string.arrived_label) else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
-            maxLines = targetLines.maxLines,
-            overflow = targetLines.overflow,
         )
     }
 }
@@ -535,37 +557,28 @@ private fun UnassignedPlayerChip(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
             WearChoiceRow {
-                val destinationLines = roundSafeTextLines()
-                Button(
+                WearListChip(
                     onClick = onMoveToOne,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.move_to_team, teamOneName),
-                        maxLines = destinationLines.maxLines,
-                        overflow = destinationLines.overflow,
-                    )
-                }
-                Button(
+                    inset = false,
+                    label = {
+                        Text(text = stringResource(R.string.move_to_team, teamOneName))
+                    },
+                )
+                WearListChip(
                     onClick = onMoveToTwo,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.move_to_team, teamTwoName),
-                        maxLines = destinationLines.maxLines,
-                        overflow = destinationLines.overflow,
-                    )
-                }
+                    inset = false,
+                    label = {
+                        Text(text = stringResource(R.string.move_to_team, teamTwoName))
+                    },
+                )
             }
         }
     }

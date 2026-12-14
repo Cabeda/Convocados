@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -40,6 +39,7 @@ import dev.convocados.wear.ui.theme.expressiveMotion
 import dev.convocados.wear.R
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.ui.theme.expressiveTokens
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeWidth
 import dev.convocados.wear.ui.roundBezelClip
@@ -468,14 +468,23 @@ internal fun GameChip(
     }
     val tokens = expressiveTokens()
 
-    Button(
+    // A WearListChip, not a Button: the title is unbounded user content and
+    // Button ellipsises labels past ~2 lines inside the pill.
+    WearListChip(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().roundListInset(),
+        containerColor = when {
+            isSuggested && canScore -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = when {
+            isSuggested && canScore -> MaterialTheme.colorScheme.onPrimaryContainer
+            canScore -> MaterialTheme.colorScheme.onSurface
+            else -> tokens.colorFor(ExpressiveSemanticRole.Offline)
+        },
         label = {
             Text(
                 text = game.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge,
             )
         },
         secondaryLabel = {
@@ -493,20 +502,9 @@ internal fun GameChip(
                 Text(
                     text = timeLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         },
-        colors = when {
-            isSuggested && canScore -> ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-            )
-            canScore -> ButtonDefaults.filledTonalButtonColors()
-            else -> ButtonDefaults.filledTonalButtonColors(
-                contentColor = tokens.colorFor(ExpressiveSemanticRole.Offline),
-            )
-        }
     )
 }
 

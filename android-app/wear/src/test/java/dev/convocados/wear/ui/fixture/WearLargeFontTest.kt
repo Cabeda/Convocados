@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -131,6 +132,36 @@ class WearLargeFontTest {
         assertEquals(listOf("next", "tiebreak", "teams", "undo"), calls)
     }
 
+    /** The quick editor's compact layout: horizontal swipes carry Next/Tie. */
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun quickTennisSmallRoundSwipes() {
+        val calls = mutableListOf<String>()
+        render2x {
+            QuickScoreContent(
+                state = WearFixtures.quickTennis,
+                nowOverride = WearFixtures.now,
+                onIncrementOne = { calls += "inc1" },
+                onIncrementTwo = { calls += "inc2" },
+                onDecrementOne = { calls += "dec1" },
+                onDecrementTwo = { calls += "dec2" },
+                onNextSet = { calls += "next" },
+                onToggleTiebreak = { calls += "tiebreak" },
+            )
+        }
+        // The compact layout the swipes supplement: the Next/Tie buttons stay
+        // visible (short labels at this size), the End/Save hint pill is
+        // visible above the tiles, and all four actions also exist as
+        // semantics custom actions for TalkBack (End/Save have no buttons).
+        assertText("Next")
+        assertText("Tie")
+        assertText("↑ End · ↓ Save")
+        assertCustomActions("Next set", "Tiebreak", "End game", "Save game")
+        composeRule.onRoot().performTouchInput { swipeLeft() }
+        composeRule.onRoot().performTouchInput { swipeRight() }
+        assertEquals(listOf("next", "tiebreak"), calls)
+    }
+
     /** The smallest display the app ships on keeps the full screen at 2x. */
     @Test
     @Config(qualifiers = "w320dp-h320dp-round")
@@ -218,15 +249,18 @@ class WearLargeFontTest {
     }
 
     @Composable
-    private fun quickTennis() = QuickScoreContent(
+    private fun quickTennis(
+        onNextSet: () -> Unit = {},
+        onToggleTiebreak: () -> Unit = {},
+    ) = QuickScoreContent(
         state = WearFixtures.quickTennis,
         nowOverride = WearFixtures.now,
         onIncrementOne = {},
         onIncrementTwo = {},
         onDecrementOne = {},
         onDecrementTwo = {},
-        onNextSet = {},
-        onToggleTiebreak = {},
+        onNextSet = onNextSet,
+        onToggleTiebreak = onToggleTiebreak,
     )
 
     private fun render2x(content: @Composable () -> Unit) {
@@ -250,6 +284,26 @@ class WearLargeFontTest {
             composeRule.onAllNodes(hasText(label), useUnmergedTree = true)
                 .fetchSemanticsNodes().firstOrNull(),
         )
+    }
+
+    /** Some node must expose every label as a TalkBack custom action. */
+    private fun assertCustomActions(vararg labels: String) {
+        val exposed = composeRule.onAllNodes(
+            SemanticsMatcher("any node") { true },
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+            .flatMap { node ->
+                node.config.mapNotNull { it.value as? List<*> }
+                    .flatten()
+                    .filterIsInstance<CustomAccessibilityAction>()
+                    .map { it.label }
+            }
+        for (label in labels) {
+            assertTrue(
+                "custom action \"$label\" not exposed (found $exposed)",
+                label in exposed,
+            )
+        }
     }
 
     private fun assertNoText(label: String) {

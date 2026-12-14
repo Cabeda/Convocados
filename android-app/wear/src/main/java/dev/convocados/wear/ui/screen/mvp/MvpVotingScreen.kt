@@ -32,10 +32,10 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundBezelClip
-import dev.convocados.wear.ui.roundSafeTextLines
 
 /**
  * Marks the loading row; the spinner itself carries no semantics.
@@ -117,13 +117,10 @@ fun MvpVotingScreen(
                     }
                     state.response?.isVotingOpen == true && state.response?.hasVoted != null -> {
                         item {
-                            val promptLines = roundSafeTextLines()
                             Column(modifier = Modifier.fillMaxWidth().roundListInset()) {
                                 Text(
                                     text = stringResource(R.string.mvp_vote_prompt),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = promptLines.maxLines,
-                                    overflow = promptLines.overflow,
                                 )
                                 if (state.response?.hasVoted == true) {
                                     Text(
@@ -138,16 +135,15 @@ fun MvpVotingScreen(
                             items = state.response?.participants.orEmpty(),
                             key = { it.playerId },
                         ) { participant ->
-                            val nameLines = roundSafeTextLines()
-                            Button(
+                            WearListChip(
                                 onClick = { viewModel.vote(participant.playerId) },
                                 enabled = !state.isSubmitting,
-                                modifier = Modifier.fillMaxWidth().roundListInset(),
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 label = {
                                     Text(
                                         text = participant.playerName,
-                                        maxLines = nameLines.maxLines,
-                                        overflow = nameLines.overflow,
+                                        style = MaterialTheme.typography.labelLarge,
                                     )
                                 },
                                 secondaryLabel = {
@@ -160,53 +156,41 @@ fun MvpVotingScreen(
                         }
                     }
                     state.response?.isVotingOpen == true -> item {
-                        val notEligibleLines = roundSafeTextLines()
                         Text(
                             text = stringResource(R.string.mvp_not_eligible),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth().roundListInset(),
-                            maxLines = notEligibleLines.maxLines,
-                            overflow = notEligibleLines.overflow,
                         )
                     }
                     else -> {
                         item {
-                            val closedLines = roundSafeTextLines()
                             Text(
                                 text = stringResource(R.string.mvp_voting_closed),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth().roundListInset(),
-                                maxLines = closedLines.maxLines,
-                                overflow = closedLines.overflow,
                             )
                         }
                         val winners = state.response?.mvp.orEmpty()
                         if (winners.isEmpty()) {
                             item {
-                                val noVotesLines = roundSafeTextLines()
                                 Text(
                                     text = stringResource(R.string.mvp_no_votes),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.fillMaxWidth().roundListInset(),
-                                    maxLines = noVotesLines.maxLines,
-                                    overflow = noVotesLines.overflow,
                                 )
                             }
                         } else {
                             items(winners, key = { it.playerId }) { winner ->
-                                val winnerLines = roundSafeTextLines()
-                                Button(
-                                    onClick = {},
-                                    enabled = false,
-                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                WearListChip(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     label = {
                                         Text(
                                             text = winner.playerName,
-                                            maxLines = winnerLines.maxLines,
-                                            overflow = winnerLines.overflow,
+                                            style = MaterialTheme.typography.labelLarge,
                                         )
                                     },
                                     secondaryLabel = {

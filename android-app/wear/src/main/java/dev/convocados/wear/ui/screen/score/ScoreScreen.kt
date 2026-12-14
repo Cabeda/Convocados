@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -126,8 +129,7 @@ fun ScoreScreen(
                                 text = state.game?.title ?: stringResource(R.string.score_title),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             if (state.isStarting) {
@@ -151,7 +153,6 @@ fun ScoreScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -294,8 +295,7 @@ private fun OffWindowGameContent(
             text = state.game?.title ?: stringResource(R.string.score_title),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -310,7 +310,6 @@ private fun OffWindowGameContent(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            maxLines = 2,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Button(
@@ -394,10 +393,32 @@ internal fun TennisScoreEditor(
                 }
             },
     ) {
+        val nextSetLabel = stringResource(R.string.next_set)
+        val tiebreakLabel = stringResource(if (state.isTiebreakScoring) R.string.games else R.string.tiebreak)
+        val teamsLabel = stringResource(R.string.teams_title)
+        val undoLabel = stringResource(R.string.undo_last_point)
         Column(
             // Bottom reserve keeps the two action rows clear of the
             // GameClock pill overlay (BottomCenter) on short round screens.
-            Modifier.fillMaxSize().padding(
+            Modifier.fillMaxSize()
+                // Compact drops both action rows for swipes; expose the same
+                // actions as TalkBack custom actions so they stay reachable
+                // without sighted touch (WCAG 2.5.7 / 4.1.2).
+                .semantics {
+                    if (compact) {
+                        customActions = listOfNotNull(
+                            if (state.scoreSets.size < 5) {
+                                CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
+                            } else {
+                                null
+                            },
+                            CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true },
+                            CustomAccessibilityAction(teamsLabel) { onTeams(); true },
+                            CustomAccessibilityAction(undoLabel) { onUndo(); true },
+                        )
+                    }
+                }
+                .padding(
                 start = 4.dp,
                 end = 4.dp,
                 // The extra top reserve at a large font scale keeps the
@@ -607,6 +628,7 @@ internal fun ScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 shape = RectangleShape,
+                nameStyle = tennisNameStyle(),
             )
             TeamScoreButton(
                 teamName = state.teamTwoName,
@@ -620,6 +642,7 @@ internal fun ScoreEditor(
                 // Same sharp tile on square as team one; round keeps the theme's
                 // rounded second half it has always had.
                 shape = if (isRound) MaterialTheme.shapes.large else RectangleShape,
+                nameStyle = tennisNameStyle(),
             )
         }
 
@@ -733,6 +756,15 @@ internal fun ScoreTimeOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    // Wear's tight line height lets glyphs paint past the
+                    // text's layout bounds, so without this gap the status
+                    // descenders run under the clock pill (the default-font
+                    // cut-off Play flagged). The overflow scales with font.
+                    Spacer(
+                        modifier = Modifier.height(
+                            3.dp * LocalDensity.current.fontScale,
+                        ),
                     )
                 }
                 clockText?.let { GameClock(text = it) }

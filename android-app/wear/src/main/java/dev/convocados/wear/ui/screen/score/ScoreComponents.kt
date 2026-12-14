@@ -41,6 +41,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.AnimatedText
 import androidx.wear.compose.material3.LocalContentColor
@@ -163,14 +164,34 @@ internal const val MIN_DISPLAY_DP_FOR_SET_HISTORY = 320
 @Composable
 internal fun TennisActionLabel(text: String, short: String = text) {
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
-    val tight = largeFont && LocalConfiguration.current.isScreenRound
+    // Tight on small round displays at any font scale: at 227dp the full
+    // "Next set" label ellipsises to "Next…" even at the default font size.
+    val tight = LocalConfiguration.current.isScreenRound &&
+        (largeFont || LocalConfiguration.current.screenWidthDp < MIN_DISPLAY_DP_FOR_SET_HISTORY)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (tight) {
+            // The short form is visual only: assistive tech announces the
+            // full action name, so "Next" never reaches a screen reader as
+            // an ambiguous label out of context. On a small round display
+            // the half-row button's content width is ~47dp and even "Next"
+            // at labelSmall/2x ellipsises inside it, so the tight label
+            // steps down a further fraction there (320dp+ keeps labelSmall).
+            val smallRound = LocalConfiguration.current.screenWidthDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
+            val baseStyle = MaterialTheme.typography.labelSmall
+            val effectiveStyle = if (smallRound) {
+                baseStyle.copy(
+                    fontSize = baseStyle.fontSize * 0.8f,
+                    lineHeight = baseStyle.lineHeight * 0.8f,
+                )
+            } else {
+                baseStyle
+            }
             Text(
                 text = short,
-                style = MaterialTheme.typography.labelSmall,
+                style = effectiveStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = text },
             )
         } else {
             Text(text = text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -206,6 +227,14 @@ internal fun TeamScoreButton(
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.large,
     /**
+     * Bottom content padding override. Compact tiles reserve space for the
+     * clock/status band drawn over them; a layout that already reserves that
+     * space below the tiles (the quick-tennis editor's button row plus its
+     * own bottom padding) passes a smaller value so the reserve isn't paid
+     * twice out of the same 227dp.
+     */
+    bottomPadding: Dp? = null,
+    /**
      * The team name's type. A narrow tile (the tennis pair) needs a smaller
      * one at a large font scale, or the name is cut to "Northsi…".
      */
@@ -231,8 +260,28 @@ internal fun TeamScoreButton(
     // swell briefly so the tile feels responsive, using M3 Expressive AnimatedText.
     // Sizes come from MaterialTheme typography (round-optimized flex fonts),
     // not hard-coded sp, so the score tracks the Expressive type system.
-    val scoreStartSize = MaterialTheme.typography.displaySmall.fontSize
-    val scoreEndSize = MaterialTheme.typography.displayMedium.fontSize
+    //
+    // On a small display at a large font scale the display sizes reach the
+    // clock band at the bottom of the tile, so the numeral steps down a
+    // grade: still the largest type that clears the band, which the
+    // score-clear-of-chrome assertion in WearLargeFontTest measures.
+    val compactScore = LocalDensity.current.fontScale >= LARGE_FONT_SCALE &&
+        LocalConfiguration.current.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
+    val scoreStartSize = if (compactScore) {
+        MaterialTheme.typography.titleSmall.fontSize
+    } else {
+        MaterialTheme.typography.displaySmall.fontSize
+    }
+    // titleSmall, not titleLarge/titleMedium: the compact layouts keep
+    // visible action rows and the swipe-hint pill on a 227dp display, and
+    // this grade is what pays for their height (measured by the sweep's
+    // overlap checks). At a 2x font scale titleSmall still renders at an
+    // effective 28sp.
+    val scoreEndSize = if (compactScore) {
+        MaterialTheme.typography.titleSmall.fontSize
+    } else {
+        MaterialTheme.typography.displayMedium.fontSize
+    }
     val fontRegistry = rememberAnimatedTextFontRegistry(
         startFontVariationSettings = FontVariation.Settings(
             FontVariation.width(60f),
@@ -299,15 +348,43 @@ internal fun TeamScoreButton(
                 }
             }
             .semantics { contentDescription = "$teamName, $scoreLabel" }
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            // Compact tiles carry a bottom band (offline status + clock)
+            // drawn over them; the heavier bottom padding parks the
+            // name+score stack clear of it instead of shrinking the type
+            // a further grade.
+            .padding(
+                start = 6.dp,
+                end = 6.dp,
+                top = 10.dp,
+                bottom = bottomPadding ?: if (compactScore) 34.dp else 10.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        // One line, ellipsised — except in the compact layout, where the
+        // stepped-down score leaves room for a second line: the tile is a
+        // fixed full-screen control, so wrapping at full size breaks a long
+        // name mid-word ("Northi/side") and pushed the score into the clock
+        // band on the 227dp/2x goldens. The full name is also in this tile's
+        // content description and on the roster screen, and at the default
+        // font size ordinary team names fit the tile outright. In compact
+        // the name steps down a further grade, so even "Team 1" fits
+        // instead of ellipsising to "Tea…" (the ellipsis glyph alone eats a
+        // third of the tile).
+        val baseNameStyle = nameStyle ?: MaterialTheme.typography.titleSmall
+        val effectiveNameStyle = if (compactScore) {
+            baseNameStyle.copy(
+                fontSize = baseNameStyle.fontSize * 0.65f,
+                lineHeight = baseNameStyle.lineHeight * 0.65f,
+            )
+        } else {
+            baseNameStyle
+        }
         Text(
             text = teamName,
-            style = nameStyle ?: MaterialTheme.typography.titleSmall,
+            style = effectiveNameStyle,
             color = contentColor,
-            maxLines = 1,
+            maxLines = if (compactScore) 2 else 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )

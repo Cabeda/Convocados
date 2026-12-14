@@ -18,10 +18,13 @@ harmless.
 
 - Every width-constrained row gets its inset from `RoundSafeLayout` (`roundListInset()`,
   `roundSafeWidth()`), never a hand-written `padding(horizontal = ...)` — round only.
-- Any `maxLines`/`TextOverflow.Ellipsis` added to a row that fills the display must be
-  **round-aware**: ellipsize inside the safe band on round, keep the square display's
-  previous behaviour otherwise. A square leg in the test (≥85% fill, no clipping) is the
-  only proof.
+- Text in a scrollable row **wraps** inside the round-safe inset — no `maxLines`/ellipsis
+  line budget (`assertNotLineLimited` is the proof). Play rejected the Wear app for text cut
+  off inside controls at the *default* font size; the old round-only ellipsis (GH #1276) was
+  the cause, not the cure. Ellipsis is allowed only on fixed-height surfaces that cannot
+  grow — the score tiles (full team name in the tile's content description and on the roster
+  screen) and the tennis set-summary header at a large font (sets won only, one line) — and
+  the truncation must be visible on the goldens, not discovered by review.
 - Screens get their Robolectric test from the `TeamsScreenRoundSafeTest` model: an anchor
   row that itself asserts it is inset by at least `ROUND_LIST_INSET`, then every fixed row
   compared against that anchor. The anchor guard is what stops the assertion from silently
@@ -39,6 +42,13 @@ failure this replaces: a fix verified only on round — or trusted to a green
   `verifyRoborazziDebug` only proves the render did not change — not that it is right.
 - Include the small-round case: configuration `w227dp-h227dp-round` (goldens
   `small_round_*`), where a flat inset costs the most width and controls clip first.
+- Font scale is the third axis, beside shape and size: `WearFontScaleTest` sweeps every
+  screen at fontScale 1.0 and 2.0 on the smallest round and a square display (no text
+  outside the display, no overlapping texts, goldens for the 2x renders). A new screen
+  joins the sweep in the same change — a screen with no fixture is a screen Play reviews
+  for you. Bounds assertions cannot see glyph-level overlaps (tight Wear line heights
+  paint past layout bounds) or truncation inside a control, so the `*_2x` PNGs still get
+  opened and read.
 - Where a watch is reachable, install the **release** APK (`:wear:assembleRelease`,
   signed by `keystore.properties`) rather than debug — debug is too slow to judge motion
   and interaction.
