@@ -91,21 +91,33 @@ async function seedEvent(ownerId: string, overrides: Record<string, unknown> = {
   });
 }
 
-async function seedGameHistory(eventId: string, playerNames: string[], dateTime: Date) {
-  const teams = [
-    { team: "A", players: playerNames.slice(0, Math.ceil(playerNames.length / 2)).map((n, i) => ({ name: n, order: i })) },
-    { team: "B", players: playerNames.slice(Math.ceil(playerNames.length / 2)).map((n, i) => ({ name: n, order: i })) },
-  ];
-  return testPrisma.gameHistory.create({
+async function seedPlayedGame(eventId: string, playerNames: string[], dateTime: Date) {
+  const game = await testPrisma.game.create({
     data: {
       eventId,
       dateTime,
       teamOneName: "A",
       teamTwoName: "B",
-      teamsSnapshot: JSON.stringify(teams),
       status: "played",
     },
   });
+  const split = Math.ceil(playerNames.length / 2);
+  for (const [order, name] of playerNames.entries()) {
+    const eventPlayer = await testPrisma.eventPlayer.upsert({
+      where: { eventId_name: { eventId, name } },
+      create: { eventId, name },
+      update: {},
+    });
+    await testPrisma.gameParticipant.create({
+      data: {
+        gameId: game.id,
+        eventPlayerId: eventPlayer.id,
+        order,
+        team: order < split ? "A" : "B",
+      },
+    });
+  }
+  return game;
 }
 
 function mockAuth(userId: string) {
@@ -631,7 +643,7 @@ describe("GET /api/events/:id/priority — eligibility", () => {
 
     // Create 5 games where Alice played in all
     for (let i = 0; i < 5; i++) {
-      await seedGameHistory(event.id, ["Alice", "Bob"], new Date(Date.now() - (5 - i) * 7 * 86400_000));
+      await seedPlayedGame(event.id, ["Alice", "Bob"], new Date(Date.now() - (5 - i) * 7 * 86400_000));
     }
 
     // Enroll Alice

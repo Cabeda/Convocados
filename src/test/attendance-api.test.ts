@@ -19,13 +19,6 @@ function getCtx(eventId: string) {
   return { request, params: { id: eventId } } as any;
 }
 
-function makeSnapshot(teamOne: string[], teamTwo: string[]): string {
-  return JSON.stringify([
-    { team: "Team A", players: teamOne.map((name, i) => ({ name, order: i })) },
-    { team: "Team B", players: teamTwo.map((name, i) => ({ name, order: i })) },
-  ]);
-}
-
 async function seedEvent(overrides: Record<string, unknown> = {}) {
   return testPrisma.event.create({
     data: {
@@ -37,20 +30,37 @@ async function seedEvent(overrides: Record<string, unknown> = {}) {
   });
 }
 
-async function seedHistory(eventId: string, dateTime: string, teamOne: string[], teamTwo: string[], status = "played") {
-  return testPrisma.gameHistory.create({
+async function seedGame(eventId: string, dateTime: string, teamOne: string[], teamTwo: string[], status = "played") {
+  const game = await testPrisma.game.create({
     data: {
       eventId,
       dateTime: new Date(dateTime),
       status,
       teamOneName: "Team A",
       teamTwoName: "Team B",
-      teamsSnapshot: makeSnapshot(teamOne, teamTwo),
     },
   });
+  const players = [
+    ...teamOne.map((name) => ({ name, team: "Team A" })),
+    ...teamTwo.map((name) => ({ name, team: "Team B" })),
+  ];
+  for (const [order, player] of players.entries()) {
+    const eventPlayer = await testPrisma.eventPlayer.upsert({
+      where: { eventId_name: { eventId, name: player.name } },
+      create: { eventId, name: player.name },
+      update: {},
+    });
+    await testPrisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: eventPlayer.id, order, team: player.team },
+    });
+  }
+  return game;
 }
 
 beforeEach(async () => {
+  await testPrisma.gameParticipant.deleteMany();
+  await testPrisma.game.deleteMany();
+  await testPrisma.eventPlayer.deleteMany();
   await testPrisma.gameHistory.deleteMany();
   await testPrisma.event.deleteMany();
 });
@@ -77,11 +87,11 @@ describe("GET /api/events/:id/attendance", () => {
     const event = await seedEvent();
 
     // Game 1: Alice, Bob vs Charlie
-    await seedHistory(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
     // Game 2: Alice vs Charlie (Bob missed)
-    await seedHistory(event.id, "2026-01-08", ["Alice"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-08", ["Alice"], ["Charlie"]);
     // Game 3: Alice, Bob vs Charlie
-    await seedHistory(event.id, "2026-01-15", ["Alice", "Bob"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-15", ["Alice", "Bob"], ["Charlie"]);
 
     const res = await GET(getCtx(event.id));
     expect(res.status).toBe(200);
@@ -104,8 +114,8 @@ describe("GET /api/events/:id/attendance", () => {
   it("excludes cancelled games from stats", async () => {
     const event = await seedEvent();
 
-    await seedHistory(event.id, "2026-01-01", ["Alice"], ["Bob"]);
-    await seedHistory(event.id, "2026-01-08", ["Alice"], ["Bob"], "cancelled");
+    await seedGame(event.id, "2026-01-01", ["Alice"], ["Bob"]);
+    await seedGame(event.id, "2026-01-08", ["Alice"], ["Bob"], "cancelled");
 
     const res = await GET(getCtx(event.id));
     const body = await res.json();
@@ -117,8 +127,8 @@ describe("GET /api/events/:id/attendance", () => {
   it("returns players sorted by attendance rate descending", async () => {
     const event = await seedEvent();
 
-    await seedHistory(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
-    await seedHistory(event.id, "2026-01-08", ["Alice"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-08", ["Alice"], ["Charlie"]);
 
     const res = await GET(getCtx(event.id));
     const body = await res.json();
@@ -133,8 +143,8 @@ describe("GET /api/events/:id/attendance", () => {
   it("includes lastPlayed date for each player", async () => {
     const event = await seedEvent();
 
-    await seedHistory(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
-    await seedHistory(event.id, "2026-01-08", ["Alice"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
+    await seedGame(event.id, "2026-01-08", ["Alice"], ["Charlie"]);
 
     const res = await GET(getCtx(event.id));
     const body = await res.json();
