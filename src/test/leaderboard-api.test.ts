@@ -226,7 +226,7 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ points: 6, played: 2, goalsFor: 3 });
   });
 
-  it("does not turn an empty Season roster into event-wide standings", async () => {
+  it("keeps an empty-roster Season scoped to its window, ranking everyone who played", async () => {
     const event = await prisma.event.create({ data: { title: "Empty Season", location: "Pitch", dateTime: new Date("2026-02-01") } });
     const season = await prisma.season.create({
       data: {
@@ -253,7 +253,8 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     const response = await getLeaderboard(context(event.id));
     const body = await response.json();
     expect(body.scope).toMatchObject({ type: "season", seasonId: season.id });
-    expect(body.players).toEqual([]);
+    expect(body.players.map((player: { name: string }) => player.name)).toEqual(["Alice", "Bob"]);
+    expect(body.crews).toEqual([]);
   });
 
   it("does not count malformed snapshots with partially invalid players", async () => {

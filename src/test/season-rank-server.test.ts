@@ -94,6 +94,14 @@ describe("deriveSeasonRank (RP are Season points)", () => {
     }
   });
 
+  it("ranks a player who played in the window but is not a Season member", async () => {
+    const { event, season } = await seed();
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...history(4, ["Outsider"], ["A"], 1, 0) } });
+
+    const payload = await deriveSeasonRank(event.id, season.id);
+    expect(payload!.players.find((p) => p.name === "Outsider")).toMatchObject({ display: 3, games: 1, place: 2 });
+  });
+
   it("ignores lifetime Skill Rating completely", async () => {
     const { event, season } = await seed();
     const before = await deriveSeasonRank(event.id, season.id);
@@ -179,7 +187,7 @@ describe("Season Rank snapshots", () => {
     const snap = await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } });
     expect(snap).not.toBeNull();
     const stored = JSON.parse(snap!.payload);
-    expect(stored).toMatchObject({ ruleVersion: "rp-v2", expectedGames: 8, edges: payload!.edges });
+    expect(stored).toMatchObject({ ruleVersion: "rp-v3", expectedGames: 8, edges: payload!.edges });
     expect(stored.players[0]).toMatchObject({ name: "A", display: 6, place: 1 });
   });
 
@@ -205,7 +213,7 @@ describe("Season Rank snapshots", () => {
     expect(payload!.players.find((p) => p.name === "A")).toMatchObject({ display: 6, place: 1, provisional: false });
     expect(payload!.edges).toEqual(scaledTierEdges(8));
     const stored = JSON.parse((await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } }))!.payload);
-    expect(stored.ruleVersion).toBe("rp-v2");
+    expect(stored.ruleVersion).toBe("rp-v3");
     expect(stored.crews).toEqual(legacyCrews);
     expect(stored.winner).toBe("Reds");
   });
@@ -380,7 +388,20 @@ describe("getViewerRankStanding", () => {
     expect(standing!.tier).toBe(tierOf(6, scaledTierEdges(8)));
   });
 
-  it("is null for friendlies, non-lineup viewers, inactive Seasons and non-members", async () => {
+  it("gives a Standing, with no Crew, to a non-member who played in the window", async () => {
+    const { event, season } = await seed();
+    const outsiderGame = history(4, ["Outsider"], ["A"], 1, 0);
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...outsiderGame } });
+    const mirrored = await mirrorGame(event.id, outsiderGame);
+
+    const standing = await getViewerRankStanding(event.id, { id: mirrored.id, dateTime: mirrored.dateTime, isFriendly: false }, "Outsider");
+    expect(standing).toMatchObject({ seasonId: season.id, rank: 3, place: 2, gamesThisSeason: 1, crew: null });
+
+    const movement = await getViewerGameRank(event.id, { id: mirrored.id, dateTime: mirrored.dateTime, status: "played", isFriendly: false, scoreOne: 1, scoreTwo: 0 }, "Outsider");
+    expect(movement).toMatchObject({ counted: true, delta: 3, before: 0, after: 3, place: 2 });
+  });
+
+  it("is null for friendlies, non-lineup viewers and inactive Seasons", async () => {
     const { event, season } = await seed();
     expect(await getViewerRankStanding(event.id, { ...game(["A", "C"]), isFriendly: true }, "A")).toBeNull();
     expect(await getViewerRankStanding(event.id, game(["A", "C"]), "D")).toBeNull();

@@ -26,8 +26,12 @@ import {
   TIER_NAMES,
 } from "./seasonRank";
 
-/** Written into every snapshot frozen under the Season-points rule. */
-export const SNAPSHOT_RULE_VERSION = "rp-v2";
+/**
+ * Written into every snapshot frozen under the Season-points rule. Bumped when
+ * the table's population changed (everyone who played, not only members), so a
+ * completed Season re-freezes on its next read instead of serving the old rows.
+ */
+export const SNAPSHOT_RULE_VERSION = "rp-v3";
 
 export interface SeasonRankPlayer {
   name: string;
@@ -326,7 +330,8 @@ export async function clearSeasonRankSnapshot(seasonId: string): Promise<void> {
  * the card honest:
  *  - the Season must be `active`: outside an active Season this score cannot
  *    move Rank, so we must not tell the player it will;
- *  - the viewer must be a Season member: only members carry a Standing.
+ *  - the viewer must be in the table: everyone who played a qualifying game
+ *    carries a Standing, member or not (a non-member simply has no Crew).
  */
 export interface ViewerRankStanding {
   seasonId: string;
@@ -365,7 +370,6 @@ export async function getViewerRankStanding(
   const { season } = table;
 
   const membership = season.memberships.find((m) => m.eventPlayer.name === playerName);
-  if (!membership) return null;
   const me = table.standings.players.find((p) => p.name === playerName);
   if (!me) return null;
 
@@ -378,7 +382,7 @@ export async function getViewerRankStanding(
     provisional: false,
     gamesThisSeason: me.played,
     edges: table.edges,
-    crew: viewerCrewStanding(table, membership.crewId ?? null, game.dateTime),
+    crew: viewerCrewStanding(table, membership?.crewId ?? null, game.dateTime),
   };
 }
 
