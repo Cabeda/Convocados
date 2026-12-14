@@ -36,13 +36,13 @@ class EventStoryTest {
         assertEquals(RecapPhase.Strip, phase(role = RecapRole.SignedOut, seen = true))
     }
 
-    @Test fun `a benched or absent viewer never gets the full card for nothing`() {
-        assertEquals(RecapPhase.Strip, phase(role = RecapRole.Benched, seen = false))
-        assertEquals(RecapPhase.Strip, phase(role = RecapRole.Absent, seen = false))
+    @Test fun `a benched or absent viewer never sees the banner, even with tasks`() {
+        assertEquals(RecapPhase.Hidden, phase(role = RecapRole.Benched, seen = false))
+        assertEquals(RecapPhase.Hidden, phase(role = RecapRole.Absent, seen = false))
+        assertEquals(RecapPhase.Hidden, phase(role = RecapRole.Absent, taskCount = 1))
+        assertEquals(RecapPhase.Hidden, phase(role = RecapRole.Absent, owesShare = true))
+        assertEquals(RecapPhase.Hidden, phase(role = RecapRole.Absent, addScorePending = true, nextKickoffMs = now + 2 * hour))
     }
-
-    @Test fun `an admin who did not play gets the full card while a task is left`() =
-        assertEquals(RecapPhase.Full, phase(role = RecapRole.Absent, taskCount = 1))
 
     @Test fun `a weekly event within 6h of the next kickoff hides the recap`() {
         assertEquals(RecapPhase.Hidden, phase(nextKickoffMs = now + RECAP_HIDE_BEFORE_KICKOFF_MS))
