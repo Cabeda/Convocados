@@ -146,6 +146,25 @@ describe("advanceDueRecurringEvent", () => {
     expect(await prisma.reminderLog.count({ where: { eventId: seeded.id, type: "24h" } })).toBe(1);
   });
 
+  it("freezes the outgoing Game's GamePayment roll into the snapshot, not the legacy rows (#2173)", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    const ep = await prisma.eventPlayer.create({ data: { eventId: seeded.id, name: "Alice" } });
+    await prisma.gamePayment.create({ data: { gameId: game.id, eventPlayerId: ep.id, playerName: "Alice", amount: 8, status: "paid", method: "cash" } });
+    const cost = await prisma.eventCost.create({ data: { eventId: seeded.id, totalAmount: 50, currency: "EUR" } });
+    await prisma.playerPayment.create({ data: { eventCostId: cost.id, playerName: "Alice", amount: 99, status: "pending" } });
+
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
+
+    const history = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: seeded.id } });
+    expect(JSON.parse(history.paymentsSnapshot!)).toEqual([{ playerName: "Alice", amount: 8, status: "paid", method: "cash" }]);
+    // Frozen: the outgoing roll stays, legacy per-occurrence rows are cleared,
+    // and the new Game has no roll yet (syncGamePayments is mocked above).
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(1);
+    expect(await prisma.playerPayment.count({ where: { eventCostId: cost.id } })).toBe(0);
+    const fresh = await prisma.event.findUniqueOrThrow({ where: { id: seeded.id } });
+    expect(await prisma.gamePayment.count({ where: { gameId: fresh.currentGameId! } })).toBe(0);
+  });
+
   it.each([{ existing: false }, { existing: true }, { existing: true, saved: { scoreOne: 2, scoreTwo: 2 } }])("freezes the live score into the occurrence's history snapshot (%o)", async ({ existing, saved }) => {
     const { event: seeded, game } = await seedRecurring();
     await prisma.game.update({ where: { id: game.id }, data: { scoreOne: 4, scoreTwo: 1 } });

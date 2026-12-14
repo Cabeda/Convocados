@@ -10,7 +10,7 @@ import { GET as getPayments, PUT as updatePayment } from "~/pages/api/events/[id
 import { PUT as bulkUpdatePayments } from "~/pages/api/events/[id]/payments/bulk";
 import { GET as getCost, DELETE as deleteCost } from "~/pages/api/events/[id]/cost";
 import { setEventCost } from "~/lib/eventCost.server";
-import { syncPaymentsForEvent } from "~/lib/payments.server";
+import { recordPerGameShare, syncPaymentsForEvent } from "~/lib/payments.server";
 import { syncGamePayments } from "~/lib/settlement.server";
 import { cancelCurrentGame } from "~/lib/cancelEvent.server";
 import { getGateBalance } from "~/lib/balance.server";
@@ -51,6 +51,7 @@ async function row(eventId: string, gameId: string, name: string, status = "pend
 }
 beforeEach(async () => {
   resetApiRateLimitStore();
+  await prisma.monthlySubscription.deleteMany();
   await prisma.walletTransaction.deleteMany();
   await prisma.gamePayment.deleteMany();
   await prisma.gameParticipant.deleteMany();
@@ -423,4 +424,75 @@ it("syncPaymentsForEvent reconciles the Game roll and writes no PlayerPayment ro
   expect(rows.map((r) => r.playerName)).toEqual(["Alice", "Bob"]);
   expect(rows.every((r) => r.amount === 5)).toBe(true);
   expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+});
+/** A roster identity on the current Game with no payment row yet. */
+async function roster(eventId: string, gameId: string, name: string, userId: string | null = null) {
+  const ep = await prisma.eventPlayer.create({ data: { eventId, name, userId } });
+  await prisma.gameParticipant.create({ data: { gameId, eventPlayerId: ep.id, order: 0 } });
+  return ep;
+}
+it("recordPerGameShare writes the current Game's GamePayment and returns its id", async () => {
+  const { event, game } = await seed();
+  const alice = await roster(event.id, game.id, "Alice");
+  const result = await recordPerGameShare({ eventId: event.id, playerName: "Alice", userId: null, eventInstanceDate: GAME_DATE });
+  expect(result).toMatchObject({ mode: "per_game", amountCents: 500, netPlayerPaymentCents: 500, creditRedeemed: 0 });
+  const rollRow = await prisma.gamePayment.findFirstOrThrow({ where: { gameId: game.id, eventPlayerId: alice.id } });
+  expect(result.gamePaymentId).toBe(rollRow.id);
+  expect(rollRow).toMatchObject({ playerName: "Alice", amount: 5, status: "pending" });
+  expect(await prisma.walletTransaction.count({ where: { eventId: event.id, eventInstanceId: game.id, reason: "per_game_share" } })).toBe(1);
+  expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+});
+it("recordPerGameShare monthly-covered writes a zero paid GamePayment row and no ledger rows", async () => {
+  const { event, game } = await seed();
+  const user = await prisma.user.create({ data: { id: "monthly-user", name: "Alice", email: "monthly-alice@example.com" } });
+  const alice = await roster(event.id, game.id, "Alice", user.id);
+  await prisma.monthlySubscription.create({
+    data: {
+      eventId: event.id, userId: user.id, mode: "monthly",
+      windowStart: new Date("2026-06-01T00:00:00Z"), windowEnd: new Date("2026-07-01T00:00:00Z"),
+      feeCents: 2000, gamesCovered: 5, status: "active",
+    },
+  });
+  const result = await recordPerGameShare({ eventId: event.id, playerName: "Alice", userId: user.id, eventInstanceDate: DATE });
+  expect(result).toMatchObject({ mode: "monthly", amountCents: 0, creditRedeemed: 0 });
+  const rollRow = await prisma.gamePayment.findFirstOrThrow({ where: { gameId: game.id, eventPlayerId: alice.id } });
+  expect(result.gamePaymentId).toBe(rollRow.id);
+  expect(rollRow).toMatchObject({ amount: 0, status: "paid" });
+  expect(rollRow.paidAt).not.toBeNull();
+  expect(await prisma.walletTransaction.count({ where: { eventId: event.id } })).toBe(0);
+  expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+});
+it("recordPerGameShare credit-redeemed writes a zero paid GamePayment row", async () => {
+  const { event, game } = await seed();
+  const user = await prisma.user.create({ data: { id: "credit-user", name: "Alice", email: "credit-alice@example.com" } });
+  const alice = await roster(event.id, game.id, "Alice", user.id);
+  await prisma.walletTransaction.create({
+    data: {
+      eventId: event.id, userId: user.id, amountCents: 500, currency: "EUR",
+      direction: "credit", gameUnits: 1, reason: "missed_game_credit", eventInstanceId: "prior-game", idempotencyKey: "credit-k1",
+    },
+  });
+  const result = await recordPerGameShare({ eventId: event.id, playerName: "Alice", userId: user.id, eventInstanceDate: GAME_DATE });
+  expect(result).toMatchObject({ mode: "per_game", amountCents: 500, netPlayerPaymentCents: 0, creditRedeemed: 1 });
+  const rollRow = await prisma.gamePayment.findFirstOrThrow({ where: { gameId: game.id, eventPlayerId: alice.id } });
+  expect(result.gamePaymentId).toBe(rollRow.id);
+  expect(rollRow).toMatchObject({ amount: 0, status: "paid" });
+  expect(await prisma.walletTransaction.count({ where: { eventId: event.id, reason: "credit_redeemed", eventInstanceId: game.id } })).toBe(1);
+  expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+});
+it("recordPerGameShare on a current-Game Event with no roster player fails before any money moves", async () => {
+  const { event, game } = await seed();
+  await expect(recordPerGameShare({ eventId: event.id, playerName: "Ghost", userId: null, eventInstanceDate: GAME_DATE })).rejects.toThrow(/No roster player "Ghost"/);
+  expect(await prisma.walletTransaction.count({ where: { eventId: event.id } })).toBe(0);
+  expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(0);
+  expect(await prisma.playerPayment.count({ where: { eventCost: { eventId: event.id } } })).toBe(0);
+});
+it("recordPerGameShare on a pre-Game Event keeps the legacy PlayerPayment row and returns no GamePayment id", async () => {
+  const event = await prisma.event.create({ data: { title: "Pre-game", location: "Pitch", dateTime: DATE, maxPlayers: 10, isPublic: false } });
+  const eventCost = await prisma.eventCost.create({ data: { eventId: event.id, totalAmount: 50, currency: "EUR" } });
+  await prisma.player.create({ data: { eventId: event.id, name: "Alice", order: 0 } });
+  const result = await recordPerGameShare({ eventId: event.id, playerName: "Alice", userId: null, eventInstanceDate: DATE });
+  expect(result.gamePaymentId).toBeNull();
+  expect(await prisma.playerPayment.findUniqueOrThrow({ where: { eventCostId_playerName: { eventCostId: eventCost.id, playerName: "Alice" } } }))
+    .toMatchObject({ amount: 5, status: "pending" });
 });

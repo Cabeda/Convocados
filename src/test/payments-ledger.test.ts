@@ -78,6 +78,8 @@ describe("recordPerGameShare — plain per-game (no monthly, no credit)", () => 
 
     expect(result.mode).toBe("per_game");
     expect(result.amountCents).toBe(500);
+    // Pre-Game Event: no GamePayment exists to return (#2173 legacy path).
+    expect(result.gamePaymentId).toBeNull();
 
     const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id } });
     expect(txs).toHaveLength(1);
@@ -144,6 +146,7 @@ describe("recordPerGameShare — monthly subscriber (active subscription covers 
 
     expect(result.mode).toBe("monthly");
     expect(result.amountCents).toBe(0);
+    expect(result.gamePaymentId).toBeNull();
 
     // Per OI-1: no per-attendance ledger rows.
     const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id } });

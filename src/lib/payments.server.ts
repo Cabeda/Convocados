@@ -1,16 +1,18 @@
 /**
  * Payment recording — writes to the per-Event `WalletTransaction` ledger
- * (ADR 0007) and, for backwards compatibility with `PostGameBanner` and the
- * existing snapshot pipeline, also keeps a `PlayerPayment` row per active
- * player (OI-2: amount:0, status:paid for monthly-covered or fully-redeemed
- * rows so the rest of the system keeps working).
+ * (ADR 0007) and the live payment roll: the current Game's `GamePayment`
+ * rows when the Event has a Game, else the legacy event-scoped
+ * `PlayerPayment` rows a pre-Game Event still reads (#2173; that fallback
+ * goes with the model drop in #1987). Monthly-covered or fully-redeemed
+ * rows are amount:0, status:paid on the roll (OI-2) so the rest of the
+ * system keeps working.
  *
  * ADR 0007 — Wallet ledger is the single source of truth for money.
  * ADR 0008 — Monthly subscriptions cover non-cancelled Event instances in
  *             their Subscription Window; missed games earn 1 Game Unit.
  * OI-1    — Monthly subscribers have no per-attendance ledger rows.
  * OI-2    — Monthly-covered or fully-redeemed rows still create a
- *            PlayerPayment row with amount:0, status:paid.
+ *            zero-amount paid roll row.
  *
  * This file is `.server.ts` (not pure) — it talks to Prisma.
  */
@@ -40,7 +42,8 @@ export interface RecordPerGameShareResult {
   amountCents: number;
   netPlayerPaymentCents: number;
   creditRedeemed: number;
-  playerPaymentId: string;
+  /** The current Game's GamePayment id, or null on the pre-Game legacy path. */
+  gamePaymentId: string | null;
   subscriptionId: string | null;
 }
 
@@ -85,7 +88,63 @@ async function resolveShareInfo(eventId: string, totalAmount: number) {
   });
   const gameId = event?.currentGameId ?? eventId;
   const shareCents = perPlayerShareCents(totalAmount, event?.maxPlayers ?? 1);
-  return { gameId, shareCents };
+  return { gameId, currentGameId: event?.currentGameId ?? null, shareCents };
+}
+
+/**
+ * #2173: the EventPlayer a GamePayment row belongs to, resolved by name then
+ * by linked user. The caller checks the null case on a current-Game Event —
+ * silently writing the legacy ledger there would recreate the second ledger
+ * this removes.
+ */
+async function gamePaymentTarget(eventId: string, playerName: string, userId: string | null) {
+  const byName = await prisma.eventPlayer.findFirst({
+    where: { eventId, name: playerName },
+    select: { id: true, name: true },
+  });
+  if (byName) return byName;
+  return userId
+    ? prisma.eventPlayer.findFirst({ where: { eventId, userId }, select: { id: true, name: true } })
+    : null;
+}
+
+/** Write the roll row for a recorded share; returns its GamePayment id, or null on the pre-Game legacy path. */
+async function writeShareRollRow(args: {
+  currentGameId: string | null;
+  target: { id: string; name: string } | null;
+  eventCostId: string;
+  playerName: string;
+  amount: number;
+  status: string;
+}): Promise<string | null> {
+  const paidAt = args.status === "paid" ? new Date() : undefined;
+  if (args.currentGameId && args.target) {
+    const row = await prisma.gamePayment.upsert({
+      where: { gameId_eventPlayerId: { gameId: args.currentGameId, eventPlayerId: args.target.id } },
+      create: {
+        gameId: args.currentGameId,
+        eventPlayerId: args.target.id,
+        playerName: args.target.name,
+        amount: args.amount,
+        status: args.status,
+        paidAt,
+      },
+      update: {
+        archivedAt: null,
+        playerName: args.target.name,
+        amount: args.amount,
+        status: args.status,
+        ...(paidAt && { paidAt }),
+      },
+    });
+    return row.id;
+  }
+  await prisma.playerPayment.upsert({
+    where: { eventCostId_playerName: { eventCostId: args.eventCostId, playerName: args.playerName } },
+    create: { eventCostId: args.eventCostId, playerName: args.playerName, amount: args.amount, status: args.status, paidAt },
+    update: { amount: args.amount, status: args.status, ...(paidAt && { paidAt }) },
+  });
+  return null;
 }
 
 async function readLedgerForUser(eventId: string, userId: string): Promise<WalletTx[]> {
@@ -116,7 +175,7 @@ async function readLedgerForUser(eventId: string, userId: string): Promise<Walle
 /**
  * Record that `playerName` is participating in the Event instance at
  * `eventInstanceDate`. Writes the appropriate ledger rows and updates the
- * PlayerPayment row.
+ * live payment roll row (the current Game's GamePayment, #2173).
  */
 export async function recordPerGameShare(
   args: RecordPerGameShareArgs,
@@ -129,43 +188,36 @@ export async function recordPerGameShare(
   }
 
   // Per-game share in cents (rounded to whole cents), and the Game it belongs to.
-  const { gameId, shareCents: baseShareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
+  const { gameId, currentGameId, shareCents: baseShareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
 
   // 1. Is there an active subscription that covers this date?
   const subscription = userId
     ? await findActiveSubscription(eventId, userId, eventInstanceDate)
     : null;
 
-  // Look up the player to know the canonical id (and so PlayerPayment upsert
-  // can match on eventCostId+playerName).
+  // Look up the player to know the canonical id for the ledger charge.
   const player = await findPlayerByName(eventId, playerName);
+
+  // #2173: resolve the roll identity before any ledger write, so a
+  // current-Game Event with no roster player for this name fails without
+  // charging anyone or recreating a legacy row.
+  const target = currentGameId ? await gamePaymentTarget(eventId, playerName, userId) : null;
+  if (currentGameId && !target) {
+    throw new Error(`No roster player "${playerName}" on the current game of event ${eventId} to record a payment against.`);
+  }
 
   if (subscription) {
     // Monthly-covered. Per OI-1: no per-attendance ledger rows.
-    // Per OI-2: zero-amount paid PlayerPayment row.
-    const upserted = await prisma.playerPayment.upsert({
-      where: {
-        eventCostId_playerName: { eventCostId: eventCost.id, playerName },
-      },
-      create: {
-        eventCostId: eventCost.id,
-        playerName,
-        amount: 0,
-        status: "paid",
-        paidAt: new Date(),
-      },
-      update: {
-        amount: 0,
-        status: "paid",
-        paidAt: new Date(),
-      },
+    // Per OI-2: zero-amount paid roll row.
+    const gamePaymentId = await writeShareRollRow({
+      currentGameId, target, eventCostId: eventCost.id, playerName, amount: 0, status: "paid",
     });
     return {
       mode: "monthly",
       amountCents: 0,
       netPlayerPaymentCents: 0,
       creditRedeemed: 0,
-      playerPaymentId: upserted.id,
+      gamePaymentId,
       subscriptionId: subscription.id,
     };
   }
@@ -207,23 +259,15 @@ export async function recordPerGameShare(
     });
   }
 
-  // 6. Upsert PlayerPayment row for backwards compat.
-  const upserted = await prisma.playerPayment.upsert({
-    where: {
-      eventCostId_playerName: { eventCostId: eventCost.id, playerName },
-    },
-    create: {
-      eventCostId: eventCost.id,
-      playerName,
-      amount: netPlayerPaymentCents / 100,
-      status: netPlayerPaymentCents === 0 ? "paid" : "pending",
-      ...(netPlayerPaymentCents === 0 && { paidAt: new Date() }),
-    },
-    update: {
-      amount: netPlayerPaymentCents / 100,
-      status: netPlayerPaymentCents === 0 ? "paid" : "pending",
-      ...(netPlayerPaymentCents === 0 && { paidAt: new Date() }),
-    },
+  // 6. Write the live roll row: the current Game's GamePayment (#2173), or
+  // the legacy PlayerPayment row on the pre-Game path until #1987.
+  const gamePaymentId = await writeShareRollRow({
+    currentGameId,
+    target,
+    eventCostId: eventCost.id,
+    playerName,
+    amount: netPlayerPaymentCents / 100,
+    status: netPlayerPaymentCents === 0 ? "paid" : "pending",
   });
 
   return {
@@ -231,7 +275,7 @@ export async function recordPerGameShare(
     amountCents,
     netPlayerPaymentCents,
     creditRedeemed,
-    playerPaymentId: upserted.id,
+    gamePaymentId,
     subscriptionId: null,
   };
 }
