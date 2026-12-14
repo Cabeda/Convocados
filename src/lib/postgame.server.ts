@@ -497,7 +497,13 @@ export async function computePostGameStatus(
     lastGameDateTime: latestHistory
       ? latestHistory.dateTime.toISOString()
       : gameEnded ? event.dateTime.toISOString() : null,
-    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false) : null,
+    // The settled viewer's own roster spelling (the row that made them a
+    // player) heads the names: `viewerRosterNames` dedupes by normalized
+    // name, Player rows first, so a case-renamed viewer's drawn spelling
+    // (SAM) would otherwise be dropped in favour of the legacy row's (Sam)
+    // and the exact team match could never fire. An undrawn namesake has no
+    // settled row, so nothing is added for them.
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerPlayer ? [viewerPlayer.name, ...viewerNames] : viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false) : null,
     lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };

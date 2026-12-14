@@ -7,6 +7,33 @@ import { settledGameId, settledGamePlayer } from "../../../../../../lib/particip
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
 import { normalizeName } from "../../../../../../lib/snapshotParticipants";
 
+/**
+ * Whether a ballot entry is the voter's own entry on a drawn Game, decided by
+ * the entry's participant row (exact row first, else a unique normalized
+ * row) — the same rule on the name and by-id paths, so an unlinked legacy
+ * Player row offered as the ballot id cannot buy a self-vote the other paths
+ * refuse. With no participant row to name the entry, the normalized name
+ * comparison stands.
+ */
+async function isBallotEntrySelfVote(
+  gameId: string,
+  entryName: string,
+  voterEventPlayerId: string,
+  voterName: string | null | undefined,
+): Promise<boolean> {
+  const rows = await prisma.gameParticipant.findMany({
+    where: { gameId },
+    select: { eventPlayerId: true, status: true, archivedAt: true, eventPlayer: { select: { name: true } } },
+  });
+  const active = rows.filter((r) => r.status !== "pending" && !r.archivedAt);
+  const exactRows = active.filter((r) => r.eventPlayer.name === entryName);
+  const normalizedRows = active.filter((r) => normalizeName(r.eventPlayer.name) === normalizeName(entryName));
+  const entryRows = exactRows.length > 0 ? exactRows : normalizedRows.length === 1 ? normalizedRows : [];
+  return entryRows.length > 0
+    ? entryRows.some((r) => r.eventPlayerId === voterEventPlayerId)
+    : normalizeName(entryName) === normalizeName(voterName);
+}
+
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
   if (limited) return limited;
@@ -147,9 +174,24 @@ export const POST: APIRoute = async ({ params, request }) => {
       return Response.json({ error: "Target player did not play in this game." }, { status: 400 });
     }
 
-    // Prevent self-vote: check by userId or by playerId
+    // Prevent self-vote: check by userId or by playerId. An unlinked legacy
+    // Player target has neither (userId null, and its id never equals the
+    // voter's `name:` fallback), yet the ballot offers that very id for the
+    // voter's own entry — so on a drawn Game the entry's participant row
+    // decides here too, exactly as on the name path.
     const targetUserId = targetPlayer?.userId ?? targetEventPlayer?.userId;
-    if (targetUserId === userId || targetPlayerId === voterPlayerId) {
+    let isSelfVote = targetUserId === userId || targetPlayerId === voterPlayerId;
+    if (!isSelfVote && roster.gameId) {
+      const normalizedEntryNames = rosterNames.filter(
+        (n) => normalizeName(n) === normalizeName(targetPlayerName),
+      );
+      const entryName = rosterNames.find((n) => n === targetPlayerName)
+        ?? (normalizedEntryNames.length === 1 ? normalizedEntryNames[0] : undefined);
+      if (entryName) {
+        isSelfVote = await isBallotEntrySelfVote(roster.gameId, entryName, voterEventPlayer.id, voterName);
+      }
+    }
+    if (isSelfVote) {
       return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });
     }
   } else {
@@ -180,22 +222,9 @@ export const POST: APIRoute = async ({ params, request }) => {
     // voter's own entry still is. With no Game there is no row to
     // disambiguate case variants, so the normalized guard stands.
     if (voterName) {
-      let isSelfVote: boolean;
-      if (roster.gameId) {
-        const rows = await prisma.gameParticipant.findMany({
-          where: { gameId: roster.gameId },
-          select: { eventPlayerId: true, status: true, archivedAt: true, eventPlayer: { select: { name: true } } },
-        });
-        const active = rows.filter((r) => r.status !== "pending" && !r.archivedAt);
-        const exactRows = active.filter((r) => r.eventPlayer.name === match);
-        const normalizedRows = active.filter((r) => normalizeName(r.eventPlayer.name) === normalizeName(match));
-        const entryRows = exactRows.length > 0 ? exactRows : normalizedRows.length === 1 ? normalizedRows : [];
-        isSelfVote = entryRows.length > 0
-          ? entryRows.some((r) => r.eventPlayerId === voterEventPlayer.id)
-          : normalizeName(match) === normalizeName(voterName);
-      } else {
-        isSelfVote = match.toLowerCase() === voterName.toLowerCase();
-      }
+      const isSelfVote = roster.gameId
+        ? await isBallotEntrySelfVote(roster.gameId, match, voterEventPlayer.id, voterName)
+        : match.toLowerCase() === voterName.toLowerCase();
       if (isSelfVote) {
         return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });
       }

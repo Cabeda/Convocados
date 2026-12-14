@@ -351,6 +351,92 @@ describe("GET /api/me/stats", () => {
     expect(body.events[0].mvpAwards).toBe(1);
   });
 
+  it("counts a case-renamed player's MVP tally across stored spellings without merging a distinct pair", async () => {
+    const user = await seedUser("user-stats-rename");
+    const other = await prisma.user.create({
+      data: { id: "user-stats-other", name: "Other User", email: "other-rename@test.com" },
+    });
+    const event = await seedEvent("evt-stats-rename", "Renamed Game");
+    await prisma.playerRating.create({
+      data: {
+        eventId: event.id, userId: user.id, name: "SAM",
+        rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+    // The renamed player: EventPlayer SAM (linked), legacy Player Sam (same account).
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: user.id } });
+    const samPlayer = await prisma.player.create({ data: { eventId: event.id, name: "Sam", userId: user.id } });
+    const history = await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B" },
+    });
+    // Production spellings: by-Player-id stores "Sam", the name path stores "SAM".
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, voterPlayerId: "voter-byid", voterName: "Voter One",
+        votedForPlayerId: samPlayer.id, votedForName: "Sam",
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, voterPlayerId: "voter-name", voterName: "Voter Two",
+        votedForPlayerId: "name:SAM", votedForName: "SAM",
+      },
+    });
+    for (const voter of ["voter-bob-1", "voter-bob-2"]) {
+      await prisma.mvpVote.create({
+        data: {
+          gameHistoryId: history.id, voterPlayerId: voter, voterName: "Bob Voter",
+          votedForPlayerId: "bob-id", votedForName: "Bob",
+        },
+      });
+    }
+
+    // Guard event: a genuinely distinct Sam (the stats user here) / SAM pair,
+    // one vote each, Bob ahead with two — merging them would award wrongly.
+    const event2 = await seedEvent("evt-stats-distinct", "Distinct Game");
+    await prisma.playerRating.create({
+      data: {
+        eventId: event2.id, userId: user.id, name: "Sam",
+        rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+    const samEp = await prisma.eventPlayer.create({ data: { eventId: event2.id, name: "Sam", userId: user.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event2.id, name: "SAM", userId: other.id } });
+    const history2 = await prisma.gameHistory.create({
+      data: { eventId: event2.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B" },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history2.id, voterPlayerId: "voter-sam", voterName: "Voter",
+        votedForPlayerId: samEp.id, votedForName: "Sam",
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history2.id, voterPlayerId: "voter-samupper", voterName: "Voter",
+        votedForPlayerId: "name:SAM", votedForName: "SAM",
+      },
+    });
+    for (const voter of ["voter-bob2-1", "voter-bob2-2"]) {
+      await prisma.mvpVote.create({
+        data: {
+          gameHistoryId: history2.id, voterPlayerId: voter, voterName: "Bob Voter",
+          votedForPlayerId: "bob-id-2", votedForName: "Bob",
+        },
+      });
+    }
+
+    vi.mocked(authenticateRequest).mockResolvedValue(null);
+    vi.mocked(getSession).mockResolvedValue({ user: { id: user.id, name: user.name } } as any);
+
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.summary.totalMvpAwards).toBe(1);
+    expect(body.events.find((e: any) => e.eventId === event.id)?.mvpAwards).toBe(1);
+    expect(body.events.find((e: any) => e.eventId === event2.id)?.mvpAwards).toBe(0);
+  });
+
   it("fetches user name from db when session has no name", async () => {
     const user = await seedUser();
     vi.mocked(authenticateRequest).mockResolvedValue(null);

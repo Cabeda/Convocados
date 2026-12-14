@@ -154,7 +154,14 @@ function chooseOccurrenceGame(
       g.dateTime.getTime() < event.dateTime.getTime(),
   );
   if (movedForward.length > 0) {
+    // An advance duplicate sits AT its outgoing Game's (moved) time and was
+    // materialised after the fresh successor Game the advance created. A
+    // genuine forward-drifted history sits BEFORE its own re-timed Game, so
+    // no Game is at its time — requiring a Game at the history's time is what
+    // stops a genuine occurrence (created after its own Game, in production
+    // order) from being misclassified as a duplicate.
     const isAdvanceDuplicate = (h: OccurrenceHistoryRow): boolean => {
+      if (!forEvent.some((g) => g.dateTime.getTime() === h.dateTime.getTime())) return false;
       let successor: OccurrenceGameRow | null = null;
       for (const g of forEvent) {
         if (g.dateTime.getTime() <= h.dateTime.getTime()) continue;
@@ -194,10 +201,39 @@ function chooseOccurrenceGame(
     const nextCutoff = nextGenuine
       ? prevHistoryCutoff(histories, nextGenuine.dateTime, nextGenuine.createdAt)
       : -Infinity;
+    // A later occurrence claims a backward-drifted Game anywhere in its own
+    // backward interval, not only when it is the immediate next genuine one,
+    // and a Game created after the next genuine occurrence existed (its Game
+    // or its history, whichever came first) cannot belong to an earlier
+    // occurrence — its Game was created when its own occurrence became
+    // current. Both fail closed to the snapshot bridge rather than handing
+    // one occurrence's Game to a predecessor across a cross-cadence edit.
+    const nextAtTimeGame = nextGenuine
+      ? forEvent
+          .filter((g) => g.dateTime.getTime() === nextGenuine.dateTime.getTime())
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]
+      : undefined;
+    const nextExistedAt = nextGenuine
+      ? Math.min(
+          nextGenuine.createdAt.getTime(),
+          nextAtTimeGame?.createdAt.getTime() ?? Infinity,
+        )
+      : Infinity;
+    const claimedBackwardByLater = (t: number): boolean => {
+      for (const later of histories) {
+        if (later.dateTime.getTime() <= occurrenceDt.getTime() || isAdvanceDuplicate(later)) continue;
+        if (forEvent.some((g) => g.dateTime.getTime() === later.dateTime.getTime())) continue;
+        const cutoff = prevHistoryCutoff(histories, later.dateTime, later.createdAt);
+        if (t > cutoff && t < later.dateTime.getTime()) return true;
+      }
+      return false;
+    };
     const unclaimed = movedForward.filter((g) => {
       const t = g.dateTime.getTime();
       if (t >= nextGenuineAt) return false;
       if (nextClaimsBackward && t > nextCutoff) return false;
+      if (claimedBackwardByLater(t)) return false;
+      if (g.createdAt.getTime() > nextExistedAt) return false;
       return true;
     });
     // Exactly one unclaimed Game is this occurrence's; none means every

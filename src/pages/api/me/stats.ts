@@ -9,6 +9,7 @@ import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
 import { activeSeasonWhere } from "../../../lib/stakesPreview.server";
 import { getSeasonRankPayload } from "../../../lib/seasonRank.server";
 import { tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
+import { normalizeName } from "../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ request }) => {
   // Support both OAuth bearer tokens and session cookies
@@ -92,21 +93,77 @@ export const GET: APIRoute = async ({ request }) => {
       })
     : [];
 
-  // Tally votes per game, keyed by the stored player name — the identity the
-  // award comparison below uses, and the key the ELO/ratings tallies use.
-  // Keying by `votedForPlayerId` would split one player's tally across the
-  // forms votes are stored in (Player id, EventPlayer id, `name:`).
-  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string }>>();
+  // Tally votes per game by the canonical participant, the way the MVP
+  // ballot readers resolve them through the linked rows: a vote stored by
+  // Player id carries that row's spelling (`Sam`), a name-path vote carries
+  // the ballot spelling (`SAM`), and both are the same renamed player when
+  // the rows link to one account. Keying by the stored name alone splits
+  // that tally 1+1; keying by lowercase would merge a genuinely distinct
+  // Sam/SAM pair on different accounts. So: the id's own linked row first,
+  // then an exact-name linked row, then a unique normalized linked row —
+  // mirroring `resolveBallotName` — and only then the stored name.
+  type StatRow = { id: string; name: string; userId: string | null };
+  const statRowsByEvent = new Map<string, { players: StatRow[]; eventPlayers: StatRow[] }>();
+  if (allEventIds.length > 0) {
+    const [statPlayers, statEventPlayers] = await Promise.all([
+      prisma.player.findMany({
+        where: { eventId: { in: allEventIds } },
+        select: { id: true, name: true, userId: true, eventId: true },
+      }),
+      prisma.eventPlayer.findMany({
+        where: { eventId: { in: allEventIds } },
+        select: { id: true, name: true, userId: true, eventId: true },
+      }),
+    ]);
+    for (const row of statPlayers) {
+      const bucket = statRowsByEvent.get(row.eventId) ?? { players: [], eventPlayers: [] };
+      bucket.players.push(row);
+      statRowsByEvent.set(row.eventId, bucket);
+    }
+    for (const row of statEventPlayers) {
+      const bucket = statRowsByEvent.get(row.eventId) ?? { players: [], eventPlayers: [] };
+      bucket.eventPlayers.push(row);
+      statRowsByEvent.set(row.eventId, bucket);
+    }
+  }
+  const canonicalVote = (v: (typeof mvpVotes)[number]): { key: string; userId?: string } => {
+    const fallback = { key: `name:${v.votedForName}` };
+    const rows = statRowsByEvent.get(v.gameHistory.eventId);
+    if (!rows) return fallback;
+    const byPlayerId = rows.players.find((r) => r.id === v.votedForPlayerId);
+    if (byPlayerId?.userId) return { key: `user:${byPlayerId.userId}`, userId: byPlayerId.userId };
+    const byEventPlayerId = rows.eventPlayers.find((r) => r.id === v.votedForPlayerId);
+    if (byEventPlayerId?.userId) return { key: `user:${byEventPlayerId.userId}`, userId: byEventPlayerId.userId };
+    const nameVote = v.votedForPlayerId.startsWith("name:") ? v.votedForPlayerId.slice(5) : v.votedForName;
+    const allRows = [...rows.players, ...rows.eventPlayers];
+    const exactUsers = new Set(
+      allRows.filter((r) => r.name === nameVote && r.userId).map((r) => r.userId as string),
+    );
+    if (exactUsers.size === 1) {
+      const [linkedUserId] = exactUsers;
+      return { key: `user:${linkedUserId}`, userId: linkedUserId };
+    }
+    const normalizedUsers = new Set(
+      allRows.filter((r) => normalizeName(r.name) === normalizeName(nameVote) && r.userId).map((r) => r.userId as string),
+    );
+    if (normalizedUsers.size === 1) {
+      const [linkedUserId] = normalizedUsers;
+      return { key: `user:${linkedUserId}`, userId: linkedUserId };
+    }
+    return fallback;
+  };
+  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string; userId?: string }>>();
   for (const v of mvpVotes) {
     const gameId = v.gameHistoryId;
     if (!votesByGame.has(gameId)) votesByGame.set(gameId, new Map());
     const gameTally = votesByGame.get(gameId);
     if (!gameTally) continue;
-    const existing = gameTally.get(v.votedForName);
+    const canonical = canonicalVote(v);
+    const existing = gameTally.get(canonical.key);
     if (existing) {
       existing.count++;
     } else {
-      gameTally.set(v.votedForName, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId });
+      gameTally.set(canonical.key, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId, userId: canonical.userId });
     }
   }
 
@@ -191,7 +248,13 @@ export const GET: APIRoute = async ({ request }) => {
     const mvps = Array.from(gameTally.values()).filter((t) => t.count === maxVotes);
     for (const mvp of mvps) {
       const playerName = playerNameByEvent.get(mvp.eventId);
-      if (playerName && mvp.name.toLowerCase() === playerName.toLowerCase()) {
+      // A canonically resolved winner is awarded by account, never by a
+      // lowercase name a distinct case-variant namesake would also match;
+      // the name comparison remains only for votes no row resolves.
+      const isMine = mvp.userId
+        ? mvp.userId === userId
+        : !!playerName && mvp.name.toLowerCase() === playerName.toLowerCase();
+      if (isMine) {
         totalMvpAwards++;
         mvpAwardsByEvent.set(mvp.eventId, (mvpAwardsByEvent.get(mvp.eventId) ?? 0) + 1);
       }
