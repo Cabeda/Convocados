@@ -510,6 +510,8 @@
     <string name="season_members">Membros</string>
     <string name="season_table_caption_ranked">Ordenado por RP, depois menos jogos, diferença de golos, golos marcados, vitórias</string>
     <string name="season_uncrewed_section">Jogadores sem equipa</string>
+    <string name="season_table_sectioned_caption">Jogadores com equipa primeiro, depois os sem equipa; os lugares são globais e podem não ser sequenciais</string>
+    <string name="season_table_sectioned_sorted">Ordenado por %1$s dentro de cada secção (com equipa primeiro); os lugares são globais</string>
     <string name="season_table_caption_sorted">Ordenado por %1$s (ordem oficial: RP)</string>
     <string name="season_table_reset">Repor</string>
     <string name="season_col_rp">RP</string>

@@ -177,6 +177,8 @@ const de: TranslationKeys = {
   seasonRankTitle: "Saison-Rang",
   seasonRankSubtitle: "Freundschaftsspiele zählen nicht · {n} gewertete Spiele · Sieg 3 RP, Unentschieden 1, Niederlage 0",
   seasonRankUncrewed: "Spieler ohne Crew",
+  seasonRankSectionedCaption: "Spieler mit Crew zuerst, dann Spieler ohne Crew; die Platzierungen sind gesamt und müssen nicht fortlaufend sein",
+  seasonRankSectionedSorted: "Nach {column} innerhalb jeder Sektion sortiert (Crew zuerst); die Platzierung ist gesamt",
   seasonRankTier: "Stufe",
   seasonRankTopTier: "Höchste Stufe",
   seasonRankToNext: "{n} RP bis {tier}",

@@ -190,6 +190,8 @@ const en = {
   seasonRankTitle: "Season Rank",
   seasonRankSubtitle: "Friendly games don't count · {n} qualifying games · win 3 RP, draw 1, loss 0",
   seasonRankUncrewed: "Uncrewed players",
+  seasonRankSectionedCaption: "Crewed players first, then uncrewed players below; Places are overall, so they may not run sequentially",
+  seasonRankSectionedSorted: "Sorted by {column} within each section (crewed first); Places are overall",
   seasonRankTier: "Tier",
   seasonRankTopTier: "Top tier",
   seasonRankToNext: "{n} RP to {tier}",

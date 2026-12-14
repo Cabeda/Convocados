@@ -177,6 +177,8 @@ const fr: TranslationKeys = {
   seasonRankTitle: "Classement de la Saison",
   seasonRankSubtitle: "Les matchs amicaux ne comptent pas · {n} matchs comptés · victoire 3 RP, nul 1, défaite 0",
   seasonRankUncrewed: "Joueurs sans équipe",
+  seasonRankSectionedCaption: "Joueurs avec équipe d'abord, puis les joueurs sans équipe ; les places sont globales et peuvent ne pas se suivre",
+  seasonRankSectionedSorted: "Trié par {column} dans chaque section (avec équipe d'abord) ; les places sont globales",
   seasonRankTier: "Niveau",
   seasonRankTopTier: "Niveau maximal",
   seasonRankToNext: "{n} RP pour {tier}",

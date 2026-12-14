@@ -239,7 +239,9 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
   const NUM = { px: 0.5, minWidth: 30, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" } as const;
 
   const headerCell = (key: SortKey, short: string, opts: { align?: "left" | "center" | "right"; title?: string; sx?: object } = {}) => {
-    const active = sort ? sort.key === key : key === "place";
+    // Sectioned, the displayed order is not globally monotonic, so no header may
+    // claim a global sort (aria-sort or arrow); the caption says "within each section".
+    const active = !sectioned && (sort ? sort.key === key : key === "place");
     const dir = sort ? sort.dir : "asc";
     const name = opts.title ?? columnName[key];
     return (
@@ -299,7 +301,9 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minHeight: 30 }} aria-live="polite">
             <Typography variant="caption" color="text.secondary">
-              {sortedByOther ? t("seasonRankSortedBy", { column: columnName[sort.key] }) : t("seasonRankOrderCaption")}
+              {sectioned
+                ? sortedByOther ? t("seasonRankSectionedSorted", { column: columnName[sort.key] }) : t("seasonRankSectionedCaption")
+                : sortedByOther ? t("seasonRankSortedBy", { column: columnName[sort.key] }) : t("seasonRankOrderCaption")}
             </Typography>
             {sortedByOther && (
               <Button size="small" variant="text" onClick={() => setSort(null)} sx={{ minWidth: 0, py: 0 }}>{t("seasonRankResetSort")}</Button>

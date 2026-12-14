@@ -75,7 +75,10 @@ async function renderTable(props: Partial<React.ComponentProps<typeof SeasonRank
 describe("SeasonRankTable — the one player table", () => {
   it("states how the order is decided, in the caption under the title", async () => {
     await renderTable();
-    expect(screen.getByText("Ranked by RP, then fewer games, goal difference, goals for, wins")).toBeInTheDocument();
+    // The fixture mixes crewed (Alice) and uncrewed rows, so the caption must say so:
+    // Places are overall and do not run sequentially across the section boundary.
+    expect(screen.getByText(/Crewed players first, then uncrewed players below/)).toBeInTheDocument();
+    expect(screen.queryByText("Ranked by RP, then fewer games, goal difference, goals for, wins")).not.toBeInTheDocument();
     expect(screen.getByText(/win 3 RP, draw 1, loss 0/)).toBeInTheDocument();
   });
 
@@ -210,13 +213,15 @@ describe("SeasonRankTable — the one player table", () => {
 });
 
 describe("SeasonRankTable — sorting", () => {
-  it("marks the official order on the Place header and lets the Place column ignore any other sort", async () => {
+  it("marks no global sort on any header while sectioned, and the Place column still ignores other sorts", async () => {
     await renderTable();
-    expect(screen.getByRole("columnheader", { name: /Place/ })).toHaveAttribute("aria-sort", "ascending");
+    // Sectioned display is not globally monotonic, so no header may claim aria-sort.
+    expect(screen.getByRole("columnheader", { name: /Place/ })).not.toHaveAttribute("aria-sort");
 
     fireEvent.click(within(screen.getByRole("columnheader", { name: /Wins/ })).getByRole("button"));
-    expect(screen.getByRole("columnheader", { name: /Wins/ })).toHaveAttribute("aria-sort", "descending");
-    expect(screen.getByRole("columnheader", { name: /Place/ })).not.toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByRole("columnheader", { name: /Wins/ })).not.toHaveAttribute("aria-sort");
+    expect(screen.getByRole("columnheader", { name: /Place/ })).not.toHaveAttribute("aria-sort");
+    expect(screen.getByText(/Sorted by Wins within each section/)).toBeInTheDocument();
 
     // Alice first (3 wins), Dan (0 wins) last — and each row still carries its OFFICIAL place.
     expect(nameOrder()[0]).toBe("Alice");
@@ -230,33 +235,33 @@ describe("SeasonRankTable — sorting", () => {
   it("flips the caption while sorted by something else, and Reset returns to the official order", async () => {
     await renderTable();
     fireEvent.click(within(screen.getByRole("columnheader", { name: /Player/ })).getByRole("button"));
-    expect(screen.getByText("Sorted by Player (official order: RP)")).toBeInTheDocument();
+    expect(screen.getByText(/Sorted by Player within each section \(crewed first\); Places are overall/)).toBeInTheDocument();
     expect(screen.queryByText(/Ranked by RP, then/)).not.toBeInTheDocument();
     expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Dan", "Eve"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(screen.getByText(/Ranked by RP, then/)).toBeInTheDocument();
+    expect(screen.getByText(/Crewed players first, then uncrewed players below/)).toBeInTheDocument();
     expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
   });
 
-  it("sorts by Draws (most first) and Losses (fewest first), marking aria-sort", async () => {
+  it("sorts by Draws (most first) and Losses (fewest first) within sections, claiming no global aria-sort", async () => {
     await renderTable({ standings: standings.map((x) => (x.name === "Alice" ? { ...x, losses: 1 } : x)) });
     const header = (name: RegExp) => screen.getByRole("columnheader", { name });
 
     // Sorting only re-orders within each section: crewed Alice stays above the uncrewed rows.
     fireEvent.click(within(header(/Draws/)).getByRole("button"));
-    expect(header(/Draws/)).toHaveAttribute("aria-sort", "descending");
+    expect(header(/Draws/)).not.toHaveAttribute("aria-sort");
     expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
 
     fireEvent.click(within(header(/Losses/)).getByRole("button"));
-    expect(header(/Losses/)).toHaveAttribute("aria-sort", "ascending");
-    expect(header(/Draws/)).not.toHaveAttribute("aria-sort", "descending");
+    expect(header(/Losses/)).not.toHaveAttribute("aria-sort");
+    expect(header(/Draws/)).not.toHaveAttribute("aria-sort");
     expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
 
     fireEvent.click(within(header(/Losses/)).getByRole("button"));
-    expect(header(/Losses/)).toHaveAttribute("aria-sort", "descending");
+    expect(header(/Losses/)).not.toHaveAttribute("aria-sort");
     expect(nameOrder()[0]).toBe("Alice");
-    expect(screen.getByText("Sorted by Losses (official order: RP)")).toBeInTheDocument();
+    expect(screen.getByText(/Sorted by Losses within each section/)).toBeInTheDocument();
   });
 
   it("starts Team goals against fewest-first, matching :app", async () => {
@@ -264,23 +269,25 @@ describe("SeasonRankTable — sorting", () => {
     const header = screen.getByRole("columnheader", { name: /Team goals against/ });
 
     fireEvent.click(within(header).getByRole("button"));
-    expect(header).toHaveAttribute("aria-sort", "ascending");
+    expect(header).not.toHaveAttribute("aria-sort");
     // Dan has conceded 0; within the uncrewed section fewest-first puts him first there,
     // below crewed Alice, who heads her own section whatever the sort.
     expect(nameOrder()).toEqual(["Alice", "Dan", "Bob", "Cara", "Eve"]);
 
     fireEvent.click(within(header).getByRole("button"));
-    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(header).not.toHaveAttribute("aria-sort");
     expect(nameOrder().at(-1)).toBe("Dan");
   });
 
-  it("toggles direction on a second click", async () => {
+  it("toggles direction on a second click (within sections, with no global aria-sort claim)", async () => {
     await renderTable();
     const header = () => screen.getByRole("columnheader", { name: /Team goal difference/ });
     fireEvent.click(within(header()).getByRole("button"));
-    expect(header()).toHaveAttribute("aria-sort", "descending");
+    expect(header()).not.toHaveAttribute("aria-sort");
+    expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
     fireEvent.click(within(header()).getByRole("button"));
-    expect(header()).toHaveAttribute("aria-sort", "ascending");
+    expect(header()).not.toHaveAttribute("aria-sort");
+    expect(nameOrder()).toEqual(["Alice", "Dan", "Eve", "Bob", "Cara"]);
   });
 });
 
