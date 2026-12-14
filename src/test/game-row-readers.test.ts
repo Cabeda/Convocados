@@ -70,8 +70,9 @@ async function seedPoisonedHistory(eventId: string, dateTime: Date, ghost: strin
 }
 
 async function enroll(eventId: string, name: string) {
+  const id = `u-${name.replace(/\s+/g, "-").toLowerCase()}`;
   const user = await prisma.user.create({
-    data: { name, email: `${name.replace(/\s+/g, "-").toLowerCase()}@test.com`, emailVerified: true },
+    data: { id, name, email: `${id}@test.com`, emailVerified: true },
   });
   await prisma.priorityEnrollment.create({
     data: { eventId, userId: user.id, source: "auto", optedIn: true },
