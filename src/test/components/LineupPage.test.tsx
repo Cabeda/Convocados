@@ -293,6 +293,38 @@ describe("Manage lineup — swap, and Undo", () => {
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
   });
 
+  it("keeps the swap Undo usable when a refetch adds a player, and does not drop the new player", async () => {
+    const user = userEvent.setup();
+    const eva: Row = { id: "e", name: "Eva", userId: null };
+    renderPage({ positionsEnabled: true }, (s) => {
+      s.on("PUT", "/reorder-players", (c) => {
+        const ids = c.body?.playerIds as string[];
+        const current = s.state.event.players.map((p: Row) => p.id);
+        if (ids.length !== current.length || !current.every((id: string) => ids.includes(id))) {
+          return respond(400, { error: "playerIds must contain exactly the current players." });
+        }
+        applyOrder(s, ids);
+        return { ok: true };
+      });
+      s.on("PATCH", "/players", () => {
+        if (!s.state.event.players.some((p: Row) => p.id === eva.id)) s.state.event.players.push({ ...eva });
+        return { ok: true };
+      });
+    });
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Players swapped");
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    await user.click(screen.getByLabelText(/Position: Ana/));
+    await user.click(await screen.findByRole("option", { name: "Goalkeeper" }));
+    await waitFor(() => expect(rosterOrder()).toEqual(["Duda", "Beto", "Cris", "Ana", "Eva"]));
+    await user.click(within(screen.getByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["a", "b", "c", "d", "e"] });
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda", "Eva"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("never shows a swap Undo after the order changed while the swap was saving", async () => {
     const user = userEvent.setup();
     let release!: () => void;
@@ -401,6 +433,7 @@ describe("Manage lineup — positions", () => {
     renderPage({ positionsEnabled: false });
     await screen.findByText(/Ana/);
     expect(screen.queryByLabelText(/Position: Ana/)).not.toBeInTheDocument();
+    expect(cssFor(screen.getAllByRole("listitem")[0])).toMatch(/flex-wrap:\s*nowrap/);
     cleanup();
     renderPage({ positionsEnabled: true });
     expect(await screen.findByLabelText(/Position: Ana/)).toBeInTheDocument();
@@ -415,19 +448,24 @@ describe("Manage lineup — positions", () => {
     expect(server.sent("PATCH", "/players")[0].body).toEqual({ name: "Ana", position: "GK" });
   });
 
-  it("keeps a row on one line and shows a chosen position as a short tag", async () => {
+  it("gives a long player name a readable first line and shows a chosen position as a short tag", async () => {
     renderPage({
       positionsEnabled: true,
-      players: players.map((p) => (p.id === "a" ? { ...p, position: "GK" } : { ...p })),
+      players: players.map((p) => (p.id === "a" ? { ...p, name: "Christopher Alexander", position: "GK" } : { ...p })),
     });
     const first = (await screen.findAllByRole("listitem"))[0];
-    expect(cssFor(first)).toMatch(/flex-wrap:\s*nowrap/);
+    expect(cssFor(first)).toMatch(/flex-wrap:\s*wrap/);
+    const name = within(first).getByText(/Christopher Alexander/);
+    expect(cssFor(name)).toMatch(/flex:\s*1 1 12rem/);
+    expect(cssFor(name)).toMatch(/min-width:\s*0/);
     expect(within(first).getByText("GK")).toBeInTheDocument();
-    const field = within(first).getByLabelText(/Position: Ana/).closest(".MuiFormControl-root") as HTMLElement;
+    const field = within(first).getByLabelText(/Position: Christopher Alexander/).closest(".MuiFormControl-root") as HTMLElement;
     expect(field).not.toBeNull();
     expect(cssFor(field)).toMatch(/min-width:\s*64px/);
     const actions = within(first).getByTestId("row-actions");
     expect(cssFor(actions)).toMatch(/flex:\s*none/);
+    const arrows = within(first).getByRole("button", { name: /Christopher Alexander up/ }).parentElement as HTMLElement;
+    expect(cssFor(arrows)).toMatch(/flex:\s*none/);
   });
 });
 

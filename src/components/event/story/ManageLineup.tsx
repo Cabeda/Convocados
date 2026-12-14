@@ -55,7 +55,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       onDrop={() => { if (drag && drag.over !== null && drag.over !== drag.from) onMove(players[drag.from].id, { to: drag.over }); setDrag(null); }}
       onDragEnd={() => setDrag(null)}
       sx={{
-        display: "flex", alignItems: "center", flexWrap: "nowrap", columnGap: 0.5, minHeight: 52, py: 0.5, listStyle: "none", borderTop: 1, borderColor: "divider",
+        display: "flex", alignItems: "center", flexWrap: positionsEnabled ? "wrap" : "nowrap", columnGap: 0.5, minHeight: 52, py: 0.5, listStyle: "none", borderTop: 1, borderColor: "divider",
         opacity: drag?.from === index ? 0.4 : 1, boxShadow: drag && drag.over === index && drag.from !== index ? (th) => `inset 0 2px 0 ${th.palette.primary.main}` : "none",
       }}
     >
@@ -66,7 +66,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       {player.userId
         ? <PlayerAvatar userId={player.userId} name={player.name} image={player.image} size={24} clickable={false} />
         : <span title={t("anonymousPlayer")}><AnonymousPlayerIcon /></span>}
-      <Typography sx={{ flex: "1 1 4rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...typo.caption }}>
+      <Typography sx={{ flex: positionsEnabled ? "1 1 12rem" : "1 1 4rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...typo.caption }}>
         {index < maxPlayers ? `${index + 1}. ` : `${index - maxPlayers + 1}. `}{player.name}
       </Typography>
       {positionsEnabled && (

@@ -212,7 +212,10 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   };
   const undoOrder = () => {
     if (!orderUndo) return;
-    const ids = orderUndo.ids;
+    const current = orderRef.current;
+    const kept = orderUndo.ids.filter((id) => current.includes(id));
+    const added = current.filter((id) => !kept.includes(id));
+    const ids = [...kept, ...added];
     invalidateOrderUndo();
     applyOrder(ids);
     enqueueOrder({ kind: "set", ids });
