@@ -2,13 +2,14 @@ import { prisma } from "./db.server";
 import { isGameEnded } from "./gameStatus";
 import { getSession, checkOwnership } from "./auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
-import { isSettledGameParticipant, settledGameEligibleVoters, settledGamePlayer } from "./participants.server";
+import { isSettledGameParticipant, settledGameEligibleVoters, settledGameId, settledGamePlayer } from "./participants.server";
 import { getWrapUpGameSettlement } from "./settlement.server";
 import { occurrencePaymentRoll } from "./paymentRoll.server";
 import { getViewerGameRank, getViewerRankStanding, type ViewerGameRank, type ViewerRankStanding } from "./seasonRank.server";
 import { summarizePayments } from "./paymentSummary";
-import { parseTeamsSnapshot } from "./gameSnapshot";
-import { findViewerName, isNameInList, namesFromTeamsSnapshot } from "./snapshotParticipants";
+import { occurrenceRoster } from "./gameRoster.server";
+import type { SnapshotTeams } from "./gameSnapshot";
+import { findViewerName, isNameInList, normalizeName } from "./snapshotParticipants";
 import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 import type { PaymentMethod } from "./paymentMethods";
@@ -176,16 +177,25 @@ export async function computePostGameStatus(
     select: { totalAmount: true, currency: true },
   });
 
-  // Resolve the payment roll for the past game. When the event has NOT reset
-  // (history dateTime == event dateTime), the past occurrence is the live
-  // currentGameId — its Game.dateTime can drift from Event.dateTime after a
-  // datetime edit. After a reset, the past occurrence is the game matching the
-  // latest history's dateTime.
+  // Resolve the occurrence's Game once, the same way the voter seat does, so
+  // the banner's payment line and its lineup never name two occurrences. A
+  // kickoff-time edit re-times the Game with the Event but leaves its
+  // GameHistory behind; the played Game is the one the advance made history,
+  // not the fresh next Game `currentGameId` now points at (#658).
   const occurrenceDt = latestHistory?.dateTime ?? event.dateTime;
+  const settledOccurrenceGameId = latestHistory
+    ? await settledGameId(event, latestHistory)
+    : event.currentGameId ?? null;
   const hasResetOccurred = !!latestHistory && event.dateTime.getTime() > latestHistory.dateTime.getTime();
-  const pastRoll = hasResetOccurred
-    ? await occurrencePaymentRoll(event.id, occurrenceDt)
-    : await occurrencePaymentRoll(event.id, occurrenceDt, event.currentGameId);
+  // With a history row, a null resolution is the chooser's "no Game": the
+  // payment line must fall back to the frozen snapshot, never resurrect an
+  // excluded Game by dateTime. With no history yet the occurrence is still
+  // unresolved, so an absent current Game keeps the dateTime lookup.
+  const pastRoll = await occurrencePaymentRoll(
+    event.id,
+    occurrenceDt,
+    latestHistory ? settledOccurrenceGameId : settledOccurrenceGameId ?? undefined,
+  );
 
   let hasCost: boolean;
   let allPaid = true;
@@ -225,7 +235,25 @@ export async function computePostGameStatus(
   // Display fields (viewerTeam, settled share) still read the names the account
   // is known by; only who may ACT is decided by the linked EventPlayer above.
   const viewerNames = session?.user ? await viewerNamesFor(event.id, session.user.id, session.user.name, light) : [];
-  const playedAs = findViewerName(viewerNames, namesFromTeamsSnapshot(latestHistory?.teamsSnapshot));
+  // The snapshot-only name fallback is for viewers with no linked identity
+  // row in the event (legacy/residue data); an account with a linked
+  // EventPlayer or Player row is placed only by the bridge's settled row, so
+  // an undrawn namesake never inherits the snapshot player's team.
+  const viewerIdentityCount = session?.user && !viewerPlayer
+    ? (await prisma.eventPlayer.count({ where: { eventId: event.id, userId: session.user.id } }))
+      + (await prisma.player.count({ where: { eventId: event.id, userId: session.user.id } }))
+    : 0;
+  const allowSnapshotNameFallback = !!session?.user && !viewerPlayer && viewerIdentityCount === 0;
+  const lineup = latestHistory
+    ? await occurrenceRoster(event.id, {
+        // The banner resolves the occurrence like the voter seat does: the
+        // played Game the advance made history, not the fresh next one.
+        gameId: settledOccurrenceGameId,
+        historyId: latestHistory.id,
+        dateTime: latestHistory.dateTime,
+      })
+    : null;
+  const playedAs = findViewerName(viewerNames, lineup?.playedNames ?? []);
   // An ended one-off has no history row until its first score: who played is who was on the live game's roster.
   const onLiveRoster = !latestHistory && gameEnded && !event.isRecurring && !!session?.user && event.currentGameId
     ? await isLinkedOnLiveRoster(event.currentGameId, session.user.id)
@@ -277,26 +305,21 @@ export async function computePostGameStatus(
 
       // Personal task: has THIS user voted?
       if (isPlayer && session?.user && viewerPlayer) {
-        let viewerVoted: boolean;
         const userPlayers = await prisma.player.findMany({
           where: { eventId: event.id, userId: session.user.id },
           select: { id: true },
         });
-        if (userPlayers.length > 0) {
-          const existing = await prisma.mvpVote.findFirst({
-            where: { gameHistoryId: latestHistory.id, voterPlayerId: { in: userPlayers.map((p) => p.id) } },
-            select: { id: true },
-          });
-          viewerVoted = !!existing;
-        } else {
-          // No Player record — mvp-vote stores the key under the linked
-          // EventPlayer's name, not the account's self-editable User.name.
-          const existing = await prisma.mvpVote.findFirst({
-            where: { gameHistoryId: latestHistory.id, voterPlayerId: `name:${viewerPlayer.name}` },
-            select: { id: true },
-          });
-          viewerVoted = !!existing;
-        }
+        // mvp-vote stores this voter under a linked Player id, or under
+        // the linked EventPlayer's name when they have no Player row —
+        // check both keys, the same keys the ballot readers check.
+        const existing = await prisma.mvpVote.findFirst({
+          where: {
+            gameHistoryId: latestHistory.id,
+            voterPlayerId: { in: [...userPlayers.map((p) => p.id), `name:${viewerPlayer.name}`] },
+          },
+          select: { id: true },
+        });
+        const viewerVoted = !!existing;
         // After 24h the banner stops nagging even without a vote (same
         // ceiling as bannerMvpComplete); voting itself stays open on history.
         myMvpComplete = viewerVoted || hoursSinceGameEnd >= 24;
@@ -486,8 +509,15 @@ export async function computePostGameStatus(
     lastGameDateTime: latestHistory
       ? latestHistory.dateTime.toISOString()
       : gameEnded ? event.dateTime.toISOString() : null,
-    viewerTeam: session?.user ? viewerTeamIndex(latestHistory?.teamsSnapshot ?? null, viewerNames) : null,
-    lastGamePlayerCount: namesFromTeamsSnapshot(latestHistory?.teamsSnapshot).length || null,
+    // The settled viewer's own roster spelling (the row that made them a
+    // player) is passed separately: `viewerRosterNames` dedupes by normalized
+    // name, Player rows first, so a case-renamed viewer's drawn spelling
+    // (SAM) would otherwise be dropped in favour of the legacy row's (Sam),
+    // and matching any listed name would place SAM on Sam's side when both
+    // are drawn. Only the settled spelling places the viewer. An undrawn
+    // namesake has no settled row, so nothing is added for them.
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false, viewerPlayer?.name ?? null, allowSnapshotNameFallback) : null,
+    lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };
 }
@@ -505,10 +535,42 @@ async function collectorPaymentMethods(
   }
 }
 
-/** The index of the team (0 = score one) whose snapshot lineup contains any of `names`, or null. */
-function viewerTeamIndex(teamsSnapshot: string | null, names: readonly string[]): 0 | 1 | null {
-  const teams = parseTeamsSnapshot(teamsSnapshot);
+/**
+ * The index of the team (0 = score one) whose drawn lineup contains the
+ * viewer, or null. With no Game row the frozen snapshot is the only record
+ * and the viewer's names match it case-insensitively, as before. With a
+ * settled row (`settledName`, the viewer's drawn roster spelling) only that
+ * spelling places the viewer — exact-case first, then a normalized match
+ * resolving to exactly one lineup player — so a legacy spelling in `names`
+ * (SAM's pre-rename `Sam` row) can never place the viewer on a drawn
+ * namesake's side while `isPlayer` says he played his own. On a durable
+ * Game without a settled row there is no placement at all: an undrawn
+ * case-variant namesake (SAM beside drawn Sam) is not placed on Sam's side.
+ */
+function viewerTeamIndex(
+  teams: SnapshotTeams | null,
+  names: readonly string[],
+  playedNames: readonly string[] = [],
+  fromGame = false,
+  settledName: string | null = null,
+  allowSnapshotNameFallback = false,
+): 0 | 1 | null {
   if (!teams) return null;
-  const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
-  return idx === 0 || idx === 1 ? idx : null;
+  if (settledName) {
+    const exactIdx = teams.findIndex((team) => team.players.some((p) => p === settledName));
+    if (exactIdx === 0 || exactIdx === 1) return exactIdx;
+    if (fromGame && !playedNames.includes(settledName)) return null;
+    const matches: number[] = [];
+    teams.forEach((team, ti) => {
+      for (const p of team.players) {
+        if (normalizeName(p) === normalizeName(settledName)) matches.push(ti);
+      }
+    });
+    return matches.length === 1 && (matches[0] === 0 || matches[0] === 1) ? matches[0] : null;
+  }
+  if (!fromGame && allowSnapshotNameFallback) {
+    const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
+    return idx === 0 || idx === 1 ? idx : null;
+  }
+  return null;
 }

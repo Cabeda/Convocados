@@ -4,11 +4,13 @@ import { getSession } from "../../../lib/auth.helpers.server";
 import { authenticateRequest } from "../../../lib/authenticate.server";
 import { calculateAttendance } from "../../../lib/attendance";
 import { occurrenceRosterNamesMap } from "../../../lib/gameRoster.server";
+import { settledGameIdsByOccurrence } from "../../../lib/participants.server";
 import { derivePlayerProgress, type FormResult, type PlayerProgressSeason } from "../../../lib/playerProgress";
 import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
 import { activeSeasonWhere } from "../../../lib/stakesPreview.server";
 import { getSeasonRankPayload } from "../../../lib/seasonRank.server";
 import { tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
+import { normalizeName, resolveBallotName } from "../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ request }) => {
   // Support both OAuth bearer tokens and session cookies
@@ -92,18 +94,183 @@ export const GET: APIRoute = async ({ request }) => {
       })
     : [];
 
-  // Tally votes per game
-  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string }>>();
+  // Tally votes per game by the canonical participant, the way the MVP
+  // ballot readers resolve them through the linked rows: a vote stored by
+  // Player id carries that row's spelling (`Sam`), a name-path vote carries
+  // the ballot spelling (`SAM`), and both are the same renamed player when
+  // the rows link to one account. Keying by the stored name alone splits
+  // that tally 1+1; keying by lowercase would merge a genuinely distinct
+  // Sam/SAM pair on different accounts. So, mirroring `resolveBallotName`:
+  // the vote's own id row decides and never falls through to a namesake
+  // when it exists unlinked; names resolve exact-case first, then a
+  // normalized row only when it is unique over ALL rows and the
+  // counterpart table's exact row links to the same account. A vote a row
+  // names but no linked row claims stays name-keyed and blocked — its
+  // lowercase name must not award a linked case-variant namesake.
+  type StatRow = { id: string; name: string; userId: string | null };
+  const statRowsByEvent = new Map<string, { players: StatRow[]; eventPlayers: StatRow[] }>();
+  if (allEventIds.length > 0) {
+    const [statPlayers, statEventPlayers] = await Promise.all([
+      prisma.player.findMany({
+        where: { eventId: { in: allEventIds } },
+        select: { id: true, name: true, userId: true, eventId: true },
+      }),
+      prisma.eventPlayer.findMany({
+        where: { eventId: { in: allEventIds } },
+        select: { id: true, name: true, userId: true, eventId: true },
+      }),
+    ]);
+    for (const row of statPlayers) {
+      const bucket = statRowsByEvent.get(row.eventId) ?? { players: [], eventPlayers: [] };
+      bucket.players.push(row);
+      statRowsByEvent.set(row.eventId, bucket);
+    }
+    for (const row of statEventPlayers) {
+      const bucket = statRowsByEvent.get(row.eventId) ?? { players: [], eventPlayers: [] };
+      bucket.eventPlayers.push(row);
+      statRowsByEvent.set(row.eventId, bucket);
+    }
+  }
+  // Ballots per history, resolved the way the MVP readers resolve them
+  // (settled Game through the chooser, snapshot only when none resolves):
+  // a pre-fix vote stored under a renamed player's legacy Player id
+  // canonicalises to the ballot entry that row resolved to at write time,
+  // which is not always its own account (see canonicalVote below).
+  const ballotByHistory = new Map<string, string[]>();
+  if (allEventIds.length > 0) {
+    try {
+      const [statHistories, statEvents] = await Promise.all([
+        prisma.gameHistory.findMany({
+          where: { eventId: { in: allEventIds } },
+          select: { id: true, eventId: true, dateTime: true, teamsSnapshot: true },
+        }),
+        prisma.event.findMany({
+          where: { id: { in: allEventIds } },
+          select: { id: true, dateTime: true, currentGameId: true },
+        }),
+      ]);
+      const statEventById = new Map(statEvents.map((e) => [e.id, e]));
+      const historiesByStatEvent = new Map<string, typeof statHistories>();
+      for (const h of statHistories) {
+        const list = historiesByStatEvent.get(h.eventId) ?? [];
+        list.push(h);
+        historiesByStatEvent.set(h.eventId, list);
+      }
+      for (const [eid, rowsForEvent] of historiesByStatEvent) {
+        const statEvent = statEventById.get(eid);
+        if (!statEvent) continue;
+        const gameIds = await settledGameIdsByOccurrence(
+          rowsForEvent.map((h) => ({
+            key: h.id,
+            event: statEvent,
+            latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
+          })),
+        );
+        const namesByHistory = await occurrenceRosterNamesMap(
+          eid,
+          rowsForEvent.map((h) => ({
+            key: h.id,
+            gameId: gameIds.get(h.id) ?? null,
+            historyId: h.id,
+            dateTime: h.dateTime,
+            teamsSnapshot: h.teamsSnapshot,
+          })),
+        );
+        for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+      }
+    } catch {
+      // Ballot resolution is an enhancement over the row-keyed tally below;
+      // a failure keeps the existing per-vote canonicalisation.
+    }
+  }
+  const canonicalVote = (v: (typeof mvpVotes)[number]): { key: string; userId?: string; blocked?: boolean } => {
+    const fallback = { key: `name:${v.votedForName}` };
+    const rows = statRowsByEvent.get(v.gameHistory.eventId);
+    if (!rows) return fallback;
+    if (!v.votedForPlayerId.startsWith("name:")) {
+      const playerRow = rows.players.find((r) => r.id === v.votedForPlayerId);
+      const idRow = playerRow ?? rows.eventPlayers.find((r) => r.id === v.votedForPlayerId);
+      if (idRow) {
+        if (playerRow?.userId) {
+          // A renamed player's legacy Player row (`Sam`, linked account B
+          // whose EventPlayer is `SAM`) stored pre-fix votes by its id.
+          // Those tallied at write time to the entry the row resolved to:
+          // B's own entry when it was on the ballot, else the same-named
+          // entry (another account) — so the ballot, not the row's
+          // account, decides the award, mirroring buildBallotParticipants.
+          const linkedEP = rows.eventPlayers.find((e) => e.userId === playerRow.userId);
+          const ballot = ballotByHistory.get(v.gameHistoryId);
+          if (ballot?.length && linkedEP && linkedEP.name !== playerRow.name) {
+            const entryForLinkedEP = ballot.find(
+              (n) => resolveBallotName(ballot, n, rows.eventPlayers, rows.players)?.id === linkedEP.id,
+            );
+            const entry = entryForLinkedEP ?? (ballot.includes(playerRow.name) ? playerRow.name : undefined);
+            if (entry) {
+              const entryPlayer = resolveBallotName(ballot, entry, rows.players, rows.eventPlayers, true);
+              const entryEventPlayer = resolveBallotName(ballot, entry, rows.eventPlayers, rows.players);
+              const entryUsers = new Set(
+                [entryPlayer?.userId, entryEventPlayer?.userId].filter((id): id is string => !!id),
+              );
+              if (entryUsers.size === 1) {
+                const [entryUserId] = entryUsers;
+                return { key: `user:${entryUserId}`, userId: entryUserId };
+              }
+              if (entryPlayer || entryEventPlayer) return { ...fallback, blocked: true };
+              return fallback;
+            }
+          }
+          return { key: `user:${playerRow.userId}`, userId: playerRow.userId };
+        }
+        if (idRow.userId) return { key: `user:${idRow.userId}`, userId: idRow.userId };
+        return { ...fallback, blocked: true };
+      }
+    }
+    const nameVote = v.votedForPlayerId.startsWith("name:") ? v.votedForPlayerId.slice(5) : v.votedForName;
+    const rawBallot = ballotByHistory.get(v.gameHistoryId) ?? [];
+    const ballot = rawBallot.length > 0 ? rawBallot : [nameVote];
+    let entryName: string | undefined;
+    if (rawBallot.length > 0) {
+      if (rawBallot.includes(nameVote)) {
+        entryName = nameVote;
+      } else {
+        const normalized = rawBallot.filter((n) => normalizeName(n) === normalizeName(nameVote));
+        entryName = normalized.length === 1 ? normalized[0] : undefined;
+      }
+    } else {
+      entryName = nameVote;
+    }
+    const resolved = entryName
+      ? [
+          resolveBallotName(ballot, entryName, rows.players, rows.eventPlayers, true),
+          resolveBallotName(ballot, entryName, rows.eventPlayers, rows.players),
+        ].filter((r) => r !== undefined)
+      : [];
+    const linkedUsers = new Set(
+      resolved.filter((r) => r.userId).map((r) => r.userId as string),
+    );
+    if (linkedUsers.size === 1) {
+      const [linkedUserId] = linkedUsers;
+      return { key: `user:${linkedUserId}`, userId: linkedUserId };
+    }
+    if (resolved.length > 0) return { ...fallback, blocked: true };
+    const hasNormalizedMatch = rawBallot.length > 0
+      ? rawBallot.some((n) => normalizeName(n) === normalizeName(nameVote))
+      : [...rows.players, ...rows.eventPlayers]
+        .some((r) => normalizeName(r.name) === normalizeName(nameVote));
+    return hasNormalizedMatch ? { ...fallback, blocked: true } : fallback;
+  };
+  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string; userId?: string; blocked?: boolean }>>();
   for (const v of mvpVotes) {
     const gameId = v.gameHistoryId;
     if (!votesByGame.has(gameId)) votesByGame.set(gameId, new Map());
     const gameTally = votesByGame.get(gameId);
     if (!gameTally) continue;
-    const existing = gameTally.get(v.votedForPlayerId);
+    const canonical = canonicalVote(v);
+    const existing = gameTally.get(canonical.key);
     if (existing) {
       existing.count++;
     } else {
-      gameTally.set(v.votedForPlayerId, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId });
+      gameTally.set(canonical.key, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId, userId: canonical.userId, blocked: canonical.blocked });
     }
   }
 
@@ -188,17 +355,30 @@ export const GET: APIRoute = async ({ request }) => {
     const mvps = Array.from(gameTally.values()).filter((t) => t.count === maxVotes);
     for (const mvp of mvps) {
       const playerName = playerNameByEvent.get(mvp.eventId);
-      if (playerName && mvp.name.toLowerCase() === playerName.toLowerCase()) {
+      // A canonically resolved winner is awarded by account, never by a
+      // lowercase name a distinct case-variant namesake would also match;
+      // the name comparison remains only for votes no row resolves.
+      const isMine = mvp.userId
+        ? mvp.userId === userId
+        : mvp.blocked
+          ? false
+          : !!playerName && mvp.name.toLowerCase() === playerName.toLowerCase();
+      if (isMine) {
         totalMvpAwards++;
         mvpAwardsByEvent.set(mvp.eventId, (mvpAwardsByEvent.get(mvp.eventId) ?? 0) + 1);
       }
     }
   }
 
-  // Who-played from the durable Game roster, snapshot residue as fallback (mrcokrf9)
+  // Who-played from the same resolved ballot the vote tally uses (durable
+  // Game through the chooser, snapshot only when none resolves), so attendance
+  // and progress cannot disagree with the ballot/banner after a kickoff edit.
   const enrichedHistoryByEvent = new Map(
     await Promise.all(
       [...historyByEvent.entries()].map(async ([eid, rows]) => {
+        if (rows.every((h) => ballotByHistory.has(h.id))) {
+          return [eid, rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] }))] as const;
+        }
         const namesByKey = await occurrenceRosterNamesMap(
           eid,
           rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),

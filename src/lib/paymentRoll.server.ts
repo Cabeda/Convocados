@@ -14,13 +14,18 @@ export interface PaymentRollEntry {
  * GameHistory.paymentsSnapshot residue.
  *
  * `gameId` pins the live occurrence (its Game.dateTime can drift from
- * Event.dateTime after a datetime edit); otherwise match on dateTime.
+ * Event.dateTime after a datetime edit). An explicit `gameId: null` is a
+ * resolved "no Game for this occurrence" (mirroring `occurrenceRoster`) —
+ * the caller already decided, so no Game is resurrected by dateTime; only
+ * an absent `gameId` leaves the occurrence unresolved and matches on
+ * dateTime.
  */
 export async function occurrencePaymentRoll(
   eventId: string,
   dateTime: Date,
   gameId?: string | null,
 ): Promise<PaymentRollEntry[] | null> {
+  if (gameId === null) return null;
   const game = gameId
     ? await prisma.game.findFirst({
         where: { id: gameId, eventId },

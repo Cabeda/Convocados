@@ -9,8 +9,8 @@ import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
-import { settledGameEditorsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrenceRosterNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { settledGameEditorsByOccurrence, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
+import { occurrencePlayedNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
@@ -119,13 +119,23 @@ export const GET: APIRoute = async ({ params, request }) => {
   const allHistory = await prisma.gameHistory.findMany({
     where: { eventId: params.id },
     orderBy: { dateTime: "asc" },
-    select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true, isFriendly: true },
+    select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true, isFriendly: true, createdAt: true },
   });
+  // Resolve each history's Game through the shared chooser (a kickoff edit
+  // re-times the Game away from its history's dateTime), so the served
+  // lineup, the MVP card and the edit seat all read the same occurrence.
+  const gameIdByHistoryId = await settledGameIdsByOccurrence(
+    allHistory.map((h) => ({
+      key: h.id,
+      event,
+      latestHistory: { id: h.id, teamsSnapshot: h.teamsSnapshot, dateTime: h.dateTime, createdAt: h.createdAt },
+    })),
+  );
   // The replay deltas are derived from the same durable lineups the card
   // serves, so a purged/merged name cannot survive in eloUpdates.
   const servedTeamsByHistoryId = await servedTeamsSnapshots(
     event.id,
-    allHistory.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+    allHistory.map((h) => ({ key: h.id, gameId: gameIdByHistoryId.get(h.id) ?? null, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
   );
   const eloMap = computeHistoryDeltas(
     allHistory.map((h) => ({ ...h, teamsSnapshot: servedTeamsByHistoryId.get(h.id) ?? null })),
@@ -264,9 +274,18 @@ export const GET: APIRoute = async ({ params, request }) => {
   // fetch /history/[id]/mvp per card — an N+1 that scaled with the page size.
   const gameHistoryIds = new Set(allHistory.map((h) => h.id));
   const mvpEntries = pageWithConfig.filter((entry) => gameHistoryIds.has(entry.id));
-  const rosterByEntry = await occurrenceRosterNamesMap(
+  // Who played each card, from the chooser-resolved Game above, in a fixed
+  // number of reads for the page — exactly like the eligible-voter seat, so
+  // a rescheduled occurrence's card and its banner read the same lineup.
+  const rosterByEntry = await occurrencePlayedNamesMap(
     event.id,
-    mvpEntries.map((e) => ({ key: e.id, dateTime: new Date(e.dateTime), teamsSnapshot: e.teamsSnapshot })),
+    mvpEntries.map((e) => ({
+      key: e.id,
+      gameId: gameIdByHistoryId.get(e.id) ?? null,
+      historyId: e.id,
+      dateTime: new Date(e.dateTime),
+      teamsSnapshot: e.teamsSnapshot,
+    })),
   );
   const mvpMap = await buildMvpSummaries(
     {

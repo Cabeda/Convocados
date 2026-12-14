@@ -292,15 +292,15 @@ export async function claimPlayer(
       // existing `name:<new>` vote on the same history are dropped first
       // so the unique (gameHistoryId, voterPlayerId) constraint holds.
       await tx.mvpVote.updateMany({
-        where: { voterName: oldName, game: { eventId } },
+        where: { voterName: oldName, gameHistory: { eventId } },
         data: { voterName: userName },
       });
       await tx.mvpVote.updateMany({
-        where: { votedForName: oldName, game: { eventId } },
+        where: { votedForName: oldName, gameHistory: { eventId } },
         data: { votedForName: userName },
       });
       const collapsing = await tx.mvpVote.findMany({
-        where: { voterPlayerId: `name:${oldName}`, game: { eventId } },
+        where: { voterPlayerId: `name:${oldName}`, gameHistory: { eventId } },
         select: { id: true, gameHistoryId: true },
       });
       for (const vote of collapsing) {
@@ -311,11 +311,11 @@ export async function claimPlayer(
         if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
       }
       await tx.mvpVote.updateMany({
-        where: { voterPlayerId: `name:${oldName}`, game: { eventId } },
+        where: { voterPlayerId: `name:${oldName}`, gameHistory: { eventId } },
         data: { voterPlayerId: `name:${userName}` },
       });
       await tx.mvpVote.updateMany({
-        where: { votedForPlayerId: `name:${oldName}`, game: { eventId } },
+        where: { votedForPlayerId: `name:${oldName}`, gameHistory: { eventId } },
         data: { votedForPlayerId: `name:${userName}` },
       });
 

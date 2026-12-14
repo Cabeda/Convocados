@@ -1576,7 +1576,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     // Durable roll: occurrence Game + GamePayment (ADR 0016) — snapshot alone
     // is residue and no longer grants participation.
     const game = await testPrisma.game.create({
-      data: { eventId: id, dateTime: history.dateTime, status: "played" },
+      data: { eventId: id, dateTime: history.dateTime, status: "played", createdAt: new Date(history.createdAt.getTime() - 1000) },
     });
     const ep = await testPrisma.eventPlayer.create({ data: { eventId: id, name: "Luis Lopes", userId: participant.id } });
     await testPrisma.gamePayment.create({

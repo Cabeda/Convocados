@@ -111,6 +111,7 @@ interface HistoryRow {
   id: string;
   eventId: string;
   dateTime: Date;
+  createdAt: Date;
   status: string;
   source: string;
   scoreOne: number | null;
@@ -149,6 +150,10 @@ async function backfillHistory(history: HistoryRow, result: BackfillUnifiedResul
       data: {
         eventId: history.eventId,
         dateTime: history.dateTime,
+        // The Game stands in for this history's occurrence, so it carries
+        // the history's creation time — the live order (Game before its
+        // played history) the occurrence chooser reads — not backfill time.
+        createdAt: history.createdAt,
         status: history.status === "cancelled" ? "cancelled" : "played",
         source: history.source,
         scoreOne: history.scoreOne,
@@ -333,7 +338,7 @@ async function fetchHistories(db: BackfillDb, eventId?: string): Promise<History
     where: eventId ? { eventId } : {},
     orderBy: { dateTime: "asc" },
     select: {
-      id: true, eventId: true, dateTime: true, status: true, source: true,
+      id: true, eventId: true, dateTime: true, createdAt: true, status: true, source: true,
       scoreOne: true, scoreTwo: true, scoreSets: true, isFriendly: true,
       eloProcessed: true, teamOneName: true, teamTwoName: true,
       teamsSnapshot: true, paymentsSnapshot: true,

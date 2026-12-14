@@ -2,8 +2,9 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { MVP_VOTING_WINDOW_DAYS } from "../../../../../../lib/mvp.constants";
-import { settledGameEligibleVoters, settledGamePlayer } from "../../../../../../lib/participants.server";
+import { settledGameEligibleVoters, settledGameId, settledGamePlayer } from "../../../../../../lib/participants.server";
 import { occurrenceRoster } from "../../../../../../lib/gameRoster.server";
+import { buildBallotParticipants } from "../../../../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: params.id } });
@@ -36,27 +37,9 @@ export const GET: APIRoute = async ({ params, request }) => {
     where: { gameHistoryId: history.id },
   });
 
-  // Tally votes
-  let mvp: Array<{ playerId: string; playerName: string; voteCount: number }> | null = null;
-  if (votes.length > 0) {
-    const tally = new Map<string, { playerId: string; playerName: string; count: number }>();
-    for (const v of votes) {
-      const existing = tally.get(v.votedForPlayerId);
-      if (existing) {
-        existing.count++;
-      } else {
-        tally.set(v.votedForPlayerId, {
-          playerId: v.votedForPlayerId,
-          playerName: v.votedForName,
-          count: 1,
-        });
-      }
-    }
-    const maxVotes = Math.max(...Array.from(tally.values()).map((t) => t.count));
-    mvp = Array.from(tally.values())
-      .filter((t) => t.count === maxVotes)
-      .map((t) => ({ playerId: t.playerId, playerName: t.playerName, voteCount: t.count }));
-  }
+  // The winner is tallied from the ballot below (`buildBallotParticipants`),
+  // so name:-keyed, Player-id and EventPlayer-id votes for one participant
+  // land on the same entry instead of splitting.
 
   // Check if authenticated user has voted
   let hasVoted: boolean | null = null;
@@ -78,35 +61,15 @@ export const GET: APIRoute = async ({ params, request }) => {
         select: { id: true },
       });
       playerIds = userPlayers.map((p) => p.id);
-
-      if (playerIds.length === 0) {
-        const playerByName = await prisma.player.findFirst({
-          where: { eventId: params.id, name: voterEventPlayer.name },
-          select: { id: true },
-        });
-        if (playerByName) playerIds = [playerByName.id];
-      }
     }
 
     if (voterEventPlayer) {
-      if (playerIds.length > 0) {
-        const existingVote = await prisma.mvpVote.findFirst({
-          where: {
-            gameHistoryId: history.id,
-            voterPlayerId: { in: playerIds },
-          },
-        });
-        hasVoted = !!existingVote;
-      } else {
-        // Participant with no Player record — check name-based vote
-        const existingVote = await prisma.mvpVote.findFirst({
-          where: {
-            gameHistoryId: history.id,
-            voterPlayerId: `name:${voterEventPlayer.name}`,
-          },
-        });
-        hasVoted = !!existingVote;
-      }
+      // The vote endpoint stores this voter under a linked Player id, or
+      // under `name:{settled name}` when they have no linked Player row —
+      // never under an unlinked same-named legacy row, so that id must not
+      // shadow the name key (the banner already checks the name key).
+      const voterIds = [...playerIds, `name:${voterEventPlayer.name}`];
+      hasVoted = votes.some((v) => voterIds.includes(v.voterPlayerId));
     } else {
       hasVoted = null;
     }
@@ -117,33 +80,37 @@ export const GET: APIRoute = async ({ params, request }) => {
   let participants: Array<{ id: string; name: string; voteCount: number }> = [];
   let eligibleVoters = 0;
   const roster = await occurrenceRoster(params.id ?? "", {
+    // Resolve the occurrence the way the voter seat does (settledGamePlayer):
+    // after a kickoff-time edit the Game moved and the history's dateTime no
+    // longer names it, so the ballot and the seat must agree on the Game.
+    gameId: await settledGameId(event, history),
+    historyId: history.id,
     dateTime: history.dateTime,
     teamsSnapshot: history.teamsSnapshot,
   });
-  if (roster.names.length > 0) {
+  const ballotNames = roster.playedNames;
+  // Raw-key tally as the fallback if ballot resolution itself fails: the
+  // winner must not vanish because a roster read did.
+  let mvp = buildBallotParticipants(ballotNames, [], [], votes).mvp;
+  if (ballotNames.length > 0) {
     try {
-      const names = roster.names;
-      // Build tally map from votes
-      const tally = new Map<string, number>();
-      for (const v of votes) {
-        tally.set(v.votedForPlayerId, (tally.get(v.votedForPlayerId) ?? 0) + 1);
-      }
-      // Try to resolve Player IDs; fall back to name-based IDs
-      const players = await prisma.player.findMany({
-        where: { eventId: params.id, name: { in: names } },
-        select: { id: true, name: true },
-      });
-      const byName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
-      const seen = new Set<string>();
-      participants = names.reduce<Array<{ id: string; name: string; voteCount: number }>>((acc, n) => {
-        const key = n.toLowerCase();
-        if (seen.has(key)) return acc;
-        seen.add(key);
-        const match = byName.get(key);
-        const id = match ? match.id : `name:${n}`;
-        acc.push({ id, name: match?.name ?? n, voteCount: tally.get(id) ?? 0 });
-        return acc;
-      }, []);
+      // Resolution runs over the event's rows in memory (see mvp.server):
+      // exact-case first, normalized only when the ballot itself (plus the
+      // counterpart row's linked account) leaves one candidate, so a drawn
+      // Sam/SAM pair — or an undrawn namesake — never merges.
+      const [players, eventPlayers] = await Promise.all([
+        prisma.player.findMany({
+          where: { eventId: params.id },
+          select: { id: true, name: true, userId: true },
+        }),
+        prisma.eventPlayer.findMany({
+          where: { eventId: params.id },
+          select: { id: true, name: true, userId: true },
+        }),
+      ]);
+      const built = buildBallotParticipants(ballotNames, players, eventPlayers, votes);
+      participants = built.participants;
+      mvp = built.mvp;
 
       // Eligible voters are the linked EventPlayers on the settled roster.
       eligibleVoters = await settledGameEligibleVoters({ event, latestHistory: history });

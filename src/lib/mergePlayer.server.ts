@@ -81,35 +81,50 @@ export async function mergePlayerIdentity(
     }
   }
 
+  // Vote rewrites key off the history's event, not the nullable Game link:
+  // a snapshot-ballot vote carries no gameId, and missing it would strand
+  // the old spelling for the same double-count the rewrites prevent.
   await tx.mvpVote.updateMany({
-    where: { voterName: sourceName, game: { eventId } },
+    where: { voterName: sourceName, gameHistory: { eventId } },
     data: { voterName: targetName },
   });
   await tx.mvpVote.updateMany({
-    where: { votedForName: sourceName, game: { eventId } },
+    where: { votedForName: sourceName, gameHistory: { eventId } },
     data: { votedForName: targetName },
   });
-  // Name-derived vote ids (`name:<old>`) rewrite too, mirroring claim:
-  // rows colliding with an existing `name:<new>` vote on the same history
-  // are dropped first so the unique (gameHistoryId, voterPlayerId) holds.
-  // Without this a re-vote after merge keys a second row and double-counts.
+  // Name-derived (`name:<old>`) and Player-id voter keys rewrite to the
+  // target's `name:` key: source Player rows are deleted below, and a key
+  // the source held that the target already votes under (its `name:` key or
+  // a surviving target Player id) is dropped first so one merged voter never
+  // keeps two counted rows.
+  const sourcePlayerIds = (
+    await tx.player.findMany({ where: { eventId, name: sourceName }, select: { id: true } })
+  ).map((p) => p.id);
+  const targetPlayerIds = (
+    await tx.player.findMany({ where: { eventId, name: targetName }, select: { id: true } })
+  ).map((p) => p.id);
+  const sourceVoterKeys = [`name:${sourceName}`, ...sourcePlayerIds];
+  const targetVoterKeys = [`name:${targetName}`, ...targetPlayerIds];
   const collapsing = await tx.mvpVote.findMany({
-    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    where: { voterPlayerId: { in: sourceVoterKeys }, gameHistory: { eventId } },
     select: { id: true, gameHistoryId: true },
   });
+  const claimedHistories = new Set<string>();
   for (const vote of collapsing) {
-    const clash = await tx.mvpVote.findFirst({
-      where: { gameHistoryId: vote.gameHistoryId, voterPlayerId: `name:${targetName}` },
-      select: { id: true },
-    });
+    const clash = claimedHistories.has(vote.gameHistoryId)
+      || (await tx.mvpVote.findFirst({
+        where: { gameHistoryId: vote.gameHistoryId, voterPlayerId: { in: targetVoterKeys } },
+        select: { id: true },
+      })) !== null;
     if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
+    else claimedHistories.add(vote.gameHistoryId);
   }
   await tx.mvpVote.updateMany({
-    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    where: { voterPlayerId: { in: sourceVoterKeys }, gameHistory: { eventId } },
     data: { voterPlayerId: `name:${targetName}` },
   });
   await tx.mvpVote.updateMany({
-    where: { votedForPlayerId: `name:${sourceName}`, game: { eventId } },
+    where: { votedForPlayerId: { in: sourceVoterKeys }, gameHistory: { eventId } },
     data: { votedForPlayerId: `name:${targetName}` },
   });
   await tx.teamMember.updateMany({

@@ -180,6 +180,40 @@ describe("computeHomeActions", () => {
     expect(await computeHomeActions(user.id)).toEqual([]);
   });
 
+  it("does not resurface vote_mvp after voting as name: once a linked Player row exists", async () => {
+    const user = await seedUser();
+    const event = await seedEvent({ dateTime: new Date(Date.now() - 2 * HOUR) });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    // Alice voted before any linked Player row existed, so the vote is stored
+    // under her name key; the linked row appearing must not resurrect the task.
+    await prisma.player.create({ data: { eventId: event.id, name: "Alice", userId: user.id } });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 1 * HOUR),
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: 2,
+        scoreTwo: 2,
+        teamsSnapshot: JSON.stringify([
+          { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
+          { team: "Blues", players: [{ name: "Carol", order: 0 }] },
+        ]),
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id,
+        voterPlayerId: `name:Alice`,
+        voterName: "Alice",
+        votedForPlayerId: "name:Bob",
+        votedForName: "Bob",
+      },
+    });
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
   it("keys vote_mvp to the linked EventPlayer, not a renamed User.name", async () => {
     const linked = await seedUser("u-linked", "Bruno");
     const outsider = await seedUser("u-out", "Alice");
