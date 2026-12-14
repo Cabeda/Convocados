@@ -149,9 +149,11 @@ class WearLargeFontTest {
                 onToggleTiebreak = { calls += "tiebreak" },
             )
         }
-        // The compact layout the swipes belong to: no action buttons drawn,
-        // and the actions exist as semantics custom actions for TalkBack.
-        for (label in listOf("Next", "Tie", "Next set", "Tiebreak")) assertNoText(label)
+        // The compact layout the swipes supplement: the Next/Tie buttons stay
+        // visible (short labels at this size), and both actions also exist as
+        // semantics custom actions for TalkBack.
+        assertText("Next")
+        assertText("Tie")
         assertCustomActions("Next set", "Tiebreak")
         composeRule.onRoot().performTouchInput { swipeLeft() }
         composeRule.onRoot().performTouchInput { swipeRight() }

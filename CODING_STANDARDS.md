@@ -22,7 +22,8 @@ harmless.
   line budget (`assertNotLineLimited` is the proof). Play rejected the Wear app for text cut
   off inside controls at the *default* font size; the old round-only ellipsis (GH #1276) was
   the cause, not the cure. Ellipsis is allowed only on fixed-height surfaces that cannot
-  grow — the score tiles, whose full team name stays in the tile's content description — and
+  grow — the score tiles (full team name in the tile's content description and on the roster
+  screen) and the tennis set-summary header at a large font (sets won only, one line) — and
   the truncation must be visible on the goldens, not discovered by review.
 - Screens get their Robolectric test from the `TeamsScreenRoundSafeTest` model: an anchor
   row that itself asserts it is inset by at least `ROUND_LIST_INSET`, then every fixed row

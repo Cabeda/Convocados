@@ -6,7 +6,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import android.app.RemoteInput
@@ -26,6 +25,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.input.RemoteInputIntentHelper
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.squareHorizontalPadding
 import dev.convocados.wear.ui.roundListContentPadding
 import dev.convocados.wear.ui.roundBezelClip
@@ -119,8 +119,13 @@ fun AuthScreen(
                                 .roundListInset()
                                 .squareHorizontalPadding(10.dp),
                         ) {
-                            // Email input button
-                            Button(
+                            // Email input row: a WearListChip, not a Button —
+                            // the typed address is unbounded user content and
+                            // must stay fully readable to verify before signing
+                            // in; a Button ellipsises it inside the pill. The
+                            // parent Column insets (round/square), hence
+                            // inset = false.
+                            WearListChip(
                                 onClick = {
                                     val remoteInput = RemoteInput.Builder("email")
                                         .setLabel("Email")
@@ -130,19 +135,14 @@ fun AuthScreen(
                                     intent.putExtra("android.text.InputType", android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
                                     emailLauncher.launch(intent)
                                 },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.filledTonalButtonColors(),
-                            ) {
-                                // Capped at two lines: a Wear Button caps its
-                                // content height, so an unbounded long email
-                                // wraps past the pill and paints outside it.
-                                Text(
-                                    text = uiState.email.ifBlank { "Email" },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                                inset = false,
+                                label = {
+                                    Text(
+                                        text = uiState.email.ifBlank { "Email" },
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                },
+                            )
 
                             Spacer(Modifier.height(6.dp))
 

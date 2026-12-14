@@ -231,8 +231,16 @@ internal fun QuickScoreContent(
                 }
                 // Swipe hint (no numeric countdown — ADR 0027). Clears the
                 // 12-o'clock progress marker on round screens; pill background
-                // keeps it legible where the marker crosses.
-                Text(
+                // keeps it legible where the marker crosses. Hidden in the
+                // compact structured layout: the tiles start at the top there
+                // (no header to clear), and on a 227dp display at 2x the name
+                // would sit under the pill — the visible Next/Tie row below
+                // carries the affordance instead, as live tennis hides its
+                // hint in compact too.
+                val compactStructured = isQuickStructuredSport(state.sport) &&
+                    LocalDensity.current.fontScale >= LARGE_FONT_SCALE &&
+                    LocalConfiguration.current.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
+                if (!compactStructured) Text(
                     text = stringResource(R.string.quick_swipe_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -277,10 +285,13 @@ private fun QuickSetScoreEditor(
     // The sets won are the only place the match history appears, so the
     // history only steps aside where the score needs the room.
     val showHistory = !largeFont || LocalConfiguration.current.screenHeightDp >= MIN_DISPLAY_DP_FOR_SET_HISTORY
-    // Same compact concession as the live tennis editor (#1463): on a 227dp
-    // round display at 2x the header and the action row leave the tiles
-    // shorter than their content, and the score paints over the buttons.
-    // There the tiles take the display and horizontal swipes carry Next/Tie
+    // Same compact concession as the live tennis editor (#1463), minus the
+    // dropped action row: on a 227dp round display at 2x the header plus
+    // action row leave the tiles shorter than their content (the score
+    // painted over the buttons), but the buttons stay visible here — unlike
+    // live tennis, which drops two rows, quick tennis has only one, and the
+    // stepped-down score (see TeamScoreButton) pays for it. The header is
+    // what goes, and horizontal swipes carry Next/Tie as a supplement
     // (vertical swipes stay End/Save, owned by the parent box).
     val compact = largeFont && LocalConfiguration.current.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
 
@@ -403,6 +414,10 @@ private fun QuickSetScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 nameStyle = tennisNameStyle(),
+                // Compact keeps the button row below the tiles, and the
+                // editor's bottom padding already reserves the clock band:
+                // don't pay the reserve twice.
+                bottomPadding = if (compact) 12.dp else 10.dp,
             )
             TeamScoreButton(
                 teamName = stringResource(R.string.team_default_2),
@@ -419,12 +434,17 @@ private fun QuickSetScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 nameStyle = tennisNameStyle(),
+                // Compact keeps the button row below the tiles, and the
+                // editor's bottom padding already reserves the clock band:
+                // don't pay the reserve twice.
+                bottomPadding = if (compact) 12.dp else 10.dp,
             )
         }
         // Expressive connected actions instead of loose CompactButtons.
-        // Compact drops the row entirely: the horizontal swipes above carry
-        // both actions there.
-        if (!compact) {
+        // Compact keeps the row visible: hiding Next/Tie behind swipes alone
+        // leaves sighted players at 227dp/2x with no control to tap. The
+        // height comes from the header above (dropped in compact) and the
+        // stepped-down score, not from the buttons.
         val nextSetSource = remember { MutableInteractionSource() }
         val tiebreakSource = remember { MutableInteractionSource() }
         ButtonGroup(Modifier.fillMaxWidth().roundListInset()) {
@@ -448,7 +468,6 @@ private fun QuickSetScoreEditor(
                     short = stringResource(if (isTiebreak) R.string.games else R.string.tiebreak_short),
                 )
             }
-        }
         }
     }
 }

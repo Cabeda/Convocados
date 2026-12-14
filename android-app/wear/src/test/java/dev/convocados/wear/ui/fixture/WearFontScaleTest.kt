@@ -132,7 +132,7 @@ class WearFontScaleTest {
 
     @Test
     @Config(qualifiers = "w227dp-h227dp-round")
-    fun authSmallRound() = sweep("auth", scrollable = true, golden = "small_round_auth_font", sentinel = "Convocados", scrollTo = "Quick Game", allowOverflow = { it == "bernardo.maria.silva@exemplo-futebol.com" }) { auth() }
+    fun authSmallRound() = sweep("auth", scrollable = true, golden = "small_round_auth_font", sentinel = "Convocados", scrollTo = "Quick Game") { auth() }
 
     @Test
     @Config(qualifiers = "w227dp-h227dp-round")
@@ -182,7 +182,7 @@ class WearFontScaleTest {
 
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
-    fun authSquare() = sweep("auth", scrollable = true, golden = "square_auth_font", sentinel = "Convocados", scrollTo = "Quick Game", allowOverflow = { it == "bernardo.maria.silva@exemplo-futebol.com" }) { auth() }
+    fun authSquare() = sweep("auth", scrollable = true, golden = "square_auth_font", sentinel = "Convocados", scrollTo = "Quick Game") { auth() }
 
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
