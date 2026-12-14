@@ -1,7 +1,7 @@
 import { prisma } from "./db.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
 import { settledGameEligibleVotersByOccurrence, settledGamePlayersByOccurrence } from "./participants.server";
-import { normalizeName } from "./snapshotParticipants";
+import { buildBallotParticipants, resolveBallotName } from "./snapshotParticipants";
 
 export interface MvpSummary {
   mvp: { playerId: string; playerName: string; voteCount: number }[] | null;
@@ -65,42 +65,26 @@ export async function buildMvpSummaries(
   }
 
   const namesByEntry = new Map<string, string[]>();
-  const allNames = new Set<string>();
   for (const e of entries) {
     // The caller resolves who played from the Game lineup (mrcokrf9).
-    const names = playerNamesByEntry?.get(e.id) ?? [];
-    namesByEntry.set(e.id, names);
-    for (const n of names) allNames.add(n);
+    namesByEntry.set(e.id, playerNamesByEntry?.get(e.id) ?? []);
   }
-  const nameList = [...allNames];
 
-  const players = nameList.length
-    ? await prisma.player.findMany({
-        where: { eventId: event.id, name: { in: nameList } },
-        select: { id: true, name: true },
-      })
-    : [];
-  // Vote rows are keyed by the endpoint's resolution (Player id, else
-  // EventPlayer id, else name:) — resolve both or tallies for
-  // EventPlayer-only participants land on no ballot entry. Resolution is
-  // exact-case first, normalized only when it resolves to exactly one row:
-  // a lowercase-keyed map collapses two drawn case-variant participants
-  // (Sam, SAM) into one entry carrying the merged tally.
-  const byExactAndUnique = <T extends { id: string; name: string }>(rows: T[]) => {
-    const exact = new Map(rows.map((p) => [p.name, p]));
-    const counts = new Map<string, number>();
-    for (const p of rows) counts.set(normalizeName(p.name), (counts.get(normalizeName(p.name)) ?? 0) + 1);
-    const unique = new Map(rows.filter((p) => counts.get(normalizeName(p.name)) === 1).map((p) => [normalizeName(p.name), p]));
-    return (name: string): T | undefined => exact.get(name) ?? unique.get(normalizeName(name));
-  };
-  const resolvePlayer = byExactAndUnique(players);
-  const eventPlayers = nameList.length
-    ? await prisma.eventPlayer.findMany({
-        where: { eventId: event.id, name: { in: nameList } },
-        select: { id: true, name: true },
-      })
-    : [];
-  const resolveEventPlayer = byExactAndUnique(eventPlayers);
+  // Ballot resolution runs over the event's rows in memory: an exact-name
+  // fetch cannot see a case-renamed row, and a fetched subset makes a
+  // case-variant namesake look uniquely matched. Scoping (exact first,
+  // normalized only when the ballot itself is unambiguous) lives in
+  // `resolveBallotName`/`buildBallotParticipants`, shared with GET …/mvp.
+  const [players, eventPlayers] = await Promise.all([
+    prisma.player.findMany({
+      where: { eventId: event.id },
+      select: { id: true, name: true, userId: true },
+    }),
+    prisma.eventPlayer.findMany({
+      where: { eventId: event.id },
+      select: { id: true, name: true, userId: true },
+    }),
+  ]);
 
   // Same eligible-voter seam as the post-game banner and GET …/mvp.
   const voterCountByEntry = await settledGameEligibleVotersByOccurrence(
@@ -164,36 +148,10 @@ export async function buildMvpSummaries(
     const isVotingOpen =
       gameEnded && isLatestGame && withinWindow && e.status === "played" && (event.mvpEnabled ?? true);
 
-    let mvp: MvpSummary["mvp"] = null;
-    if (votes.length > 0) {
-      const tally = new Map<string, { playerId: string; playerName: string; count: number }>();
-      for (const v of votes) {
-        const existing = tally.get(v.votedForPlayerId);
-        if (existing) existing.count++;
-        else tally.set(v.votedForPlayerId, { playerId: v.votedForPlayerId, playerName: v.votedForName, count: 1 });
-      }
-      const maxVotes = Math.max(...[...tally.values()].map((t) => t.count));
-      mvp = [...tally.values()]
-        .filter((t) => t.count === maxVotes)
-        .map((t) => ({ playerId: t.playerId, playerName: t.playerName, voteCount: t.count }));
-    }
-
     const names = namesByEntry.get(e.id) ?? [];
-    const tallyByName = new Map<string, number>();
-    for (const v of votes) {
-      tallyByName.set(v.votedForPlayerId, (tallyByName.get(v.votedForPlayerId) ?? 0) + 1);
-    }
-    const seen = new Set<string>();
-    const participants: MvpSummary["participants"] = [];
-    for (const n of names) {
-      // Dedupe by resolved id, not normalized name: two drawn case-variant
-      // accounts (Sam, SAM) are separate participants.
-      const match = resolvePlayer(n);
-      const id = match ? match.id : (resolveEventPlayer(n)?.id ?? `name:${n}`);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      participants.push({ id, name: match?.name ?? n, voteCount: tallyByName.get(id) ?? 0 });
-    }
+    // Participants and the winner come from one tally (stored forms —
+    // Player id, EventPlayer id, name: — all land on their participant).
+    const { participants, mvp } = buildBallotParticipants(names, players, eventPlayers, votes);
     // Eligible voters come from the shared seam, not a second name match.
     const eligibleVoters = voterCountByEntry.get(e.id) ?? 0;
 
@@ -202,7 +160,9 @@ export async function buildMvpSummaries(
     if (viewerPlayer) {
       let voterIds = sessionPlayerIds;
       if (voterIds.length === 0) {
-        const player = resolvePlayer(viewerPlayer.name);
+        // Ballot-scoped: SAM must not inherit Sam's Player votes when only
+        // Sam has a legacy Player row.
+        const player = resolveBallotName(names, viewerPlayer.name, players, eventPlayers);
         if (player) voterIds = [player.id];
       }
       if (voterIds.length > 0) {

@@ -173,9 +173,32 @@ export const POST: APIRoute = async ({ params, request }) => {
     targetPlayerId = `name:${match}`;
     targetPlayerName = match;
 
-    // Prevent self-vote by name
-    if (voterName && match.toLowerCase() === voterName.toLowerCase()) {
-      return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });
+    // Prevent self-vote by name. On a drawn Game the ballot entry's own
+    // participant row decides, exactly like the by-id `userId` check above:
+    // exact-case names its own row, so Sam voting for the distinct drawn
+    // SAM is not a self-vote, while a unique normalized spelling of the
+    // voter's own entry still is. With no Game there is no row to
+    // disambiguate case variants, so the normalized guard stands.
+    if (voterName) {
+      let isSelfVote: boolean;
+      if (roster.gameId) {
+        const rows = await prisma.gameParticipant.findMany({
+          where: { gameId: roster.gameId },
+          select: { eventPlayerId: true, status: true, archivedAt: true, eventPlayer: { select: { name: true } } },
+        });
+        const active = rows.filter((r) => r.status !== "pending" && !r.archivedAt);
+        const exactRows = active.filter((r) => r.eventPlayer.name === match);
+        const normalizedRows = active.filter((r) => normalizeName(r.eventPlayer.name) === normalizeName(match));
+        const entryRows = exactRows.length > 0 ? exactRows : normalizedRows.length === 1 ? normalizedRows : [];
+        isSelfVote = entryRows.length > 0
+          ? entryRows.some((r) => r.eventPlayerId === voterEventPlayer.id)
+          : normalizeName(match) === normalizeName(voterName);
+      } else {
+        isSelfVote = match.toLowerCase() === voterName.toLowerCase();
+      }
+      if (isSelfVote) {
+        return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });
+      }
     }
   }
 

@@ -96,9 +96,11 @@ function prevHistoryCutoff(
  * the next occurrence. A forward candidate therefore counts only in the
  * interval up to the next genuine later history — a snapshot-only older
  * history's next genuine history is the later occurrence itself, whose Game
- * sits at that history's time and so never enters the interval, while a
- * drifted occurrence's own Game sits before it however many advances have
- * passed. The advance's outgoing duplicate (created after the fresh Game
+ * normally sits at that history's time and so never enters the interval —
+ * unless that occurrence was itself re-timed earlier, when its Game sits in
+ * its own backward interval and is excluded below (one Game, one
+ * occurrence) — while a drifted occurrence's own Game sits before it
+ * however many advances have passed. The advance's outgoing duplicate (created after the fresh Game
  * the advance made, at the outgoing Game's moved time) is not a genuine
  * later history, snapshot or no snapshot. Never
  * adopt a Game the occurrence did not point to (issue #658): the current
@@ -168,12 +170,36 @@ function chooseOccurrenceGame(
       return !!successor && h.createdAt.getTime() > successor.createdAt.getTime();
     };
     let nextGenuineAt = Infinity;
+    let nextGenuine: OccurrenceHistoryRow | null = null;
     for (const h of histories) {
       const t = h.dateTime.getTime();
       if (t <= occurrenceDt.getTime() || isAdvanceDuplicate(h)) continue;
-      nextGenuineAt = Math.min(nextGenuineAt, t);
+      if (t < nextGenuineAt) {
+        nextGenuineAt = t;
+        nextGenuine = h;
+      }
     }
-    const unclaimed = movedForward.filter((g) => g.dateTime.getTime() < nextGenuineAt);
+    // The next genuine occurrence may itself have been re-timed earlier: its
+    // Game then sits in ITS backward interval (its prev-history cutoff, its
+    // dateTime) and before nextGenuineAt, so the time bound alone would hand
+    // it to this occurrence too. One Game belongs to one occurrence: when
+    // the next genuine occurrence has no Game at its own time, candidates in
+    // its backward interval are its claim zone and are excluded here (they
+    // resolve for it through the backward branch). When it does have a Game
+    // at its own time, it claims that Game instead and no candidate is
+    // excluded on its account.
+    const nextClaimsBackward =
+      nextGenuine !== null &&
+      !forEvent.some((g) => g.dateTime.getTime() === nextGenuine.dateTime.getTime());
+    const nextCutoff = nextGenuine
+      ? prevHistoryCutoff(histories, nextGenuine.dateTime, nextGenuine.createdAt)
+      : -Infinity;
+    const unclaimed = movedForward.filter((g) => {
+      const t = g.dateTime.getTime();
+      if (t >= nextGenuineAt) return false;
+      if (nextClaimsBackward && t > nextCutoff) return false;
+      return true;
+    });
     // Exactly one unclaimed Game is this occurrence's; none means every
     // candidate belongs to a later genuine occurrence, and more than one
     // cannot be attributed — both stay on the snapshot bridge.

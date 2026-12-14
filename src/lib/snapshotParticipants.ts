@@ -132,6 +132,118 @@ export function drawnNamesFromSnapshot(
   return rosterNames.filter((_, i) => admitted.has(i));
 }
 
+export interface BallotRow {
+  id: string;
+  name: string;
+  userId?: string | null;
+}
+
+/**
+ * The row a ballot name resolves to, for the MVP readers. Exact-case names
+ * its own row (Sam's ballot entry is Sam's row, never an undrawn namesake
+ * SAM's on another account); a normalized match counts only when the ballot
+ * itself has exactly one name with that normalized form — so a drawn
+ * Sam/SAM pair can never resolve to each other's rows — and exactly one row
+ * matches it. When the counterpart table already has an exact row for the
+ * name, that row identifies the entry, and the normalized row is the same
+ * person only when both rows link to the one account.
+ */
+export function resolveBallotName<T extends BallotRow>(
+  ballotNames: readonly string[],
+  name: string,
+  rows: readonly T[],
+  counterpartRows: readonly BallotRow[] = [],
+): T | undefined {
+  const exact = rows.find((r) => r.name === name);
+  if (exact) return exact;
+  const needle = normalizeName(name);
+  if (ballotNames.filter((n) => normalizeName(n) === needle).length !== 1) return undefined;
+  const normalized = rows.filter((r) => normalizeName(r.name) === needle);
+  if (normalized.length !== 1) return undefined;
+  const counterpartExact = counterpartRows.find((r) => r.name === name);
+  if (counterpartExact) {
+    const row = normalized[0];
+    if (!row.userId || !counterpartExact.userId || row.userId !== counterpartExact.userId) return undefined;
+  }
+  return normalized[0];
+}
+
+export interface BallotParticipantEntry {
+  id: string;
+  name: string;
+  voteCount: number;
+}
+
+export interface BallotMvpEntry {
+  playerId: string;
+  playerName: string;
+  voteCount: number;
+}
+
+/**
+ * Resolve a played-names ballot to participant entries and tally the stored
+ * votes onto them — the one tally both MVP readers share. A vote lands on
+ * its participant in every form the endpoint stores it: Player id,
+ * EventPlayer id, or `name:{ballot name}` from the name path (which is also
+ * how rows persisted before ballot ids were row ids are stored), matched
+ * exact-case so Sam/SAM tallies never merge. The winner (`mvp`) groups by
+ * the same canonical participant, so the participant counts and the winner
+ * in one response cannot disagree.
+ */
+export function buildBallotParticipants<V extends { votedForPlayerId: string; votedForName: string }>(
+  ballotNames: readonly string[],
+  players: readonly BallotRow[],
+  eventPlayers: readonly BallotRow[],
+  votes: readonly V[],
+): { participants: BallotParticipantEntry[]; mvp: BallotMvpEntry[] | null } {
+  const aliasToId = new Map<string, string>();
+  const nameById = new Map<string, string>();
+  const seen = new Set<string>();
+  const participants: BallotParticipantEntry[] = [];
+  for (const name of ballotNames) {
+    const player = resolveBallotName(ballotNames, name, players, eventPlayers);
+    const eventPlayer = resolveBallotName(ballotNames, name, eventPlayers, players);
+    const id = player?.id ?? eventPlayer?.id ?? `name:${name}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const displayName = player?.name ?? name;
+    nameById.set(id, displayName);
+    const aliases = new Set<string>([id, `name:${name}`]);
+    if (player) {
+      aliases.add(player.id);
+      aliases.add(`name:${player.name}`);
+    }
+    if (eventPlayer) {
+      aliases.add(eventPlayer.id);
+      aliases.add(`name:${eventPlayer.name}`);
+    }
+    for (const alias of aliases) {
+      if (!aliasToId.has(alias)) aliasToId.set(alias, id);
+    }
+    participants.push({ id, name: displayName, voteCount: 0 });
+  }
+  const tally = new Map<string, BallotMvpEntry>();
+  for (const vote of votes) {
+    const canonical = aliasToId.get(vote.votedForPlayerId) ?? vote.votedForPlayerId;
+    const existing = tally.get(canonical);
+    if (existing) existing.voteCount++;
+    else {
+      tally.set(canonical, {
+        playerId: canonical,
+        playerName: nameById.get(canonical) ?? vote.votedForName,
+        voteCount: 1,
+      });
+    }
+  }
+  for (const p of participants) p.voteCount = tally.get(p.id)?.voteCount ?? 0;
+  let mvp: BallotMvpEntry[] | null = null;
+  if (tally.size > 0) {
+    const maxVotes = Math.max(...[...tally.values()].map((t) => t.voteCount));
+    mvp = [...tally.values()].filter((t) => t.voteCount === maxVotes);
+  }
+  return { participants, mvp };
+}
+
 /**
  * The entry of `roster` that any of the viewer's names points at (the roster's own spelling), or null.
  * `viewerNames` is the server-resolved list from `viewerRosterNames`, never a client-supplied name.

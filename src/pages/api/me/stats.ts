@@ -92,18 +92,21 @@ export const GET: APIRoute = async ({ request }) => {
       })
     : [];
 
-  // Tally votes per game
+  // Tally votes per game, keyed by the stored player name — the identity the
+  // award comparison below uses, and the key the ELO/ratings tallies use.
+  // Keying by `votedForPlayerId` would split one player's tally across the
+  // forms votes are stored in (Player id, EventPlayer id, `name:`).
   const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string }>>();
   for (const v of mvpVotes) {
     const gameId = v.gameHistoryId;
     if (!votesByGame.has(gameId)) votesByGame.set(gameId, new Map());
     const gameTally = votesByGame.get(gameId);
     if (!gameTally) continue;
-    const existing = gameTally.get(v.votedForPlayerId);
+    const existing = gameTally.get(v.votedForName);
     if (existing) {
       existing.count++;
     } else {
-      gameTally.set(v.votedForPlayerId, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId });
+      gameTally.set(v.votedForName, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId });
     }
   }
 

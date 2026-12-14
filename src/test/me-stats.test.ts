@@ -289,6 +289,68 @@ describe("GET /api/me/stats", () => {
     expect(body.events[0].mvpAwards).toBe(1);
   });
 
+  it("counts MVP awards across stored vote forms (name: and by-id) for one player", async () => {
+    const user = await seedUser();
+    const event = await seedEvent("evt-stats-3b", "Game 3b");
+    await prisma.playerRating.create({
+      data: {
+        eventId: event.id,
+        userId: user.id,
+        name: user.name,
+        rating: 1500,
+        gamesPlayed: 1,
+        wins: 1,
+        draws: 0,
+        losses: 0,
+      },
+    });
+    const history = await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B" },
+    });
+    // The user receives one name:-keyed vote and one by-id vote; Bob
+    // receives two votes under one key. Grouped by stored key the user's
+    // tally splits 1+1 and Bob wins alone; grouped by the player it ties
+    // 2-2 and the award is shared.
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id,
+        voterPlayerId: "voter-name",
+        voterName: "Voter One",
+        votedForPlayerId: `name:${user.name}`,
+        votedForName: user.name,
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id,
+        voterPlayerId: "voter-id",
+        voterName: "Voter Two",
+        votedForPlayerId: "player-1",
+        votedForName: user.name,
+      },
+    });
+    for (const voter of ["voter-bob-1", "voter-bob-2"]) {
+      await prisma.mvpVote.create({
+        data: {
+          gameHistoryId: history.id,
+          voterPlayerId: voter,
+          voterName: "Bob Voter",
+          votedForPlayerId: "bob-id",
+          votedForName: "Bob",
+        },
+      });
+    }
+
+    vi.mocked(authenticateRequest).mockResolvedValue(null);
+    vi.mocked(getSession).mockResolvedValue({ user: { id: user.id, name: user.name } } as any);
+
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.summary.totalMvpAwards).toBe(1);
+    expect(body.events[0].mvpAwards).toBe(1);
+  });
+
   it("fetches user name from db when session has no name", async () => {
     const user = await seedUser();
     vi.mocked(authenticateRequest).mockResolvedValue(null);
