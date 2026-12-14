@@ -72,7 +72,7 @@ describe("calculateLeaderboard", () => {
     expect(result.crews[1]).toMatchObject({ name: "Blue", points: 1, roundsRepresented: 2, roundsCounted: 2 });
   });
 
-  it("counts all period games up to withdrawal, regardless of when the member was added", () => {
+  it("counts Crew games only up to withdrawal, but ranks every game the member played", () => {
     const members: SeasonMember[] = [
       { membershipId: "m-alice", name: "Alice", crewId: "red", crewName: "Red", withdrawnAt: new Date("2026-01-15") },
     ];
@@ -83,7 +83,7 @@ describe("calculateLeaderboard", () => {
     ], members);
 
     expect(result.gamesCount).toBe(3);
-    expect(result.players.find((player) => player.name === "Alice")).toMatchObject({ played: 2, points: 6 });
+    expect(result.players.find((player) => player.name === "Alice")).toMatchObject({ played: 3, points: 9 });
     expect(result.crews[0]).toMatchObject({ roundsRepresented: 2, points: 6 });
   });
 
@@ -115,7 +115,7 @@ describe("calculateLeaderboard", () => {
     expect(result.players.find((player) => player.name === "Alice")).toMatchObject({ played: 2, points: 6 });
   });
 
-  it("excludes games on or after withdrawal", () => {
+  it("ranks games on or after withdrawal as a player, but counts none for the Crew", () => {
     const members: SeasonMember[] = [
       { membershipId: "m-alice", name: "Alice", crewId: "red", crewName: "Red", withdrawnAt: new Date("2026-02-01") },
     ];
@@ -123,7 +123,8 @@ describe("calculateLeaderboard", () => {
       game("g1", "2026-03-01", 3, 0, ["Alice"], ["Guest"]),
     ], members, { startsAt: new Date("2026-01-01"), endsAt: new Date("2026-08-31") });
 
-    expect(result.players.find((player) => player.name === "Alice")).toMatchObject({ played: 0, points: 0 });
+    expect(result.players.find((player) => player.name === "Alice")).toMatchObject({ played: 1, points: 3 });
+    expect(result.crews).toEqual([]);
   });
 
   it("supports an explicit season window and keeps zero-appearance members visible", () => {
@@ -139,6 +140,21 @@ describe("calculateLeaderboard", () => {
 
     expect(result.gamesCount).toBe(1);
     expect(result.players.find((player) => player.name === "Bob")).toMatchObject({ played: 0, points: 0 });
+  });
+
+  it("ranks a non-member who played in the window, but counts only crew members for Crews", () => {
+    const members: SeasonMember[] = [
+      { membershipId: "m-alice", name: "Alice", crewId: "red", crewName: "Red", withdrawnAt: null },
+      { membershipId: "m-bob", name: "Bob", crewId: "red", crewName: "Red", withdrawnAt: null },
+    ];
+    const result = calculateLeaderboard([
+      game("g1", "2026-01-01", 3, 0, ["Alice", "Gonçalo"], ["Bob"]),
+    ], members);
+
+    expect(result.players.find((player) => player.name === "Gonçalo")).toMatchObject({ played: 1, points: 3, crewName: null });
+    // Crew score is the mean over participating members only (Alice 3, Bob 0);
+    // the outsider's win earns the Crew nothing.
+    expect(result.crews[0]).toMatchObject({ name: "Red", points: 1.5, roundsRepresented: 1 });
   });
 });
 
@@ -174,13 +190,14 @@ describe("calculateLeaderboard", () => {
   });
 
 
-  it("keeps an explicit empty Season membership scope empty", () => {
+  it("ranks everyone who played even with an explicit empty Season membership, with no Crews", () => {
     const result = calculateLeaderboard([
       game("season-game", "2026-01-01", 3, 0, ["Alice"], ["Bob"]),
     ], []);
 
     expect(result.gamesCount).toBe(1);
-    expect(result.players).toEqual([]);
+    expect(result.players.map((player) => player.name)).toEqual(["Alice", "Bob"]);
+    expect(result.crews).toEqual([]);
   });
 
   it("skips matches with duplicate players on one side", () => {

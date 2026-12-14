@@ -187,6 +187,13 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
     });
   }, [official, sort, locale]);
 
+  // Players with no Crew sit in their own section below the crewed rows, keeping
+  // their overall Place. Without standings the crew is unknown, so no section.
+  const crewedRows = rows.filter((r) => r.crewName);
+  const uncrewedRows = rows.filter((r) => !r.crewName);
+  const sectioned = crewedRows.length > 0 && uncrewedRows.length > 0;
+  const displayedRows = sectioned ? [...crewedRows, ...uncrewedRows] : rows;
+
   if (error) return <Alert severity="info">{error}</Alert>;
   if (!data) return <Skeleton variant="rounded" height={180} />;
   if (!data.enabled) return null;
@@ -232,7 +239,9 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
   const NUM = { px: 0.5, minWidth: 30, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" } as const;
 
   const headerCell = (key: SortKey, short: string, opts: { align?: "left" | "center" | "right"; title?: string; sx?: object } = {}) => {
-    const active = sort ? sort.key === key : key === "place";
+    // Sectioned, the displayed order is not globally monotonic, so no header may
+    // claim a global sort (aria-sort or arrow); the caption says "within each section".
+    const active = !sectioned && (sort ? sort.key === key : key === "place");
     const dir = sort ? sort.dir : "asc";
     const name = opts.title ?? columnName[key];
     return (
@@ -292,7 +301,9 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minHeight: 30 }} aria-live="polite">
             <Typography variant="caption" color="text.secondary">
-              {sortedByOther ? t("seasonRankSortedBy", { column: columnName[sort.key] }) : t("seasonRankOrderCaption")}
+              {sectioned
+                ? sortedByOther ? t("seasonRankSectionedSorted", { column: columnName[sort.key] }) : t("seasonRankSectionedCaption")
+                : sortedByOther ? t("seasonRankSortedBy", { column: columnName[sort.key] }) : t("seasonRankOrderCaption")}
             </Typography>
             {sortedByOther && (
               <Button size="small" variant="text" onClick={() => setSort(null)} sx={{ minWidth: 0, py: 0 }}>{t("seasonRankResetSort")}</Button>
@@ -324,7 +335,7 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => {
+              {displayedRows.map((r, rowIndex) => {
                 const open = expanded === r.name;
                 const you = r.name === data.youName;
                 const panelId = `season-rank-panel-${r.officialIndex}`;
@@ -333,6 +344,13 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
                 const num = (value: string | number, extra: object = {}) => <TableCell align="center" sx={{ ...NUM, ...extra }}>{value}</TableCell>;
                 return (
                   <Fragment key={r.name}>
+                    {sectioned && rowIndex === crewedRows.length && (
+                      <TableRow sx={{ bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.15 : 0.06) }}>
+                        <TableCell colSpan={columnCount}>
+                          <Typography variant="subtitle2" component="h3" sx={{ m: 0 }}>{t("seasonRankUncrewed")}</Typography>
+                        </TableCell>
+                      </TableRow>
+                    )}
                     <TableRow sx={{ bgcolor: you ? alpha(theme.palette.primary.main, 0.08) : undefined, "& > td": open ? { borderBottom: 0 } : undefined }}>
                       {detail && (
                         <TableCell sx={{ width: CHEVRON_W, minWidth: CHEVRON_W, maxWidth: CHEVRON_W, p: 0.5, ...pinLeft(0, { you }) }}>

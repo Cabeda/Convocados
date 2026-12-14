@@ -226,11 +226,12 @@ describe("getStakesPreview (server assembly)", () => {
     expect([ana("teamOne").rpDelta, ana("draw").rpDelta, ana("teamTwo").rpDelta]).toEqual([3, 1, 0]);
     expect([ana("teamOne").rankAfter, ana("draw").rankAfter, ana("teamTwo").rankAfter]).toEqual([3, 1, 0]);
     expect(ana("teamOne")).toMatchObject({ rankBefore: 0, provisional: false });
-    // Caio: 3 RP in 1 game, +2 goal difference. Before the game Ana (0 games) shares Place 2 with Bia.
-    expect(ana("teamOne").placeBefore).toBe(2);
+    // Caio: 3 RP in 1 game, +2 goal difference. Rival lost that same game, so on 0 RP in
+    // 1 game he ranks above Ana and Bia, who have not played: Ana shares Place 3 with Bia.
+    expect(ana("teamOne").placeBefore).toBe(3);
     // A narrow win ties Caio on RP and games but not on goal difference: Ana is second, Bia third.
     expect(ana("teamOne").placeAfter).toBe(2);
-    expect(ana("teamOne").passed).toBe(0);
+    expect(ana("teamOne").passed).toBe(1);
     expect(ana("draw").placeAfter).toBe(2);
     expect(ana("teamTwo").placeAfter).toBe(3);
     // The Season's frozen Tier cut-offs (8 expected games: 0, 2, 5, 8, 11, 14).

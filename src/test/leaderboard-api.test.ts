@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
+import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 import { GET as getLeaderboard } from "~/pages/api/events/[id]/history/leaderboard/index";
 
 function context(eventId: string, query = "") {
@@ -226,7 +227,7 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ points: 6, played: 2, goalsFor: 3 });
   });
 
-  it("does not turn an empty Season roster into event-wide standings", async () => {
+  it("keeps an empty-roster Season scoped to its window, ranking everyone who played", async () => {
     const event = await prisma.event.create({ data: { title: "Empty Season", location: "Pitch", dateTime: new Date("2026-02-01") } });
     const season = await prisma.season.create({
       data: {
@@ -253,7 +254,8 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     const response = await getLeaderboard(context(event.id));
     const body = await response.json();
     expect(body.scope).toMatchObject({ type: "season", seasonId: season.id });
-    expect(body.players).toEqual([]);
+    expect(body.players.map((player: { name: string }) => player.name)).toEqual(["Alice", "Bob"]);
+    expect(body.crews).toEqual([]);
   });
 
   it("does not count malformed snapshots with partially invalid players", async () => {
@@ -275,6 +277,31 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     const body = await response.json();
     expect(body.gamesCount).toBe(0);
     expect(body.players).toEqual([]);
+  });
+
+  it("rejects anonymous callers on a password-locked event and admits the ev_access cookie holder", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await prisma.event.create({ data: { title: "Locked", location: "Pitch", dateTime: new Date("2026-02-01"), accessPassword } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date("2026-01-05"), status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "A", teamTwoName: "B",
+        teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Alice" }] }, { team: "B", players: [{ name: "Guest" }] }]),
+      },
+    });
+
+    const anon = await getLeaderboard(context(event.id));
+    expect(anon.status).toBe(403);
+    expect((await anon.json()).players).toBeUndefined();
+
+    const cookie = buildAccessCookie(null, event.id, accessPassword);
+    const authed = await getLeaderboard({
+      params: { id: event.id },
+      request: new Request(`http://localhost/api/events/${event.id}/history/leaderboard`, { headers: { cookie } }),
+    } as any);
+    expect(authed.status).toBe(200);
+    const body = await authed.json();
+    expect(body.players.map((player: { name: string }) => player.name)).toEqual(["Alice", "Guest"]);
   });
 
   it("returns 404 for an unknown seasonId scope", async () => {

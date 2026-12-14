@@ -599,6 +599,9 @@
     <string name="season_edit_details">Editar nombre y fechas</string>
     <string name="season_members">Miembros</string>
     <string name="season_table_caption_ranked">Ordenado por RP, luego menos partidos, diferencia de goles, goles a favor, victorias</string>
+    <string name="season_uncrewed_section">Jugadores sin equipo</string>
+    <string name="season_table_sectioned_caption">Primero los jugadores con equipo, luego los sin equipo; las posiciones son generales y pueden no ser secuenciales</string>
+    <string name="season_table_sectioned_sorted">Ordenado por %1$s dentro de cada sección (con equipo primero); las posiciones son generales</string>
     <string name="season_table_caption_sorted">Ordenado por %1$s (orden oficial: RP)</string>
     <string name="season_table_reset">Restablecer</string>
     <string name="season_col_rp">RP</string>

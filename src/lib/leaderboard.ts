@@ -190,9 +190,10 @@ function isValidScore(value: number | null): value is number {
 }
 
 /**
- * Whole-window eligibility: an enrolled member counts toward every eligible Game
- * in the Season window, regardless of when they were added. Only withdrawal
- * removes them, from the withdrawal instant onward.
+ * Whole-window Crew eligibility: an enrolled member counts toward their Crew
+ * for every eligible Game in the Season window, regardless of when they were
+ * added. Only withdrawal removes them, from the withdrawal instant onward.
+ * Player standings are not gated by this: everyone who played ranks.
  */
 function isMemberEligible(member: SeasonMember, dateTime: number): boolean {
   const withdrawnAt = validDate(member.withdrawnAt);
@@ -403,12 +404,14 @@ export function filterLeaderboardGames(
 
 /**
  * Player standings are Rank Points (win 3, draw 1, loss 0) aggregated
- * from immutable match snapshots. Crew standings follow season-v1: each member
- * scores from their own side, a Crew's per-game score is the mean of its
- * participating members, and the Crew total counts its best six of eight
- * eligible games. When Season members are supplied only effective members
- * contribute; otherwise every valid participant becomes a player row and no
- * Crews are produced.
+ * from immutable match snapshots, for everyone who played a qualifying game
+ * in the window — Season members and guests alike — plus members who have
+ * not played yet, seeded at zero. Crew standings follow season-v1: each
+ * effective member scores from their own side, a Crew's per-game score is
+ * the mean of its participating members, and the Crew total counts its best
+ * six of eight eligible games. Only effective Crew members contribute to a
+ * Crew; `members` carries that roster (and the seeded zero rows) — when it
+ * is omitted no crews are produced.
  */
 export function calculateLeaderboard(
   games: readonly LeaderboardGame[],
@@ -454,7 +457,6 @@ export function calculateLeaderboard(
       const opponentScore = teamIndex === 0 ? scoreTwo : scoreOne;
       for (const [key, displayName] of team) {
         const member = memberByName.get(key);
-        if (members !== undefined && (!member || !isMemberEligible(member, dateTime))) continue;
         const standing = playerStandings.get(key) ?? createStanding(displayName);
         playerStandings.set(key, standing);
         addResult(
@@ -465,7 +467,9 @@ export function calculateLeaderboard(
           opponentScore,
           options.gameStats?.get(game.id)?.get(key),
         );
-        if (member?.crewId && member.crewName && crewStandings.has(member.crewId)) {
+        // Crews count effective members only: a guest, or a member past
+        // withdrawal, still ranks as a player above but earns their Crew nothing.
+        if (member && isMemberEligible(member, dateTime) && member.crewId && member.crewName && crewStandings.has(member.crewId)) {
           const points = crewMemberPoints.get(member.crewId) ?? [];
           points.push(rankPointsFor(ownScore, opponentScore));
           crewMemberPoints.set(member.crewId, points);

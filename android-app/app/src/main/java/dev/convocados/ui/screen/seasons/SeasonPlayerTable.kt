@@ -91,7 +91,9 @@ private val ReadingColumns = listOf(
  * progress to the next Tier, why the row sits where it does and the player's per-game results.
  *
  * The caption always says how the table is ranked; the column headers re-order the rows for reading but never touch
- * the Place column, which stays official (the `#` header brings the official order back). When the server hides
+ * the Place column, which stays official (the `#` header brings the official order back). Players with no Crew
+ * follow in their own section: when sectioned, the caption says so and headers show no sort arrow, because the
+ * order then holds only within each section. When the server hides
  * competitive data ([SeasonTable.showDetails] false) only Place, player with Tier, P and RP remain, with no sort
  * headers and no expander.
  */
@@ -109,7 +111,8 @@ fun SeasonPlayerTable(
     val statScroll = rememberScrollState()
 
     val sort = sortKey?.let { key -> runCatching { SeasonSort(SeasonSortKey.valueOf(key), sortDescending) }.getOrNull() }
-    val shown = sortRows(table.rows, sort)
+    val shown = sectionedRows(sortRows(table.rows, sort))
+    val sectioned = hasUncrewedSection(shown)
     val columns = when {
         !table.showDetails -> listOf(PlayedColumn)
         hasReadingStats(table.rows) -> DetailColumns + ReadingColumns
@@ -120,7 +123,7 @@ fun SeasonPlayerTable(
     Column(modifier.fillMaxWidth().testTag("season-table")) {
         if (sort == null) {
             Text(
-                stringResource(R.string.season_table_caption_ranked),
+                stringResource(if (sectioned) R.string.season_table_sectioned_caption else R.string.season_table_caption_ranked),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("season-caption"),
@@ -128,7 +131,7 @@ fun SeasonPlayerTable(
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.season_table_caption_sorted, sortLabel(sort.key)),
+                    stringResource(if (sectioned) R.string.season_table_sectioned_sorted else R.string.season_table_caption_sorted, sortLabel(sort.key)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f).testTag("season-caption"),
@@ -142,11 +145,12 @@ fun SeasonPlayerTable(
         TextButton(onClick = { rulesOpen = !rulesOpen }, modifier = Modifier.testTag("season-rules-toggle")) {
             Text(stringResource(R.string.season_rules_toggle), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         }
-        if (rulesOpen) SeasonRules(table.edges)
+        if (rulesOpen) SeasonRules(table.edges, sectioned)
 
         SeasonGridHeader(
             columns = columns,
             sort = sort,
+            sectioned = sectioned,
             sortable = table.showDetails,
             scroll = statScroll,
             onSort = { key ->
@@ -157,7 +161,15 @@ fun SeasonPlayerTable(
             onResetOrder = resetSort,
         )
         HorizontalDivider()
-        shown.forEach { row ->
+        shown.forEachIndexed { shownIndex, row ->
+            if (sectioned && row.crewName.isNullOrBlank() && shown.getOrNull(shownIndex - 1)?.crewName?.isNullOrBlank() == false) {
+                Text(
+                    stringResource(R.string.season_uncrewed_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).testTag("season-uncrewed-heading"),
+                )
+            }
             val index = table.rows.indexOf(row)
             val isOpen = table.showDetails && expandedName == row.name
             SeasonTableRowView(
@@ -219,11 +231,14 @@ private fun sortByText(key: SeasonSortKey): String = stringResource(R.string.sea
 private fun SeasonGridHeader(
     columns: List<StatColumn>,
     sort: SeasonSort?,
+    sectioned: Boolean,
     sortable: Boolean,
     scroll: ScrollState,
     onSort: (SeasonSortKey) -> Unit,
     onResetOrder: () -> Unit,
 ) {
+    // Sectioned, the order is not globally monotonic, so no header shows a sort arrow.
+    val shownSort = if (sectioned) null else sort
     GridLine(
         scroll = scroll,
         modifier = Modifier.height(HEADER_H),
@@ -235,7 +250,7 @@ private fun SeasonGridHeader(
             )
             HeaderCell(
                 text = stringResource(R.string.season_col_player), width = PLAYER_W, align = TextAlign.Start, tag = SeasonSortKey.Name.name,
-                active = sort?.takeIf { it.key == SeasonSortKey.Name },
+                active = shownSort?.takeIf { it.key == SeasonSortKey.Name },
                 description = if (sortable) sortByText(SeasonSortKey.Name) else null,
                 onClick = { onSort(SeasonSortKey.Name) },
             )
@@ -244,7 +259,7 @@ private fun SeasonGridHeader(
             columns.forEach { column ->
                 HeaderCell(
                     text = stringResource(column.abbr), width = column.width, align = TextAlign.Center, tag = column.key.name,
-                    active = sort?.takeIf { it.key == column.key },
+                    active = shownSort?.takeIf { it.key == column.key },
                     description = if (sortable) sortByText(column.key) else null,
                     onClick = { onSort(column.key) },
                 )
@@ -253,7 +268,7 @@ private fun SeasonGridHeader(
         right = {
             HeaderCell(
                 text = stringResource(R.string.season_col_rp), width = RP_W, align = TextAlign.Center, tag = SeasonSortKey.Rp.name,
-                active = sort?.takeIf { it.key == SeasonSortKey.Rp },
+                active = shownSort?.takeIf { it.key == SeasonSortKey.Rp },
                 description = if (sortable) sortByText(SeasonSortKey.Rp) else null,
                 onClick = { onSort(SeasonSortKey.Rp) },
             )
@@ -296,14 +311,14 @@ private fun HeaderCell(
 
 /** 3 / 1 / 0, the Tier cut-offs from the Season's own edges, and the shared Place. */
 @Composable
-private fun SeasonRules(edges: List<Double>) {
+private fun SeasonRules(edges: List<Double>, sectioned: Boolean) {
     Column(Modifier.padding(bottom = 8.dp).testTag("season-rules"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(stringResource(R.string.season_rules_points), style = MaterialTheme.typography.bodySmall)
         if (edges.isNotEmpty()) {
             val cutoffs = tierCutoffs(edges).joinToString(" · ") { (tier, rp) -> "${RankTierNames.getOrElse(tier) { "" }} $rp" }
             Text(stringResource(R.string.season_rules_tiers, cutoffs), style = MaterialTheme.typography.bodySmall)
         }
-        Text(stringResource(R.string.season_table_caption_ranked), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(if (sectioned) R.string.season_table_sectioned_caption else R.string.season_table_caption_ranked), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.season_rules_shared_place), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

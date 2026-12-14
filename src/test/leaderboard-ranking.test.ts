@@ -44,9 +44,11 @@ describe("Season table order and Places (ADR 0058)", () => {
       [game("g1", 1, 0, ["Ana"], ["Guest"]), game("g2", 0, 3, ["Bea"], ["Guest"])],
       members("Ana", "Bea"),
     );
-    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea"]);
-    expect(result.players.map((p) => p.rank)).toEqual([1, 2]);
-    expect(result.players[0].decidedBy).toBe("rp");
+    // The guest who played ranks too: Ana and Guest both have 3 RP, Ana played fewer games.
+    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Guest", "Bea"]);
+    expect(result.players.map((p) => p.rank)).toEqual([1, 2, 3]);
+    expect(result.players[0].decidedBy).toBe("games");
+    expect(result.players[1].decidedBy).toBe("rp");
   });
 
   it("breaks equal RP with fewer games played", () => {
@@ -62,7 +64,7 @@ describe("Season table order and Places (ADR 0058)", () => {
     const [ana, bea] = rows(result, "Ana", "Bea");
     expect([ana.points, bea.points]).toEqual([3, 3]);
     expect([ana.played, bea.played]).toEqual([1, 2]);
-    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea"]);
+    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea", "Guest"]);
     expect(ana.decidedBy).toBe("games");
   });
 
@@ -73,7 +75,7 @@ describe("Season table order and Places (ADR 0058)", () => {
     );
     const [ana, bea] = rows(result, "Ana", "Bea");
     expect([ana.goalDifference, bea.goalDifference]).toEqual([4, 1]);
-    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea"]);
+    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea", "Guest"]);
     expect(ana.decidedBy).toBe("goalDifference");
   });
 
@@ -85,7 +87,7 @@ describe("Season table order and Places (ADR 0058)", () => {
     const [ana, bea] = rows(result, "Ana", "Bea");
     expect([ana.goalDifference, bea.goalDifference]).toEqual([2, 2]);
     expect([ana.goalsFor, bea.goalsFor]).toEqual([3, 2]);
-    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea"]);
+    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea", "Guest"]);
     expect(ana.decidedBy).toBe("goalsFor");
   });
 
@@ -108,7 +110,8 @@ describe("Season table order and Places (ADR 0058)", () => {
     expect([ana.goalDifference, bea.goalDifference]).toEqual([0, 0]);
     expect([ana.goalsFor, bea.goalsFor]).toEqual([3, 3]);
     expect([ana.wins, bea.wins]).toEqual([1, 0]);
-    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea"]);
+    // Guest played every game (9 RP) and tops the table; Ana still beats Bea on wins.
+    expect(result.players.map((p) => p.name)).toEqual(["Guest", "Ana", "Bea"]);
     expect(ana.decidedBy).toBe("wins");
   });
 
@@ -120,9 +123,9 @@ describe("Season table order and Places (ADR 0058)", () => {
       ],
       members("Zed", "Amy"),
     );
-    expect(result.players.map((p) => p.name)).toEqual(["Amy", "Zed"]); // display order only
-    expect(result.players.map((p) => p.rank)).toEqual([1, 1]);
-    expect(result.players.map((p) => p.decidedBy)).toEqual([null, null]);
+    expect(result.players.map((p) => p.name)).toEqual(["Amy", "Zed", "Guest"]); // display order only
+    expect(result.players.map((p) => p.rank)).toEqual([1, 1, 3]);
+    expect(result.players.map((p) => p.decidedBy)).toEqual([null, "rp", null]);
   });
 
   it("numbers Places 1, 2, 2, 4 and reports what separates each row from the one below", () => {
@@ -136,13 +139,15 @@ describe("Season table order and Places (ADR 0058)", () => {
       ],
       members("Ana", "Bea", "Cy", "Dee"),
     );
+    // Guest (3 RP from 5 games) sits between the shared Place 2 and Dee.
     expect(result.players.map((p) => [p.name, p.rank])).toEqual([
       ["Ana", 1],
       ["Bea", 2],
       ["Cy", 2],
-      ["Dee", 4],
+      ["Guest", 4],
+      ["Dee", 5],
     ]);
-    expect(result.players.map((p) => p.decidedBy)).toEqual(["rp", null, "rp", null]);
+    expect(result.players.map((p) => p.decidedBy)).toEqual(["rp", null, "games", "rp", null]);
   });
 
   it("places a member who played and lost above a member who has not played at all", () => {
@@ -152,9 +157,10 @@ describe("Season table order and Places (ADR 0058)", () => {
 
   it("gives members with no games a Place level with each other", () => {
     const result = calculateLeaderboard([game("g1", 1, 0, ["Ana"], ["Guest"])], members("Ana", "Bea", "Cy"));
-    expect(result.players.map((p) => [p.name, p.rank])).toEqual([["Ana", 1], ["Bea", 2], ["Cy", 2]]);
-    expect(result.players[2].played).toBe(0);
-    expect(result.players[2].games).toEqual([]);
+    // Guest played and lost, so ranks above the members who have not played at all.
+    expect(result.players.map((p) => [p.name, p.rank])).toEqual([["Ana", 1], ["Guest", 2], ["Bea", 3], ["Cy", 3]]);
+    expect(result.players[3].played).toBe(0);
+    expect(result.players[3].games).toEqual([]);
   });
 });
 
@@ -208,7 +214,7 @@ describe("per-game results", () => {
       members("Ana", "Bea"),
       { gameStats },
     );
-    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea"]);
-    expect(result.players.map((p) => p.rank)).toEqual([1, 1]);
+    expect(result.players.map((p) => p.name)).toEqual(["Ana", "Bea", "Guest"]);
+    expect(result.players.map((p) => p.rank)).toEqual([1, 1, 3]);
   });
 });

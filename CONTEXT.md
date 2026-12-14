@@ -56,7 +56,7 @@ A **Match Event** crediting the player who set up a **Goal**. Optional on a Goal
 _Avoid_: assist point, secondary assist
 
 ## Season
-A bounded, optional competition within an **Event**. Account-linked **EventPlayers** join explicitly during registration. **Membership is whole-window**: once enrolled, a player counts for every eligible non-friendly **Game** whose day falls inside the Season window, regardless of when they were added — enrollment has no effective date. Only withdrawal removes them, from the withdrawal moment onward; re-adding re-covers the whole window. A player absent from a Game's lineup simply earns nothing for it.
+A bounded, optional competition within an **Event**. Account-linked **EventPlayers** join explicitly during registration. **Membership is whole-window** for **Crew** scoring: once enrolled, a member counts for their Crew in every eligible non-friendly **Game** whose day falls inside the Season window, regardless of when they were added — enrollment has no effective date. Only withdrawal removes them from Crew scoring, from the withdrawal moment onward; re-adding re-covers the whole window. The player table is wider than membership: everyone who played a qualifying Game in the window ranks, member or guest. A player absent from a Game's lineup simply earns nothing for it.
 
 The Season window is **day-granular**: the opening and closing calendar days count in full, so a Game on either boundary day qualifies regardless of kickoff time. Standings, **Crew** scores, and **Season Rank** are pure replays over the current window, membership, and Crew assignment — editing any of those recomputes immediately, with no separate recalculation step. A completed Season stays frozen until an audited reopen.
 
@@ -90,7 +90,7 @@ A player's score in one **Season**: 3 for each win, 1 for each draw, 0 for each 
 _Avoid_: Points (the Crew league's score), Elo, rating, Rank (the table, not the number)
 
 ## Season Rank
-The visible table of a **Season**'s players, ordered by **Rank Points**, then fewer Games played, then goal difference, goals for and wins. Rows level on every criterion share one **Place** (1, 2, 2, 4); the name only orders the display and never splits a Place. Every member has a Place and a **Tier** from the first Game, and every criterion is a visible column, so the order can be re-derived by reading the table. Goals, assists and MVP awards are shown but never decide a Place.
+The visible table of a **Season**'s players, ordered by **Rank Points**, then fewer Games played, then goal difference, goals for and wins. Rows level on every criterion share one **Place** (1, 2, 2, 4); the name only orders the display and never splits a Place. Everyone who played a qualifying Game has a Place and a **Tier** from the first Game — Season member or guest — and members who have not played yet also appear at zero. Players with no **Crew** are shown in their own "Uncrewed players" section below the crewed rows, keeping their overall Place. Every criterion is a visible column, so the order can be re-derived by reading the table. Goals, assists and MVP awards are shown but never decide a Place.
 _Avoid_: ELO, MMR, rating, points, leaderboard position
 
 ## Place
