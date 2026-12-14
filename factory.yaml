@@ -52,6 +52,9 @@ roles:
       pull_requests: write
       issues: write
 autonomy:
+  # Backlog triage level: handle (assess and offer automatically; genuine
+  # owner choices escalate as questions). Owner decision 2026-12-14.
+  triageMode: handle
   promoteIssues: true
   mergeTwoWayDoors: true
   resolveConflicts: true
