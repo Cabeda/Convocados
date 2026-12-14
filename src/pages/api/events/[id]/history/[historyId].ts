@@ -319,7 +319,7 @@ async function servedPatchSnapshots(
 }
 
 /** The columns a history PATCH may set, so the first save can write them into the row it creates. */
-type HistoryPatch = Partial<Pick<GameHistory, "status" | "scoreOne" | "scoreTwo" | "scoreSets" | "teamsSnapshot" | "paymentsSnapshot" | "isFriendly">>;
+type HistoryPatch = Partial<Pick<GameHistory, "status" | "scoreOne" | "scoreTwo" | "scoreSets" | "teamsSnapshot" | "paymentsSnapshot" | "isFriendly" | "scoreDerivedFromGoals">>;
 
 /**
  * The occurrence's history row, created with `data` when it has none. One step per occurrence: the
@@ -383,7 +383,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
         historyId = entry.id;
       } else {
         lazyGame = game;
-        entry = { id: "", createdAt: new Date(), ...(await buildSnapshotForGame(params.id ?? "", game)) };
+        entry = { id: "", createdAt: new Date(), scoreDerivedFromGoals: false, ...(await buildSnapshotForGame(params.id ?? "", game)) };
       }
     }
   }
@@ -689,12 +689,15 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     ? (body.paymentsSnapshot === null ? null : JSON.stringify(body.paymentsSnapshot))
     : undefined;
 
+  const scoreEdited = scoreOne !== undefined || scoreTwo !== undefined || scoreSetsProvided;
   const patch: HistoryPatch = {
     ...(status !== undefined && { status }),
     ...(scoreOne !== undefined && { scoreOne: isNaN(scoreOne as number) ? null : scoreOne }),
     ...(scoreTwo !== undefined && { scoreTwo: isNaN(scoreTwo as number) ? null : scoreTwo }),
     ...(scoreSetsProvided && { scoreSets }),
     ...(clearStructuredScore && { scoreSets: null }),
+    // A manual score edit takes ownership back from goal derivation.
+    ...(scoreEdited && { scoreDerivedFromGoals: false }),
     ...(teamsSnapshot !== undefined && { teamsSnapshot }),
     ...(paymentsSnapshot !== undefined && { paymentsSnapshot }),
   };

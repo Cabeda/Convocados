@@ -1,4 +1,12 @@
+import { createHash } from "node:crypto";
 import type { APIRoute } from "astro";
+import {
+  IDEMPOTENCY_HEADER,
+  getCachedResponse,
+  hasConflictingEntry,
+  makeCacheKey,
+  storeCachedResponse,
+} from "../../../../../../lib/idempotency";
 import { prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
@@ -15,6 +23,18 @@ import { resolveCompetitiveDataAccess } from "../../../../../../lib/eventReadAcc
 
 const EVENT_TYPES: MatchEventType[] = ["goal", "assist"];
 const TEAMS: MatchEventTeam[] = ["one", "two", "unknown"];
+const IDEMPOTENCY_FIELDS = [
+  "type", "team", "minute", "count", "ownGoal", "penalty",
+  "scorerEventPlayerId", "scorerName", "assistEventPlayerId", "assistName",
+] as const;
+
+function matchEventPayloadHash(body: Record<string, unknown>): string {
+  const canonical: Record<string, unknown> = {};
+  for (const key of [...IDEMPOTENCY_FIELDS].sort()) {
+    if (body[key] !== undefined) canonical[key] = body[key];
+  }
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
 
 function toTeam(value: unknown): MatchEventTeam | undefined {
   return typeof value === "string" && (TEAMS as string[]).includes(value)
@@ -150,6 +170,26 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   const body = await request.json();
+  const idemKey = request.headers.get(IDEMPOTENCY_HEADER);
+  const idemCacheKey = idemKey
+    ? makeCacheKey(idemKey, `/api/events/${params.id}/history/${params.historyId}/match-events`, userId)
+    : null;
+  const payloadHash = matchEventPayloadHash(body as Record<string, unknown>);
+  if (idemCacheKey) {
+    const cached = getCachedResponse(idemCacheKey, payloadHash);
+    if (cached) {
+      return new Response(cached.body, {
+        status: cached.status,
+        headers: { "content-type": cached.contentType },
+      });
+    }
+    if (hasConflictingEntry(idemCacheKey, payloadHash)) {
+      return Response.json(
+        { error: "Idempotency-Key reused with different payload" },
+        { status: 422 },
+      );
+    }
+  }
   const type = typeof body.type === "string" && (EVENT_TYPES as string[]).includes(body.type)
     ? (body.type as MatchEventType)
     : "goal";
@@ -213,7 +253,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   const updated = derived
     ? await prisma.gameHistory.update({
         where: { id: history.id },
-        data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo },
+        data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo, scoreDerivedFromGoals: true },
       })
     : history;
 
@@ -225,7 +265,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     { historyId: history.id, type, team: team ?? "unknown", scorerName: scorer?.name ?? null },
   ).catch(() => {});
 
-  return Response.json({
+  const payload = {
     ok: true,
     event: {
       id: created.id,
@@ -242,5 +282,9 @@ export const POST: APIRoute = async ({ params, request }) => {
       createdAt: created.createdAt.toISOString(),
     },
     score: derived ?? { teamOne: updated.scoreOne ?? 0, teamTwo: updated.scoreTwo ?? 0 },
-  }, { status: 201 });
+  };
+  if (idemCacheKey) {
+    storeCachedResponse(idemCacheKey, payloadHash, 201, JSON.stringify(payload), "application/json");
+  }
+  return Response.json(payload, { status: 201 });
 };

@@ -202,10 +202,13 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
         eventId: String,
         historyId: String,
         request: MatchEventRequest,
-    ): MatchEventResponse = postForResult(
+        idempotencyKey: String,
+    ): MatchEventResponse = authenticatedRequest(
+        HttpMethod.Post,
         "/api/events/$eventId/history/$historyId/match-events",
         request,
-    )
+        idempotencyKey = idempotencyKey,
+    ).body()
 
     suspend fun deleteMatchEvent(
         eventId: String,

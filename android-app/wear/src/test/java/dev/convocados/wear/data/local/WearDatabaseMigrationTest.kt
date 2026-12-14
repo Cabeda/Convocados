@@ -37,6 +37,7 @@ class WearDatabaseMigrationTest {
                 "CREATE TABLE IF NOT EXISTS `wear_match_events` (" +
                     "`localId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                     "`serverId` TEXT, " +
+                    "`idempotencyKey` TEXT, " +
                     "`eventId` TEXT NOT NULL, " +
                     "`historyId` TEXT NOT NULL, " +
                     "`team` TEXT NOT NULL, " +

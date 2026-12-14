@@ -109,6 +109,7 @@ data class PendingRosterChangeEntity(
 data class WearMatchEventEntity(
     @PrimaryKey(autoGenerate = true) val localId: Long = 0,
     val serverId: String? = null,
+    val idempotencyKey: String? = null,
     val eventId: String,
     val historyId: String,
     val team: String, // "one" | "two"

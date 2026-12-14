@@ -107,13 +107,31 @@ describe("DELETE match event", () => {
     const event = await seedEvent({ ownerId: owner.id });
     const history = await seedHistory(event.id);
     const goal = await prisma.matchEvent.create({ data: { gameHistoryId: history.id, type: "goal", team: "one", scorerName: "Alice" } });
-    await prisma.gameHistory.update({ where: { id: history.id }, data: { scoreOne: 1, scoreTwo: 0 } });
+    await prisma.gameHistory.update({
+      where: { id: history.id },
+      data: { scoreOne: 1, scoreTwo: 0, scoreDerivedFromGoals: true },
+    });
 
     const res = await DELETE(ctx({ id: event.id, historyId: history.id, matchEventId: goal.id }));
     expect(res.status).toBe(200);
     expect((await res.json()).score).toEqual({ teamOne: 0, teamTwo: 0 });
     const updated = await prisma.gameHistory.findUnique({ where: { id: history.id } });
     expect(updated?.scoreOne).toBe(0);
+    expect(updated?.scoreTwo).toBe(0);
+  });
+
+  it("keeps a coincident manual 1-0 when a goal 1-0 is removed", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const goal = await prisma.matchEvent.create({ data: { gameHistoryId: history.id, type: "goal", team: "one", scorerName: "Alice" } });
+    await prisma.gameHistory.update({ where: { id: history.id }, data: { scoreOne: 1, scoreTwo: 0 } });
+
+    const res = await DELETE(ctx({ id: event.id, historyId: history.id, matchEventId: goal.id }));
+    expect(res.status).toBe(200);
+    const updated = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(updated?.scoreOne).toBe(1);
     expect(updated?.scoreTwo).toBe(0);
   });
 

@@ -287,6 +287,8 @@ model GameHistory {
   eloProcessed     Boolean  @default(false)
   isFriendly       Boolean  @default(false)
   source           String   @default("live") // "live" | "historical"
+  /// True while scoreOne/scoreTwo were last written by goal derivation (ADR 0039).
+  scoreDerivedFromGoals Boolean @default(false)
   createdAt        DateTime @default(now())
   mvpVotes         MvpVote[]
   matchEvents      MatchEvent[]

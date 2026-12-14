@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -102,8 +103,10 @@ class WearMatchEventRepository @Inject constructor(
         scorerName: String?,
     ): GoalRecordOutcome = mutex.withLock {
         val prior = historyDao.getHistoryById(historyId)
+        val idempotencyKey = UUID.randomUUID().toString()
         val localId = matchEventDao.insert(
             WearMatchEventEntity(
+                idempotencyKey = idempotencyKey,
                 eventId = eventId,
                 historyId = historyId,
                 team = team,
@@ -127,6 +130,7 @@ class WearMatchEventRepository @Inject constructor(
                     scorerEventPlayerId = scorerPlayerId,
                     scorerName = scorerName,
                 ),
+                idempotencyKey = idempotencyKey,
             )
             val serverId = response.event?.id
             if (serverId != null) {
@@ -193,7 +197,12 @@ class WearMatchEventRepository @Inject constructor(
         var synced = 0
         for (row in matchEventDao.getPendingDeletes()) {
             if (row.historyId.startsWith(WearHistoryEntity.LOCAL_START_PREFIX)) continue
-            if (row.retryCount >= MAX_ATTEMPTS) continue
+            if (row.retryCount >= MAX_ATTEMPTS) {
+                // Out of retries: the server still has the goal, so show it again.
+                matchEventDao.clearPendingDelete(row.localId)
+                updateCachedScore(row.eventId, row.historyId, resetWhenEmpty = true)
+                continue
+            }
             val serverId = row.serverId
             if (serverId == null) {
                 matchEventDao.deleteByLocalId(row.localId)
@@ -205,11 +214,18 @@ class WearMatchEventRepository @Inject constructor(
                 response.score?.let { historyDao.updateScore(row.historyId, it.teamOne, it.teamTwo) }
                 synced++
             } catch (e: ApiException) {
-                if (e.code == 404) {
-                    matchEventDao.deleteByLocalId(row.localId)
-                    synced++
-                } else {
-                    matchEventDao.incrementRetry(row.localId)
+                when {
+                    e.code == 404 -> {
+                        matchEventDao.deleteByLocalId(row.localId)
+                        updateCachedScore(row.eventId, row.historyId, resetWhenEmpty = true)
+                        synced++
+                    }
+                    e.isRetryableLater() -> matchEventDao.incrementRetry(row.localId)
+                    else -> {
+                        // Permanent rejection: the goal is still on the server.
+                        matchEventDao.clearPendingDelete(row.localId)
+                        updateCachedScore(row.eventId, row.historyId, resetWhenEmpty = true)
+                    }
                 }
             } catch (e: Exception) {
                 matchEventDao.incrementRetry(row.localId)
@@ -218,7 +234,15 @@ class WearMatchEventRepository @Inject constructor(
         }
         for (row in matchEventDao.getPendingCreates()) {
             if (row.historyId.startsWith(WearHistoryEntity.LOCAL_START_PREFIX)) continue
-            if (row.retryCount >= MAX_ATTEMPTS) continue
+            if (row.retryCount >= MAX_ATTEMPTS) {
+                // Out of retries: drop the phantom goal the server never stored.
+                matchEventDao.deleteByLocalId(row.localId)
+                updateCachedScore(row.eventId, row.historyId, resetWhenEmpty = true)
+                continue
+            }
+            val idempotencyKey = row.idempotencyKey ?: UUID.randomUUID().toString().also {
+                matchEventDao.setIdempotencyKey(row.localId, it)
+            }
             try {
                 val response = client.addMatchEvent(
                     row.eventId,
@@ -229,6 +253,7 @@ class WearMatchEventRepository @Inject constructor(
                         scorerEventPlayerId = row.scorerEventPlayerId,
                         scorerName = row.scorerName,
                     ),
+                    idempotencyKey = idempotencyKey,
                 )
                 val serverId = response.event?.id
                 if (serverId != null) {
@@ -238,6 +263,14 @@ class WearMatchEventRepository @Inject constructor(
                 } else {
                     matchEventDao.incrementRetry(row.localId)
                 }
+            } catch (e: ApiException) {
+                if (e.isRetryableLater()) {
+                    matchEventDao.incrementRetry(row.localId)
+                } else {
+                    matchEventDao.deleteByLocalId(row.localId)
+                    updateCachedScore(row.eventId, row.historyId, resetWhenEmpty = true)
+                }
+                Log.w("WearMatchEventRepo", "Goal replay rejected for ${row.localId}", e)
             } catch (e: Exception) {
                 matchEventDao.incrementRetry(row.localId)
                 Log.w("WearMatchEventRepo", "Failed to sync goal ${row.localId}", e)

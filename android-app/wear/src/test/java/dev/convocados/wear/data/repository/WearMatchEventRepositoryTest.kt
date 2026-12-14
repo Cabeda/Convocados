@@ -37,9 +37,11 @@ class WearMatchEventRepositoryTest {
         team: String = "one",
         scorerName: String? = "Alice",
         pendingDelete: Boolean = false,
+        idempotencyKey: String? = null,
     ) = WearMatchEventEntity(
         localId = localId,
         serverId = serverId,
+        idempotencyKey = idempotencyKey,
         eventId = "e1",
         historyId = "h1",
         team = team,
@@ -73,7 +75,7 @@ class WearMatchEventRepositoryTest {
         coEvery { dao.insert(capture(inserted)) } returns 42L
         coEvery { dao.getAllForHistory("e1", "h1") } returns listOf(localGoal(scorerName = "Alice"))
         coEvery {
-            client.addMatchEvent("e1", "h1", any())
+            client.addMatchEvent("e1", "h1", any(), any())
         } returns MatchEventResponse(
             event = MatchEvent(id = "srv-1", team = "one", scorerName = "Alice"),
             score = MatchEventScore(1, 0),
@@ -93,6 +95,7 @@ class WearMatchEventRepositoryTest {
                 match<MatchEventRequest> {
                     it.team == "one" && it.scorerName == "Alice" && it.minute == 12 && it.scorerEventPlayerId == "p1"
                 },
+                inserted.captured.idempotencyKey!!,
             )
         }
         coVerify { dao.setServerId(42L, "srv-1") }
@@ -104,7 +107,7 @@ class WearMatchEventRepositoryTest {
         coEvery { historyDao.getHistoryById("h1") } returns null
         coEvery { dao.insert(any()) } returns 7L
         coEvery { dao.getAllForHistory("e1", "h1") } returns listOf(localGoal(localId = 7, team = "two", scorerName = null))
-        coEvery { client.addMatchEvent("e1", "h1", any()) } throws IOException("offline")
+        coEvery { client.addMatchEvent("e1", "h1", any(), any()) } throws IOException("offline")
 
         val outcome = repository.recordGoal("e1", "h1", "two", null, null, null)
 
@@ -122,7 +125,7 @@ class WearMatchEventRepositoryTest {
         )
         coEvery { dao.insert(any()) } returns 9L
         coEvery { dao.getAllForHistory("e1", "h1") } returns emptyList()
-        coEvery { client.addMatchEvent("e1", "h1", any()) } throws ApiException(403, "Forbidden")
+        coEvery { client.addMatchEvent("e1", "h1", any(), any()) } throws ApiException(403, "Forbidden")
 
         val outcome = repository.recordGoal("e1", "h1", "one", null, null, "Alice")
 
@@ -186,7 +189,7 @@ class WearMatchEventRepositoryTest {
         coEvery { client.deleteMatchEvent("e1", "h1", "srv-1") } returns MatchEventResponse(
             score = MatchEventScore(0, 1),
         )
-        coEvery { client.addMatchEvent("e1", "h1", any()) } returns MatchEventResponse(
+        coEvery { client.addMatchEvent("e1", "h1", any(), any()) } returns MatchEventResponse(
             event = MatchEvent(id = "srv-2"),
             score = MatchEventScore(0, 2),
         )
@@ -200,6 +203,7 @@ class WearMatchEventRepositoryTest {
             client.addMatchEvent(
                 "e1", "h1",
                 match<MatchEventRequest> { it.team == "two" && it.scorerName == null && it.scorerEventPlayerId == null },
+                any(),
             )
         }
     }
@@ -225,5 +229,62 @@ class WearMatchEventRepositoryTest {
             })
         }
         coVerify { historyDao.updateScore("h1", 1, 1) }
+    }
+
+    @Test
+    fun `sync replays a pending create with its stored idempotency key`() = runTest {
+        val pending = localGoal(localId = 2, team = "one", idempotencyKey = "key-abc")
+        coEvery { dao.getPendingDeletes() } returns emptyList()
+        coEvery { dao.getPendingCreates() } returns listOf(pending)
+        coEvery { client.addMatchEvent("e1", "h1", any(), "key-abc") } returns MatchEventResponse(
+            event = MatchEvent(id = "srv-1"),
+            score = MatchEventScore(1, 0),
+        )
+
+        assertEquals(1, repository.syncPendingGoals())
+
+        coVerify { dao.setServerId(2L, "srv-1") }
+    }
+
+    @Test
+    fun `sync discards a permanently rejected pending create`() = runTest {
+        val pending = localGoal(localId = 2, team = "one", idempotencyKey = "key-abc")
+        coEvery { dao.getPendingDeletes() } returns emptyList()
+        coEvery { dao.getPendingCreates() } returns listOf(pending)
+        coEvery { dao.getAllForHistory("e1", "h1") } returns emptyList()
+        coEvery { client.addMatchEvent("e1", "h1", any(), any()) } throws ApiException(403, "Forbidden")
+
+        assertEquals(0, repository.syncPendingGoals())
+
+        coVerify { dao.deleteByLocalId(2L) }
+        coVerify { historyDao.updateScore("h1", 0, 0) }
+    }
+
+    @Test
+    fun `sync restores a goal whose queued delete is permanently rejected`() = runTest {
+        val pending = localGoal(localId = 1, serverId = "srv-1", pendingDelete = true)
+        coEvery { dao.getPendingDeletes() } returns listOf(pending)
+        coEvery { dao.getPendingCreates() } returns emptyList()
+        coEvery { dao.getAllForHistory("e1", "h1") } returns listOf(localGoal(localId = 1, serverId = "srv-1"))
+        coEvery { client.deleteMatchEvent("e1", "h1", "srv-1") } throws ApiException(403, "Forbidden")
+
+        assertEquals(0, repository.syncPendingGoals())
+
+        coVerify { dao.clearPendingDelete(1L) }
+        coVerify(exactly = 0) { dao.deleteByLocalId(1L) }
+        coVerify { historyDao.updateScore("h1", 1, 0) }
+    }
+
+    @Test
+    fun `sync drops a pending create that exhausted its retries`() = runTest {
+        val pending = localGoal(localId = 3, team = "one", idempotencyKey = "key-c").copy(retryCount = 8)
+        coEvery { dao.getPendingDeletes() } returns emptyList()
+        coEvery { dao.getPendingCreates() } returns listOf(pending)
+        coEvery { dao.getAllForHistory("e1", "h1") } returns emptyList()
+
+        assertEquals(0, repository.syncPendingGoals())
+
+        coVerify { dao.deleteByLocalId(3L) }
+        coVerify(exactly = 0) { client.addMatchEvent(any(), any(), any(), any()) }
     }
 }

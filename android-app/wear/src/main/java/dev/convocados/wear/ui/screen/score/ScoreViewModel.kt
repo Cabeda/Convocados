@@ -47,6 +47,7 @@ data class ScoreFlash(
     val scorerName: String? = null,
     val undo: Boolean = false,
     val failed: Boolean = false,
+    val nothingToUndo: Boolean = false,
 )
 
 private data class ScoreLoadSnapshot(
@@ -142,6 +143,8 @@ class ScoreViewModel @Inject constructor(
             repository.refreshHistory(eventId)
             val todayHistory = repository.getLatestTodayHistory(eventId)
             val roster = teamRepository.rosterForScore(eventId, todayHistory)
+            // Roster games derive their score from goals: a manual pre-goal
+            // score is replaced by the first recorded goal (owner decision).
             val goalMode = roster.hasPlayers && !isStructuredTennisScore(game?.sport)
             _uiState.update { it.copy(goalRoster = roster, isGoalMode = goalMode) }
 
@@ -469,7 +472,11 @@ class ScoreViewModel @Inject constructor(
     }
 
     private fun undoLastGoal() {
-        val entry = goalUndoStack.removeLastOrNull() ?: return
+        val entry = goalUndoStack.removeLastOrNull()
+        if (entry == null) {
+            emitFlash(ScoreFlash(nothingToUndo = true))
+            return
+        }
         val historyId = _uiState.value.history?.id ?: return
         viewModelScope.launch {
             val outcome = matchEventRepository.undoGoal(eventId, historyId, entry.localId)

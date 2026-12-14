@@ -632,10 +632,18 @@ internal fun ScoreEditor(
     val decTwo = remember(onDecrementTwo) { onDecrementTwo }
     val selectLabelOne = stringResource(R.string.goal_pick_scorer_for, state.teamOneName)
     val selectLabelTwo = stringResource(R.string.goal_pick_scorer_for, state.teamTwoName)
+    val undoLabel = stringResource(R.string.undo_last_point)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .semantics {
+                if (goalMode) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(undoLabel) { onUndo(); true },
+                    )
+                }
+            }
             .pointerInput(Unit) {
                 // Swipe up opens Teams; swipe down undoes the last score edit.
                 val threshold = 64.dp.toPx()
@@ -761,6 +769,7 @@ internal fun ScoreTimeOverlay(
                     val noScorer = stringResource(R.string.goal_no_scorer)
                     val flashText = when {
                         flash.failed -> stringResource(R.string.goal_save_failed)
+                        flash.nothingToUndo -> stringResource(R.string.nothing_to_undo)
                         flash.undo -> stringResource(R.string.undo_goal_flash, flash.scorerName ?: noScorer)
                         else -> stringResource(R.string.goal_flash, flash.scorerName ?: noScorer)
                     }

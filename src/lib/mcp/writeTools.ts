@@ -325,7 +325,7 @@ async function setScore(args: Record<string, unknown>, ctx: AuthContext) {
 
   const updated = await prisma.gameHistory.update({
     where: { id: latest.id },
-    data: { scoreOne, scoreTwo },
+    data: { scoreOne, scoreTwo, scoreDerivedFromGoals: false },
   });
 
   if (updated.status === "played" && updated.teamsSnapshot && !updated.eloProcessed) {

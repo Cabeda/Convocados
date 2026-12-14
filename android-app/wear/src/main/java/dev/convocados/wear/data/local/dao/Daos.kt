@@ -145,6 +145,9 @@ interface WearMatchEventDao {
     @Query("UPDATE wear_match_events SET serverId = :serverId WHERE localId = :localId")
     suspend fun setServerId(localId: Long, serverId: String)
 
+    @Query("UPDATE wear_match_events SET idempotencyKey = :key WHERE localId = :localId")
+    suspend fun setIdempotencyKey(localId: Long, key: String)
+
     @Query("UPDATE wear_match_events SET pendingDelete = 1 WHERE localId = :localId")
     suspend fun markPendingDelete(localId: Long)
 

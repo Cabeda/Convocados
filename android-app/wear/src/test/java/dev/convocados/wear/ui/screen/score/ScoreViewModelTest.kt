@@ -402,6 +402,60 @@ class ScoreViewModelTest {
     }
 
     @Test
+    fun `manual pre-goal score shows until the first goal becomes the score source`() = runTest {
+        val game = makeGame("e1")
+        val history = makeHistory("h1", "e1", 2, 1)
+        val events = MutableStateFlow<List<WearMatchEventEntity>>(emptyList())
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+        every { matchEventRepository.observeGoals("e1", "h1") } returns events
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isGoalMode)
+        assertEquals(2, viewModel.uiState.value.scoreOne)
+        assertEquals(1, viewModel.uiState.value.scoreTwo)
+
+        events.value = listOf(
+            WearMatchEventEntity(
+                localId = 1, eventId = "e1", historyId = "h1",
+                team = "one", scorerName = "Alice",
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, viewModel.uiState.value.scoreOne)
+        assertEquals(0, viewModel.uiState.value.scoreTwo)
+    }
+
+    @Test
+    fun `undo with no session goals explains instead of silently doing nothing`() = runTest {
+        val game = makeGame("e1")
+        val history = makeHistory("h1", "e1", 0, 0)
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.undoLastScore()
+        runCurrent()
+
+        assertEquals(ScoreFlash(nothingToUndo = true), viewModel.uiState.value.goalFlash)
+        coVerify(exactly = 0) { matchEventRepository.undoGoal(any(), any(), any()) }
+    }
+
+    @Test
     fun `startGame success leaves no error`() = runTest {
         coEvery { repository.startGame(any()) } returns Result.success(StartOutcome.STARTED)
 
