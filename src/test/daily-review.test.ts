@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { loadConfig } from "../../scripts/factory/config.mjs";
+
+const DAILY_CAP = loadConfig().limits.issuesPerDay;
 import path from "node:path";
 import {
   fileFinding,
@@ -178,7 +181,7 @@ describe("daily-review filing", () => {
 
   it("enforces the daily cap", () => {
     const { run, calls } = fakeRun();
-    const filed = Array.from({ length: 6 }, (_, index) => ({
+    const filed = Array.from({ length: DAILY_CAP }, (_, index) => ({
       role: "ux",
       number: index + 1,
       fingerprint: `ux:src/pages/${index}.ts:thing`,
@@ -302,13 +305,13 @@ describe("GitHub-backed daily caps", () => {
     const cached = { filed: [{ number: 1, role: "qa", fingerprint: "qa:src/recovered0.ts:issue" }] };
     const state = recoverDailyState("2026-12-05", cached, run);
     expect(calls[0]).toEqual(["gh", ["issue", "list", "--state", "all", "--label", "factory:explored",
-      "--search", "created:2026-12-05", "--limit", "100", "--json", "number,body,url"]]);
+      "--search", "created:2026-12-05", "--limit", String(Math.max(100, DAILY_CAP + 100)), "--json", "number,body,url"]]);
     expect(state.filed.map((entry: { role: string }) => entry.role)).toEqual(["qa", "sre"]);
     expect(recoverDailyState("2026-12-05", state, run).filed).toEqual(state.filed);
   });
 
   it.each([
-    { roles: ["ux", "architecture", "qa", "security", "sre", "product"], reason: "daily cap of 6" },
+    { roles: Array.from({ length: DAILY_CAP }, (_, i) => ["ux", "architecture", "qa", "security", "sre", "product"][i % 6]), reason: `daily cap of ${DAILY_CAP}` },
     { roles: ["qa", "qa"], reason: "role cap of 2 issues for qa" },
   ])("enforces $reason after restarting with an empty local cache", ({ roles, reason }) => {
     const { run, calls } = fakeRun({ "gh issue list": JSON.stringify(published(roles)) });
@@ -335,6 +338,25 @@ else console.log(JSON.stringify(args.includes('created:2026-12-05') ? ${JSON.str
       });
       expect(JSON.parse(output).results[0]).toMatchObject({ status: "capped", reason: "daily cap of 6 issues reached" });
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("recovers the full daily count when non-counted entries crowd the newest page", () => {
+    // A limit-honouring fake: slices to the requested --limit, newest first
+    // (the junk entry leads), so a fetch limit of exactly the cap would
+    // return cap-1 countable issues and undercount.
+    const valid = published(Array.from({ length: DAILY_CAP }, (_, i) => ["ux", "architecture", "qa", "security", "sre", "product"][i % 6]));
+    const crowded = [{ number: 9999, url: "https://github.com/Cabeda/Convocados/issues/9999", body: "no fingerprint here" }, ...valid];
+    const run = vi.fn((_command: string, args: string[]) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        const limit = Number(args[args.indexOf("--limit") + 1]);
+        return JSON.stringify(crowded.slice(0, limit));
+      }
+      return "";
+    });
+    const state = recoverDailyState("2026-12-05", { filed: [] }, run);
+    expect(state.filed).toHaveLength(DAILY_CAP);
+    const result = fileFinding(validFinding, { date: "2026-12-05", run, state });
+    expect(result.status).toBe("capped");
   });
 
   it("ignores non-review issues and malformed fingerprints", () => {

@@ -12,7 +12,9 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -771,8 +773,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "79c202314f9b0ed6c8af51299f6a206d46527ee4";
-    const PIN_TAG = "v1.5.2";
+    const PIN_SHA = "916cec1295ec7140c638142a3ff476ca6372280a";
+    const PIN_TAG = "v1.8.0";
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
       // Raw scan: YAML comments are not parsed values, so pin comments are
@@ -790,7 +792,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
             `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
           );
           const ref = step.with?.ref;
-          if (ref !== undefined) {
+          if (step.uses?.includes("factory-runtime")) {
+            // The action's ref defaults to floating v1: a runtime step
+            // without it silently materializes the latest v1.x tree.
+            expect(String(ref), `${file} ${jobName} runtime ref input`).toBe(PIN_TAG);
+          } else if (ref !== undefined) {
             expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
           }
         }
@@ -837,11 +843,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.5.2");
+    expect(script).toContain("MORDECAI_REF=v1.8.0");
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.5.2");
+    expect(hooks).toContain("MORDECAI_REF=v1.8.0");
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1163,6 +1169,18 @@ describe("only the offer takes an Issue's lock", () => {
         "needs.admit.outputs.run == 'true'",
       );
     }
+    // Intake is skipped on dispatch/label paths; without !cancelled() that
+    // skip propagates through admit and silently skips the work job even
+    // when admit said run (observed live 2026-12-13: leases taken, no work).
+    // The admit result conjunct keeps a failed lease claim from starting work.
+    expect(squash(doc().jobs?.factory?.if)).toContain("!cancelled()");
+    expect(squash(doc().jobs?.factory?.if)).toContain("needs.admit.result == 'success'");
+    expect(squash(doc().jobs?.factory?.if)).not.toContain("success()");
+    // The whole chain's status guards, pinned together: admit's !cancelled()
+    // is what lets it run past the skipped intake; deliver's always() is
+    // what lets it report declines. Removing any one silently re-stalls.
+    expect(squash(doc().jobs?.admit?.if)).toContain("!cancelled()");
+    expect(squash(doc().jobs?.deliver?.if)).toContain("always()");
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
     expect(admit).toContain("github.event.action == 'opened' && needs.intake.outputs.queued == 'true'");
@@ -1172,7 +1190,7 @@ describe("only the offer takes an Issue's lock", () => {
 describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
   const loadWf = (file: string) =>
     parse(readFileSync(join(workflowsDir, file), "utf8")) as {
-      jobs?: Record<string, { steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
+      jobs?: Record<string, { permissions?: Record<string, string>; if?: string; steps?: Array<{ name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean }> }>;
     };
   const factoryEntries = (step: { env?: Record<string, string> }) =>
     Object.entries(step.env ?? {}).filter(([k]) => k.startsWith("FACTORY_"));
@@ -1191,12 +1209,49 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       "FACTORY_MAX_IN_FLIGHT", "FACTORY_READY_LABEL", "FACTORY_RISK_LABELS",
     ]);
     let wakeCallers = 0;
+    let livenessCallers = 0;
     for (const file of workflowFiles) {
       const wf = loadWf(file);
       for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
         for (const step of job.steps ?? []) {
-          if (!(step.run ?? "").includes("wake.sh")) continue;
-          wakeCallers++;
+          const run = step.run ?? "";
+          const isWake = run.includes("wake.sh");
+          const isLiveness = run.includes("queue-liveness.ts");
+          if (!isWake && !isLiveness) continue;
+          if (isWake) wakeCallers++;
+          if (isLiveness) {
+            livenessCallers++;
+            // Report-only authority is pinned, not just commented: read-only
+            // scopes, schedule/dispatch guard, and no token minting step.
+            expect(job.permissions, `${file} job ${jobName} report-only scopes`).toEqual({
+              contents: "read",
+              issues: "read",
+              "pull-requests": "read",
+            });
+            expect(String(job.if).trim(), `${file} job ${jobName} guard`).toBe(
+              "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+            );
+            for (const st of job.steps ?? []) {
+              expect(String(st.uses ?? ""), `${file} job ${jobName} must mint nothing`).not.toContain("factory-token");
+            }
+            // The report-only check must never substitute for a dispatcher,
+            // and its four verdict inputs are pinned to their vars bindings.
+            // Normalized to this repo's wake predicate (owner decision):
+            // paused unless exactly 'true', and no auxiliary gate exists here.
+            expect(step.env?.FACTORY_PAUSED, `${file} job ${jobName} normalized paused binding`)
+              .toBe("${{ vars.FACTORY_PAUSED == 'true' && 'true' || 'false' }}");
+            expect(step.env?.FACTORY_AUXILIARY, `${file} job ${jobName} normalized auxiliary binding`).toBe("true");
+            for (const key of ["FACTORY_APP_ID", "FACTORY_MODEL"]) {
+              expect(step.env?.[key], `${file} job ${jobName} must bind ${key}`).toBe("${{ vars." + key + " }}");
+            }
+            // Run contract: pick queried, failures surface through pipefail,
+            // summary written, and nothing dispatching hides in the run string.
+            expect(run, `${file} job ${jobName} run contract`).toContain("queue-liveness.ts --pick");
+            expect(run, `${file} job ${jobName} run contract`).toContain("set -o pipefail");
+            expect(run, `${file} job ${jobName} run contract`).toContain("GITHUB_STEP_SUMMARY");
+            expect(run, `${file} job ${jobName} run contract`).not.toContain("wake.sh");
+            expect(run, `${file} job ${jobName} run contract`).not.toContain("gh workflow run");
+          }
           const wakeEntries = new Map(factoryEntries(step));
           for (const [key, value] of factoryEntries(admitStep!)) {
             expect(wakeEntries.get(key), `${file} job ${jobName} must bind ${key} to the admit value`).toBe(value);
@@ -1205,10 +1260,99 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       }
     }
     expect(wakeCallers).toBeGreaterThanOrEqual(2);
+    expect(livenessCallers).toBe(1);
     // The claim step reads the same queue admission decided from: its
     // queue-shaping vars must match admit's values exactly.
     for (const key of ["FACTORY_LEASE_TTL_HOURS", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"]) {
       expect(claimStep?.env?.[key], `claim step must bind ${key} as admit does`).toBe(admitStep!.env?.[key]);
+    }
+  });
+
+  it("the janitor prompt never deletes branches housekeep.ts already reconciled", () => {
+    const janitor = readFileSync(join(workflowsDir, "factory-janitor.yml"), "utf8");
+    expect(janitor).toContain("do not delete branches");
+    expect(janitor).not.toContain("delete `factory/*` branches whose");
+    expect(janitor).not.toContain("gh auth setup-git");
+  });
+
+  it("queue-liveness states match this repo's wake eligibility for normalized inputs", () => {
+    const script = join(repoRoot, "scripts/factory/queue-liveness.ts");
+    const runLiveness = (env: Record<string, string>, extra: string[] = []) => spawnSync(
+      "node", [script, ...extra],
+      { cwd: repoRoot, encoding: "utf8", env: { ...process.env, ...env } },
+    );
+    const base = { FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "m" };
+    // Wake would dispatch (paused normalized to 'false'): enabled.
+    const on = runLiveness({ ...base, FACTORY_PAUSED: "false" });
+    expect(on.stdout).toContain("State: enabled");
+    // Wake would not dispatch: paused state, and --pick is never queried.
+    const paused = runLiveness({ ...base, FACTORY_PAUSED: "true" }, ["--pick"]);
+    expect(paused.stdout).toContain("State: paused");
+    expect(paused.stdout).not.toContain("eligible");
+    const noIdentity = runLiveness(
+      { FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "", FACTORY_MODEL: "m" },
+      ["--pick"],
+    );
+    expect(noIdentity.stdout).toContain("State: identity-unconfigured");
+    const noModel = runLiveness(
+      { FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "" },
+      ["--pick"],
+    );
+    expect(noModel.stdout).toContain("State: identity-unconfigured");
+  });
+
+  it("queue-liveness --pick executes admission and renders its verdict", () => {
+    const dir = mkdtempSync(join(tmpdir(), "liveness-pick-"));
+    try {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir, { recursive: true });
+      const writeStub = (body: string) => {
+        writeFileSync(join(binDir, "gh"), body, { mode: 0o755 });
+        chmodSync(join(binDir, "gh"), 0o755);
+      };
+      const runPick = () => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "prov/model",
+          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`,
+        },
+      });
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list") echo '[{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]' ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const eligible = runPick();
+      expect(eligible.status).toBe(0);
+      expect(eligible.stdout).toContain("#56");
+      // Multi-eligible queues render every pick, oldest first.
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list") echo '[{"number":58,"createdAt":"2026-12-11T01:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]},{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]' ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const multi = runPick();
+      expect(multi.status).toBe(0);
+      expect(multi.stdout).toContain("#56, #58");
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list") echo '[]' ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const empty = runPick();
+      expect(empty.stdout).toContain("admission --pick is empty");
+      writeStub("#!/bin/sh\nexit 1\n");
+      expect(runPick().status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -1233,7 +1377,7 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
       const wf = loadWf(file);
       for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
         const runs = (job.steps ?? []).map((s) => s.run ?? "").join("\n");
-        if (!/wake\.sh|admission\.ts|claAllowlist|config\.mjs|doctor\.mjs/.test(runs)) continue;
+        if (!/wake\.sh|admission\.ts|queue-liveness\.ts|claAllowlist|config\.mjs|doctor\.mjs/.test(runs)) continue;
         for (const step of job.steps ?? []) {
           const sparse = step.with?.["sparse-checkout"];
           if (sparse === undefined) continue;

@@ -22,7 +22,9 @@ describe("maintenance uses the shared V2 runtime without action publication", ()
     const preflight = steps.findIndex((step: { run?: string }) => step.run?.includes(`opencode-permissions.mjs ${role}`));
     expect(preflight).toBeGreaterThan(-1);
     expect(preflight).toBeLessThan(steps.indexOf(agent));
-    if (role === "janitor") expect(agent.run).toContain("gh auth setup-git --hostname github.com");
+    // Branch deletion moved to housekeep.ts (Mordecai v1.8.0 contract):
+    // the agent step needs no git credentials preamble.
+    if (role === "janitor") expect(agent.run).not.toContain("gh auth setup-git");
     expect(steps.some((step: { run?: string }) => /git (commit|push)/.test(step.run ?? ""))).toBe(false);
   });
   it("keeps reconciliation scripts and the retired queue's two admission guards", () => {
