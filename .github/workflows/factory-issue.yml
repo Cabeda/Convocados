@@ -218,6 +218,9 @@ jobs:
     # *job* timeout kills the job and no continue-on-error can absorb that,
     # which is how a stuck agent ends up reddening a human's Change.
     timeout-minutes: 130
+    outputs:
+      base: ${{ steps.candidate.outputs.base }}
+      packaged: ${{ steps.package.outputs.packaged }}
     steps:
       - name: Check the pause switch
         run: |
@@ -277,6 +280,15 @@ jobs:
             --json number,title,body,comments,labels > .factory-context/issue.json
           printf '%s\n' '.factory-context/' >> .git/info/exclude
 
+      - name: Prepare the admitted candidate branch
+        id: candidate
+        env:
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          branch="$(node .factory-runtime/scripts/factory/trusted-handoff.ts branch "$ISSUE")"
+          git switch --create "$branch" origin/main
+          printf 'base=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Implement the ready issue
         id: agent
         timeout-minutes: 45
@@ -298,14 +310,12 @@ jobs:
             Issue: ${{ github.event.issue.number || inputs.issue }}
 
             Read `.factory-context/issue.json` first — it carries the Issue body, its
-            comments, and its labels. Follow `.opencode/agents/factory.md`. If a `factory/<issue-number>-*` branch
-            already exists, continue it and merge `origin/main`; otherwise branch
-            `factory/<issue-number>-<slug>` from origin/main. Read the Issue's comments first:
-            a previous attempt's handoff is the map, and re-deriving it is what this run
-            exists to avoid. TDD the change, run `bash scripts/factory/gate.sh` (add
-            `--skip-android` only if the diff cannot touch Kotlin), commit, then write the
-            handoff to `.factory-handoff/`: `status` (`review` or `blocked`), `branch`, `title`,
-            `pr-body.md`, and `comment.md`.
+            comments, and its labels. Follow `.opencode/agents/factory.md`. The admitted
+            branch is already checked out. Edit the working tree and add regression tests.
+            Write `.factory-handoff/status` (either `review` or `blocked`), `title`,
+            `pr-body.md`, and `comment.md`. The workflow commits the files, packages the
+            handoff and runs Gate 1 on that commit.
+
             Only when a concrete unresolved owner choice prevents implementation, also write
             owner-question.json in that directory with nonempty question and recommendation
             strings (at most 2000 characters each). Technical failures are not owner decisions;
@@ -320,62 +330,122 @@ jobs:
             acceptance criterion, that is Blocked — say so in the handoff, do not improvise.
         run: node scripts/factory/opencode.mjs run --agent factory --model "$MODEL" "$IMPLEMENT_PROMPT"
 
-      # `continue-on-error` hides how the agent step ended; `deliver` quotes the
-      # real result in the Blocked comment (see factory-fix.yml).
-      - name: Record how the agent step ended
-        if: always()
-        run: |
-          mkdir -p .factory-handoff
-          printf '%s\n' "${{ steps.agent.outcome }}" > .factory-handoff/agent-outcome
-
-      # Lose nothing if the run stopped mid-edit: uncommitted work becomes a
-      # commit on the agent's branch and rides the same bundle.
       - name: Package the work for delivery
-        if: always()
+        id: package
+        if: always() && !cancelled() && steps.candidate.outputs.base != ''
+        env:
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          RUN_OUTCOME: ${{ steps.agent.outcome }}
         run: |
-          set -euo pipefail
-          mkdir -p .factory-handoff
-          branch="$(cat .factory-handoff/branch 2>/dev/null || git branch --show-current)"
-          case "$branch" in
-            factory/*) ;;
-            *) echo "No factory branch; nothing to deliver."; exit 0 ;;
-          esac
-          if ! git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
-            echo "Branch $branch does not exist; nothing to deliver."
-            exit 0
+          export PACKAGE_DIR="$RUNNER_TEMP/factory-package"
+          handoff="$RUNNER_TEMP/factory-handoff"
+          runtime=".factory-runtime/scripts/factory"
+          # Stage the trusted package dir first and salvage branch/bundle
+          # into the handoff even if staging the agent's own handoff fails
+          # (e.g. an oversize title): the work must reach the artifact, with
+          # status forced to blocked below, instead of dying on the runner.
+          staging_failed=0
+          bash "$runtime/package-issue.sh" || staging_failed=1
+          node "$runtime/trusted-handoff.ts" stage "$PACKAGE_DIR" "$RUNNER_TEMP/factory-packaged" || staging_failed=1
+          node "$runtime/trusted-handoff.ts" stage .factory-handoff "$handoff" || staging_failed=1
+          mkdir -p "$handoff"
+          for file in branch agent-outcome change.bundle; do
+            rm -f -- "$handoff/$file"
+            test ! -f "$RUNNER_TEMP/factory-packaged/$file" || mv -- "$RUNNER_TEMP/factory-packaged/$file" "$handoff/$file"
+          done
+          # Normalize status once, here at the staging boundary: downstream
+          # readers use JS trim(), so normalize with the same semantics —
+          # a `review ` with trailing space/CRLF/NBSP/BOM must not skip
+          # validation yet still open a Change in delivery.
+          if [[ -f "$handoff/status" ]]; then
+            STATUS_FILE="$handoff/status" node -e 'const fs = require("node:fs"); const p = process.env.STATUS_FILE; fs.writeFileSync(p, `${fs.readFileSync(p, "utf8").trim()}\n`);'
           fi
-          git add -A
-          if ! git diff --cached --quiet; then
-            git -c user.name="convocarados-factory[bot]" \
-                -c user.email="convocarados-factory[bot]@users.noreply.github.com" \
-                commit -m "factory: work in progress for #${{ github.event.issue.number || inputs.issue }}"
+          if [[ "$staging_failed" == 0 && "$RUN_OUTCOME" == success && -f "$handoff/change.bundle" && "$(cat "$handoff/status" 2>/dev/null)" == review ]]; then
+            echo "packaged=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$RUN_OUTCOME" != success || "$staging_failed" == 1 ]]; then
+            printf '%s\n' blocked > "$handoff/status"
           fi
-          if [ "$(git rev-list --count "origin/main..$branch")" = "0" ]; then
-            echo "$branch has no commits beyond origin/main; nothing to deliver."
-            exit 0
-          fi
-          git bundle create .factory-handoff/change.bundle "origin/main..$branch"
+
+      # Record the outcome independently of the packaging chain: if packaging
+      # failed (oversize handoff file, no commit), the uploaded handoff still
+      # says how the agent step ended and the Blocked comment can quote it.
+      # On the success path this rewrites the same value packaging staged.
+      # (Before packaging would break it: stageHandoff refuses an existing
+      # destination directory.)
+      - name: Record how the agent step ended
+        if: always() && !cancelled() && steps.candidate.outputs.base != ''
+        env:
+          RUN_OUTCOME: ${{ steps.agent.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/factory-handoff"
+          printf '%s\n' "$RUN_OUTCOME" > "$RUNNER_TEMP/factory-handoff/agent-outcome"
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && !cancelled() && steps.candidate.outputs.base != ''
         with:
           name: factory-handoff
-          path: .factory-handoff/
-          # The directory is hidden, and v4+ skips hidden paths by default:
-          # without this the upload reports "no files were found" and the whole
-          # run is delivered as an empty Blocked (observed on run 39447497995).
-          include-hidden-files: true
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/factory-handoff/
+          retention-days: 7
 
-  # The only job that writes to GitHub. Its token is minted *here*, after the
+  validate:
+    needs: factory
+    if: needs.factory.outputs.packaged == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    outputs:
+      head: ${{ steps.inspect.outputs.head }}
+    env:
+      ISSUE: ${{ github.event.issue.number || inputs.issue }}
+      BASE_SHA: ${{ needs.factory.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.factory.outputs.base }}
+          fetch-depth: 0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
+        with:
+          ref: v1.8.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: factory-handoff
+          path: ${{ runner.temp }}/factory-handoff
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Check out the bundled candidate
+        id: inspect
+        run: |
+          head="$(node scripts/factory/trusted-handoff.ts inspect "$RUNNER_TEMP/factory-handoff" . "$ISSUE" "$BASE_SHA")"
+          git show "$BASE_SHA:scripts/factory/gate.sh" > "$RUNNER_TEMP/factory-gate.sh"
+          git -c core.hooksPath=/dev/null switch --detach "$head"
+          printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: pnpm prisma generate
+        env:
+          DATABASE_URL: file:./prisma/dev.db
+      - name: Run Gate 1 on the candidate
+        run: |
+          android_args=()
+          if git diff --quiet "$BASE_SHA" HEAD -- android-app/; then android_args+=(--skip-android); fi
+          bash "$RUNNER_TEMP/factory-gate.sh" --base main "${android_args[@]}"
+
+  # The publication token is minted only after verifying the exact artifact.
   # agent has finished, so it is valid for the few seconds this takes no matter
   # how long the work took. #937 and #1452 both ended here with a dead token.
   deliver:
     # `admit` is here so a skip can never reach delivery: without it, an
     # admission skip left no handoff, and deliver labelled the Issue Blocked.
-    needs: [factory, admit]
+    needs: [factory, admit, validate]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.admit.outputs.run == 'true' &&
       vars.FACTORY_PAUSED != 'true' &&
       vars.FACTORY_APP_ID != '' &&
@@ -405,7 +475,30 @@ jobs:
         continue-on-error: true
         with:
           name: factory-handoff
-          path: .factory-handoff
+          path: ${{ runner.temp }}/factory-handoff
+
+      - name: Bind delivery to the validated head
+        env:
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          BASE_SHA: ${{ needs.factory.outputs.base }}
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+          VALIDATED_HEAD: ${{ needs.validate.outputs.head }}
+        run: |
+          handoff="$RUNNER_TEMP/factory-handoff"
+          if [[ "$VALIDATION_RESULT" != success ]]; then
+            # Never delete the bundle: a downgraded or blocked handoff still
+            # pushes its branch (no Change opened), preserving the work —
+            # including the commit that reproduces the defect — for the next
+            # attempt. Only the review status is withdrawn. The comparison
+            # uses JS trim(), matching every downstream reader of the file.
+            if [[ "$(node -e 'const fs = require("node:fs"); try { process.stdout.write(fs.readFileSync(process.argv[1], "utf8").trim()); } catch {}' "$handoff/status")" == review ]]; then
+              printf '%s\n' blocked > "$handoff/status"
+              printf '\nGate 1 did not validate the candidate. See the validation job in this run.\n' >> "$handoff/comment.md"
+            fi
+            exit 0
+          fi
+          test -n "$VALIDATED_HEAD"
+          test "$(node scripts/factory/trusted-handoff.ts inspect "$handoff" . "$ISSUE" "$BASE_SHA")" = "$VALIDATED_HEAD"
 
       - name: Mint an installation token for our App
         id: app-token
@@ -421,5 +514,5 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          HANDOFF_DIR: .factory-handoff
+          HANDOFF_DIR: ${{ runner.temp }}/factory-handoff
         run: node scripts/factory/deliver.ts

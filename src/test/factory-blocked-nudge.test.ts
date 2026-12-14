@@ -136,7 +136,11 @@ describe("a Blocked comment says how the agent step ended", () => {
     for (const file of [".github/workflows/factory-fix.yml", ".github/workflows/factory-issue.yml"]) {
       const raw = read(file);
       expect(raw, file).toContain("steps.agent.outcome");
-      expect(raw, file).toContain(".factory-handoff/agent-outcome");
+      // factory-fix.yml records it inline at the strict path; factory-issue.yml
+      // feeds it through its packaging steps into the staged handoff (the
+      // recording itself is execution-covered by factory-candidate-packaging).
+      if (file.endsWith("factory-fix.yml")) expect(raw, file).toContain(".factory-handoff/agent-outcome");
+      else expect(raw, file).toMatch(/agent-outcome/);
       // `outcome`, not `conclusion`: `continue-on-error` rewrites the latter to success.
       expect(raw, file).not.toContain("steps.agent.conclusion");
     }

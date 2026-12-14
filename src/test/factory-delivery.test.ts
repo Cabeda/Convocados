@@ -87,12 +87,16 @@ describe("the work job cannot outlive its credential", () => {
     expect(JSON.stringify(agent?.env ?? {})).toContain("github.token");
   });
 
-  it("uploads the hidden handoff directory", () => {
+  it("uploads the staged handoff from outside the checkout", () => {
     // upload-artifact skips hidden paths unless asked: run 39447497995 logged
     // "No files were found with the provided path: .factory-handoff/" and
-    // delivered an empty Blocked even though the work was committed.
+    // delivered an empty Blocked even though the work was committed. The
+    // packaging step now stages the handoff under runner.temp, which is not
+    // hidden, so the upload needs no include-hidden-files opt-in.
     const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
-    expect(upload?.with?.["include-hidden-files"]).toBe(true);
+    expect(upload?.with?.name).toBe("factory-handoff");
+    expect(String(upload?.with?.path ?? "")).toContain("factory-handoff/");
+    expect(String(upload?.with?.path ?? "")).not.toContain(".factory-handoff");
   });
 });
 
@@ -111,7 +115,13 @@ describe("delivery runs after the work, with a fresh token", () => {
   it("depends on the work job, runs even when it fails, and mints its own token", () => {
     const deliver = jobs().deliver;
     expect(deliver, "factory-issue.yml must have a deliver job").toBeDefined();
-    expect(deliver.needs).toEqual(["factory", "admit"]);
+    expect(deliver.needs).toEqual(["factory", "admit", "validate"]);
+    // The validate job gates delivery on the exact packaged bundle: without
+    // it, delivery could publish a commit Gate 1 never ran on.
+    const validate = jobs().validate;
+    expect(validate?.needs).toBe("factory");
+    expect(String(validate?.if ?? "")).toContain("needs.factory.outputs.packaged == 'true'");
+    expect(JSON.stringify(validate?.steps ?? [])).toContain("Run Gate 1 on the candidate");
     expect(deliver.if).toContain("always()");
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
