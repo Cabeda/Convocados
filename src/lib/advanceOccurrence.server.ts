@@ -255,15 +255,32 @@ export async function advanceDueRecurringEvent(
         )
       : null;
 
-  // Snapshot payments before reset
+  // Snapshot payments before reset. A current-Game Event's live roll is the
+  // outgoing Game's GamePayment rows (#2173); pre-Game legacy rows remain the
+  // fallback until the model drop (#1987).
   const eventCost = await prisma.eventCost.findUnique({
     where: { eventId: event.id },
     include: { payments: true },
   });
+  type SnapshotPayment = { playerName: string; amount: number; status: string; method: string | null };
+  const outgoingPayments: SnapshotPayment[] = oldGameId
+    ? await prisma.gamePayment.findMany({
+        where: { gameId: oldGameId, archivedAt: null },
+        orderBy: { playerName: "asc" },
+        select: { playerName: true, amount: true, status: true, method: true },
+      })
+    : [];
+  const legacyPayments: SnapshotPayment[] = (eventCost?.payments ?? []).map((p) => ({
+    playerName: p.playerName,
+    amount: p.amount,
+    status: p.status,
+    method: p.method,
+  }));
+  const snapshotPayments = outgoingPayments.length > 0 ? outgoingPayments : legacyPayments;
   const paymentsSnapshot =
-    eventCost && eventCost.payments.length > 0
+    snapshotPayments.length > 0
       ? JSON.stringify(
-          eventCost.payments.map((p) => ({
+          snapshotPayments.map((p) => ({
             playerName: p.playerName,
             amount: p.amount,
             status: p.status,
@@ -311,7 +328,9 @@ export async function advanceDueRecurringEvent(
             },
           }),
         ]),
-    // Clear per-occurrence payments (PlayerPayment is still current-game-scoped until GamePayment migration)
+    // Clear the legacy per-occurrence payment rows (pre-Game fallback until
+    // #1987). GamePayment rows stay on the outgoing Game as frozen history;
+    // the replacement Game starts with an empty roll.
     ...(eventCost
       ? [
           prisma.playerPayment.deleteMany({ where: { eventCostId: eventCost.id } }),

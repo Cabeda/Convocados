@@ -146,6 +146,45 @@ describe("advanceDueRecurringEvent", () => {
     expect(await prisma.reminderLog.count({ where: { eventId: seeded.id, type: "24h" } })).toBe(1);
   });
 
+  it("freezes the outgoing GamePayment roll into history and starts the new Game with an empty roll", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    await prisma.eventCost.create({
+      data: {
+        eventId: seeded.id,
+        totalAmount: 50,
+        currency: "EUR",
+        payments: { create: [{ playerName: "Legacy", amount: 5, status: "pending" }] },
+      },
+    });
+    for (const [name, status, method] of [["Alice", "pending", null], ["Bob", "paid", "revolut"]] as const) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: seeded.id, name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id } });
+      await prisma.gamePayment.create({
+        data: {
+          gameId: game.id,
+          eventPlayerId: ep.id,
+          playerName: name,
+          amount: 5,
+          status,
+          method,
+          paidAt: status === "paid" ? new Date() : null,
+        },
+      });
+    }
+
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
+
+    const history = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: seeded.id } });
+    expect(JSON.parse(history.paymentsSnapshot!)).toEqual([
+      { playerName: "Alice", amount: 5, status: "pending", method: null },
+      { playerName: "Bob", amount: 5, status: "paid", method: "revolut" },
+    ]);
+    const fresh = await prisma.event.findUniqueOrThrow({ where: { id: seeded.id } });
+    // The outgoing Game's roll stays frozen; the new occurrence starts empty.
+    expect(await prisma.gamePayment.count({ where: { gameId: game.id } })).toBe(2);
+    expect(await prisma.gamePayment.count({ where: { gameId: fresh.currentGameId! } })).toBe(0);
+  });
+
   it.each([{ existing: false }, { existing: true }, { existing: true, saved: { scoreOne: 2, scoreTwo: 2 } }])("freezes the live score into the occurrence's history snapshot (%o)", async ({ existing, saved }) => {
     const { event: seeded, game } = await seedRecurring();
     await prisma.game.update({ where: { id: game.id }, data: { scoreOne: 4, scoreTwo: 1 } });

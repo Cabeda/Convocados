@@ -78,6 +78,7 @@ describe("recordPerGameShare — plain per-game (no monthly, no credit)", () => 
 
     expect(result.mode).toBe("per_game");
     expect(result.amountCents).toBe(500);
+    expect(result.gamePaymentId).toBeNull(); // pre-Game Event keeps the legacy row
 
     const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id } });
     expect(txs).toHaveLength(1);
@@ -144,6 +145,7 @@ describe("recordPerGameShare — monthly subscriber (active subscription covers 
 
     expect(result.mode).toBe("monthly");
     expect(result.amountCents).toBe(0);
+    expect(result.gamePaymentId).toBeNull();
 
     // Per OI-1: no per-attendance ledger rows.
     const txs = await prisma.walletTransaction.findMany({ where: { eventId: event.id } });
@@ -250,6 +252,7 @@ describe("recordPerGameShare — credit available (redeems 1 unit)", () => {
     expect(result.creditRedeemed).toBe(1);
     expect(result.amountCents).toBe(500); // still writes the per_game_share debit
     expect(result.netPlayerPaymentCents).toBe(0); // but the player-payment row is 0/paid
+    expect(result.gamePaymentId).toBeNull();
 
     // Three ledger rows: the pre-seeded missed_game_credit, the new
     // per_game_share debit, and the new credit_redeemed credit.
