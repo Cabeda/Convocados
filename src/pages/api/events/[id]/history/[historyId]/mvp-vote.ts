@@ -190,6 +190,11 @@ export const POST: APIRoute = async ({ params, request }) => {
       if (entryName) {
         isSelfVote = await isBallotEntrySelfVote(roster.gameId, entryName, voterEventPlayer.id, voterName);
       }
+    } else if (!isSelfVote) {
+      // No Game row to disambiguate against: the name path's normalized
+      // guard stands here too, so an unlinked legacy Player row offered as
+      // the voter's own ballot id cannot buy a self-vote by-id.
+      isSelfVote = normalizeName(targetPlayerName) === normalizeName(voterName);
     }
     if (isSelfVote) {
       return Response.json({ error: "You cannot vote for yourself." }, { status: 400 });

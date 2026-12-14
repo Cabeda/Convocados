@@ -120,11 +120,14 @@ async function seedDriftedGame(movedOffsetMs = 3_600_000) {
     },
   });
   // The single Game the organizer moved: it is now at the Event's new time and
-  // nothing sits at the history's original time.
+  // nothing sits at the history's original time. Production order: the Game
+  // was created when the occurrence became current, before its played
+  // history materialised at settlement.
   const live = await prisma.game.create({
     data: {
       eventId: event.id, dateTime: moved, status: "played", scoreOne: 1, scoreTwo: 0,
       teamOneName: "Foxes", teamTwoName: "Lions",
+      createdAt: new Date(history.createdAt.getTime() - 86_400_000),
     },
   });
   await prisma.event.update({ where: { id: event.id }, data: { currentGameId: live.id } });
@@ -779,7 +782,11 @@ describe("a legacy history never adopts a Game it did not play", () => {
       },
     });
     const game1 = await prisma.game.create({
-      data: { eventId: event.id, dateTime: moved1, status: "played", scoreOne: 2, scoreTwo: 1, teamOneName: "Foxes", teamTwoName: "Lions" },
+      data: {
+        eventId: event.id, dateTime: moved1, status: "played", scoreOne: 2, scoreTwo: 1, teamOneName: "Foxes", teamTwoName: "Lions",
+        // Production order: created before the played history materialised.
+        createdAt: new Date(history1.createdAt.getTime() - 86_400_000),
+      },
     });
     const ana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
     await prisma.gameParticipant.create({
@@ -2026,5 +2033,294 @@ describe("post-game banner for a case-renamed assigned player", () => {
     const upperStatus = await (await getPostGameStatus(ctx({ id: event2.id }))).json();
     expect(upperStatus.isPlayer).toBe(true);
     expect(upperStatus.viewerTeam).toBe(1);
+  });
+});
+
+describe("backward chooser does not adopt a later occurrence's Game (blocker 1)", () => {
+  const day = 86_400_000;
+  const at = (base: Date, offsetMs: number) => new Date(base.getTime() + offsetMs);
+  const louSnapshot = JSON.stringify([
+    { team: "Foxes", players: [{ name: "Lou", order: 0 }] },
+    { team: "Lions", players: [{ name: "Max", order: 0 }] },
+  ]);
+  const ghostSnapshot = JSON.stringify([
+    { team: "Foxes", players: [{ name: "Ghost Gary", order: 0 }] },
+    { team: "Lions", players: [{ name: "Phantom Pia", order: 0 }] },
+  ]);
+
+  it("an upcoming later Game re-timed before a snapshot predecessor is not adopted there", async () => {
+    const t0 = new Date(kickoff.getTime() - 60 * day);
+    const w1 = kickoff;
+    const w2 = new Date(w1.getTime() + 7 * day);
+    const moved3 = new Date(w1.getTime() - 3_600_000);
+    const owner = await prisma.user.create({ data: { id: "owner-bwdtheft", name: "Olga", email: "obt@test" } });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-bwdtheft", name: "Ana", email: "abt@test" } });
+    const louUser = await prisma.user.create({ data: { id: "u-lou-bwdtheft", name: "Lou", email: "lbt@test" } });
+    const eveUser = await prisma.user.create({ data: { id: "u-eve-bwdtheft", name: "Eve", email: "ebt@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Backward theft", location: "Pitch", ownerId: owner.id, isRecurring: true, mvpEnabled: true,
+        dateTime: moved3, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history1 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: w1, status: "played", scoreOne: 0, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: louSnapshot, createdAt: t0,
+      },
+    });
+    const game2 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: w2, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", createdAt: at(t0, day),
+      },
+    });
+    const history2 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: w2, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: ghostSnapshot, createdAt: at(t0, 10 * day),
+      },
+    });
+    // Week 3's Game, created when week 3 became current (after week 2
+    // existed), then re-timed to before week 1 by a kickoff edit.
+    const game3 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: moved3, status: "upcoming",
+        teamOneName: "Foxes", teamTwoName: "Lions", createdAt: at(t0, 20 * day),
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game3.id } });
+    const [ana, bob, eve, frank] = await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Eve", userId: eveUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Frank" } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Lou", userId: louUser.id } }),
+    ]);
+    for (const [gameId, ep, team] of [[game3.id, ana.id, "Foxes"], [game3.id, bob.id, "Lions"], [game2.id, eve.id, "Foxes"], [game2.id, frank.id, "Lions"]] as const) {
+      await prisma.gameParticipant.create({
+        data: { gameId, eventPlayerId: ep, team, slot: 0, order: 0, status: "active" },
+      });
+    }
+    const ev = { id: event.id, dateTime: moved3, currentGameId: game3.id };
+    const h1 = { id: history1.id, dateTime: w1, teamsSnapshot: louSnapshot };
+    expect(await isSettledGameParticipant({ sessionUser: { id: anaUser.id, name: "Ana" }, event: ev, latestHistory: h1 })).toBe(false);
+    expect(await isSettledGameParticipant({ sessionUser: { id: louUser.id, name: "Lou" }, event: ev, latestHistory: h1 })).toBe(true);
+    expect(await isSettledGameParticipant({ sessionUser: { id: eveUser.id, name: "Eve" }, event: ev, latestHistory: h1 })).toBe(false);
+    // Week 2 still resolves its own Game at its own time.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: eveUser.id, name: "Eve" }, event: ev,
+      latestHistory: { id: history2.id, dateTime: w2, teamsSnapshot: ghostSnapshot },
+    })).toBe(true);
+    const mvp1 = await (await getMvp(ctx({ id: event.id, historyId: history1.id }))).json();
+    expect(mvp1.participants.map((p: { name: string }) => p.name)).toEqual(["Lou", "Max"]);
+    signIn({ id: anaUser.id, name: "Ana" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(403);
+    const anaList = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(anaList.data.find((e: { id: string }) => e.id === history1.id).viewerCanEdit).toBe(false);
+    signIn({ id: louUser.id, name: "Lou" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(200);
+  });
+
+  it("the immediate next played Game re-timed before its predecessor is not adopted there", async () => {
+    const t0 = new Date(kickoff.getTime() - 60 * day);
+    const w1 = kickoff;
+    const w2 = new Date(w1.getTime() + 7 * day);
+    const moved2 = new Date(w1.getTime() - 3_600_000);
+    const owner = await prisma.user.create({ data: { id: "owner-bwdtheft2", name: "Olga", email: "obt2@test" } });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-bwdtheft2", name: "Ana", email: "abt2@test" } });
+    const louUser = await prisma.user.create({ data: { id: "u-lou-bwdtheft2", name: "Lou", email: "lbt2@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Backward theft played", location: "Pitch", ownerId: owner.id, isRecurring: true, mvpEnabled: true,
+        dateTime: moved2, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history1 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: w1, status: "played", scoreOne: 0, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: louSnapshot, createdAt: t0,
+      },
+    });
+    // Week 2's Game (created after week 1 existed), played, then re-timed
+    // to before week 1.
+    const game2 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: moved2, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", createdAt: at(t0, day),
+      },
+    });
+    const history2 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: w2, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: ghostSnapshot, createdAt: at(t0, 10 * day),
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game2.id } });
+    const [ana, bob] = await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Lou", userId: louUser.id } }),
+    ]);
+    for (const [ep, team] of [[ana.id, "Foxes"], [bob.id, "Lions"]] as const) {
+      await prisma.gameParticipant.create({
+        data: { gameId: game2.id, eventPlayerId: ep, team, slot: 0, order: 0, status: "active" },
+      });
+    }
+    const ev = { id: event.id, dateTime: moved2, currentGameId: game2.id };
+    const h1 = { id: history1.id, dateTime: w1, teamsSnapshot: louSnapshot };
+    expect(await isSettledGameParticipant({ sessionUser: { id: anaUser.id, name: "Ana" }, event: ev, latestHistory: h1 })).toBe(false);
+    expect(await isSettledGameParticipant({ sessionUser: { id: louUser.id, name: "Lou" }, event: ev, latestHistory: h1 })).toBe(true);
+    // Week 2 itself still resolves the re-timed Game as the current Game.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: anaUser.id, name: "Ana" }, event: ev,
+      latestHistory: { id: history2.id, dateTime: w2, teamsSnapshot: ghostSnapshot },
+    })).toBe(true);
+    const mvp1 = await (await getMvp(ctx({ id: event.id, historyId: history1.id }))).json();
+    expect(mvp1.participants.map((p: { name: string }) => p.name)).toEqual(["Lou", "Max"]);
+    const mvp2 = await (await getMvp(ctx({ id: event.id, historyId: history2.id }))).json();
+    expect(mvp2.participants.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bob"]);
+    signIn({ id: anaUser.id, name: "Ana" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(403);
+    const anaList = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(anaList.data.find((e: { id: string }) => e.id === history1.id).viewerCanEdit).toBe(false);
+    expect(anaList.data.find((e: { id: string }) => e.id === history2.id).viewerCanEdit).toBe(true);
+  });
+});
+
+describe("snapshot-only by-id self-vote through an unlinked legacy Player row (blocker 3)", () => {
+  it("refuses the voter's own unlinked Player id by-id while teammates may vote it", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-snapself", name: "Olga", email: "oss@test" } });
+    const samUser = await prisma.user.create({ data: { id: "u-sam-snapself", name: "Sam A", email: "sss@test" } });
+    const kimUser = await prisma.user.create({ data: { id: "u-kim-snapself", name: "Kim", email: "kss@test" } });
+    const next = new Date(Date.now() + 5 * 86_400_000);
+    const event = await prisma.event.create({
+      data: {
+        title: "Snapshot only by-id self vote", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: next, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Sam", order: 0 }, { name: "Kim", order: 1 }] },
+          { team: "Lions", players: [{ name: "Lou", order: 0 }] },
+        ]),
+      },
+    });
+    const nextGame = await prisma.game.create({
+      data: { eventId: event.id, dateTime: next, status: "upcoming", teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: nextGame.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Sam", userId: samUser.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Kim", userId: kimUser.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Lou" } });
+    const samPlayer = await prisma.player.create({ data: { eventId: event.id, name: "Sam", userId: null } });
+
+    signIn({ id: samUser.id, name: "Sam A" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForPlayerId: samPlayer.id }))).status).toBe(400);
+    expect(await prisma.mvpVote.count({ where: { gameHistoryId: history.id } })).toBe(0);
+    signIn({ id: kimUser.id, name: "Kim" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForPlayerId: samPlayer.id }))).status).toBe(200);
+    signIn({ id: samUser.id, name: "Sam A" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Kim" }))).status).toBe(200);
+  });
+});
+
+describe("hasVoted after a successful vote with an unlinked legacy Player row (blocker 4)", () => {
+  it("reports true on both readers for Ana while her case-variant namesake stays false", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-hv", name: "Olga", email: "ohv@test" } });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-hv", name: "Ana", email: "ahv@test" } });
+    const samUser = await prisma.user.create({ data: { id: "u-sam-hv", name: "Sam A", email: "shv@test" } });
+    const samUpperUser = await prisma.user.create({ data: { id: "u-samupper-hv", name: "Sam B", email: "suhv@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Has voted legacy", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: null,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0 },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const [ana, bob, sam, samUpper] = await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Sam", userId: samUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: samUpperUser.id } }),
+    ]);
+    for (const [ep, team, slot] of [[ana.id, "Foxes", 0], [bob.id, "Lions", 0], [sam.id, "Foxes", 1], [samUpper.id, "Lions", 1]] as const) {
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep, team, slot, order: slot, status: "active" },
+      });
+    }
+    await prisma.player.create({ data: { eventId: event.id, name: "Ana", userId: null } });
+
+    signIn({ id: anaUser.id, name: "Ana" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Bob" }))).status).toBe(200);
+    expect((await (await getMvp(ctx({ id: event.id, historyId: history.id }))).json()).hasVoted).toBe(true);
+    const anaList = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(anaList.data.find((e: { id: string }) => e.id === history.id).mvp.hasVoted).toBe(true);
+    const status = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(status.myMvpComplete).toBe(true);
+
+    // Sam votes; his case-variant namesake SAM has not.
+    signIn({ id: samUser.id, name: "Sam A" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Bob" }))).status).toBe(200);
+    signIn({ id: samUpperUser.id, name: "Sam B" });
+    expect((await (await getMvp(ctx({ id: event.id, historyId: history.id }))).json()).hasVoted).toBe(false);
+    const upperList = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(upperList.data.find((e: { id: string }) => e.id === history.id).mvp.hasVoted).toBe(false);
+  });
+});
+
+describe("post-game banner for an undrawn namesake with a legacy Player row (blocker 5)", () => {
+  it("leaves viewerTeam null for undrawn SAM whose linked legacy row is spelled Sam", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-bannerundrawn", name: "Olga", email: "obu@test" } });
+    const samUser = await prisma.user.create({ data: { id: "u-sam-bu", name: "Sam A", email: "sbu@test" } });
+    const samUpperUser = await prisma.user.create({ data: { id: "u-samupper-bu", name: "Sam B", email: "subu@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Banner undrawn legacy", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: null,
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0 },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const sam = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Sam", userId: samUser.id } });
+    const samUpper = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: samUpperUser.id } });
+    const kim = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Kim" } });
+    for (const [ep, team, slot] of [[sam.id, "Foxes", 0], [samUpper.id, null, 1], [kim.id, "Lions", 0]] as const) {
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep, team, slot, order: slot, status: "active" },
+      });
+    }
+    // The legacy row a case rename leaves behind, linked to SAM's account.
+    await prisma.player.create({ data: { eventId: event.id, name: "Sam", userId: samUpperUser.id } });
+
+    signIn({ id: samUpperUser.id, name: "Sam B" });
+    const undrawn = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(undrawn.isPlayer).toBe(false);
+    expect(undrawn.viewerTeam).toBeNull();
+    signIn({ id: samUser.id, name: "Sam A" });
+    const drawn = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(drawn.isPlayer).toBe(true);
+    expect(drawn.viewerTeam).toBe(0);
   });
 });

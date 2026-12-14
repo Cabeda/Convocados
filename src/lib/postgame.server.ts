@@ -288,26 +288,21 @@ export async function computePostGameStatus(
 
       // Personal task: has THIS user voted?
       if (isPlayer && session?.user && viewerPlayer) {
-        let viewerVoted: boolean;
         const userPlayers = await prisma.player.findMany({
           where: { eventId: event.id, userId: session.user.id },
           select: { id: true },
         });
-        if (userPlayers.length > 0) {
-          const existing = await prisma.mvpVote.findFirst({
-            where: { gameHistoryId: latestHistory.id, voterPlayerId: { in: userPlayers.map((p) => p.id) } },
-            select: { id: true },
-          });
-          viewerVoted = !!existing;
-        } else {
-          // No Player record — mvp-vote stores the key under the linked
-          // EventPlayer's name, not the account's self-editable User.name.
-          const existing = await prisma.mvpVote.findFirst({
-            where: { gameHistoryId: latestHistory.id, voterPlayerId: `name:${viewerPlayer.name}` },
-            select: { id: true },
-          });
-          viewerVoted = !!existing;
-        }
+        // mvp-vote stores this voter under a linked Player id, or under
+        // the linked EventPlayer's name when they have no Player row —
+        // check both keys, the same keys the ballot readers check.
+        const existing = await prisma.mvpVote.findFirst({
+          where: {
+            gameHistoryId: latestHistory.id,
+            voterPlayerId: { in: [...userPlayers.map((p) => p.id), `name:${viewerPlayer.name}`] },
+          },
+          select: { id: true },
+        });
+        const viewerVoted = !!existing;
         // After 24h the banner stops nagging even without a vote (same
         // ceiling as bannerMvpComplete); voting itself stays open on history.
         myMvpComplete = viewerVoted || hoursSinceGameEnd >= 24;
@@ -503,7 +498,7 @@ export async function computePostGameStatus(
     // (SAM) would otherwise be dropped in favour of the legacy row's (Sam)
     // and the exact team match could never fire. An undrawn namesake has no
     // settled row, so nothing is added for them.
-    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerPlayer ? [viewerPlayer.name, ...viewerNames] : viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false) : null,
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerPlayer ? [viewerPlayer.name, ...viewerNames] : viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false, !!viewerPlayer) : null,
     lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };
@@ -537,12 +532,18 @@ function viewerTeamIndex(
   names: readonly string[],
   playedNames: readonly string[] = [],
   fromGame = false,
+  hasSettledRow = false,
 ): 0 | 1 | null {
   if (!teams) return null;
   if (!fromGame) {
     const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
     return idx === 0 || idx === 1 ? idx : null;
   }
+  // On a durable Game only the settled (drawn) row places the viewer: a
+  // legacy Player spelling linked to an undrawn namesake (Sam for SAM)
+  // would otherwise exact-match the drawn player's side while `isPlayer`
+  // says the viewer did not play.
+  if (!hasSettledRow) return null;
   const exactIdx = teams.findIndex((team) => team.players.some((p) => names.includes(p)));
   if (exactIdx === 0 || exactIdx === 1) return exactIdx;
   if (!names.some((n) => playedNames.includes(n))) return null;

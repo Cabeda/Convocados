@@ -437,6 +437,113 @@ describe("GET /api/me/stats", () => {
     expect(body.events.find((e: any) => e.eventId === event2.id)?.mvpAwards).toBe(0);
   });
 
+  it("does not award a linked namesake for votes naming an unlinked drawn player", async () => {
+    const user = await seedUser("user-stats-unlinked");
+    // Spelling 1: drawn player is only an unlinked legacy Player "Sam";
+    // the stats viewer is the distinct linked namesake "SAM".
+    const eventA = await seedEvent("evt-stats-unlinked-a", "Unlinked drawn Sam");
+    await prisma.playerRating.create({
+      data: {
+        eventId: eventA.id, userId: user.id, name: "SAM",
+        rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: eventA.id, name: "SAM", userId: user.id } });
+    await prisma.player.create({ data: { eventId: eventA.id, name: "Sam", userId: null } });
+    const historyA = await prisma.gameHistory.create({
+      data: { eventId: eventA.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B" },
+    });
+    for (const voter of ["voter-a1", "voter-a2"]) {
+      await prisma.mvpVote.create({
+        data: {
+          gameHistoryId: historyA.id, voterPlayerId: voter, voterName: "Voter",
+          votedForPlayerId: "name:Sam", votedForName: "Sam",
+        },
+      });
+    }
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: historyA.id, voterPlayerId: "voter-bob-a", voterName: "Bob Voter",
+        votedForPlayerId: "bob-id-a", votedForName: "Bob",
+      },
+    });
+
+    // Mirror: linked "Sam" is the stats viewer; the drawn player is the
+    // undrawn-viewer's namesake "SAM" with no linked row.
+    const eventB = await seedEvent("evt-stats-unlinked-b", "Unlinked drawn SAM");
+    await prisma.playerRating.create({
+      data: {
+        eventId: eventB.id, userId: user.id, name: "Sam",
+        rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: eventB.id, name: "Sam", userId: user.id } });
+    await prisma.eventPlayer.create({ data: { eventId: eventB.id, name: "SAM", userId: null } });
+    const historyB = await prisma.gameHistory.create({
+      data: { eventId: eventB.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B" },
+    });
+    for (const voter of ["voter-b1", "voter-b2"]) {
+      await prisma.mvpVote.create({
+        data: {
+          gameHistoryId: historyB.id, voterPlayerId: voter, voterName: "Voter",
+          votedForPlayerId: "name:SAM", votedForName: "SAM",
+        },
+      });
+    }
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: historyB.id, voterPlayerId: "voter-bob-b", voterName: "Bob Voter",
+        votedForPlayerId: "bob-id-b", votedForName: "Bob",
+      },
+    });
+
+    // Merging variant: viewer is linked "SAM"; the drawn "Sam" exists only
+    // as an unlinked legacy Player voted for by that Player's id.
+    const eventC = await seedEvent("evt-stats-unlinked-c", "Unlinked Sam by id");
+    await prisma.playerRating.create({
+      data: {
+        eventId: eventC.id, userId: user.id, name: "SAM",
+        rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: eventC.id, name: "SAM", userId: user.id } });
+    const samPlayerC = await prisma.player.create({ data: { eventId: eventC.id, name: "Sam", userId: null } });
+    const historyC = await prisma.gameHistory.create({
+      data: { eventId: eventC.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B" },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: historyC.id, voterPlayerId: "voter-c1", voterName: "Voter",
+        votedForPlayerId: samPlayerC.id, votedForName: "Sam",
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: historyC.id, voterPlayerId: "voter-c2", voterName: "Voter",
+        votedForPlayerId: "name:SAM", votedForName: "SAM",
+      },
+    });
+    for (const voter of ["voter-bob-c1", "voter-bob-c2"]) {
+      await prisma.mvpVote.create({
+        data: {
+          gameHistoryId: historyC.id, voterPlayerId: voter, voterName: "Bob Voter",
+          votedForPlayerId: "bob-id-c", votedForName: "Bob",
+        },
+      });
+    }
+
+    vi.mocked(authenticateRequest).mockResolvedValue(null);
+    vi.mocked(getSession).mockResolvedValue({ user: { id: user.id, name: user.name } } as any);
+
+    const res = await GET(ctx());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.summary.totalMvpAwards).toBe(0);
+    for (const ev of [eventA, eventB, eventC]) {
+      expect(body.events.find((e: any) => e.eventId === ev.id)?.mvpAwards).toBe(0);
+    }
+  });
+
   it("fetches user name from db when session has no name", async () => {
     const user = await seedUser();
     vi.mocked(authenticateRequest).mockResolvedValue(null);

@@ -161,15 +161,19 @@ export async function buildMvpSummaries(
       let voterIds = sessionPlayerIds;
       if (voterIds.length === 0) {
         // Ballot-scoped: SAM must not inherit Sam's Player votes when only
-        // Sam has a legacy Player row.
+        // Sam has a legacy Player row. A resolved row counts only when it
+        // is linked to this viewer — an unlinked same-named legacy row is
+        // never the stored voter id.
         const player = resolveBallotName(names, viewerPlayer.name, players, eventPlayers);
-        if (player) voterIds = [player.id];
+        if (player?.userId === sessionUserId) voterIds = [player.id];
       }
-      if (voterIds.length > 0) {
-        hasVoted = votes.some((v) => voterIds.includes(v.voterPlayerId));
-      } else {
-        hasVoted = votes.some((v) => v.voterPlayerId === `name:${viewerPlayer.name}`);
-      }
+      // The vote endpoint stores a voter with no linked Player row under
+      // `name:{settled name}`; check that key alongside any linked ids so
+      // an unlinked same-named row cannot shadow a vote just cast (the
+      // banner reads the same key).
+      hasVoted = votes.some(
+        (v) => voterIds.includes(v.voterPlayerId) || v.voterPlayerId === `name:${viewerPlayer.name}`,
+      );
     }
 
     result.set(e.id, {

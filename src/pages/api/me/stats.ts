@@ -9,7 +9,7 @@ import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
 import { activeSeasonWhere } from "../../../lib/stakesPreview.server";
 import { getSeasonRankPayload } from "../../../lib/seasonRank.server";
 import { tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
-import { normalizeName } from "../../../lib/snapshotParticipants";
+import { normalizeName, resolveBallotName } from "../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ request }) => {
   // Support both OAuth bearer tokens and session cookies
@@ -99,9 +99,13 @@ export const GET: APIRoute = async ({ request }) => {
   // the ballot spelling (`SAM`), and both are the same renamed player when
   // the rows link to one account. Keying by the stored name alone splits
   // that tally 1+1; keying by lowercase would merge a genuinely distinct
-  // Sam/SAM pair on different accounts. So: the id's own linked row first,
-  // then an exact-name linked row, then a unique normalized linked row —
-  // mirroring `resolveBallotName` — and only then the stored name.
+  // Sam/SAM pair on different accounts. So, mirroring `resolveBallotName`:
+  // the vote's own id row decides and never falls through to a namesake
+  // when it exists unlinked; names resolve exact-case first, then a
+  // normalized row only when it is unique over ALL rows and the
+  // counterpart table's exact row links to the same account. A vote a row
+  // names but no linked row claims stays name-keyed and blocked — its
+  // lowercase name must not award a linked case-variant namesake.
   type StatRow = { id: string; name: string; userId: string | null };
   const statRowsByEvent = new Map<string, { players: StatRow[]; eventPlayers: StatRow[] }>();
   if (allEventIds.length > 0) {
@@ -126,33 +130,36 @@ export const GET: APIRoute = async ({ request }) => {
       statRowsByEvent.set(row.eventId, bucket);
     }
   }
-  const canonicalVote = (v: (typeof mvpVotes)[number]): { key: string; userId?: string } => {
+  const canonicalVote = (v: (typeof mvpVotes)[number]): { key: string; userId?: string; blocked?: boolean } => {
     const fallback = { key: `name:${v.votedForName}` };
     const rows = statRowsByEvent.get(v.gameHistory.eventId);
     if (!rows) return fallback;
-    const byPlayerId = rows.players.find((r) => r.id === v.votedForPlayerId);
-    if (byPlayerId?.userId) return { key: `user:${byPlayerId.userId}`, userId: byPlayerId.userId };
-    const byEventPlayerId = rows.eventPlayers.find((r) => r.id === v.votedForPlayerId);
-    if (byEventPlayerId?.userId) return { key: `user:${byEventPlayerId.userId}`, userId: byEventPlayerId.userId };
+    if (!v.votedForPlayerId.startsWith("name:")) {
+      const idRow = rows.players.find((r) => r.id === v.votedForPlayerId)
+        ?? rows.eventPlayers.find((r) => r.id === v.votedForPlayerId);
+      if (idRow) {
+        if (idRow.userId) return { key: `user:${idRow.userId}`, userId: idRow.userId };
+        return { ...fallback, blocked: true };
+      }
+    }
     const nameVote = v.votedForPlayerId.startsWith("name:") ? v.votedForPlayerId.slice(5) : v.votedForName;
-    const allRows = [...rows.players, ...rows.eventPlayers];
-    const exactUsers = new Set(
-      allRows.filter((r) => r.name === nameVote && r.userId).map((r) => r.userId as string),
+    const resolved = [
+      resolveBallotName([nameVote], nameVote, rows.players, rows.eventPlayers),
+      resolveBallotName([nameVote], nameVote, rows.eventPlayers, rows.players),
+    ].filter((r) => r !== undefined);
+    const linkedUsers = new Set(
+      resolved.filter((r) => r.userId).map((r) => r.userId as string),
     );
-    if (exactUsers.size === 1) {
-      const [linkedUserId] = exactUsers;
+    if (linkedUsers.size === 1) {
+      const [linkedUserId] = linkedUsers;
       return { key: `user:${linkedUserId}`, userId: linkedUserId };
     }
-    const normalizedUsers = new Set(
-      allRows.filter((r) => normalizeName(r.name) === normalizeName(nameVote) && r.userId).map((r) => r.userId as string),
-    );
-    if (normalizedUsers.size === 1) {
-      const [linkedUserId] = normalizedUsers;
-      return { key: `user:${linkedUserId}`, userId: linkedUserId };
-    }
-    return fallback;
+    if (resolved.length > 0) return { ...fallback, blocked: true };
+    const hasNormalizedMatch = [...rows.players, ...rows.eventPlayers]
+      .some((r) => normalizeName(r.name) === normalizeName(nameVote));
+    return hasNormalizedMatch ? { ...fallback, blocked: true } : fallback;
   };
-  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string; userId?: string }>>();
+  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string; userId?: string; blocked?: boolean }>>();
   for (const v of mvpVotes) {
     const gameId = v.gameHistoryId;
     if (!votesByGame.has(gameId)) votesByGame.set(gameId, new Map());
@@ -163,7 +170,7 @@ export const GET: APIRoute = async ({ request }) => {
     if (existing) {
       existing.count++;
     } else {
-      gameTally.set(canonical.key, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId, userId: canonical.userId });
+      gameTally.set(canonical.key, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId, userId: canonical.userId, blocked: canonical.blocked });
     }
   }
 
@@ -253,7 +260,9 @@ export const GET: APIRoute = async ({ request }) => {
       // the name comparison remains only for votes no row resolves.
       const isMine = mvp.userId
         ? mvp.userId === userId
-        : !!playerName && mvp.name.toLowerCase() === playerName.toLowerCase();
+        : mvp.blocked
+          ? false
+          : !!playerName && mvp.name.toLowerCase() === playerName.toLowerCase();
       if (isMine) {
         totalMvpAwards++;
         mvpAwardsByEvent.set(mvp.eventId, (mvpAwardsByEvent.get(mvp.eventId) ?? 0) + 1);

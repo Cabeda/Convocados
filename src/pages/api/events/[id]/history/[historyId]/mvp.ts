@@ -61,35 +61,15 @@ export const GET: APIRoute = async ({ params, request }) => {
         select: { id: true },
       });
       playerIds = userPlayers.map((p) => p.id);
-
-      if (playerIds.length === 0) {
-        const playerByName = await prisma.player.findFirst({
-          where: { eventId: params.id, name: voterEventPlayer.name },
-          select: { id: true },
-        });
-        if (playerByName) playerIds = [playerByName.id];
-      }
     }
 
     if (voterEventPlayer) {
-      if (playerIds.length > 0) {
-        const existingVote = await prisma.mvpVote.findFirst({
-          where: {
-            gameHistoryId: history.id,
-            voterPlayerId: { in: playerIds },
-          },
-        });
-        hasVoted = !!existingVote;
-      } else {
-        // Participant with no Player record — check name-based vote
-        const existingVote = await prisma.mvpVote.findFirst({
-          where: {
-            gameHistoryId: history.id,
-            voterPlayerId: `name:${voterEventPlayer.name}`,
-          },
-        });
-        hasVoted = !!existingVote;
-      }
+      // The vote endpoint stores this voter under a linked Player id, or
+      // under `name:{settled name}` when they have no linked Player row —
+      // never under an unlinked same-named legacy row, so that id must not
+      // shadow the name key (the banner already checks the name key).
+      const voterIds = [...playerIds, `name:${voterEventPlayer.name}`];
+      hasVoted = votes.some((v) => voterIds.includes(v.voterPlayerId));
     } else {
       hasVoted = null;
     }
