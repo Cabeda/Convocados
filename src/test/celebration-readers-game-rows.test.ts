@@ -3557,3 +3557,195 @@ describe("re-voting after a merge deletes the voter's Player row (blocker 3)", (
     expect(ballot.participants.find((p: { name: string }) => p.name === "Kim").voteCount).toBe(0);
   });
 });
+
+describe("snapshot bridge disambiguates unlinked guest rows (finding 1)", () => {
+  it("refuses linked SAM when an unlinked guest Sam shares the snapshot name", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-guestsam", name: "Olga", email: "ogs@test" } });
+    const samUpperUser = await prisma.user.create({ data: { id: "u-samupper-guestsam", name: "Sam B", email: "sugs@test" } });
+    const maxUser = await prisma.user.create({ data: { id: "u-max-guestsam", name: "Max", email: "mgs@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Guest bridge", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Sam", order: 0 }] },
+          { team: "Lions", players: [{ name: "Max", order: 0 }] },
+        ]),
+      },
+    });
+    const [, samUpper] = await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Sam" } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: samUpperUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Max", userId: maxUser.id } }),
+    ]);
+    const ev = { id: event.id, dateTime: kickoff, currentGameId: null };
+    const h = { id: history.id, dateTime: kickoff, teamsSnapshot: history.teamsSnapshot };
+    expect(await isSettledGameParticipant({ sessionUser: { id: samUpperUser.id, name: "Sam B" }, event: ev, latestHistory: h })).toBe(false);
+    expect(await settledGamePlayer({ sessionUser: { id: samUpperUser.id, name: "Sam B" }, event: ev, latestHistory: h })).toBeNull();
+    expect((await settledGameEditorsByOccurrence([{ key: history.id, event: ev, latestHistory: h }], samUpperUser.id)).get(history.id)).toBe(false);
+    expect((await settledGameEligibleVotersByOccurrence([{ key: history.id, event: ev, latestHistory: h }])).get(history.id)).toBe(1);
+
+    signIn({ id: samUpperUser.id, name: "Sam B" });
+    const list = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(list.data.find((e: { id: string }) => e.id === history.id).viewerCanEdit).toBe(false);
+    expect((await patchHistory(ctx({ id: event.id, historyId: history.id }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(403);
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Max" }))).status).toBe(403);
+    void samUpper;
+  });
+
+  it("still seats the renamed-only viewer when no other sam-normalized row exists", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-guestrename", name: "Olga", email: "ogr@test" } });
+    const samUpperUser = await prisma.user.create({ data: { id: "u-samupper-guestrename", name: "Sam C", email: "sugr@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Guest rename only", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Sam", order: 0 }] },
+          { team: "Lions", players: [{ name: "Max", order: 0 }] },
+        ]),
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: samUpperUser.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Max" } });
+    const ev = { id: event.id, dateTime: kickoff, currentGameId: null };
+    const h = { id: history.id, dateTime: kickoff, teamsSnapshot: history.teamsSnapshot };
+    expect(await isSettledGameParticipant({ sessionUser: { id: samUpperUser.id, name: "Sam C" }, event: ev, latestHistory: h })).toBe(true);
+  });
+});
+
+describe("merge of two identities that both voted keeps one vote (finding 2)", () => {
+  for (const sourceForm of ["playerId", "name"] as const) {
+    it(`drops the source vote when the target voted under its Player id (source ${sourceForm})`, async () => {
+      const owner = await prisma.user.create({ data: { id: `owner-both-${sourceForm}`, name: "Olga", email: `ob-${sourceForm}@test` } });
+      const anaUser = await prisma.user.create({ data: { id: `u-ana-both-${sourceForm}`, name: "Ana", email: `ab-${sourceForm}@test` } });
+      const anaBUser = await prisma.user.create({ data: { id: `u-anab-both-${sourceForm}`, name: "Ana B", email: `abb-${sourceForm}@test` } });
+      const event = await prisma.event.create({
+        data: {
+          title: `Both voted ${sourceForm}`, location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+          dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+        },
+      });
+      const history = await prisma.gameHistory.create({
+        data: {
+          eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+          teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: null,
+        },
+      });
+      const game = await prisma.game.create({
+        data: {
+          createdAt: new Date(history.createdAt.getTime() - 86_400_000), eventId: event.id,
+          dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        },
+      });
+      await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+      const [ana, anaB, bob, kim] = await Promise.all([
+        prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } }),
+        prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana B", userId: anaBUser.id } }),
+        prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } }),
+        prisma.eventPlayer.create({ data: { eventId: event.id, name: "Kim" } }),
+      ]);
+      for (const [ep, team, slot] of [[ana.id, "Foxes", 0], [anaB.id, "Lions", 0], [bob.id, "Foxes", 1], [kim.id, "Lions", 1]] as const) {
+        await prisma.gameParticipant.create({
+          data: { gameId: game.id, eventPlayerId: ep, team, slot, order: slot, status: "active" },
+        });
+      }
+      await prisma.player.create({ data: { eventId: event.id, name: "Ana B", userId: anaBUser.id } });
+      if (sourceForm === "playerId") {
+        await prisma.player.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+      }
+
+      signIn({ id: anaBUser.id, name: "Ana B" });
+      expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Bob" }))).status).toBe(200);
+      signIn({ id: anaUser.id, name: "Ana" });
+      expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Kim" }))).status).toBe(200);
+      if (sourceForm === "name") {
+        await prisma.player.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+      }
+      const before = await prisma.mvpVote.findMany({ where: { gameHistoryId: history.id } });
+      expect(before).toHaveLength(2);
+
+      await mergePlayerIdentity(prisma, event.id, "Ana", "Ana B", anaBUser.id);
+      const rows = await prisma.mvpVote.findMany({ where: { gameHistoryId: history.id } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].votedForName).toBe("Bob");
+      const ballot = await (await getMvp(ctx({ id: event.id, historyId: history.id }))).json();
+      expect(ballot.totalVotes).toBe(1);
+      expect(ballot.participants.find((p: { name: string }) => p.name === "Bob").voteCount).toBe(1);
+      expect(ballot.participants.find((p: { name: string }) => p.name === "Kim").voteCount).toBe(0);
+    });
+  }
+});
+
+describe("snapshot-only banner does not place a refused namesake (finding 3)", () => {
+  it("leaves viewerTeam null for SAM while exact Sam and the renamed-only viewer keep their side", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-snapbanner", name: "Olga", email: "osbn@test" } });
+    const samUser = await prisma.user.create({ data: { id: "u-sam-snapbanner", name: "Sam A", email: "ssbn@test" } });
+    const samUpperUser = await prisma.user.create({ data: { id: "u-samupper-snapbanner", name: "Sam B", email: "subsn@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Snapshot banner namesake", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Sam", order: 0 }] },
+          { team: "Lions", players: [{ name: "Kim", order: 0 }] },
+        ]),
+      },
+    });
+    await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Sam", userId: samUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: samUpperUser.id } }),
+    ]);
+
+    signIn({ id: samUpperUser.id, name: "Sam B" });
+    const samUpperStatus = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(samUpperStatus.isPlayer).toBe(false);
+    expect(samUpperStatus.viewerTeam).toBeNull();
+    signIn({ id: samUser.id, name: "Sam A" });
+    const samStatus = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(samStatus.isPlayer).toBe(true);
+    expect(samStatus.viewerTeam).toBe(0);
+
+    const renameOwner = await prisma.user.create({ data: { id: "owner-snapbannerrename", name: "Olga", email: "osbr@test" } });
+    const renameUser = await prisma.user.create({ data: { id: "u-samupper-snapbannerrename", name: "Sam C", email: "subsr@test" } });
+    const renameEvent = await prisma.event.create({
+      data: {
+        title: "Snapshot banner renamed only", location: "Pitch", ownerId: renameOwner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: renameEvent.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Sam", order: 0 }] },
+          { team: "Lions", players: [{ name: "Kim", order: 0 }] },
+        ]),
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: renameEvent.id, name: "SAM", userId: renameUser.id } });
+    signIn({ id: renameUser.id, name: "Sam C" });
+    const renamedStatus = await (await getPostGameStatus(ctx({ id: renameEvent.id }))).json();
+    expect(renamedStatus.isPlayer).toBe(true);
+    expect(renamedStatus.viewerTeam).toBe(0);
+  });
+});

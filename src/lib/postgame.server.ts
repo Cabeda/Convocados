@@ -235,6 +235,15 @@ export async function computePostGameStatus(
   // Display fields (viewerTeam, settled share) still read the names the account
   // is known by; only who may ACT is decided by the linked EventPlayer above.
   const viewerNames = session?.user ? await viewerNamesFor(event.id, session.user.id, session.user.name, light) : [];
+  // The snapshot-only name fallback is for viewers with no linked identity
+  // row in the event (legacy/residue data); an account with a linked
+  // EventPlayer or Player row is placed only by the bridge's settled row, so
+  // an undrawn namesake never inherits the snapshot player's team.
+  const viewerIdentityCount = session?.user && !viewerPlayer
+    ? (await prisma.eventPlayer.count({ where: { eventId: event.id, userId: session.user.id } }))
+      + (await prisma.player.count({ where: { eventId: event.id, userId: session.user.id } }))
+    : 0;
+  const allowSnapshotNameFallback = !!session?.user && !viewerPlayer && viewerIdentityCount === 0;
   const lineup = latestHistory
     ? await occurrenceRoster(event.id, {
         // The banner resolves the occurrence like the voter seat does: the
@@ -507,7 +516,7 @@ export async function computePostGameStatus(
     // and matching any listed name would place SAM on Sam's side when both
     // are drawn. Only the settled spelling places the viewer. An undrawn
     // namesake has no settled row, so nothing is added for them.
-    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false, viewerPlayer?.name ?? null) : null,
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false, viewerPlayer?.name ?? null, allowSnapshotNameFallback) : null,
     lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };
@@ -544,6 +553,7 @@ function viewerTeamIndex(
   playedNames: readonly string[] = [],
   fromGame = false,
   settledName: string | null = null,
+  allowSnapshotNameFallback = false,
 ): 0 | 1 | null {
   if (!teams) return null;
   if (settledName) {
@@ -558,7 +568,7 @@ function viewerTeamIndex(
     });
     return matches.length === 1 && (matches[0] === 0 || matches[0] === 1) ? matches[0] : null;
   }
-  if (!fromGame) {
+  if (!fromGame && allowSnapshotNameFallback) {
     const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
     return idx === 0 || idx === 1 ? idx : null;
   }

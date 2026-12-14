@@ -554,16 +554,16 @@ async function settledGameEventPlayer(
   // Legacy rows with no durable link: match the frozen roster names to a row
   // this account is linked to (EventPlayer, or the legacy roster Player), then
   // trust only that row's userId — never the self-editable User.name.
-  // Every linked row in the event, not just the viewer's: the bridge is
-  // exact-case first, and only the event's rows show whether an exact row
-  // for the snapshot name belongs to another account.
+  // Every row in the event, linked or not: the bridge is exact-case first,
+  // and only the event's rows — including unlinked guest rows — show whether
+  // an exact row for the snapshot name belongs to another identity.
   const [eventPlayers, players] = await Promise.all([
     prisma.eventPlayer.findMany({
-      where: { eventId: event.id, userId: { not: null } },
+      where: { eventId: event.id },
       select: { id: true, name: true, userId: true },
     }),
     prisma.player.findMany({
-      where: { eventId: event.id, userId: { not: null } },
+      where: { eventId: event.id },
       select: { id: true, name: true, userId: true },
     }),
   ]);
@@ -849,11 +849,11 @@ async function settledOccurrenceRosters(
         })
       : Promise.resolve([] as Array<{ id: string; payerEventPlayer: { userId: string | null } | null }>),
     prisma.eventPlayer.findMany({
-      where: { eventId: { in: eventIds }, userId: { not: null } },
+      where: { eventId: { in: eventIds } },
       select: { eventId: true, id: true, name: true, userId: true },
     }),
     prisma.player.findMany({
-      where: { eventId: { in: eventIds }, userId: { not: null } },
+      where: { eventId: { in: eventIds } },
       select: { eventId: true, id: true, name: true, userId: true },
     }),
   ]);
@@ -880,9 +880,8 @@ async function settledOccurrenceRosters(
     list.push({ id: p.id, name: p.name, userId: p.userId, kind: "player" });
     linkedByEvent.set(p.eventId, list);
   }
-  // The bridge reads the event's linked rows for every account (the loads
-  // above are already linked-only), so its exact-first rule can see an
-  // exact row belonging to another account.
+  // The bridge reads every row in the event (including unlinked guests), so
+  // its exact-first rule can see an exact row belonging to another identity.
   const eventRowsByEvent = linkedByEvent;
   const paymentUserIdsByGame = new Map<string, Set<string>>();
   for (const row of onRoll) {
