@@ -412,6 +412,7 @@
     <string name="mvp_elo">MVP ELO</string>
     <string name="elo_ratings">ELO ratings</string>
     <string name="hide_elo_teams">Hide ELO in teams</string>
+    <string name="hide_elo_teams_desc">Ratings stay visible to the owner and admins</string>
     <string name="split_costs">Split costs</string>
     <string name="password_set">Password set — tap to change/remove</string>
     <string name="set_password">Set password</string>

@@ -430,7 +430,7 @@ const fr: TranslationKeys = {
   balancedTeams: "Équipes équilibrées par ELO",
   balancedTeamsTooltip: "Utiliser les classements ELO pour équilibrer les équipes lors du tirage",
   hideEloInTeams: "Masquer l'ELO dans les équipes",
-  hideEloInTeamsTooltip: "Utiliser l'ELO pour équilibrer les équipes mais masquer les classements dans la vue des équipes",
+  hideEloInTeamsTooltip: "Utiliser l'ELO pour équilibrer les équipes mais masquer les classements aux joueurs dans la vue des équipes (le propriétaire et les administrateurs continuent de les voir)",
   ratings: "Classement de compétence",
   rating: "Rating",
   gamesPlayed: "Matchs",

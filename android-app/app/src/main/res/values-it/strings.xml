@@ -367,6 +367,7 @@
     <string name="mvp_elo">ELO MVP</string>
     <string name="elo_ratings">Classifiche ELO</string>
     <string name="hide_elo_teams">Nascondi ELO nelle squadre</string>
+    <string name="hide_elo_teams_desc">Le valutazioni restano visibili per proprietario e amministratori</string>
     <string name="split_costs">Dividi i costi</string>
     <string name="password_set">Password impostata — tocca per cambiare/rimuovere</string>
     <string name="set_password">Imposta password</string>
