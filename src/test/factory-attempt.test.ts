@@ -26,10 +26,16 @@ let binDir: string;
  * A `gh` that answers `pr view` and fails `pr comment`.
  * `attempts` is how many attempt comments already exist on the Change.
  */
-function stubGh({ attempts = 0, commentExit = 1 }: { attempts?: number; commentExit?: number } = {}) {
-  const comments = Array.from({ length: attempts }, (_, i) => ({
-    body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
-  }));
+function stubGh({ attempts = 0, commentExit = 1, author = "Cabeda", extraComments = [] }: { attempts?: number; commentExit?: number; author?: string; extraComments?: Array<{ body: string; author: { login: string } }> } = {}) {
+  const comments = [
+    ...Array.from({ length: attempts }, (_, i) => ({
+      body: `factory: attempt <review> (${i + 1}/${BUDGET})`,
+      // Ledger markers count only from writer identities since the
+      // author-scoped netAttempts hardening (Mordecai v1.8.0).
+      author: { login: author },
+    })),
+    ...extraComments,
+  ];
   const path = join(binDir, "gh");
   writeFileSync(
     path,
@@ -87,6 +93,81 @@ describe("recording an Attempt", () => {
     const result = runAttempt("1873", "review", "--set");
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("recorded");
+  });
+
+  it("ignores attempt markers from non-writer authors (author-scoped ledger)", () => {
+    stubGh({ attempts: BUDGET + 5, commentExit: 0, author: "visitor-person" });
+    const result = runAttempt("1873", "review", "--set");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Attempt 1 recorded");
+  });
+
+  it("ignores visitor refund markers: a spent budget stays spent", () => {
+    stubGh({
+      attempts: BUDGET,
+      commentExit: 0,
+      extraComments: Array.from({ length: 3 }, () => ({
+        body: "factory:attempt-refund",
+        author: { login: "visitor-person" },
+      })),
+    });
+    const spent = runAttempt("1873", "review");
+    expect(spent.status).toBe(1);
+    expect(spent.stdout).toContain("budget spent");
+    const refunds = spawnSync("node", ["scripts/factory/refund-count.ts"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PR: "1873", GITHUB_REPOSITORY: "example/sports", PATH: `${binDir}:${process.env.PATH}` },
+    });
+    expect(refunds.stdout.trim()).toBe("0");
+  });
+
+  it("counts writer refunds: a spent budget is restored by its own refunds", () => {
+    stubGh({
+      attempts: BUDGET,
+      commentExit: 0,
+      extraComments: Array.from({ length: 2 }, () => ({
+        body: "factory:attempt-refund",
+        author: { login: "Cabeda" },
+      })),
+    });
+    const refunds = spawnSync("node", ["scripts/factory/refund-count.ts"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PR: "1873", GITHUB_REPOSITORY: "example/sports", PATH: `${binDir}:${process.env.PATH}` },
+    });
+    expect(refunds.stdout.trim()).toBe("2");
+    const result = runAttempt("1873", "review");
+    expect(result.status).toBe(0);
+  });
+
+  it("counts the production ledger identities (github-actions and the App master)", () => {
+    // Fix-loop posts markers as github-actions[bot] (GITHUB_TOKEN): spent.
+    stubGh({ attempts: BUDGET, author: "github-actions[bot]" });
+    expect(runAttempt("1873", "review").status).toBe(1);
+    // App master spend alone reads spent (discriminating: if the master
+    // identity stopped counting, this would exit 0 like the visitor case).
+    stubGh({ attempts: BUDGET, author: "convocados-master[bot]" });
+    const masterSpent = runAttempt("1873", "review");
+    expect(masterSpent.status).toBe(1);
+    expect(masterSpent.stdout).toContain("budget spent");
+    // App master spend + its own refunds: refunds restore budget.
+    stubGh({
+      attempts: BUDGET,
+      commentExit: 0,
+      author: "convocados-master[bot]",
+      extraComments: Array.from({ length: 2 }, () => ({
+        body: "factory:attempt-refund",
+        author: { login: "convocados-master[bot]" },
+      })),
+    });
+    const masterRefunds = spawnSync("node", ["scripts/factory/refund-count.ts"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PR: "1873", GITHUB_REPOSITORY: "example/sports", PATH: `${binDir}:${process.env.PATH}` },
+    });
+    expect(masterRefunds.stdout.trim()).toBe("2");
+    expect(runAttempt("1873", "review").status).toBe(0);
   });
 
   it("exits 0 when a normal round is recorded", () => {

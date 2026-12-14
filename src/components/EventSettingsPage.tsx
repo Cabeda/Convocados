@@ -92,6 +92,8 @@ interface EventSettings {
   positionsEnabled: boolean;
   mvpEnabled: boolean;
   mvpEloEnabled: boolean;
+  autoConfirmEnabled: boolean;
+  autoConfirmThreshold: number;
   sport: string;
   isRecurring: boolean;
   durationMinutes: number | null;
@@ -318,6 +320,16 @@ export default function EventSettingsPage({ eventId }: Props) {
   const handleToggleMvpEloEnabled = (v: boolean) => {
     setEvent((e) => e ? { ...e, mvpEloEnabled: v } : e);
     updateSetting("PUT /api/events/{id}/mvp-elo-enabled", { mvpEloEnabled: v });
+  };
+
+  const handleToggleAutoConfirm = (v: boolean) => {
+    setEvent((e) => e ? { ...e, autoConfirmEnabled: v } : e);
+    updateSetting("PUT /api/events/{id}/auto-confirm", { autoConfirmEnabled: v });
+  };
+
+  const handleAutoConfirmThreshold = (v: number, commit = false) => {
+    setEvent((e) => e ? { ...e, autoConfirmThreshold: v } : e);
+    if (commit) updateSetting("PUT /api/events/{id}/auto-confirm", { autoConfirmThreshold: v });
   };
 
   const handleSportChange = (v: string) => {
@@ -717,6 +729,29 @@ export default function EventSettingsPage({ eventId }: Props) {
               label={<Typography variant="body2">{t("positionsEnabled")}</Typography>}
             />
           </Tooltip>
+          {event.isRecurring && (
+            <>
+              <Tooltip describeChild title={t("autoConfirmTooltip")}>
+                <FormControlLabel
+                  control={<Switch size="small" checked={event.autoConfirmEnabled ?? false} onChange={(e) => handleToggleAutoConfirm(e.target.checked)} disabled={!canEdit} />}
+                  label={<Typography variant="body2">{t("autoConfirmEnabled")}</Typography>}
+                />
+              </Tooltip>
+              {event.autoConfirmEnabled && (
+                <Box sx={{ pl: 6, pr: 2 }}>
+                  <Typography variant="body2" fontWeight={500}>
+                    {t("autoConfirmThreshold")}: {event.autoConfirmThreshold ?? 3}
+                  </Typography>
+                  <Slider
+                    value={event.autoConfirmThreshold ?? 3} min={2} max={5} step={1}
+                    onChange={(_, v) => handleAutoConfirmThreshold(v as number)}
+                    onChangeCommitted={(_, v) => handleAutoConfirmThreshold(v as number, true)}
+                    disabled={!canEdit} valueLabelDisplay="auto" size="small"
+                  />
+                </Box>
+              )}
+            </>
+          )}
         </Stack>
       </SectionCard>
 

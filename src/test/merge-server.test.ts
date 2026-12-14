@@ -68,6 +68,7 @@ beforeEach(async () => {
   mockGetSession.mockResolvedValue(null);
   clearPendingMerges();
   resetMergeCaptureForTests();
+  await testPrisma.passkey.deleteMany();
   await testPrisma.session.deleteMany();
   await testPrisma.eventFollow.deleteMany().catch(() => {});
   await testPrisma.seasonMembership.deleteMany().catch(() => {});
@@ -228,6 +229,27 @@ describe("mergeUsers unique-collision conflicts", () => {
     expect(follow?.userId).toBe(survivor.id);
     const ps = await testPrisma.pushSubscription.findUnique({ where: { id: "ps-nc" } });
     expect(ps?.userId).toBe(survivor.id);
+  });
+
+  it("repoints the absorbed user's passkeys to the survivor (#2311)", async () => {
+    const survivor = await seedUser("pk-surv@t.com");
+    const absorbed = await seedUser("pk-abs@t.com");
+    await testPrisma.passkey.create({
+      data: {
+        id: "pk-merge-1",
+        credentialID: "cred-merge-1",
+        publicKey: "pQECAyYgASFYIHtest",
+        userId: absorbed.id,
+        counter: 0,
+        deviceType: "multiDevice",
+        backedUp: true,
+      },
+    });
+
+    await mergeUsers(testPrisma, survivor.id, absorbed.id);
+
+    const pk = await testPrisma.passkey.findUnique({ where: { id: "pk-merge-1" } });
+    expect(pk?.userId).toBe(survivor.id);
   });
 });
 

@@ -44,7 +44,8 @@ export const GET: APIRoute = async ({ request }) => {
     orderBy: { createdAt: "asc" },
   });
 
-  return Response.json({ credentials: accounts.map(toCredentialView) });
+  const passkeyCount = await prisma.passkey.count({ where: { userId: session.user.id } });
+  return Response.json({ credentials: accounts.map(toCredentialView), passkeyCount });
 };
 
 /** DELETE /api/me/credentials — unlink a credential; block when it is the sole one (ADR 0040) */
@@ -71,8 +72,14 @@ export const DELETE: APIRoute = async ({ request }) => {
     return Response.json({ error: "Credential not found." }, { status: 404 });
   }
 
-  const count = await prisma.account.count({ where: { userId } });
-  if (count <= 1) {
+  // Sole-method guard spans both credential tables (#2311): a passkey is a
+  // sign-in method too, so unlinking the last Account is allowed only when
+  // a passkey remains. Magic link is not a credential row and never counts.
+  const [count, passkeyCount] = await Promise.all([
+    prisma.account.count({ where: { userId } }),
+    prisma.passkey.count({ where: { userId } }),
+  ]);
+  if (count + passkeyCount <= 1) {
     return Response.json(
       { error: "Cannot remove your only sign-in method — keep at least one credential." },
       { status: 403 },

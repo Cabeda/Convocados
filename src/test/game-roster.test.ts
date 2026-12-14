@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
-import { occurrenceRoster, occurrenceRosterNamesMap, withRosterNames } from "~/lib/gameRoster.server";
+import { occurrenceRoster, occurrenceRosterNamesMap, servedTeamsSnapshot, withRosterNames } from "~/lib/gameRoster.server";
 import { calculateAttendance } from "~/lib/attendance";
 
 async function seedEvent() {
@@ -14,8 +14,8 @@ async function seedEvent() {
   });
 }
 
-async function seedGame(eventId: string, at: Date, status = "played") {
-  return prisma.game.create({ data: { eventId, dateTime: at, status } });
+async function seedGame(eventId: string, at: Date, status = "played", teamNames: { teamOneName?: string; teamTwoName?: string } = {}) {
+  return prisma.game.create({ data: { eventId, dateTime: at, status, ...teamNames } });
 }
 
 async function addParticipant(
@@ -64,7 +64,7 @@ describe("occurrenceRoster", () => {
     expect(roster.playedNames).toEqual(["Real Rita"]);
   });
 
-  it("keeps the whole roster in names while playedNames follows the drawn sides", async () => {
+  it("reads who played from the drawn sides in both names and playedNames", async () => {
     const event = await seedEvent();
     const game = await seedGame(event.id, event.dateTime);
     await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A", 0);
@@ -73,11 +73,12 @@ describe("occurrenceRoster", () => {
 
     const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
 
-    // Attendance/stats/priority read `names`: being recorded for the Game
-    // counts, drawn or not.
-    expect(roster.names).toEqual(["Drawn Dana", "Drawn Dev", "Bench Bea"]);
-    // The ballot and banner read `playedNames`: only the drawn sides played.
+    // #2258 made `names` the who-played resolution (the durable drawn roll),
+    // and `playedNames` answers the same for the ballot/banner readers: a
+    // roster player never drawn into a side did not play.
+    expect(roster.names).toEqual(["Drawn Dana", "Drawn Dev"]);
     expect(roster.playedNames).toEqual(["Drawn Dana", "Drawn Dev"]);
+    expect(roster.teams?.map((t) => t.players)).toEqual([["Drawn Dana"], ["Drawn Dev"]]);
   });
 
   it("treats any assigned side as drawn for playedNames on a one-sided draw", async () => {
@@ -90,21 +91,56 @@ describe("occurrenceRoster", () => {
 
     const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
 
-    // `names` still counts the whole recorded roster; who played is the side
-    // that was assigned, matching the batched drawn-participants rule.
-    expect(roster.names).toEqual(["Drawn Dana", "Drawn Dev", "Bench Bea", "Bench Ben"]);
+    // Who played is the side that was assigned, matching the batched
+    // authorization rule; no complete drawn lineup means no display teams.
+    expect(roster.names).toEqual(["Drawn Dana", "Drawn Dev"]);
     expect(roster.playedNames).toEqual(["Drawn Dana", "Drawn Dev"]);
+    expect(roster.teams).toBeNull();
   });
 
-  it("falls back to the snapshot when no GameParticipant rows exist", async () => {
+  it("does not fall back to a stale complete snapshot for teams on a one-sided draw", async () => {
     const event = await seedEvent();
     const game = await seedGame(event.id, event.dateTime);
-    void game;
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A", 0);
+    await addParticipant(game.id, event.id, "Drawn Dev", 1, "active", "A", 1);
+    await addParticipant(game.id, event.id, "Bench Bea", 2, "active", null, 2);
+
+    const roster = await occurrenceRoster(event.id, {
+      gameId: game.id,
+      teamsSnapshot: JSON.stringify([
+        { team: "A", players: [{ name: "Drawn Dana", order: 0 }, { name: "Drawn Dev", order: 1 }] },
+        { team: "B", players: [{ name: "Bench Bea", order: 0 }] },
+      ]),
+    });
+
+    // The banner must not place Bench Bea on side B from the stale snapshot
+    // while `playedNames`/#2258 say she never played.
+    expect(roster.playedNames).toEqual(["Drawn Dana", "Drawn Dev"]);
+    expect(roster.teams).toBeNull();
+  });
+
+  it("treats an empty durable roll on an existing Game as authoritative (the snapshot is residue)", async () => {
+    const event = await seedEvent();
+    await seedGame(event.id, event.dateTime);
 
     const roster = await occurrenceRoster(event.id, {
       dateTime: event.dateTime,
       teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Snap Sam", order: 0 }] }]),
     });
+    expect(roster.fromGame).toBe(true);
+    expect(roster.names).toEqual([]);
+    expect(roster.playedNames).toEqual([]);
+    expect(roster.teams).toBeNull();
+  });
+
+  it("falls back to the snapshot only when the occurrence has no Game yet", async () => {
+    const event = await seedEvent();
+
+    const roster = await occurrenceRoster(event.id, {
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([{ team: "A", players: [{ name: "Snap Sam", order: 0 }] }]),
+    });
+    expect(roster.gameId).toBeNull();
     expect(roster.fromGame).toBe(false);
     expect(roster.names).toEqual(["Snap Sam"]);
   });
@@ -123,6 +159,16 @@ describe("occurrenceRoster", () => {
 
     const roster = await occurrenceRoster(event.id, { gameId: game.id });
     expect(roster.names).toEqual(["Confirmed Cleo"]);
+  });
+
+  it("excludes a bench participant (team null) when teammates were drawn", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A");
+    await addParticipant(game.id, event.id, "Bench Ben", 1, "active", null);
+
+    const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
+    expect(roster.names).toEqual(["Drawn Dana"]);
   });
 
   it("occurrenceRosterNamesMap keys names per occurrence", async () => {
@@ -151,6 +197,100 @@ describe("occurrenceRoster", () => {
 
     const roster = await occurrenceRoster(event.id, { gameId: game.id, teamsSnapshot: null });
     expect(roster.names).toEqual([]);
+  });
+});
+
+describe("servedTeamsSnapshot", () => {
+  it("does not serve a bench player (team null) as a Team 1 player on a settled game", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A");
+    await addParticipant(game.id, event.id, "Drawn Drew", 1, "active", "B");
+    await addParticipant(game.id, event.id, "Bench Ben", 2, "active", null);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "A", players: [{ name: "Drawn Dana", order: 0 }, { name: "Bench Ben", order: 1 }] },
+        { team: "B", players: [{ name: "Drawn Drew", order: 0 }] },
+      ]),
+    });
+
+    const names = (JSON.parse(served ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+      .flatMap((team) => team.players.map((p) => p.name));
+    expect(names).toEqual(["Drawn Dana", "Drawn Drew"]);
+    expect(names).not.toContain("Bench Ben");
+  });
+
+  it("serves teamOne first even when teamTwoName sorts first alphabetically (Zebras/Ants)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Zebras", teamTwoName: "Ants" });
+    await addParticipant(game.id, event.id, "Zebra Zoe", 0, "active", "Zebras");
+    await addParticipant(game.id, event.id, "Zebra Zak", 1, "active", "Zebras");
+    await addParticipant(game.id, event.id, "Ant Andy", 0, "active", "Ants");
+    await addParticipant(game.id, event.id, "Ant Anna", 1, "active", "Ants");
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Zebras", players: [{ name: "Zebra Zoe", order: 0 }, { name: "Zebra Zak", order: 1 }] },
+        { team: "Ants", players: [{ name: "Ant Andy", order: 0 }, { name: "Ant Anna", order: 1 }] },
+      ]),
+    });
+
+    // teams[0] is the scoreOne side for computeHistoryDeltas: alphabetical
+    // group order would credit the losing Ants with the win.
+    expect(JSON.parse(served ?? "null")).toEqual([
+      { team: "Zebras", players: [{ name: "Zebra Zoe", order: 0, slot: null }, { name: "Zebra Zak", order: 1, slot: null }] },
+      { team: "Ants", players: [{ name: "Ant Andy", order: 0, slot: null }, { name: "Ant Anna", order: 1, slot: null }] },
+    ]);
+  });
+
+  it("borrows the frozen grouping in frozen order when no durable row carries a team (Zebras/Ants)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    // Ants inserted first: insertion/alphabetical order must not win over the
+    // frozen draw order, whose first side is teamOne.
+    await addParticipant(game.id, event.id, "Ant Andy", 0);
+    await addParticipant(game.id, event.id, "Zebra Zoe", 1);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Zebras", players: [{ name: "Zebra Zoe", order: 1 }] },
+        { team: "Ants", players: [{ name: "Ant Andy", order: 0 }] },
+      ]),
+    });
+
+    expect(JSON.parse(served ?? "null")).toEqual([
+      { team: "Zebras", players: [{ name: "Zebra Zoe", order: 1, slot: null }] },
+      { team: "Ants", players: [{ name: "Ant Andy", order: 0, slot: null }] },
+    ]);
+  });
+
+  it("borrows the frozen grouping when no durable row carries a team (pre-sync draw)", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime);
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await addParticipant(game.id, event.id, "Bench Ben", 2);
+
+    const served = await servedTeamsSnapshot(event.id, {
+      gameId: game.id,
+      dateTime: event.dateTime,
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Ana", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Bruno", order: 1 }] },
+      ]),
+    });
+
+    expect(JSON.parse(served ?? "null")).toEqual([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0, slot: null }] },
+      { team: "Gunas", players: [{ name: "Bruno", order: 1, slot: null }] },
+    ]);
   });
 });
 
@@ -199,7 +339,7 @@ describe("calculateAttendance with injected roster names", () => {
     expect(enriched[0].playerNames).toEqual(["Real Rita"]);
   });
 
-  it("withRosterNames keeps an undrawn roster player in the attendance names", async () => {
+  it("withRosterNames excludes an undrawn roster player from the attendance names", async () => {
     const event = await seedEvent();
     const game = await seedGame(event.id, event.dateTime);
     await addParticipant(game.id, event.id, "Drawn Dana", 0, "active", "A", 0);
@@ -211,8 +351,8 @@ describe("calculateAttendance with injected roster names", () => {
 
     const enriched = await withRosterNames(event.id, [history]);
 
-    // Attendance, stats and priority count everyone recorded for the Game, so
-    // an undrawn roster player must not disappear from `playerNames`.
-    expect(enriched[0].playerNames).toEqual(["Drawn Dana", "Drawn Dev", "Bench Bea"]);
+    // #2258: attendance/stats/priority count who played (the drawn roll),
+    // so a player recorded for the Game but never drawn does not count.
+    expect(enriched[0].playerNames).toEqual(["Drawn Dana", "Drawn Dev"]);
   });
 });

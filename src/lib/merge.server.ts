@@ -209,6 +209,8 @@ export async function mergeUsers(tx: Tx, survivorId: string, absorbedId: string)
   await tx.eventAdmin.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.inAppNotification.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.oauthClient.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
+  // Passkeys (#2311): credentialID is unique per RP, so no collision handling.
+  await tx.passkey.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.oauthAccessToken.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.oauthRefreshToken.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });
   await tx.oauthConsent.updateMany({ where: { userId: absorbedId }, data: { userId: survivorId } });

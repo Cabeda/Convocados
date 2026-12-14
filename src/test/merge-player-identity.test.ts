@@ -109,8 +109,11 @@ describe("mergeUsers collapses name-keyed player identity", () => {
     expect(result.mergedPlayerEvents).toContain(event.id);
 
     const eps = await testPrisma.eventPlayer.findMany({ where: { eventId: event.id } });
-    expect(eps.map((e) => e.name)).toEqual(["Cabeda"]);
-    expect(eps[0].userId).toBe(survivor.id);
+    // The expand step materialises the frozen lineup's names; the collapse
+    // leaves no identity row for the absorbed name.
+    expect(eps.some((e) => e.name === "José Cabeda")).toBe(false);
+    const cabedaEp = eps.find((e) => e.name === "Cabeda")!;
+    expect(cabedaEp.userId).toBe(survivor.id);
 
     expect(
       await testPrisma.playerRating.findFirst({ where: { eventId: event.id, name: "José Cabeda" } }),
@@ -119,21 +122,24 @@ describe("mergeUsers collapses name-keyed player identity", () => {
       await testPrisma.player.findFirst({ where: { eventId: event.id, name: "José Cabeda" } }),
     ).toBeNull();
 
+    // The frozen snapshots are residue: the collapse repoints the durable rows.
     const h = await testPrisma.gameHistory.findUnique({ where: { id: hist.id } });
-    expect(h!.teamsSnapshot).toContain("Cabeda");
-    expect(h!.teamsSnapshot).not.toContain("José Cabeda");
-    expect(h!.paymentsSnapshot).toContain("Cabeda");
-    expect(h!.paymentsSnapshot).not.toContain("José Cabeda");
+    expect(h!.teamsSnapshot).toContain("José Cabeda");
+    expect(h!.paymentsSnapshot).toContain("José Cabeda");
 
     const pays = await testPrisma.gamePayment.findMany();
-    expect(pays.map((p) => p.playerName)).toEqual(["Cabeda"]);
+    expect(pays.some((p) => p.playerName === "José Cabeda")).toBe(false);
+    expect(pays.filter((p) => p.playerName === "Cabeda")).toHaveLength(2);
 
     const vote = await testPrisma.mvpVote.findFirst();
     expect(vote!.voterName).toBe("Cabeda");
 
-    const parts = await testPrisma.gameParticipant.findMany();
-    expect(parts).toHaveLength(1);
-    expect(parts[0].eventPlayerId).toBe(eps[0].id);
+    const parts = await testPrisma.gameParticipant.findMany({
+      include: { eventPlayer: { select: { name: true } } },
+    });
+    expect(parts.some((p) => p.eventPlayer.name === "José Cabeda")).toBe(false);
+    // Exactly one durable row for the survivor's identity on the original game.
+    expect(parts.filter((p) => p.gameId === game.id && p.eventPlayer.name === "Cabeda")).toHaveLength(1);
 
     const members = await testPrisma.teamMember.findMany();
     expect(members.map((m) => m.name)).toEqual(["Cabeda"]);

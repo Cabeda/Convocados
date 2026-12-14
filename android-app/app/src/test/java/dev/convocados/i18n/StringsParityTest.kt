@@ -71,6 +71,10 @@ class StringsParityTest {
         "merge_cancel_btn",
         "merge_success",
         "merge_error",
+        "sign_in_with_passkey",
+        "sign_in_with_passkey_unavailable",
+        "no_passkey_on_device",
+        "passkey_signin_failed",
     )
 
     @Test

@@ -600,6 +600,9 @@ describe("a case-variant duplicate name cannot take the drawn player's seat", ()
     })).toBe(false);
     expect((await settledGameEditorsByOccurrence([occurrence], samUser.id)).get(history.id)).toBe(true);
     expect((await settledGameEditorsByOccurrence([occurrence], samUpperUser.id)).get(history.id)).toBe(false);
+    // The voter count follows the same row-based seat: SAM is linked but
+    // undrawn, so only Sam counts (Kim is unlinked).
+    expect((await settledGameEligibleVotersByOccurrence([occurrence])).get(history.id)).toBe(1);
 
     signIn({ id: samUpperUser.id, name: "Sam B" });
     expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Kim" }))).status).toBe(403);
@@ -820,6 +823,94 @@ describe("a legacy history never adopts a Game it did not play", () => {
     expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 3, scoreTwo: 1 }))).status).toBe(200);
     signIn({ id: eveUser.id, name: "Eve" });
     expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 4, scoreTwo: 1 }))).status).toBe(403);
+  });
+});
+
+describe("a snapshot-only older history does not adopt a later played occurrence's Game", () => {
+  it("stays on its snapshot after a normal later occurrence and another advance", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-legacy2", name: "Olga", email: "ol2@test" } });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-legacy2", name: "Ana", email: "al2@test" } });
+    const eveUser = await prisma.user.create({ data: { id: "u-eve-legacy2", name: "Eve", email: "el2@test" } });
+    const week2 = new Date(kickoff.getTime() + 7 * 86_400_000);
+    const week3 = new Date(week2.getTime() + 7 * 86_400_000);
+    const event = await prisma.event.create({
+      data: {
+        title: "Legacy then played then advanced", location: "Pitch", ownerId: owner.id, isRecurring: true, mvpEnabled: true,
+        dateTime: week3, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    // H1: pre-backfill occurrence with NO Game row; its frozen snapshot names Ana.
+    const history1 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana", order: 0 }] },
+          { team: "Lions", players: [{ name: "Bob", order: 0 }] },
+        ]),
+      },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    // Occurrence 2 played normally at its own time, with its own history.
+    const game2 = await prisma.game.create({
+      data: { eventId: event.id, dateTime: week2, status: "played", scoreOne: 0, scoreTwo: 0, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const eve = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Eve", userId: eveUser.id } });
+    const frank = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Frank" } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game2.id, eventPlayerId: eve.id, team: "Foxes", slot: 0, order: 0, status: "active" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game2.id, eventPlayerId: frank.id, team: "Lions", slot: 0, order: 1, status: "active" },
+    });
+    const history2 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: week2, status: "played", scoreOne: 0, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Eve", order: 0 }] },
+          { team: "Lions", players: [{ name: "Frank", order: 0 }] },
+        ]),
+      },
+    });
+    // The series advanced again: the current Game is week 3's upcoming one.
+    const game3 = await prisma.game.create({
+      data: { eventId: event.id, dateTime: week3, status: "upcoming", teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game3.id } });
+
+    const occurrenceEvent = { id: event.id, dateTime: week3, currentGameId: game3.id };
+    // H1 stays on its snapshot bridge: Ana (named there) plays it, Eve does not.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: anaUser.id, name: "Ana" }, event: occurrenceEvent,
+      latestHistory: { id: history1.id, dateTime: kickoff, teamsSnapshot: history1.teamsSnapshot },
+    })).toBe(true);
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: eveUser.id, name: "Eve" }, event: occurrenceEvent,
+      latestHistory: { id: history1.id, dateTime: kickoff, teamsSnapshot: history1.teamsSnapshot },
+    })).toBe(false);
+    // The later occurrence itself still resolves to its own Game.
+    expect(await isSettledGameParticipant({
+      sessionUser: { id: eveUser.id, name: "Eve" }, event: occurrenceEvent,
+      latestHistory: { id: history2.id, dateTime: week2, teamsSnapshot: history2.teamsSnapshot },
+    })).toBe(true);
+
+    const mvp1 = await (await getMvp(ctx({ id: event.id, historyId: history1.id }))).json();
+    expect(mvp1.participants.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bob"]);
+    expect(mvp1.eligibleVoters).toBe(1);
+    const mvp2 = await (await getMvp(ctx({ id: event.id, historyId: history2.id }))).json();
+    expect(mvp2.participants.map((p: { name: string }) => p.name)).toEqual(["Eve", "Frank"]);
+
+    signIn({ id: anaUser.id, name: "Ana" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 2, scoreTwo: 0 }))).status).toBe(200);
+    const anaList = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(anaList.data.find((e: { id: string }) => e.id === history1.id).viewerCanEdit).toBe(true);
+
+    signIn({ id: eveUser.id, name: "Eve" });
+    expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 3, scoreTwo: 0 }))).status).toBe(403);
+    const eveList = await (await getHistoryList(ctx({ id: event.id }))).json();
+    expect(eveList.data.find((e: { id: string }) => e.id === history1.id).viewerCanEdit).toBe(false);
   });
 });
 

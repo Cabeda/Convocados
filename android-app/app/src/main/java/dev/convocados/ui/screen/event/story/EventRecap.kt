@@ -1,5 +1,6 @@
 package dev.convocados.ui.screen.event.story
 
+import android.content.Intent
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.UserProfile
 import dev.convocados.ui.screen.event.EventDetailViewModel
 import dev.convocados.ui.screen.event.EventScreenState
+import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
 import dev.convocados.util.formatMoney
@@ -69,6 +71,15 @@ fun EventRecap(
     /** The recap is showing the viewer's own pay row: `?action=pay` lands there instead of opening a dialog. */
     onPayRowShown: (Boolean) -> Unit = {},
     highlightPay: Boolean = false,
+    // Visit state hoisted to the caller: the recap renders at two different
+    // Column positions (recap-first vs after the next-game block), and state
+    // remembered here would reset when the placement flips mid-visit.
+    reported: String?,
+    onReportedChange: (String?) -> Unit,
+    open: Boolean?,
+    onOpenChange: (Boolean?) -> Unit,
+    justCompleted: Boolean,
+    onJustCompletedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pg = state.postGame
@@ -115,7 +126,6 @@ fun EventRecap(
     }
     val payTask = tasks.filterIsInstance<RecapTask.Pay>().firstOrNull()
     val scoreTask = tasks.filterIsInstance<RecapTask.AddScore>().firstOrNull()
-    var reported by remember(seenKey) { mutableStateOf<String?>(null) }
     val phase = recapPhase(
         RecapPhaseInput(
             nowMs = now, nextKickoffMs = nextKickoff, hasLastGame = lastGame != null, weekly = ev.isRecurring, cancelled = false,
@@ -123,8 +133,6 @@ fun EventRecap(
         ),
     )
 
-    var open by remember(seenKey) { mutableStateOf<Boolean?>(null) }
-    var justCompleted by remember(seenKey) { mutableStateOf(false) }
     val expanded = pending > 0 || justCompleted || (open ?: (phase == RecapPhase.Full))
     val showing = pg != null && lastGame != null && (phase == RecapPhase.Full || phase == RecapPhase.Strip)
     val reminderShown = pg != null && lastGame != null && phase == RecapPhase.Reminder && (payTask != null || reported != null || scoreTask != null)
@@ -147,11 +155,11 @@ fun EventRecap(
     val gameId = pg.gameConfig?.gameId
     val payFailed = res.getString(R.string.story_collect_error)
     val onPaid: (RecapTask.Pay) -> Unit = { task ->
-        if (gameId != null) viewModel.selfReportPaid(eventId, gameId, task.eventPlayerId, payFailed) { ok -> if (ok) justCompleted = true }
+        if (gameId != null) viewModel.selfReportPaid(eventId, gameId, task.eventPlayerId, payFailed) { ok -> if (ok) onJustCompletedChange(true) }
     }
     val onSaveScore: (Int, Int) -> Unit = { a, b ->
         val target = pg.latestHistoryId ?: pg.pendingGameId
-        if (target != null) { viewModel.saveScore(eventId, target, a, b); justCompleted = true }
+        if (target != null) { viewModel.saveScore(eventId, target, a, b); onJustCompletedChange(true) }
     }
 
     if (phase == RecapPhase.Reminder) {
@@ -159,7 +167,7 @@ fun EventRecap(
             if (scoreTask != null) ScoreReminder(pg.teamOneName.ifEmpty { ev.teamOneName }, pg.teamTwoName.ifEmpty { ev.teamTwoName }, scoreTask, onSaveScore, onOpenHistory)
             if (payTask != null || reported != null) RecapReminder(payTask, money, onPaid = { task ->
                 onPaid(task)
-                reported = res.getString(R.string.story_pay_reported, money(task.amount), task.payerName)
+                onReportedChange(res.getString(R.string.story_pay_reported, money(task.amount), task.payerName))
             }, reported = reported,
                 how = payTask?.let { payHowOf(pg.payerPaymentMethods, it.hasPaymentDetails, it.amount, pg.costCurrency) },
                 onOpenPayments = onOpenPayments, highlight = highlightPay)
@@ -188,6 +196,37 @@ fun EventRecap(
         RecapRankingTarget.Rankings -> RecapLink(res.getString(R.string.story_link_ranking), onClick = onOpenRanking)
         null -> null
     }
+    // One share action, two entry points (the recap links row and the rank
+    // card): any scored game can be shared — web parity — and the season line
+    // joins the text only when this game counted for the viewer. Living
+    // outside the rank card means dismissing that card never strands it.
+    val countedRank = pg.seasonRank?.takeIf { it.counted }
+    val shareAction: (() -> Unit)? = if (pg.scoreOne != null && pg.scoreTwo != null) {
+        {
+            val seasonLine = countedRank?.let { r ->
+                val tier = RankTierNames.getOrElse(r.tierAfter) { "" }
+                val delta = r.delta.roundToInt()
+                if (delta > 0) res.getString(R.string.share_result_season, r.seasonName, delta, tier, r.place)
+                else res.getString(R.string.share_result_season_flat, r.seasonName, delta, tier, r.place)
+            }
+            val url = "${serverUrl.trimEnd('/')}/events/$eventId"
+            val text = buildResultShareText(
+                summaryInput.teamOneName, pg.scoreOne, summaryInput.teamTwoName, pg.scoreTwo, seasonLine, url,
+            )
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, text.lineSequence().first())
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            // Counting semantics (mirrors web): ACTION_SEND gives no completion
+            // signal, so a share is counted when the chooser actually launches —
+            // never before, and not when the launch itself fails. The admin
+            // label says "taps" because a cancelled sheet still counts here.
+            runCatching { context.startActivity(Intent.createChooser(send, res.getString(R.string.share_result_chooser))) }
+                .onSuccess { viewModel.recordResultShare(eventId) }
+        }
+    } else null
+    val shareLink = shareAction?.let { RecapLink(res.getString(R.string.share_result), onClick = it) }
 
     LastGameRecap(
         state = LastGameRecapState(
@@ -200,12 +239,12 @@ fun EventRecap(
             payerMethods = pg.payerPaymentMethods, currency = pg.costCurrency, highlightPay = highlightPay,
         ),
         expanded = expanded,
-        onToggle = { if (expanded) { open = false; justCompleted = false } else open = true },
+        onToggle = { if (expanded) { onOpenChange(false); onJustCompletedChange(false) } else onOpenChange(true) },
         formatMoney = money,
         onSaveScore = onSaveScore,
-        onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); justCompleted = true } },
+        onVote = { c -> val id = pg.latestHistoryId; if (id != null) { viewModel.voteMvp(eventId, id, c.id); onJustCompletedChange(true) } },
         onPaid = onPaid,
-        onOpenPayments = onOpenPayments, rankingLink = rankingLink, onOpenHistory = onOpenHistory,
+        onOpenPayments = onOpenPayments, rankingLink = rankingLink, shareLink = shareLink, onOpenHistory = onOpenHistory,
         modifier = modifier.testTag("event-recap"),
         rankContent = {
             if (rankVisible) {

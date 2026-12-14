@@ -10,6 +10,10 @@ auth:
     email-magic-link: { web: true, android: true, wearos: false }
     google-sso: { web: true, android: true, wearos: true }
     oauth2-pkce: { web: true, android: true, wearos: true }
+    # Passkey sign-in (#2311): web (add/manage on web) + Android Credential
+    # Manager sign-in sharing the web RP ID. Wear is sign-in-only candidate —
+    # passkeys can't be created on Wear OS: https://github.com/Cabeda/Convocados/issues/2314
+    passkey: { web: true, android: true, wearos: false }
 
 my-games:
   web: true
@@ -186,6 +190,8 @@ event-settings:
     toggle-visibility: { web: true, android: true, wearos: false }
     toggle-elo: { web: true, android: true, wearos: false }
     hide-elo-in-teams: { web: true, android: true, wearos: false }
+    # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/2302
+    auto-confirm-regulars: { web: true, android: false, wearos: false }
     split-costs-toggle: { web: true, android: true, wearos: false }
     password-protection: { web: true, android: true, wearos: false }
     archive-event: { web: true, android: true, wearos: false }
@@ -215,6 +221,8 @@ notifications:
     fcm-push: { web: false, android: true, wearos: false }
     in-app-feed: { web: true, android: true, wearos: false }
     notification-preferences: { web: true, android: true, wearos: false }
+    # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/2302
+    organizer-digest: { web: true, android: false, wearos: false }
 
 sharing:
   web: true
@@ -222,6 +230,7 @@ sharing:
   wearos: false
   capabilities:
     share-link: { web: true, android: true, wearos: false }
+    share-result: { web: true, android: true, wearos: false }
     calendar-ics: { web: true, android: true, wearos: false }
 
 user-profile:

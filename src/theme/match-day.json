@@ -1,0 +1,22 @@
+{
+  "colors": {
+    "light": {
+      "primary": "#1b6b4a",
+      "onPrimary": "#ffffff",
+      "base": "#f8faf6",
+      "paper": "#ffffff",
+      "container": "#e0f2e7",
+      "onContainer": "#143426"
+    },
+    "dark": {
+      "primary": "#7edcab",
+      "onPrimary": "#003822",
+      "base": "#111412",
+      "paper": "#1a1d1b",
+      "container": "#203b2e",
+      "onContainer": "#c7f1d8"
+    }
+  },
+  "radius": 28,
+  "inset": 20
+}

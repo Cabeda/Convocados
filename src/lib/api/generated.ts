@@ -107,6 +107,15 @@ export interface ApiOperations {
       allowManualRating?: boolean;
     };
   };
+  "PUT /api/events/{id}/auto-confirm": {
+    params: {
+      id: string;
+    };
+    body: {
+      autoConfirmEnabled?: boolean;
+      autoConfirmThreshold?: number;
+    };
+  };
   "PUT /api/events/{id}/mvp-enabled": {
     params: {
       id: string;
@@ -949,6 +958,11 @@ export interface ApiOperations {
       inviteToken?: string;
     };
   };
+  "POST /api/events/{id}/share": {
+    params: {
+      id: string;
+    };
+  };
   "POST /api/events/{id}/merge-player": {
     params: {
       id: string;
@@ -972,6 +986,9 @@ export interface ApiOperations {
   "GET /api/events/{id}/known-players": {
     params: {
       id: string;
+    };
+    query: {
+      q?: string;
     };
   };
   "GET /api/events/{id}/teams": {
@@ -1278,16 +1295,19 @@ export interface ApiOperations {
     query: {
       limit?: number;
       cursor?: string;
+      archived?: boolean;
     };
     response: {
       notifications: { id: string; type: string; title: string; body: string; url: string | null; eventId: string | null; readAt: string | null; createdAt: string }[];
       unreadCount: number;
+      archivedCount: number;
       nextCursor: string | null;
       hasMore: boolean;
     };
   };
   "POST /api/me/notifications": {
     body: {
+      action?: "archive" | "unarchive";
       ids?: string[];
     };
     response: {
@@ -1314,8 +1334,8 @@ export interface ApiOperations {
       reminder24h: boolean;
       reminder2h: boolean;
       reminder1h: boolean;
-      digestMode?: boolean;
-      digestTime?: string;
+      digestMode: boolean;
+      digestTime: string;
       createdAt?: string;
       updatedAt?: string;
     };
@@ -1338,6 +1358,8 @@ export interface ApiOperations {
       reminder24h?: boolean;
       reminder2h?: boolean;
       reminder1h?: boolean;
+      digestMode?: boolean;
+      digestTime?: string;
     };
     response: {
       id?: string;
@@ -1358,8 +1380,8 @@ export interface ApiOperations {
       reminder24h: boolean;
       reminder2h: boolean;
       reminder1h: boolean;
-      digestMode?: boolean;
-      digestTime?: string;
+      digestMode: boolean;
+      digestTime: string;
       createdAt?: string;
       updatedAt?: string;
     };

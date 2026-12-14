@@ -1,0 +1,1 @@
+../../.factory-runtime/scripts/factory/post-merge-watch.ts

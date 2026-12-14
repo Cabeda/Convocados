@@ -74,6 +74,65 @@ describe("processOrganizerDigests", () => {
     expect(url).toBe("/dashboard");
   });
 
+  it("never sends to a user who muted push, even with digest mode on", async () => {
+    const user = await seedUser();
+    const now = new Date();
+    const digestTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, pushEnabled: false, digestTime },
+    });
+    await seedEvent(user.id);
+
+    const result = await processOrganizerDigests();
+
+    expect(result.sent).toHaveLength(0);
+    expect(mockSendPush).not.toHaveBeenCalled();
+  });
+
+  it("sends at most one digest per day when several cron ticks land in the window", async () => {
+    const user = await seedUser();
+    const now = new Date();
+    const digestTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime },
+    });
+    await seedEvent(user.id);
+
+    const firstTick = await processOrganizerDigests();
+    // The maintenance cron ticks every 5 minutes; the window spans thirteen ticks.
+    const secondTick = await processOrganizerDigests();
+
+    expect(firstTick.sent).toContain(user.id);
+    expect(secondTick.sent).not.toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends again once the previous digest was not sent today", async () => {
+    const user = await seedUser();
+    const now = new Date();
+    const digestTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime },
+    });
+    await seedEvent(user.id);
+
+    await processOrganizerDigests();
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    await prisma.notificationPreferences.update({
+      where: { userId: user.id },
+      data: { digestLastSentAt: yesterday },
+    });
+
+    const nextDay = await processOrganizerDigests();
+
+    expect(nextDay.sent).toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(2);
+  });
+
   it("skips users outside the 30-min window", async () => {
     const user = await seedUser();
     const now = new Date();
@@ -149,8 +208,8 @@ describe("processOrganizerDigests", () => {
 
     expect(result.sent).toContain(user.id);
     const body: string = mockSendPush.mock.calls[0][2];
-    expect(body).toContain("2 pending");
-    expect(body).toContain("1 to confirm");
+    expect(body).toContain("2 payments pending");
+    expect(body).toContain("1 payment to confirm");
   });
 
   it("does not count a cancelled game's pending rows as outstanding", async () => {
@@ -213,5 +272,10 @@ describe("processOrganizerDigests", () => {
 
     // Not in sent because push threw
     expect(result.sent).not.toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
+
+    // A failed send must not consume the day: the next tick in the window retries.
+    const retry = await processOrganizerDigests();
+    expect(retry.sent).toContain(user.id);
   });
 });

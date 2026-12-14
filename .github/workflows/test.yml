@@ -35,9 +35,9 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -58,9 +58,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -93,9 +93,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -128,9 +128,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -150,9 +150,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -215,9 +215,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -265,9 +265,9 @@ jobs:
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -306,9 +306,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -349,9 +349,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -399,9 +399,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -458,9 +458,9 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -479,13 +479,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          # Robolectric 4.18 throws UnsupportedOperationException from its
+          # DefaultSdkProvider on JDK 17, so running the phone suite (below)
+          # needs 21 — the JVM the Wear job already uses. Compiling only did
+          # not expose it: the exception comes from executing a test.
+          java-version: 21
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -511,11 +515,12 @@ jobs:
         working-directory: android-app
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      # assembleDebug does not compile test sources, so a broken unit test only
-      # surfaced later in the release job's publish path. Compile them here too.
-      - name: Compile phone unit tests
+      # Run (not just compile) the phone unit tests: compile-only let broken
+      # assertions ship green. Full :app suite is green locally; Wear below
+      # already executes its tests the same way.
+      - name: Run phone unit tests
         working-directory: android-app
-        run: ./gradlew :app:compileDebugUnitTestKotlin --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
   android-wear:
     name: Wear OS Build
@@ -525,9 +530,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -585,9 +590,9 @@ jobs:
       # The job needs the checkout for that: the gate used to be inline shell,
       # which is why it had no working tree.
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@0502e3c2d30567ed2ef137ff36a68e74d31af1bd # v1.3.14
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@916cec1295ec7140c638142a3ff476ca6372280a # v1.8.0
         with:
-          ref: v1.3.14
+          ref: v1.8.0
       - name: Check results
         env:
           NEEDS: ${{ toJSON(needs) }}

@@ -1,10 +1,10 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"
-ksp = "2.3.14"
+ksp = "2.3.15"
 googleServices = "4.6.0"
 crashlytics = "3.0.8"
-hilt = "2.60.1"
+hilt = "2.61"
 composeBom = "2026.09.00"
 androidxCore = "1.19.1"
 androidxLifecycle = "2.9.1"
@@ -105,7 +105,7 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidTestExtJunit" }
 androidx-hilt-compiler = { group = "androidx.hilt", name = "hilt-compiler", version.ref = "hiltWork" }
 androidx-wear = { group = "androidx.wear", name = "wear", version = "1.4.0" }
-androidx-wear-ongoing = { group = "androidx.wear", name = "wear-ongoing", version = "1.1.0" }
+androidx-wear-ongoing = { group = "androidx.wear", name = "wear-ongoing", version = "1.1.1" }
 androidx-wear-tiles = { group = "androidx.wear.tiles", name = "tiles", version.ref = "wearTiles" }
 androidx-wear-protolayout = { group = "androidx.wear.protolayout", name = "protolayout", version.ref = "protolayout" }
 androidx-wear-tiles-renderer = { group = "androidx.wear.tiles", name = "tiles-renderer", version.ref = "wearTiles" }

@@ -2,11 +2,13 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Paper, Typography, Stack, Button, Alert, Snackbar,
   Dialog, DialogTitle, DialogContent, DialogActions,
-  Chip, Divider,
+  Chip, Divider, TextField,
 } from "@mui/material";
 import KeyIcon from "@mui/icons-material/Key";
 import LinkIcon from "@mui/icons-material/Link";
 import GoogleIcon from "@mui/icons-material/Google";
+import FingerprintIcon from "@mui/icons-material/Fingerprint";
+import { getAuthenticatorName } from "@better-auth/passkey";
 import { useT } from "~/lib/useT";
 import { detectLocale } from "~/lib/i18n";
 import { dateFormatTag } from "~/lib/timezones";
@@ -37,6 +39,22 @@ function providerLabel(t: ReturnType<typeof useT>, providerId: string): string {
   return providerId;
 }
 
+// Real SimpleWebAuthn dismissal codes (the plugin client forwards them
+// verbatim) plus the plugin's own cancel codes — a dismissed OS sheet is
+// not an error worth an alert.
+function isPasskeyCancel(error: unknown): boolean {
+  const code =
+    error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+      ? ((error as { code: string }).code ?? "").toUpperCase()
+      : "";
+  return (
+    code === "AUTH_CANCELLED" ||
+    code === "REGISTRATION_CANCELLED" ||
+    code === "ERROR_CEREMONY_ABORTED" ||
+    code === "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY"
+  );
+}
+
 function providerIcon(providerId: string) {
   if (providerId === "credential") return <KeyIcon fontSize="small" color="action" />;
   if (providerId === "google") return <GoogleIcon fontSize="small" color="action" />;
@@ -58,6 +76,17 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
   const [pendingMerge, setPendingMerge] = useState<PendingMergeView | null>(null);
   const [mergeDialogOpen, setMergeDialogOpen] = useState(false);
   const [merging, setMerging] = useState(false);
+  // Passkeys (#2311): listed via the plugin client's query atom, which
+  // refetches after add/rename/delete (atomListeners). passkeyCount from
+  // the credentials API covers the sole-method hint before they load.
+  const { data: passkeyRows } = authClient.useListPasskeys();
+  const passkeys = passkeyRows ?? [];
+  const [passkeyCount, setPasskeyCount] = useState(0);
+  const [passkeySupported] = useState(
+    () => typeof window !== "undefined" && "PublicKeyCredential" in window,
+  );
+  const [editingPasskeyId, setEditingPasskeyId] = useState<string | null>(null);
+  const [passkeyDraftName, setPasskeyDraftName] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,6 +95,7 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
         init: { credentials: "include" },
       })) as { credentials?: CredentialView[] };
       setCredentials(body.credentials ?? []);
+      setPasskeyCount((body as { passkeyCount?: number }).passkeyCount ?? 0);
 
       try {
         const mergeBody = (await apiRequest("GET /api/me/credentials/pending-merge", {
@@ -117,7 +147,52 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
   }, [load, t]);
 
   const hasGoogle = credentials.some((c) => c.providerId === "google");
-  const sole = credentials.length <= 1;
+  // Sole-method guard spans Account credentials + passkeys (#2311).
+  const sole = credentials.length + (passkeyRows ? passkeys.length : passkeyCount) <= 1;
+
+  const passkeyLabel = (pk: { name?: string | null; aaguid?: string | null }) =>
+    pk.name ?? getAuthenticatorName(pk.aaguid) ?? t("passkeyFallback");
+
+  const handleAddPasskey = async () => {
+    setError(null);
+    try {
+      const result = await authClient.passkey.addPasskey();
+      if (result.error) {
+        if (!isPasskeyCancel(result.error)) setError(t("passkeyAddError"));
+      } else setSnackbar(t("passkeyAdded"));
+    } catch {
+      setError(t("passkeyAddError"));
+    }
+  };
+
+  const handleDeletePasskey = async (id: string) => {
+    setError(null);
+    try {
+      const result = await authClient.passkey.deletePasskey({ id });
+      if (result.error) {
+        setError(result.error.message || t("passkeyDeleteError"));
+      } else {
+        setSnackbar(t("passkeyDeleted"));
+      }
+    } catch {
+      setError(t("passkeyDeleteError"));
+    }
+  };
+
+  const handleRenamePasskey = async (id: string) => {
+    setError(null);
+    try {
+      const result = await authClient.passkey.updatePasskey({ id, name: passkeyDraftName.trim() });
+      if (result.error) {
+        setError(t("passkeyRenameError"));
+      } else {
+        setSnackbar(t("passkeyRenamed"));
+        setEditingPasskeyId(null);
+      }
+    } catch {
+      setError(t("passkeyRenameError"));
+    }
+  };
 
   const handleLinkGoogle = async () => {
     setLinking(true);
@@ -229,6 +304,73 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
               )}
             </Stack>
           )}
+          <Divider flexItem />
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <FingerprintIcon fontSize="small" color="action" />
+            <Typography variant="h6" fontWeight={600}>{t("passkeysTitle")}</Typography>
+          </Stack>
+          <Stack spacing={1.5} divider={<Divider flexItem />}>
+            {passkeys.map((pk) => (
+              <Stack key={pk.id} spacing={1}>
+                <Stack direction="row" alignItems="center" spacing={1.5}>
+                  <FingerprintIcon fontSize="small" color="action" />
+                  <Typography variant="body2" sx={{ flex: 1 }}>
+                    {passkeyLabel(pk)}
+                  </Typography>
+                  {editingPasskeyId !== pk.id && (
+                    <Button
+                      size="small"
+                      color="inherit"
+                      onClick={() => {
+                        setEditingPasskeyId(pk.id);
+                        setPasskeyDraftName(pk.name ?? "");
+                      }}
+                    >
+                      {t("renamePasskeyBtn")}
+                    </Button>
+                  )}
+                  {sole ? (
+                    <Chip size="small" label={t("onlyCredentialHint")} color="info" variant="outlined" />
+                  ) : (
+                    <Button size="small" color="inherit" onClick={() => handleDeletePasskey(pk.id)}>
+                      {t("deletePasskeyBtn")}
+                    </Button>
+                  )}
+                </Stack>
+                {editingPasskeyId === pk.id && (
+                  <Stack direction="row" alignItems="center" spacing={1.5}>
+                    <TextField
+                      label={t("passkeyNameLabel")}
+                      value={passkeyDraftName}
+                      onChange={(e) => setPasskeyDraftName(e.target.value)}
+                      size="small"
+                      sx={{ flex: 1 }}
+                    />
+                    <Button
+                      size="small"
+                      color="inherit"
+                      disabled={!passkeyDraftName.trim()}
+                      onClick={() => handleRenamePasskey(pk.id)}
+                    >
+                      {t("renamePasskeyBtn")}
+                    </Button>
+                    <Button size="small" color="inherit" onClick={() => setEditingPasskeyId(null)}>
+                      {t("mergeCancelBtn")}
+                    </Button>
+                  </Stack>
+                )}
+              </Stack>
+            ))}
+            {passkeySupported && (
+              <Button
+                variant="outlined"
+                startIcon={<FingerprintIcon />}
+                onClick={handleAddPasskey}
+              >
+                {t("addPasskeyBtn")}
+              </Button>
+            )}
+          </Stack>
         </Stack>
       </Paper>
 

@@ -13,13 +13,14 @@ import {
   Alert, TextField, Autocomplete, InputAdornment,
   alpha, useTheme, useMediaQuery, IconButton, Tooltip, Dialog, DialogTitle,
   DialogContent, DialogActions, Menu, MenuItem, ListItemIcon, ListItemText, Typography,
-  Popover,
+  Popover, Snackbar,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 import SportsIcon from "@mui/icons-material/Sports";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import AssessmentIcon from "@mui/icons-material/Assessment";
 
 import LocationOnIcon from "@mui/icons-material/LocationOn";
 import AttachMoneyIcon from "@mui/icons-material/AttachMoney";
@@ -37,15 +38,17 @@ import HistoryIcon from "@mui/icons-material/History";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { useLocale } from "~/lib/useT";
 import { type TFunction } from "~/lib/i18n";
-import { matchesWithName } from "~/lib/stringMatch";
+import { matchesWithName, normalizeForMatch } from "~/lib/stringMatch";
 import { expectedScore } from "~/lib/elo";
 import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { formatDateInTz } from "~/lib/timezones";
 import { formatSetScore, hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
 import { formatMoney, toCents } from "~/lib/money";
-import { apiRequest, ApiError, type ApiInput } from "~/lib/api/client";
+import { apiRequest, ApiError, apiErrorMessage, type ApiInput } from "~/lib/api/client";
 import { PaymentConfigDialog, type PaymentConfigGame } from "./PaymentConfigDialog";
 import { playerInputPasswordManagerProps } from "./event/PlayerAutocomplete";
+import { KnowPlayerCard } from "./KnowPlayerCard";
+import { RE_RERANK_MAX_GAMES } from "~/lib/playerSeeding";
 
 type PlayerOption =
   | { type: "existing"; name: string; gamesPlayed: number; userId: string | null }
@@ -86,6 +89,8 @@ interface EventLite {
   longitude: number | null;
   timezone: string;
   ownerId: string | null;
+  /** Ratings off means the server refuses a reset (403) — don't offer it. */
+  eloEnabled: boolean;
 }
 
 interface CostSummary {
@@ -385,10 +390,12 @@ export function HistoryCardFull({
   isAuthenticated,
   knownPlayers,
   playerRatings,
+  ratingsUnavailable = false,
   isOwner,
   isAdmin,
   userName,
-  eventPlayers: _eventPlayers,
+  eventPlayers,
+  viewerId = null,
   onPaymentsConfigSaved,
   gameHref,
 }: {
@@ -402,10 +409,14 @@ export function HistoryCardFull({
   isAuthenticated: boolean;
   knownPlayers: { name: string; gamesPlayed: number; userId?: string | null }[];
   playerRatings: { name: string; rating: number; gamesPlayed: number }[];
+  /** True when the ratings fetch failed: no count is known, so offer nothing. */
+  ratingsUnavailable?: boolean;
   isOwner: boolean;
   isAdmin: boolean;
   userName: string | null;
-  eventPlayers?: { id: string; name: string }[];
+  eventPlayers?: { id: string; name: string; userId?: string | null }[];
+  /** The viewer's account id, so a linked row is recognised even when its ledger name differs. */
+  viewerId?: string | null;
   onPaymentsConfigSaved?: () => void;
   gameHref?: string;
 }) {
@@ -477,6 +488,32 @@ export function HistoryCardFull({
 
   const [togglingFriendly, setTogglingFriendly] = useState(false);
   const [approvingElo, setApprovingElo] = useState(false);
+  // Rating re-evaluation for one player (mirrors the roster's PlayerOptions flow).
+  // The game count is captured when the control is opened, from the same
+  // authoritative list that decided it may render — the dialog's copy must never
+  // fall back to "0 games" for a player whose row is missing.
+  const [rerankTarget, setRerankTarget] = useState<{ name: string; gamesPlayed: number } | null>(null);
+  const [rerankFor, setRerankFor] = useState<string | null>(null);
+  const [rerankNotice, setRerankNotice] = useState<string | null>(null);
+  // Shown inside the confirm, where the action happened: a failure keeps the
+  // dialog open and reports the server's own reason. A 400 here is not only the
+  // "too many games" refusal — a player who left the group keeps a rating row
+  // and their snapshot rows, and the server answers "not in this game".
+  const [rerankError, setRerankError] = useState<string | null>(null);
+  const requestRerank = async (target: { name: string; gamesPlayed: number }) => {
+    setRerankError(null);
+    setError(null);
+    try {
+      await apiRequest("POST /api/events/{id}/know-player/reset", {
+        params: { id: eventId },
+        body: { candidateName: target.name },
+      });
+      setRerankTarget(null);
+      setRerankFor(target.name);
+    } catch (requestError) {
+      setRerankError(apiErrorMessage(requestError, t("somethingWentWrong")));
+    }
+  };
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -999,7 +1036,12 @@ export function HistoryCardFull({
             <Button size="small" variant="text" startIcon={<PaymentsIcon />}
               onClick={() => setPaymentConfigOpen(true)}
               sx={{ textTransform: "none", minWidth: 0, p: 0.5, color: "text.secondary" }}>
-              {t("paymentsConfigTitle")}
+              {/* Name the settled answer instead of re-asking a settled question. */}
+              {entry.paymentConfig.mode === "untracked"
+                ? t("paymentsModeUntracked")
+                : entry.paymentConfig.payerName
+                  ? t("paymentsPaidBy", { name: entry.paymentConfig.payerName })
+                  : t("paymentsConfigTitle")}
             </Button>
           )}
         </Stack>
@@ -1202,6 +1244,65 @@ export function HistoryCardFull({
         </DialogActions>
       </Dialog>
 
+      {/* Rating re-evaluation confirm — same copy/gate as the roster flow. */}
+      <Dialog open={rerankTarget !== null} onClose={() => setRerankTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+        </DialogTitle>
+        <DialogContent>
+          {(rerankTarget?.gamesPlayed ?? 0) > 0
+            ? t("knowPlayerRerankConfirm", { name: rerankTarget?.name ?? "" })
+            : t("knowPlayerResetConfirm", { name: rerankTarget?.name ?? "" })}
+          {rerankError && (
+            <Alert severity="error" sx={{ mt: 1.5, borderRadius: 2 }}>{rerankError}</Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
+          <Button
+            color="error" variant="contained"
+            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
+          >
+            {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Organizer-requested re-rank: the deck for this player, co-players vote too. */}
+      <Dialog open={rerankFor !== null} onClose={() => setRerankFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
+        <DialogContent>
+          {rerankFor && (
+            <KnowPlayerCard
+              eventId={eventId}
+              preferredCandidateName={rerankFor}
+              onUnavailable={() => {
+                // The reset already ran; when no comparison can be asked for
+                // (not on the upcoming roster, or the viewer is the candidate)
+                // say it landed instead of closing a destructive step silently.
+                const name = rerankFor;
+                setRerankFor(null);
+                setRerankNotice(t("knowPlayerRerankRequested", { name }));
+              }}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRerankFor(null)}>{t("done")}</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar
+        open={!!rerankNotice}
+        autoHideDuration={6000}
+        onClose={() => setRerankNotice(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setRerankNotice(null)}>
+          {rerankNotice}
+        </Alert>
+      </Snackbar>
+
       {/* "Who paid this game?" config — switch the mode back on a past game */}
       <PaymentConfigDialog
         open={paymentConfigOpen && !!entry.paymentConfig}
@@ -1324,13 +1425,16 @@ export function HistoryCardFull({
                           onDragStart={canEditTeams ? () => handleDragStart(row.name, teamIdx) : undefined}
                           sx={{
                             display: "grid",
-                            gridTemplateColumns: "1fr auto auto auto auto auto",
+                            gridTemplateColumns: "1fr auto auto auto auto auto auto",
                             alignItems: "center",
-                            gap: 1,
+                            // Seven tracks on a phone leave the name little room; the
+                            // narrowest gap gives it back until the row wraps at sm.
+                            columnGap: { xs: 0.5, sm: 1 },
+                            rowGap: 0,
                             py: 0.25, px: 1, borderRadius: 1.5,
                             ...(canEditTeams ? { cursor: "grab", "&:active": { cursor: "grabbing" } } : {}),
                           }}>
-                          <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <Typography variant="body2" title={row.name} sx={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {row.name}
                             {canEditTeams && (
                               <IconButton size="small" onClick={() => removePlayerFromTeam(teamIdx, row.name)}
@@ -1375,6 +1479,40 @@ export function HistoryCardFull({
                             <Box /> /* keep grid alignment */
                           )}
 
+                          {/* Trigger this player's rating evaluation (managers, early career only — same gate as the roster).
+                              Held when ratings are off (403), when the list failed to load (no count is known,
+                              so "0 games" would promise a reset the server may not do), and on the manager's
+                              own row (the reset deletes their votes, then the deck cannot offer them a comparison). */}
+                          {(() => {
+                            const rating = playerRatings.find((p) => p.name === row.name);
+                            // Same rule as the roster's findSelfRosterRow: a LINKED row is
+                            // claimed by account id; an UNLINKED row (an organizer-added or
+                            // imported name) falls back to the name. A snapshot row keeps the
+                            // name it was played under, so the two can disagree.
+                            const rowKey = normalizeForMatch(row.name);
+                            const linkedUserId = eventPlayers?.find((p) => normalizeForMatch(p.name) === rowKey)?.userId ?? null;
+                            const isSelfRow = linkedUserId
+                              ? linkedUserId === viewerId
+                              : rowKey === normalizeForMatch(userName ?? "");
+                            if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable || isSelfRow
+                              || (rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) {
+                              return <Box />; /* keep grid alignment */
+                            }
+                            const games = rating?.gamesPlayed ?? 0;
+                            return (
+                              <Tooltip title={t("knowPlayerRerankAction", { name: row.name })}>
+                                <IconButton
+                                  aria-label={t("knowPlayerRerankAction", { name: row.name })}
+                                  data-testid={`rerank-player-${row.name}`}
+                                  onClick={() => setRerankTarget({ name: row.name, gamesPlayed: games })}
+                                  sx={{ width: 44, height: 44, p: 0 }}
+                                >
+                                  <AssessmentIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            );
+                          })()}
+
                           {/* Payment chip */}
                           {row.paid && row.amount !== null ? (
                             <Chip size="small"
@@ -1392,7 +1530,8 @@ export function HistoryCardFull({
                           {/* MVP vote crown */}
                           {mvpState && isParticipantInGame && mvpState.isVotingOpen && row.participant && row.participant.id !== `name:${userName ?? ""}` ? (
                             <Tooltip title={mvpState.hasVoted ? t("mvpChangeVote") : t("voteMvp")}>
-                              <IconButton size="small" onClick={(e) => row.participant && handleVote(row.participant!, e)}
+                              <IconButton size="small"
+                                onClick={(e) => { if (row.participant) void handleVote(row.participant, e); }}
                                 disabled={votingFor !== null}
                                 sx={{ p: 0, minWidth: 0 }}>
                                 {row.isMvp ? (

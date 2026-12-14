@@ -234,6 +234,21 @@ class EventStoryTest {
         assertNull(stripOutcome(null, "Shadow Foxes won"))
     }
 
+    // ── buildResultShareText ──────────────────────────────────────────────────
+    @Test fun `share text carries the score, the season line and the url`() {
+        assertEquals(
+            "Shadow Foxes 5\u20133 Blue Lions\nSpring: +3 RP \u00b7 Gold \u00b7 #2\nhttps://x.dev/events/e1",
+            buildResultShareText("Shadow Foxes", 5, "Blue Lions", 3, "Spring: +3 RP \u00b7 Gold \u00b7 #2", "https://x.dev/events/e1"),
+        )
+    }
+
+    @Test fun `share text drops the season line until the score exists`() {
+        assertEquals(
+            "Shadow Foxes \u2013\u2013\u2013 Blue Lions\nhttps://x.dev/events/e1",
+            buildResultShareText("Shadow Foxes", null, "Blue Lions", null, "Spring: +3 RP", "https://x.dev/events/e1"),
+        )
+    }
+
     // ── boundary, hasRecappableGame ───────────────────────────────────────────
     @Test fun `the boundary is 6h before the next kickoff, then null once passed or never`() {
         assertEquals(far - RECAP_HIDE_BEFORE_KICKOFF_MS, nextRecapBoundary(now, far, hasLastGame = true, weekly = true))

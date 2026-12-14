@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { authorizeEventMutation } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { recalculateAllRatings } from "../../../../lib/elo.server";
+import { backfillUnifiedModel } from "../../../../lib/backfillUnified.server";
 import { logEvent } from "../../../../lib/eventLog.server";
 
 export const DELETE: APIRoute = async ({ params, request }) => {
@@ -24,77 +25,46 @@ export const DELETE: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "name is required." }, { status: 400 });
   }
 
-  // Fetch all game histories that need snapshot scrubbing
-  const histories = await prisma.gameHistory.findMany({
-    where: { eventId },
-    select: { id: true, teamsSnapshot: true, paymentsSnapshot: true },
-  });
+  // Purge only reaches durable rows, so materialise the frozen lineups first:
+  // a pre-backfill occurrence otherwise keeps the purged name on its snapshot,
+  // which occurrenceRoster and the ELO replay still read. Idempotent expand step.
+  await backfillUnifiedModel({ eventId });
 
-  // Build atomic transaction: delete records + scrub all JSON blobs
-  await prisma.$transaction([
-    // 1. Delete Player record (if still on roster)
-    prisma.player.deleteMany({ where: { eventId, name } }),
+  const eventPlayers = await prisma.eventPlayer.findMany({ where: { eventId, name }, select: { id: true } });
+  const eventPlayerIds = eventPlayers.map((ep) => ep.id);
 
-    // 2. Delete PlayerRating record
-    prisma.playerRating.deleteMany({ where: { eventId, name } }),
-
-    // 3. Delete PlayerPayment records keyed by playerName
-    prisma.playerPayment.deleteMany({
-      where: { eventCost: { eventId }, playerName: name },
-    }),
-
-    // 3b. Delete GamePayment records keyed by playerName (ADR 0016)
-    prisma.gamePayment.deleteMany({
-      where: { game: { eventId }, playerName: name },
-    }),
-
-    // 4. Scrub from TeamMember (live team assignments)
-    prisma.teamMember.deleteMany({
-      where: { name, team: { eventId } },
-    }),
-
-    // 5. Scrub teamsSnapshot and paymentsSnapshot JSON blobs
-    ...histories.flatMap((h) => {
-      const updates: Parameters<typeof prisma.gameHistory.update>[0]["data"] = {};
-
-      if (h.teamsSnapshot) {
-        const snapshot: { team: string; players: { name: string; order: number }[] }[] =
-          JSON.parse(h.teamsSnapshot);
-        updates.teamsSnapshot = JSON.stringify(
-          snapshot.map((team) => ({
-            ...team,
-            players: team.players
-              .filter((p) => p.name !== name)
-              .map((p, i) => ({ ...p, order: i })),
-          }))
-        );
-      }
-
-      if (h.paymentsSnapshot) {
-        const payments: { playerName: string; amount: number; status: string; method: string | null }[] =
-          JSON.parse(h.paymentsSnapshot);
-        updates.paymentsSnapshot = JSON.stringify(
-          payments.filter((p) => p.playerName !== name)
-        );
-      }
-
-      if (Object.keys(updates).length === 0) return [];
-      return [prisma.gameHistory.update({ where: { id: h.id }, data: updates })];
-    }),
-  ]);
-
-  // Payment overhaul: if the purged player was the payer of any game, snapshot
-  // their name as an external payer so "who paid" survives the removal.
-  const purgedEventPlayer = await prisma.eventPlayer.findUnique({
-    where: { eventId_name: { eventId, name } },
-    select: { id: true },
-  });
-  if (purgedEventPlayer) {
-    await prisma.game.updateMany({
-      where: { eventId, payerEventPlayerId: purgedEventPlayer.id },
-      data: { payerExternalName: name, payerEventPlayerId: null },
+  await prisma.$transaction(async (tx) => {
+    await tx.player.deleteMany({ where: { eventId, name } });
+    await tx.playerRating.deleteMany({ where: { eventId, name } });
+    await tx.playerPayment.deleteMany({ where: { eventCost: { eventId }, playerName: name } });
+    if (eventPlayerIds.length > 0) {
+      await tx.game.updateMany({
+        where: { eventId, payerEventPlayerId: { in: eventPlayerIds } },
+        data: { payerExternalName: name, payerEventPlayerId: null },
+      });
+    }
+    await tx.gamePayment.deleteMany({
+      where: {
+        game: { eventId },
+        OR: [{ playerName: name }, ...(eventPlayerIds.length > 0 ? [{ eventPlayerId: { in: eventPlayerIds } }] : [])],
+      },
     });
-  }
+    await tx.teamMember.deleteMany({ where: { name, team: { eventId } } });
+    // MVP tallies read the denormalized voter/voted-for names directly, so a
+    // purged winner (or voter) would still render on past games. Delete the
+    // identity's votes in this event only — the same display name in another
+    // event is a different identity. Both links are tried because gameId is
+    // nullable on legacy votes even after the expand links what it can.
+    await tx.mvpVote.deleteMany({
+      where: {
+        AND: [
+          { OR: [{ voterName: name }, { votedForName: name }] },
+          { OR: [{ game: { eventId } }, { gameHistory: { eventId } }] },
+        ],
+      },
+    });
+    await tx.eventPlayer.deleteMany({ where: { eventId, name } });
+  });
 
   // 6. Recalculate ELO only if enabled for this event
   if (event.eloEnabled) {

@@ -6,7 +6,15 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 const workflow = parse(readFileSync(".github/workflows/codeql-advanced.yml", "utf8"));
-const languages = ["actions", "javascript-typescript", "python"];
+// `none` extracts Java only: with Kotlin present CodeQL reports "No Java/Kotlin
+// code found" and the scan never sees a single file of android-app/.
+const buildModes: Record<string, string> = {
+  actions: "none",
+  "javascript-typescript": "none",
+  python: "none",
+  "java-kotlin": "manual",
+};
+const languages = Object.keys(buildModes);
 const actionPin = "915412ff23e8b7659517e607487dbeae018f2934";
 
 describe("advanced CodeQL preparation preserves the security boundary", () => {
@@ -28,15 +36,28 @@ describe("advanced CodeQL preparation preserves the security boundary", () => {
     expect(workflow.jobs.validate.if).toBe("needs.mode.outputs.mode == 'validate'");
   });
   it("uses matching extraction, default queries and categories with immutable action pins", () => {
-    for (const job of [workflow.jobs.validate, workflow.jobs.analyze] as Array<{ strategy: { matrix: { language: string[] } }; steps: Array<{ uses?: string; with?: Record<string, unknown> }> }>) {
-      expect(job.strategy.matrix.language).toEqual(languages);
+    for (const job of [workflow.jobs.validate, workflow.jobs.analyze] as Array<{ strategy: { matrix: { include: Array<{ language: string; "build-mode": string }> } }; steps: Array<{ uses?: string; with?: Record<string, unknown> }> }>) {
+      expect(job.strategy.matrix.include).toEqual(languages.map(language => ({ language, "build-mode": buildModes[language] })));
       for (const step of job.steps.filter(step => step.uses)) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
-      expect(job.steps.find(step => step.uses?.includes("/init@"))).toMatchObject({ uses: `github/codeql-action/init@${actionPin}`, with: { languages: "${{ matrix.language }}", "build-mode": "none", "dependency-caching": true } });
+      expect(job.steps.find(step => step.uses?.includes("/init@"))).toMatchObject({ uses: `github/codeql-action/init@${actionPin}`, with: { languages: "${{ matrix.language }}", "build-mode": "${{ matrix.build-mode }}", "dependency-caching": true } });
       const init = job.steps.find(step => step.uses?.includes("/init@"))!;
+      expect(job.steps.map(step => step.with?.["build-mode"])).not.toContain("none");
       expect(init.with).not.toHaveProperty("queries");
       expect(init.with).not.toHaveProperty("config-file");
       expect(init.with).not.toHaveProperty("config");
       expect(job.steps.find(step => step.uses?.includes("/analyze@"))).toMatchObject({ uses: `github/codeql-action/analyze@${actionPin}`, with: { category: "/language:${{ matrix.language }}" } });
+    }
+  });
+  it("compiles the Kotlin app between init and analyze so extraction has real bytecode", () => {
+    for (const job of [workflow.jobs.validate, workflow.jobs.analyze] as Array<{ steps: Array<{ name?: string; if?: string; with?: Record<string, unknown>; run?: string; uses?: string }> }>) {
+      const build = job.steps.find(step => step.name === "Build Android for CodeQL");
+      expect(build).toMatchObject({ if: "matrix.language == 'java-kotlin'", "working-directory": "android-app" });
+      expect(build?.run).toContain("./gradlew :app:assembleDebug :wear:assembleDebug");
+      // The Gradle build cannot resolve :app without the Firebase config this repo gitignores.
+      expect(job.steps.some(step => step.name === "Create placeholder google-services.json" && step.if === "matrix.language == 'java-kotlin'")).toBe(true);
+      const at = (needle: string) => job.steps.findIndex(step => step.name === needle || step.uses?.includes(needle));
+      expect(at("/init@")).toBeLessThan(at("Build Android for CodeQL"));
+      expect(at("Build Android for CodeQL")).toBeLessThan(at("/analyze@"));
     }
   });
   it("never uploads validation results to Code Scanning, including failed diagnostics", () => {

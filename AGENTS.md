@@ -292,7 +292,9 @@ obeys without reaching for anything:
   Android build, deploy config, the scheduler, or the measurement itself. Those are merged by
   Cabeda, always — the code reverts, the data, tokens and pipeline do not. The list is code, in
   `scripts/factory/automerge-eligibility.ts`, so adding a door is a reviewed change to a tested
-  predicate rather than a sentence someone remembers.
+  predicate rather than a sentence someone remembers. This binds an assistant acting on Cabeda's
+  behalf too: a reviewer's approve is not the owner's approval, and an admin merge is not a
+  shortcut. Ask in the pull request thread and wait for Cabeda's own yes.
 - **Only the validated ready queue is automatically implemented.** Discovery files evidence
   first. The dispatcher admits `ready-for-agent` Issues within the configured concurrency cap.
 - **The Fixer answers the Reviewer, and stops after ten rounds.** A review that carries

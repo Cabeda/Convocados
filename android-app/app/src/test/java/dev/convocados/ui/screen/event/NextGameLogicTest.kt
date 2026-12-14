@@ -11,6 +11,9 @@ import dev.convocados.ui.screen.event.story.statusLineOf
 import dev.convocados.ui.screen.event.story.RepeatLabel
 import dev.convocados.ui.screen.event.story.RsvpView
 import dev.convocados.ui.screen.event.story.nextGameLabelShown
+import dev.convocados.ui.screen.event.story.featuredBoundary
+import dev.convocados.ui.screen.event.story.featuredDisplayInstant
+import dev.convocados.ui.screen.event.story.nextOccurrenceInstant
 import dev.convocados.ui.screen.event.story.offersUndo
 import dev.convocados.ui.screen.event.story.countdownOf
 import dev.convocados.ui.screen.event.story.foreignTimezoneLabel
@@ -270,6 +273,108 @@ class NextGameLogicTest {
         assertEquals("04:30", tokyo.time)
         assertEquals("11", tokyo.day)
         assertEquals("Mar", gameDateParts(start, "UTC", Locale("pt", "PT")).month.take(3))
+    }
+
+    @Test fun `featured display stays served while live and advances once kickoff passes`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z")
+        val rule = """{"freq":"weekly","interval":1}"""
+        val before = Instant.parse("2026-03-10T19:00:00Z")
+        val after = Instant.parse("2026-03-10T20:00:00Z")
+        // Before kickoff and live: served kickoff, boundary at kickoff / never.
+        assertEquals(start, featuredDisplayInstant(start, rule, false, before, "UTC"))
+        assertEquals(start, featuredDisplayInstant(start, rule, true, after, "UTC"))
+        assertEquals(start, featuredBoundary(start, rule, false, before, "UTC"))
+        assertNull(featuredBoundary(start, rule, true, after, "UTC"))
+        // Retained screen after kickoff: advances; boundary is that occurrence.
+        assertEquals(
+            Instant.parse("2026-03-17T19:30:00Z"),
+            featuredDisplayInstant(start, rule, false, after, "UTC"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-17T19:30:00Z"),
+            featuredBoundary(start, rule, false, after, "UTC"),
+        )
+        // No recurrence: past kickoff stays served, no boundary.
+        assertEquals(start, featuredDisplayInstant(start, null, false, after, "UTC"))
+        assertNull(featuredBoundary(start, null, false, after, "UTC"))
+        // Unreadable rule: nextOccurrenceInstant returns the (past) start, and
+        // a past boundary would spin the card's clock loop — never returned.
+        assertNull(featuredBoundary(start, "{not json", false, after, "UTC"))
+        assertNull(featuredBoundary(start, """{"freq":"unknown","interval":1}""", false, after, "UTC"))
+    }
+
+    @Test fun `next occurrence advances a past weekly kickoff by whole interval weeks`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z") // Tuesday
+        val after = Instant.parse("2026-03-12T00:00:00Z")
+        assertEquals(
+            Instant.parse("2026-03-17T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"weekly","interval":1}""", after, "UTC"),
+        )
+        // Strictly after: an occurrence exactly at `after` advances again.
+        assertEquals(
+            Instant.parse("2026-03-24T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"weekly","interval":1}""", Instant.parse("2026-03-17T19:30:00Z"), "UTC"),
+        )
+    }
+
+    @Test fun `next occurrence lands on the byDay weekday`() {
+        val start = Instant.parse("2026-03-10T19:30:00Z") // Tuesday
+        assertEquals(
+            Instant.parse("2026-03-13T19:30:00Z"), // Friday
+            nextOccurrenceInstant(start, """{"freq":"weekly","interval":1,"byDay":"FR"}""", start, "UTC"),
+        )
+    }
+
+    @Test fun `daily occurrence returns to wall-clock time after a DST gap`() {
+        // 02:30 America/New_York starting 2026-03-07: Mar 8 is the spring gap
+        // (shifted to 03:30 EDT that day only); Mar 9 is 02:30 EDT again.
+        val start = Instant.parse("2026-03-07T07:30:00Z")
+        val rule = """{"freq":"daily","interval":1}"""
+        assertEquals(
+            Instant.parse("2026-03-08T07:30:00Z"),
+            nextOccurrenceInstant(start, rule, start, "America/New_York"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-09T06:30:00Z"),
+            nextOccurrenceInstant(start, rule, Instant.parse("2026-03-08T08:00:00Z"), "America/New_York"),
+        )
+    }
+
+    @Test fun `weekly 19_30 Europe Madrid stays 19_30 across the DST switch`() {
+        val start = Instant.parse("2026-03-22T18:30:00Z") // 19:30 CET
+        val rule = """{"freq":"weekly","interval":1}"""
+        assertEquals(
+            Instant.parse("2026-04-05T17:30:00Z"), // 19:30 CEST
+            nextOccurrenceInstant(start, rule, Instant.parse("2026-03-30T00:00:00Z"), "Europe/Madrid"),
+        )
+    }
+
+    @Test fun `an explicit anchorDay is honoured when the base is a shorter month`() {
+        // Stored rules carry the series' original day; the base here is the
+        // 15th, so only anchorDay can produce the 31st.
+        val start = Instant.parse("2026-01-15T19:30:00Z")
+        assertEquals(
+            Instant.parse("2026-02-28T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"monthly","interval":1,"anchorDay":31}""", start, "UTC"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-31T19:30:00Z"),
+            nextOccurrenceInstant(
+                start, """{"freq":"monthly","interval":1,"anchorDay":31}""", Instant.parse("2026-02-28T19:30:00Z"), "UTC",
+            ),
+        )
+    }
+
+    @Test fun `monthly occurrence clamps to the anchor day and returns to it`() {
+        val start = Instant.parse("2026-01-31T19:30:00Z")
+        assertEquals(
+            Instant.parse("2026-02-28T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"monthly","interval":1}""", start, "UTC"),
+        )
+        assertEquals(
+            Instant.parse("2026-03-31T19:30:00Z"),
+            nextOccurrenceInstant(start, """{"freq":"monthly","interval":1}""", Instant.parse("2026-02-28T19:30:00Z"), "UTC"),
+        )
     }
 
     @Test fun `the tile says its weekday and month in sentence case and speaks the full date`() {

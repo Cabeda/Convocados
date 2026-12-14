@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../lib/db.server";
-import { auth } from "../../../lib/auth.server";
+import { auth, passkeySiteOrigin } from "../../../lib/auth.server";
 import { rateLimitResponse } from "../../../lib/apiRateLimit.server";
 import { verifyGoogleIdToken } from "../../../lib/googleToken.server";
 import { captureDuring, noteAccountLookup } from "../../../lib/mergeCapture.server";
@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 
 // ponytail: single endpoint for all native mobile auth flows.
 // Dispatches on `action` field: google-id-token, email-signin, email-signup,
-// magic-link, refresh, google-link.
+// magic-link, refresh, google-link, passkey-signin-options, passkey-signin.
 // Returns OAuth tokens directly (same format as mobile-callback POST).
 
 const MOBILE_CLIENT_ID = "convocados-mobile-app";
@@ -307,6 +307,88 @@ async function handleMagicLink(body: Record<string, unknown>) {
   return Response.json({ success: true, message: "Magic link sent to your email" });
 }
 
+/**
+ * Passkey sign-in options for Android Credential Manager (#2311 PR-2).
+ *
+ * The plugin's verify endpoint needs the signed challenge cookie the
+ * options call sets, and the app has no cookie jar — so both ceremony
+ * steps bridge through here: this action returns the options JSON plus
+ * the challenge cookie pair for the app to echo back verbatim.
+ */
+/**
+ * Headers for internal better-auth bridge requests. Origin is load-bearing:
+ * originCheckMiddleware 403s cookie-bearing non-GET requests with no Origin
+ * in production (the test env skips the check, which hid this). The client
+ * IP is forwarded so better-auth's per-IP rate limits bucket per device,
+ * not into one shared bucket behind Fly's proxy (see #1692 in auth.server).
+ */
+function bridgeHeaders(request: Request, extra: Record<string, string> = {}): Record<string, string> {
+  const ip = request.headers.get("fly-client-ip");
+  return {
+    "Content-Type": "application/json",
+    Origin: passkeySiteOrigin,
+    ...(ip ? { "fly-client-ip": ip } : {}),
+    ...extra,
+  };
+}
+
+async function handlePasskeySignInOptions(request: Request) {
+  const internalReq = new Request("http://localhost/api/auth/passkey/generate-authenticate-options", {
+    method: "GET",
+    headers: bridgeHeaders(request),
+  });
+
+  const res = await auth.handler(internalReq);
+  if (!res.ok) {
+    const errBody = await res.text();
+    return new Response(errBody, { status: res.status, headers: { "Content-Type": "application/json" } });
+  }
+
+  const options: unknown = await res.json();
+  const cookies = res.headers.getSetCookie?.() ?? [];
+  const challenge = cookies.find((c) => c.includes("better-auth-passkey="));
+  const challengeCookie = challenge ? challenge.split(";")[0].trim() : "";
+  if (!challengeCookie) {
+    return Response.json({ error: "Passkey challenge cookie missing" }, { status: 502 });
+  }
+  return Response.json({ options, challengeCookie });
+}
+
+/**
+ * Passkey sign-in for Android (#2311 PR-2): forwards the Credential Manager
+ * assertion + echoed challenge cookie to the plugin's verify endpoint and,
+ * on the verified user, issues the same OAuth tokens as every other action.
+ * A garbage assertion gets 401 and no tokens are minted.
+ */
+async function handlePasskeySignIn(body: Record<string, unknown>, request: Request) {
+  const assertion = body.assertion;
+  if (!assertion || typeof assertion !== "object") {
+    return Response.json({ error: "assertion is required" }, { status: 400 });
+  }
+  const challengeCookie = String(body.challengeCookie ?? "").trim();
+  if (!challengeCookie) {
+    return Response.json({ error: "challengeCookie is required" }, { status: 400 });
+  }
+
+  const internalReq = new Request("http://localhost/api/auth/passkey/verify-authentication", {
+    method: "POST",
+    headers: bridgeHeaders(request, { cookie: challengeCookie }),
+    body: JSON.stringify({ response: assertion }),
+  });
+
+  const res = await auth.handler(internalReq);
+  if (!res.ok) {
+    return Response.json({ error: "Invalid passkey assertion" }, { status: 401 });
+  }
+
+  const verified = (await res.json().catch(() => null)) as { user?: { id?: string } } | null;
+  const userId = verified?.user?.id;
+  if (!userId) {
+    return Response.json({ error: "Invalid passkey assertion" }, { status: 401 });
+  }
+  return issueTokens(userId);
+}
+
 /** Refresh tokens for a previously-issued mobile session. */
 async function handleRefresh(body: Record<string, unknown>) {
   const refreshToken = String(body.refresh_token ?? "").trim();
@@ -353,11 +435,15 @@ export const POST: APIRoute = async ({ request }) => {
         return handleRefresh(body);
       case "google-link":
         return handleGoogleLink(body, request);
+      case "passkey-signin-options":
+        return handlePasskeySignInOptions(request);
+      case "passkey-signin":
+        return handlePasskeySignIn(body, request);
       default:
         return Response.json(
           {
             error:
-              "Invalid action. Use: google-id-token, email-signin, email-signup, magic-link, refresh, google-link",
+              "Invalid action. Use: google-id-token, email-signin, email-signup, magic-link, refresh, google-link, passkey-signin-options, passkey-signin",
           },
           { status: 400 },
         );

@@ -1,0 +1,1 @@
+../../.factory-runtime/scripts/factory/publish-guard.mjs

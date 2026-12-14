@@ -212,9 +212,14 @@ export function writeState(file, state) {
 
 /** Recover persisted daily publication counters before filing any findings. */
 export function recoverDailyState(date, state, run) {
+  // Fetch beyond the filing cap plus headroom: the page is newest-first, so
+  // a limit equal to the cap lets non-counted entries (no valid fingerprint)
+  // crowd countable ones out and under-recover the day's count.
+  const cap = Number(process.env.DAILY_REVIEW_MAX_ISSUES ?? loadConfig().limits.issuesPerDay);
+  const limit = String(Math.max(100, cap + 100));
   const published = JSON.parse(run("gh", ["issue", "list", "--state", "all",
     "--label", "factory:explored", "--search", `created:${date}`,
-    "--limit", "100", "--json", "number,body,url"]));
+    "--limit", limit, "--json", "number,body,url"]));
   const filed = [...state.filed];
   for (const issue of published) {
     const fingerprint = typeof issue.body === "string"

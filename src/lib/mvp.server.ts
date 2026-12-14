@@ -16,6 +16,7 @@ export interface MvpSummaryEntry {
   dateTime: Date | string;
   createdAt: Date | string;
   status: string;
+  teamsSnapshot?: string | null;
 }
 
 interface MvpSummaryEvent {
@@ -101,6 +102,7 @@ export async function buildMvpSummaries(
       },
       latestHistory: {
         id: e.id,
+        teamsSnapshot: e.teamsSnapshot ?? null,
         lineupNames: playerNamesByEntry?.get(e.id) ?? [],
         dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
       },
@@ -130,6 +132,7 @@ export async function buildMvpSummaries(
           },
           latestHistory: {
             id: e.id,
+            teamsSnapshot: e.teamsSnapshot ?? null,
             lineupNames: playerNamesByEntry?.get(e.id) ?? [],
             dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
           },

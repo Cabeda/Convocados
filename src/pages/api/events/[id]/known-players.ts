@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
+import { matchesWithName } from "../../../../lib/stringMatch";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -49,6 +50,18 @@ export const GET: APIRoute = async ({ params, request }) => {
     nameCounts.set(ep.name, { gamesPlayed: ep.gamesPlayed, userId: ep.userId });
   }
 
+  // EventPlayer.gamesPlayed is a stale cache for players whose Elo was only
+  // ever written to PlayerRating (e.g. "SS": 0 here, 1 there) — PlayerRating
+  // is authoritative, so overlay it before sorting/searching.
+  const ratings = await prisma.playerRating.findMany({
+    where: { eventId },
+    select: { name: true, gamesPlayed: true },
+  });
+  for (const r of ratings) {
+    const entry = nameCounts.get(r.name);
+    if (entry) entry.gamesPlayed = Math.max(entry.gamesPlayed, r.gamesPlayed);
+  }
+
   // Also include followers not already in the map
   const followers = await prisma.eventFollow.findMany({
     where: { eventId },
@@ -70,15 +83,22 @@ export const GET: APIRoute = async ({ params, request }) => {
     }
   }
 
+  // Clients filter this list client-side as the user types, so it must hold
+  // every name — the old top-30 slice sorted by games made anyone below the
+  // cut (e.g. a one-game player in a 54-player event) unfindable. ?q= filters
+  // server-side first for clients that prefer it; the 500 cap is only a
+  // payload guard for pathological rosters.
+  const q = new URL(request.url).searchParams.get("q")?.trim() ?? "";
   const players = Array.from(nameCounts.entries())
     .filter(([name]) => !currentNames.has(name.toLowerCase()))
+    .filter(([name]) => !q || matchesWithName(name, q))
     .map(([name, data]) => ({
       name,
       gamesPlayed: data.gamesPlayed,
       userId: access.privileged ? data.userId : null,
     }))
     .sort((a, b) => b.gamesPlayed - a.gamesPlayed)
-    .slice(0, 30);
+    .slice(0, 500);
 
   // Resolve profile images for account-linked suggestions in one batch query
   // (EventPlayer has no Prisma relation to User).

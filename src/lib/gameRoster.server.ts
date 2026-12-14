@@ -1,5 +1,6 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
-import { namesFromTeamsSnapshot } from "./snapshotParticipants";
+import { namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import type { LeaderboardGame } from "./leaderboard";
 import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
@@ -7,11 +8,11 @@ import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
 export interface RosterOccurrence {
   /** Game id when a Game row exists for the occurrence, else null. */
   gameId: string | null;
-  /** The occurrence's roster, in order. */
+  /** Player names who played, in order. Durable roll first, snapshot only pre-Game. */
   names: string[];
-  /** Who actually played: the drawn sides, else the frozen snapshot, else the roster. */
+  /** Who actually played, for the ballot/banner readers: the same durable resolution as `names`. */
   playedNames: string[];
-  /** The drawn sides, when GameParticipant.team carries both (else the frozen sides). */
+  /** The drawn sides, when GameParticipant.team carries both; the frozen sides only when no side was assigned. */
   teams: SnapshotTeams | null;
   /** True when the names came from GameParticipant (durable), false = snapshot residue. */
   fromGame: boolean;
@@ -46,12 +47,69 @@ function lineupNames(teams: SnapshotTeams | null, fallback: string[]): string[] 
   return [...new Set(teams ? teams.flatMap((team) => team.players) : fallback)];
 }
 
+type RosterParticipantRow = { team: string | null; eventPlayer: { name: string } };
+
+/**
+ * Who played a Game that exists, and on which sides — the one predicate the
+ * single and batched roster reads share. The durable roll is authoritative,
+ * including an empty one (a purge/merge of the last player must not resurrect
+ * the frozen name): any assigned side is a draw, even a one-sided one, so the
+ * assigned rows played; with no assignment, the frozen names that still match
+ * a durable row played, else the whole never-drawn roll — unless the frozen
+ * lineup is complete, in which case a roll it matches none of was never
+ * drawn. The frozen sides are
+ * borrowed for `teams` only in that no-assignment case, restricted to the
+ * durable rows — a one-sided draw never falls back to a stale complete
+ * snapshot for display either.
+ */
+function playedFromGame(
+  game: { teamOneName: string | null; teamTwoName: string | null },
+  participants: RosterParticipantRow[],
+  frozen: string | null,
+): { playedNames: string[]; teams: SnapshotTeams | null } {
+  if (participants.length === 0) return { playedNames: [], teams: null };
+  const rosterNames = participants.map((p) => p.eventPlayer.name);
+  const drawn = lineupFromGame({ ...game, participants });
+  if (drawn) return { playedNames: lineupNames(drawn, []), teams: drawn };
+  const assignedNames = [...new Set(
+    participants
+      .filter((p) => p.team?.trim())
+      .map((p) => p.eventPlayer.name?.trim())
+      .filter((name): name is string => !!name),
+  )];
+  if (assignedNames.length > 0) return { playedNames: assignedNames, teams: null };
+  const frozenNameSet = new Set(namesFromTeamsSnapshot(frozen).map(normalizeName));
+  const inSnapshot = rosterNames.filter((name) => frozenNameSet.has(normalizeName(name)));
+  const frozenTeams = parseTeamsSnapshot(frozen);
+  // A *complete* frozen lineup is a credible drawn record even when it
+  // matches no durable row (the roster row was never drawn): nobody on the
+  // roll played. An incomplete snapshot cannot name the lineup, so the
+  // durable roll stands when nothing in it matches.
+  const playedNames = inSnapshot.length > 0 ? inSnapshot : frozenTeams ? [] : rosterNames;
+  let teams: SnapshotTeams | null = null;
+  if (frozenTeams) {
+    const playedSet = new Set(playedNames.map(normalizeName));
+    const filtered = frozenTeams.map((team) => ({
+      name: team.name,
+      players: team.players.filter((name) => playedSet.has(normalizeName(name))),
+    }));
+    teams = filtered.some((team) => team.players.length > 0) ? filtered as SnapshotTeams : null;
+  }
+  return { playedNames, teams };
+}
+
 /**
  * Who played one occurrence (ADR 0016 / mrcokrf9), and on which sides.
  *
- * The durable `GameParticipant.team` assignment is the lineup; the frozen
- * `GameHistory.teamsSnapshot` is only the legacy fallback for an occurrence
- * whose sides were never written through to the Game.
+ * A `Game` is the durable occurrence, so its `GameParticipant` rows are
+ * authoritative — including an empty roll, which is what a purge/merge of the
+ * occurrence's last player leaves behind. The frozen `teamsSnapshot` is
+ * residue: it only separates drawn players from the bench on a never-drawn
+ * roll (restricted to durable rows, `playedFromGame`), and is read directly
+ * only for an occurrence that has no `Game` yet (pre-backfill). Same rule as
+ * `loadReplayGames`. Callers that resolved the occurrence through a kickoff
+ * edit pass its `gameId` explicitly; the dateTime lookup below is the
+ * pre-drift pairing.
  */
 export async function occurrenceRoster(eventId: string, occurrence: Occurrence): Promise<RosterOccurrence> {
   const game = occurrence.gameId
@@ -77,44 +135,128 @@ export async function occurrenceRoster(eventId: string, occurrence: Occurrence):
       orderBy: [{ slot: "asc" }, { order: "asc" }],
       select: { team: true, eventPlayer: { select: { name: true } } },
     });
-    if (participants.length > 0) {
-      const rosterNames = participants.map((p) => p.eventPlayer.name);
-      const drawn = lineupFromGame({ ...game, participants });
-      const frozenTeams = parseTeamsSnapshot(frozen);
-      // Any assigned side is a draw, even a one-sided one: the participants
-      // carrying a team are who played. This is the same predicate the
-      // batched drawn-participants lookup uses, so the ballot, the voter
-      // count and the edit seat cannot disagree on a partial draw.
-      const assignedNames = [...new Set(
-        participants
-          .filter((p) => p.team?.trim())
-          .map((p) => p.eventPlayer.name?.trim())
-          .filter((name): name is string => !!name),
-      )];
-      return {
-        gameId: game.id,
-        teams: drawn ?? frozenTeams,
-        // `names` is the occurrence's roster, as it always was: attendance,
-        // stats and priority readers count everyone recorded for the Game.
-        names: rosterNames,
-        // Who played is the drawn side. With rows but no sides, a *complete*
-        // frozen lineup still names who played; a partial one cannot, so the
-        // durable roster wins over its residue (mrcokrf9).
-        playedNames: drawn
-          ? lineupNames(drawn, [])
-          : assignedNames.length > 0
-            ? assignedNames
-            : frozenTeams
-              ? lineupNames(frozenTeams, [])
-              : rosterNames,
-        fromGame: true,
-      };
-    }
-    // Game exists but nobody recorded — fall through to snapshot residue.
+    const { playedNames, teams } = playedFromGame(game, participants, frozen);
+    return { gameId: game.id, names: playedNames, playedNames, teams, fromGame: true };
   }
   const teams = parseTeamsSnapshot(frozen);
   const names = lineupNames(teams, namesFromTeamsSnapshot(frozen));
-  return { gameId: game?.id ?? null, teams, names, playedNames: names, fromGame: false };
+  return { gameId: null, teams, names, playedNames: names, fromGame: false };
+}
+
+/**
+ * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
+ * was already resolved (e.g. by the settled-game chooser): two reads for the
+ * Games and their participants, plus one for any frozen snapshot the caller
+ * did not carry — never a query per occurrence.
+ */
+export async function occurrencePlayedNamesMap<K extends string>(
+  eventId: string,
+  occurrences: Array<{
+    key: K;
+    gameId?: string | null;
+    historyId?: string | null;
+    dateTime?: Date | null;
+    teamsSnapshot?: string | null;
+  }>,
+): Promise<Map<K, string[]>> {
+  const out = new Map<K, string[]>();
+  if (occurrences.length === 0) return out;
+
+  // Frozen snapshots the caller did not carry, by history id in one read.
+  const frozenByKey = new Map<K, string | null>();
+  const missingHistoryIds = occurrences
+    .filter((o) => o.teamsSnapshot === undefined && o.historyId)
+    .map((o) => o.historyId as string);
+  const historyRows = missingHistoryIds.length
+    ? await prisma.gameHistory.findMany({
+        where: { id: { in: [...new Set(missingHistoryIds)] }, eventId },
+        select: { id: true, teamsSnapshot: true },
+      })
+    : [];
+  const snapshotByHistoryId = new Map(historyRows.map((h) => [h.id, h.teamsSnapshot]));
+  const missingTimes = occurrences
+    .filter((o) => o.teamsSnapshot === undefined && !o.historyId && o.dateTime)
+    .map((o) => o.dateTime as Date);
+  const historyByTimeRows = missingTimes.length
+    ? await prisma.gameHistory.findMany({
+        where: { eventId, dateTime: { in: missingTimes } },
+        orderBy: { createdAt: "desc" },
+        select: { dateTime: true, teamsSnapshot: true },
+      })
+    : [];
+  const snapshotByTime = new Map<number, string | null>();
+  for (const h of historyByTimeRows) {
+    if (!snapshotByTime.has(h.dateTime.getTime())) snapshotByTime.set(h.dateTime.getTime(), h.teamsSnapshot);
+  }
+  for (const o of occurrences) {
+    frozenByKey.set(o.key, o.teamsSnapshot !== undefined
+      ? o.teamsSnapshot
+      : o.historyId
+        ? snapshotByHistoryId.get(o.historyId) ?? null
+        : o.dateTime
+          ? snapshotByTime.get(o.dateTime.getTime()) ?? null
+          : null);
+  }
+
+  // Games by id, plus by dateTime for occurrences the caller left unresolved
+  // (the latest-created Game at a time, mirroring `occurrenceRoster`).
+  const gameIds = [...new Set(occurrences.map((o) => o.gameId).filter((id): id is string => !!id))];
+  const times = occurrences
+    .filter((o) => !o.gameId && o.dateTime)
+    .map((o) => o.dateTime as Date);
+  const games = (gameIds.length || times.length)
+    ? await prisma.game.findMany({
+        where: {
+          eventId,
+          OR: [
+            ...(gameIds.length ? [{ id: { in: gameIds } }] : []),
+            ...(times.length ? [{ dateTime: { in: times } }] : []),
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, dateTime: true, teamOneName: true, teamTwoName: true },
+      })
+    : [];
+  const gameById = new Map(games.map((g) => [g.id, g]));
+  const gameByTime = new Map<number, (typeof games)[number]>();
+  for (const g of games) {
+    if (!gameByTime.has(g.dateTime.getTime())) gameByTime.set(g.dateTime.getTime(), g);
+  }
+
+  const foundGameIds = [...new Set(
+    occurrences
+      .map((o) => (o.gameId ? gameById.get(o.gameId) : o.dateTime ? gameByTime.get(o.dateTime.getTime()) : undefined)?.id)
+      .filter((id): id is string => !!id),
+  )];
+  const participantRows = foundGameIds.length
+    ? await prisma.gameParticipant.findMany({
+        where: {
+          gameId: { in: foundGameIds },
+          archivedAt: null,
+          status: { not: "pending" },
+        },
+        orderBy: [{ slot: "asc" }, { order: "asc" }],
+        select: { gameId: true, team: true, eventPlayer: { select: { name: true } } },
+      })
+    : [];
+  const participantsByGame = new Map<string, RosterParticipantRow[]>();
+  for (const row of participantRows) {
+    const list = participantsByGame.get(row.gameId) ?? [];
+    list.push({ team: row.team, eventPlayer: row.eventPlayer });
+    participantsByGame.set(row.gameId, list);
+  }
+
+  for (const o of occurrences) {
+    const game = o.gameId ? gameById.get(o.gameId) : o.dateTime ? gameByTime.get(o.dateTime.getTime()) : undefined;
+    const frozen = frozenByKey.get(o.key) ?? null;
+    if (!game) {
+      // No Game yet (pre-backfill): the frozen snapshot is the only record.
+      out.set(o.key, lineupNames(parseTeamsSnapshot(frozen), namesFromTeamsSnapshot(frozen)));
+      continue;
+    }
+    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen).playedNames);
+  }
+  return out;
 }
 
 /** Batch variant: names per occurrence, keyed by the caller's own key. */
@@ -128,17 +270,15 @@ export async function occurrenceRosterNamesMap<K extends string>(
     teamsSnapshot?: string | null;
   }>,
 ): Promise<Map<K, string[]>> {
-  const out = new Map<K, string[]>();
-  for (const o of occurrences) {
-    const roster = await occurrenceRoster(eventId, o);
-    out.set(o.key, roster.names);
-  }
-  return out;
+  // `names` is the who-played resolution, so the batched played-names read is
+  // the same answer in a fixed number of queries.
+  return occurrencePlayedNamesMap(eventId, occurrences);
 }
 
 /**
  * Attach durable who-played names (GameParticipant) to history-shaped rows,
- * snapshot residue as fallback (mrcokrf9).
+ * with the frozen snapshot only for an occurrence that has no Game yet
+ * (mrcokrf9).
  */
 export async function withRosterNames<T extends { id: string; dateTime: Date; teamsSnapshot: string | null }>(
   eventId: string,
@@ -152,6 +292,172 @@ export async function withRosterNames<T extends { id: string; dateTime: Date; te
 }
 
 type LineupDb = Pick<typeof prisma, "game" | "gameHistory" | "gameParticipant">;
+
+interface DurableParticipant {
+  team: string | null;
+  slot: number | null;
+  order: number;
+  eventPlayer: { name: string };
+}
+
+const SERVED_SNAPSHOT_SELECT = {
+  id: true,
+  dateTime: true,
+  createdAt: true,
+  teamOneName: true,
+  teamTwoName: true,
+  participants: {
+    where: { archivedAt: null, status: { not: "pending" } },
+    // Not team asc: group order is decided in teamsSnapshotFromGame from the
+    // Game's teamOne/teamTwo names, never alphabetically (see there).
+    orderBy: [{ slot: "asc" as const }, { order: "asc" as const }],
+    select: { team: true, slot: true, order: true, eventPlayer: { select: { name: true } } },
+  },
+};
+
+/**
+ * The teams snapshot the history UI/PATCH contract expects, built from a Game's
+ * durable roll. Names come only from `GameParticipant`, so a purged or
+ * merged-away identity can never be served back from the frozen GameHistory
+ * copy. Null means "no recorded lineup" (e.g. the occurrence's last player was
+ * purged); the card renders that as an empty lineup.
+ */
+export function teamsSnapshotFromGame(
+  game: {
+    teamOneName: string | null;
+    teamTwoName?: string | null;
+    participants: DurableParticipant[];
+  },
+  frozenSnapshot?: string | null,
+): string | null {
+  // Grouping for a roll whose rows carry no team assignment (a draw that
+  // predates the team sync, or the event-level reconstruction): the frozen
+  // snapshot's team per name, still restricted to durable rows so a purged
+  // or merged-away name cannot come back through it.
+  const frozenTeamByName = new Map<string, string>();
+  const frozenTeamOrder: string[] = [];
+  if (frozenSnapshot) {
+    try {
+      const teams = JSON.parse(frozenSnapshot) as Array<{ team?: string; players?: Array<{ name?: string }> }>;
+      if (Array.isArray(teams)) {
+        for (const team of teams) {
+          const teamName = team.team?.trim();
+          if (!teamName) continue;
+          if (!frozenTeamOrder.includes(teamName)) frozenTeamOrder.push(teamName);
+          for (const player of team.players ?? []) {
+            const key = normalizeName(player.name);
+            if (key && !frozenTeamByName.has(key)) frozenTeamByName.set(key, teamName);
+          }
+        }
+      }
+    } catch { /* malformed frozen copy: no grouping to borrow */ }
+  }
+
+  const hasDrawn = game.participants.some((p) => p.team?.trim());
+  const groups = new Map<string, Array<{ name: string; order: number; slot: number | null }>>();
+  for (const p of game.participants) {
+    const name = p.eventPlayer.name?.trim();
+    if (!name) continue;
+    // A participant with no team was never drawn into the teams (bench):
+    // grouping them under Team 1 would serve a name that never played, and
+    // recomputed eloUpdates would credit them. Same rule as lineupFromGame.
+    // When no row carries a team, the frozen grouping above distinguishes
+    // the drawn names from the bench instead.
+    let team = p.team?.trim();
+    if (!team) {
+      if (hasDrawn) continue;
+      team = frozenTeamByName.get(normalizeName(name)) ?? game.teamOneName?.trim() ?? "Team 1";
+      if (frozenTeamByName.size > 0 && !frozenTeamByName.has(normalizeName(name))) continue;
+    }
+    const rows = groups.get(team) ?? [];
+    rows.push({ name, order: p.order, slot: p.slot });
+    groups.set(team, rows);
+  }
+  if (groups.size === 0) return null;
+  // teams[0] is the scoreOne side for computeHistoryDeltas, so group order is
+  // score order, never alphabetical or insertion order: teamOne first, then
+  // teamTwo (mirror lineupFromGame), then the frozen draw order for a roll
+  // that borrowed its grouping, then whatever remains in roll order.
+  const orderedTeams: string[] = [];
+  const pushTeam = (team: string | null | undefined) => {
+    const key = team?.trim();
+    if (key && groups.has(key) && !orderedTeams.includes(key)) orderedTeams.push(key);
+  };
+  const oneName = game.teamOneName?.trim() ?? null;
+  const twoName = game.teamTwoName?.trim() ?? null;
+  if (oneName && groups.has(oneName)) {
+    pushTeam(oneName);
+    pushTeam(twoName);
+  } else if (twoName && groups.has(twoName) && groups.size === 2) {
+    // Only teamTwo is recorded: the other side is teamOne.
+    for (const key of groups.keys()) if (key !== twoName) pushTeam(key);
+    pushTeam(twoName);
+  }
+  for (const team of frozenTeamOrder) pushTeam(team);
+  pushTeam(twoName);
+  for (const key of groups.keys()) pushTeam(key);
+  return JSON.stringify(orderedTeams.map((team) => ({ team, players: groups.get(team)! })));
+}
+
+/**
+ * The teams snapshot the history API serves per occurrence. A `Game` is the
+ * durable occurrence, so its roll is authoritative — including an empty one;
+ * the frozen snapshot is returned only for an occurrence with no `Game` yet.
+ * Same rule as `occurrenceRoster` and `loadReplayGames`.
+ */
+export async function servedTeamsSnapshots<K extends string>(
+  eventId: string,
+  occurrences: Array<{
+    key: K;
+    gameId?: string | null;
+    dateTime?: Date | null;
+    teamsSnapshot?: string | null;
+  }>,
+  db: LineupDb = prisma,
+): Promise<Map<K, string | null>> {
+  const out = new Map<K, string | null>();
+  if (occurrences.length === 0) return out;
+
+  const ids = occurrences.map((o) => o.gameId).filter((id): id is string => !!id);
+  const times = occurrences.map((o) => o.dateTime).filter((d): d is Date => !!d);
+  if (ids.length === 0 && times.length === 0) {
+    for (const o of occurrences) out.set(o.key, o.teamsSnapshot ?? null);
+    return out;
+  }
+
+  const filters: Prisma.GameWhereInput[] = [];
+  if (ids.length) filters.push({ id: { in: ids } });
+  if (times.length) filters.push({ dateTime: { in: times } });
+  const games = await db.game.findMany({
+    where: { eventId, OR: filters },
+    orderBy: { createdAt: "desc" },
+    select: SERVED_SNAPSHOT_SELECT,
+  });
+
+  const byId = new Map(games.map((game) => [game.id, game]));
+  const byTime = new Map<number, (typeof games)[number]>();
+  for (const game of games) {
+    if (!byTime.has(game.dateTime.getTime())) byTime.set(game.dateTime.getTime(), game);
+  }
+
+  for (const o of occurrences) {
+    const game =
+      (o.gameId ? byId.get(o.gameId) : undefined) ??
+      (o.dateTime ? byTime.get(o.dateTime.getTime()) : undefined);
+    out.set(o.key, game ? teamsSnapshotFromGame(game, o.teamsSnapshot) : (o.teamsSnapshot ?? null));
+  }
+  return out;
+}
+
+/** Single-occurrence form of `servedTeamsSnapshots`. */
+export async function servedTeamsSnapshot(
+  eventId: string,
+  occurrence: { gameId?: string | null; dateTime?: Date | null; teamsSnapshot?: string | null },
+  db: LineupDb = prisma,
+): Promise<string | null> {
+  const map = await servedTeamsSnapshots(eventId, [{ key: "occurrence", ...occurrence }], db);
+  return map.get("occurrence") ?? null;
+}
 
 /** The two sides from durable participants; null when teams were not drawn. */
 function lineupFromGame(row: {

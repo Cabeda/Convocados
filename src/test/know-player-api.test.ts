@@ -486,10 +486,13 @@ describe("Know this player — seeding API", () => {
     // Co-players got the ping (not the whole group).
     const jobs = await prisma.notificationJob.findMany({ where: { eventId: event.id, type: "know_player" } });
     expect(jobs).toHaveLength(1);
-    const payload = JSON.parse(jobs[0].payload) as { key: string; recipientUserIds: string[] };
+    const payload = JSON.parse(jobs[0].payload) as { key: string; url: string; recipientUserIds: string[] };
     expect(payload.key).toBe("notifyKnowPlayerRerank");
     expect(payload.recipientUserIds).toContain("voter1");
     expect(payload.recipientUserIds).not.toContain("nils1");
+    // Root-relative so the client resolves it: an absolute URL baked the
+    // requesting server's origin into prod pushes, and "Rank" opened localhost.
+    expect(payload.url).toBe(`/events/${event.id}?knowPlayer=1`);
 
     // Nils never shared a game with Jay: Jay is not offered to him (Vera, an
     // unseeded name to Nils, may be), and a direct vote on Jay is refused.

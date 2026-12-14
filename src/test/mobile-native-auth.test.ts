@@ -9,6 +9,7 @@ const mockAuthHandler = vi.fn();
 vi.mock("~/lib/auth.server", () => ({
   auth: { handler: (...args: any[]) => mockAuthHandler(...args) },
   ensureTrustedClientInDB: vi.fn(),
+  passkeySiteOrigin: "http://localhost:4321",
 }));
 
 // Mock Google ID token verification — the real crypto verification is covered
@@ -21,10 +22,10 @@ vi.mock("~/lib/googleToken.server", () => ({
 // Import the handler
 import { POST } from "~/pages/api/auth/mobile-native";
 
-function ctx(body: unknown) {
+function ctx(body: unknown, headers: Record<string, string> = {}) {
   const request = new Request("http://localhost/api/auth/mobile-native", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   return { request, params: {} } as any;
@@ -108,6 +109,110 @@ describe("POST /api/auth/mobile-native — email-signin", () => {
     expect(res.status).toBe(404);
     const body = await res.json();
     expect(body.error).toContain("User not found");
+  });
+});
+
+describe("POST /api/auth/mobile-native — passkey sign-in (#2311 PR-2)", () => {
+  it("passkey-signin-options returns the options JSON and the challenge cookie to echo back", async () => {
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ challenge: "chal-123", rpId: "convocados.cabeda.dev", userVerification: "required" }),
+      {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "__Secure-better-auth-passkey=tok123.sig456; Path=/; HttpOnly; Secure",
+        },
+      },
+    ));
+
+    const res = await POST(ctx({ action: "passkey-signin-options" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.options.challenge).toBe("chal-123");
+    expect(body.challengeCookie).toContain("better-auth-passkey=tok123.sig456");
+    const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
+    expect(forwarded.url).toContain("/passkey/generate-authenticate-options");
+  });
+
+  it("passkey-signin issues app tokens for a verified assertion, forwarding the challenge cookie", async () => {
+    await prisma.user.create({
+      data: { id: "u1", email: "test@example.com", name: "Tester", emailVerified: true, createdAt: new Date(), updatedAt: new Date() },
+    });
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ session: { id: "s1" }, user: { id: "u1" } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      assertion: { id: "cred-1", response: { clientDataJSON: "e30" } },
+      challengeCookie: "__Secure-better-auth-passkey=tok123.sig456",
+    }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.access_token).toBeDefined();
+    const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
+    expect(forwarded.url).toContain("/passkey/verify-authentication");
+    expect(forwarded.headers.get("cookie")).toContain("better-auth-passkey=tok123.sig456");
+    // P1 (factory review): better-auth's origin check rejects cookie-bearing
+    // non-GET requests with no Origin in production (skipped under test env).
+    expect(forwarded.headers.get("origin")).toBe("http://localhost:4321");
+  });
+
+  it("passkey bridge forwards the client IP so buckets stay per-device (P2)", async () => {
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ challenge: "chal-123" }),
+      {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "__Secure-better-auth-passkey=tok123.sig456; Path=/; HttpOnly; Secure",
+        },
+      },
+    ));
+
+    const res = await POST(ctx({ action: "passkey-signin-options" }, { "fly-client-ip": "203.0.113.7" }));
+    expect(res.status).toBe(200);
+    const forwarded = mockAuthHandler.mock.calls.at(-1)![0] as Request;
+    expect(forwarded.headers.get("fly-client-ip")).toBe("203.0.113.7");
+    expect(forwarded.headers.get("origin")).toBe("http://localhost:4321");
+  });
+
+  it("passkey-signin with a garbage assertion → 401 and no tokens stored", async () => {
+    mockAuthHandler.mockResolvedValueOnce(new Response(
+      JSON.stringify({ code: "AUTHENTICATION_FAILED", message: "nope" }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    ));
+
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      assertion: { id: "garbage" },
+      challengeCookie: "better-auth-passkey=tok123.sig456",
+    }));
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.access_token).toBeUndefined();
+    expect(await prisma.oauthAccessToken.count()).toBe(0);
+  });
+
+  it("passkey-signin without the challenge cookie is refused before verification", async () => {
+    const callsBefore = mockAuthHandler.mock.calls.length;
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      assertion: { id: "cred-1" },
+    }));
+    expect(res.status).toBe(400);
+    expect(mockAuthHandler.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("passkey-signin without an assertion is refused before verification", async () => {
+    const callsBefore = mockAuthHandler.mock.calls.length;
+    const res = await POST(ctx({
+      action: "passkey-signin",
+      challengeCookie: "better-auth-passkey=tok123.sig456",
+    }));
+    expect(res.status).toBe(400);
+    expect(mockAuthHandler.mock.calls.length).toBe(callsBefore);
   });
 });
 

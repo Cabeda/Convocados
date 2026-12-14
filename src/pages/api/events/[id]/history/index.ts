@@ -10,9 +10,10 @@ import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrenceRoster } from "../../../../../lib/gameRoster.server";
+import { occurrencePlayedNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
+import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
 
 // GET /api/events/[id]/history — paginated history entries
 export const GET: APIRoute = async ({ params, request }) => {
@@ -118,9 +119,39 @@ export const GET: APIRoute = async ({ params, request }) => {
   const allHistory = await prisma.gameHistory.findMany({
     where: { eventId: params.id },
     orderBy: { dateTime: "asc" },
-    select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true },
+    select: { id: true, status: true, scoreOne: true, scoreTwo: true, teamsSnapshot: true, dateTime: true, isFriendly: true, createdAt: true },
   });
-  const eloMap = computeHistoryDeltas(allHistory);
+  // Resolve each history's Game through the shared chooser (a kickoff edit
+  // re-times the Game away from its history's dateTime), so the served
+  // lineup, the MVP card and the edit seat all read the same occurrence.
+  const gameIdByHistoryId = await settledGameIdsByOccurrence(
+    allHistory.map((h) => ({
+      key: h.id,
+      event,
+      latestHistory: { id: h.id, teamsSnapshot: h.teamsSnapshot, dateTime: h.dateTime, createdAt: h.createdAt },
+    })),
+  );
+  // The replay deltas are derived from the same durable lineups the card
+  // serves, so a purged/merged name cannot survive in eloUpdates.
+  const servedTeamsByHistoryId = await servedTeamsSnapshots(
+    event.id,
+    allHistory.map((h) => ({ key: h.id, gameId: gameIdByHistoryId.get(h.id) ?? null, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+  );
+  const eloMap = computeHistoryDeltas(
+    allHistory.map((h) => ({ ...h, teamsSnapshot: servedTeamsByHistoryId.get(h.id) ?? null })),
+    await initialRatingsMap(params.id ?? ""),
+  );
+
+  // Dates with ANY source Game (played or not): their frozen payments
+  // snapshot must never be served raw — a purge/merge would resurrect
+  // erased names through the fallback below.
+  const existingGameDates = new Set([
+    ...(await prisma.game.findMany({
+      where: { eventId: params.id, ...dateFilter },
+      select: { dateTime: true },
+      take: limit + 500,
+    })).map((g) => g.dateTime.toISOString()),
+  ]);
 
   // Merge legacy GameHistory + new Game rows into a unified response
   // ADR 0016 / 5rhgs71k: when the occurrence's Game exists, its GamePayment
@@ -151,6 +182,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     paymentsSnapshotByDate.set(g.dateTime.toISOString(), projected ?? durable);
   }
 
+  // Past lineups are served from the durable roll whenever the occurrence has a
+  // Game; the frozen GameHistory snapshot is residue and is returned only for a
+  // pre-Game (pre-backfill) row. Without this, a purge/merge that stopped
+  // scrubbing the blob would still render the removed name on the card.
+
   const legacyMapped = history.map((h) => ({
     id: h.id,
     dateTime: h.dateTime.toISOString(),
@@ -166,7 +202,9 @@ export const GET: APIRoute = async ({ params, request }) => {
       ? null
       : paymentsSnapshotByDate.has(h.dateTime.toISOString())
         ? (paymentsSnapshotByDate.get(h.dateTime.toISOString()) ?? null)
-        : h.paymentsSnapshot,
+        : existingGameDates.has(h.dateTime.toISOString())
+          ? null
+          : h.paymentsSnapshot,
     createdAt: h.createdAt.toISOString(),
     source: h.source,
     eloUpdates: hideCompetitive ? null : (eloMap.get(h.id) ?? null),
@@ -236,25 +274,19 @@ export const GET: APIRoute = async ({ params, request }) => {
   // fetch /history/[id]/mvp per card — an N+1 that scaled with the page size.
   const gameHistoryIds = new Set(allHistory.map((h) => h.id));
   const mvpEntries = pageWithConfig.filter((entry) => gameHistoryIds.has(entry.id));
-  // Resolve each entry's settled Game once (currentGameId before a reset, else
-  // the Game at its dateTime), exactly like the eligible-voter seat, so a
-  // rescheduled occurrence's card and its banner read the same lineup.
-  const gameIdsByEntry = await settledGameIdsByOccurrence(
+  // Who played each card, from the chooser-resolved Game above, in a fixed
+  // number of reads for the page — exactly like the eligible-voter seat, so
+  // a rescheduled occurrence's card and its banner read the same lineup.
+  const rosterByEntry = await occurrencePlayedNamesMap(
+    event.id,
     mvpEntries.map((e) => ({
       key: e.id,
-      event,
-      latestHistory: { dateTime: new Date(e.dateTime) },
-    })),
-  );
-  const rosterByEntry = new Map(await Promise.all(mvpEntries.map(async (e) => [
-    e.id,
-    (await occurrenceRoster(event.id, {
-      gameId: gameIdsByEntry.get(e.id) ?? null,
+      gameId: gameIdByHistoryId.get(e.id) ?? null,
       historyId: e.id,
       dateTime: new Date(e.dateTime),
       teamsSnapshot: e.teamsSnapshot,
-    })).playedNames,
-  ] as const)));
+    })),
+  );
   const mvpMap = await buildMvpSummaries(
     {
       id: event.id,
@@ -293,16 +325,29 @@ export const GET: APIRoute = async ({ params, request }) => {
         paginated.data.map((entry) => ({
           key: entry.id,
           event,
-          latestHistory: { teamsSnapshot: entry.teamsSnapshot, dateTime: new Date(entry.dateTime) },
+          // A history-backed entry is a settled occurrence (its id makes the
+          // frozen-name bridge off-limits); a bare live Game is not.
+          latestHistory: {
+            id: gameHistoryIds.has(entry.id) ? entry.id : undefined,
+            teamsSnapshot: entry.teamsSnapshot,
+            dateTime: new Date(entry.dateTime),
+          },
           allowLiveRoster: liveGameIds.has(entry.id),
         })),
         viewer.id ?? "",
       )
     : null;
-  const data = paginated.data.map((entry) => ({
-    ...entry,
-    viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
-  }));
+  const data = paginated.data.map((entry) => {
+    // Only GameHistory-backed entries are overridden: a bare live Game's
+    // teamsSnapshot already comes from the current draw (teamResults), not the
+    // frozen row this rule governs.
+    const served = gameHistoryIds.has(entry.id) ? servedTeamsByHistoryId.get(entry.id) : undefined;
+    return {
+      ...entry,
+      ...(served !== undefined ? { teamsSnapshot: served } : {}),
+      viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
+    };
+  });
 
   return Response.json({ ...paginated, data });
 };
@@ -339,51 +384,57 @@ async function attachMatchEvents<T extends { id: string }>(entries: T[]) {
   return entries.map((entry) => ({ ...entry, matchEvents: byHistory.get(entry.id) ?? [] }));
 }
 
-/** Replay ELO from scratch in memory to get per-game deltas without touching the DB */
+/** Manual initial ratings per player name — the seed recalculateAllRatings replays from. */
+export async function initialRatingsMap(eventId: string): Promise<Map<string, number>> {
+  const rows = await prisma.playerRating.findMany({
+    where: { eventId, initialRating: { not: null } },
+    select: { name: true, initialRating: true },
+  });
+  return new Map(rows.filter((r) => r.initialRating !== null).map((r) => [r.name, r.initialRating as number]));
+}
+
+/**
+ * Replay ratings from scratch in memory to get per-game deltas without
+ * touching the DB. Mirrors the write path (elo.server processGame /
+ * recalculateAllRatings): OpenSkill engine, friendly games excluded,
+ * manual initial ratings seeded. shortcut: the MVP bonus
+ * (processGame, mvpEloEnabled events) is not re-applied here — upgrade when
+ * a history chip must match an MVP-boosted rating exactly.
+ */
 export function computeHistoryDeltas(
-  history: { id: string; status: string; scoreOne: number | null; scoreTwo: number | null; teamsSnapshot: string | null; dateTime: Date }[],
+  history: { id: string; status: string; scoreOne: number | null; scoreTwo: number | null; teamsSnapshot: string | null; dateTime: Date; isFriendly?: boolean }[],
+  initialRatings?: Map<string, number>,
 ): Map<string, { name: string; delta: number }[]> {
   const result = new Map<string, { name: string; delta: number }[]>();
-  const ratings = new Map<string, number>();
+  const state = new Map<string, SkillPlayerInfo>();
 
-  // Process in chronological order
   const sorted = [...history].sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
 
   for (const game of sorted) {
-    if (game.status !== "played" || game.scoreOne === null || game.scoreTwo === null || !game.teamsSnapshot) continue;
+    if (game.status !== "played" || game.isFriendly || game.scoreOne === null || game.scoreTwo === null || !game.teamsSnapshot) continue;
 
-    let teams: { team: string; players: { name: string }[] }[];
+    let teams: { team: string; players: { name: string; order: number }[] }[];
     try { teams = JSON.parse(game.teamsSnapshot); } catch { continue; }
     if (teams.length !== 2) continue;
 
-    const t1 = teams[0].players.map((p) => p.name);
-    const t2 = teams[1].players.map((p) => p.name);
-    const all = [...t1, ...t2];
-
-    // Ensure all players have a rating
-    for (const name of all) {
-      if (!ratings.has(name)) ratings.set(name, 1000);
+    const infos: SkillPlayerInfo[] = [];
+    for (const team of teams) {
+      for (const p of team.players) {
+        let info = state.get(p.name);
+        if (!info) {
+          info = { name: p.name, rating: initialRatings?.get(p.name) ?? 1000, gamesPlayed: 0 };
+          state.set(p.name, info);
+        }
+        infos.push(info);
+      }
     }
 
-    const get = (n: string): number => ratings.get(n) ?? 1000;
-    const avg = (names: string[]) => names.reduce((s, n) => s + get(n), 0) / names.length;
-    const teamOneElo = avg(t1);
-    const teamTwoElo = avg(t2);
-    const outcome = game.scoreOne > game.scoreTwo ? 1 : game.scoreOne < game.scoreTwo ? 0 : 0.5;
-
-    const deltas: { name: string; delta: number }[] = [];
-    for (const name of all) {
-      const r = get(name);
-      const isT1 = t1.includes(name);
-      const pOutcome = isT1 ? outcome : 1 - outcome;
-      const oppElo = isT1 ? teamTwoElo : teamOneElo;
-      const expected = 1 / (1 + Math.pow(10, (oppElo - r) / 400));
-      const k = 32;
-      const delta = Math.round(k * (pOutcome - expected));
-      ratings.set(name, r + delta);
-      deltas.push({ name, delta });
+    const updates = computeSkillUpdates(infos, teams, game.scoreOne, game.scoreTwo);
+    for (const u of updates) {
+      const prev = state.get(u.name);
+      state.set(u.name, { name: u.name, rating: u.newRating, gamesPlayed: (prev?.gamesPlayed ?? 0) + 1, mu: u.mu, sigma: u.sigma });
     }
-    result.set(game.id, deltas);
+    result.set(game.id, updates.map((u) => ({ name: u.name, delta: Math.round(u.delta) })));
   }
 
   return result;

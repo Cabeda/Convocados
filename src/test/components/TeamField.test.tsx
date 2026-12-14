@@ -4,6 +4,7 @@ import { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import { TeamField, columnsFor, linesOfSlots } from "~/components/TeamField";
+import { cssFor } from "../emotionCss";
 import { getFormationsForSport } from "~/lib/formations";
 import type { Imatch } from "~/lib/random";
 
@@ -443,6 +444,25 @@ describe("TeamField layout rules", () => {
     expect(columnsFor(4, 256)).toBe(2);
     expect(columnsFor(5, 170)).toBe(2);
     expect(columnsFor(3, 10)).toBe(1);
+  });
+});
+
+describe("TeamField crew chips", () => {
+  it("shows the crew race chip at phone width instead of hiding it below sm", () => {
+    renderWithTheme(
+      <TeamField
+        matches={initialMatches}
+        onResultChange={() => undefined}
+        sport="football-5v5"
+        canEdit={false}
+        crewChipsByTeamIndex={[[{ crewId: "c1", name: "Wolves", roundScore: 2, positionAfter: 2, passed: 1 }], []]}
+      />,
+    );
+    const chip = screen.getByTestId("field-crew-chip-c1");
+    expect(chip).toBeInTheDocument();
+    // The regression this guards: `display: { xs: "none" }` compiled to a
+    // max-width media query hiding the chip on every phone.
+    expect(cssFor(chip)).not.toMatch(/display:\s*none/);
   });
 });
 

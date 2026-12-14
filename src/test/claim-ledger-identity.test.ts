@@ -70,6 +70,7 @@ describe("claiming an anonymous player inherits their ledger", () => {
     await claimPlayer(eventId, { playerId: guestEpId, userId: user.id, userName: user.name });
 
     expect(await prisma.walletTransaction.count({ where: { eventId, userId: systemId } })).toBe(0);
+    expect((await prisma.gamePayment.findMany({ where: { gameId } })).map((p) => p.playerName)).toEqual(["New Name"]);
 
     const outstanding = await getOutstandingBalance(eventId, "New Name");
     expect(outstanding.amount).toBe(10);
@@ -211,6 +212,40 @@ describe("other bind paths move the ledger", () => {
 
     expect(await prisma.walletTransaction.count({ where: { eventId, userId: systemId } })).toBe(0);
     expect(await prisma.walletTransaction.count({ where: { eventId, userId: invitee.id } })).toBe(1);
+  });
+
+  it("renames MVP votes cast for and by the guest name when claimed", async () => {
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId, dateTime: new Date(), status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    // Pal voted for Guest (name-derived voter id), Guest voted for Pal.
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, voterPlayerId: "name:Pal", voterName: "Pal",
+        votedForPlayerId: "name:Guest", votedForName: "Guest",
+      },
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, voterPlayerId: "name:Guest", voterName: "Guest",
+        votedForPlayerId: "name:Pal", votedForName: "Pal",
+      },
+    });
+    const user = await prisma.user.create({
+      data: { id: "guest-claimant", name: "New Name", email: "guest-claim@test.com" },
+    });
+
+    await claimPlayer(eventId, { playerId: guestEpId, userId: user.id, userName: user.name });
+
+    const votes = await prisma.mvpVote.findMany({ where: { gameHistoryId: history.id }, orderBy: { voterName: "asc" } });
+    expect(votes).toHaveLength(2);
+    expect(votes.find((v) => v.voterName === "Pal")?.votedForName).toBe("New Name");
+    expect(votes.find((v) => v.voterName === "Pal")?.votedForPlayerId).toBe("name:New Name");
+    expect(votes.find((v) => v.voterName === "New Name")?.voterPlayerId).toBe("name:New Name");
+    expect(votes.find((v) => v.voterName === "New Name")?.votedForName).toBe("Pal");
   });
 });
 

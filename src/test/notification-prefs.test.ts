@@ -5,9 +5,15 @@ const testPrisma = new PrismaClient();
 
 // Mock auth helpers
 const mockGetSession = vi.fn();
-vi.mock("~/lib/auth.helpers.server", () => ({
-  getSession: (...args: any[]) => mockGetSession(...args),
-}));
+const mockCheckOwnership = vi.fn();
+vi.mock("~/lib/auth.helpers.server", async () => {
+  const actual = await vi.importActual<any>("~/lib/auth.helpers.server");
+  return {
+    ...actual,
+    getSession: (...args: any[]) => mockGetSession(...args),
+    checkOwnership: (...args: any[]) => mockCheckOwnership(...args),
+  };
+});
 
 // Mock logger
 vi.mock("~/lib/logger.server", () => ({
@@ -24,9 +30,12 @@ vi.mock("~/lib/db.server", async () => {
 
 // Import route handlers AFTER mocking
 import { GET, PUT } from "~/pages/api/me/notification-preferences";
+import { PUT as putAutoConfirm } from "~/pages/api/events/[id]/auto-confirm";
+import { resetRateLimitStore } from "~/lib/rateLimit.server";
+import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 
 // Import helper functions (these don't need DB mocking — they use the mocked prisma)
-import { wantsEmailReminder, wantsPushReminder, wantsGameInviteEmail, wantsWeeklySummary, wantsPushWithOverrides, type NotificationPrefs } from "~/lib/notificationPrefs.server";
+import { wantsEmailReminder, wantsPushReminder, wantsGameInviteEmail, wantsWeeklySummary, wantsPushWithOverrides, wantsPushForJobType, type NotificationPrefs } from "~/lib/notificationPrefs.server";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -79,7 +88,12 @@ function mockAnonymous() {
 beforeEach(async () => {
   vi.clearAllMocks();
   mockAnonymous();
+  mockCheckOwnership.mockResolvedValue({ isOwner: true, isAdmin: false, session: null });
+  resetRateLimitStore();
+  resetApiRateLimitStore();
   await testPrisma.notificationPreferences.deleteMany();
+  await testPrisma.eventAdmin.deleteMany();
+  await testPrisma.event.deleteMany();
   await testPrisma.session.deleteMany();
   await testPrisma.account.deleteMany();
   await testPrisma.user.deleteMany();
@@ -111,6 +125,8 @@ describe("GET /api/me/notification-preferences", () => {
     expect(body.reminder24h).toBe(true);
     expect(body.reminder2h).toBe(true);
     expect(body.reminder1h).toBe(false);
+    expect(body.digestMode).toBe(false);
+    expect(body.digestTime).toBe("09:00");
   });
 
   it("returns stored preferences when they exist", async () => {
@@ -229,6 +245,31 @@ describe("PUT /api/me/notification-preferences", () => {
     expect(body.emailEnabled).toBe(true);
     expect(body.weeklySummaryEmail).toBe(false);
   });
+
+  // ADR 0018: digestMode/digestTime were read by organizerDigest.server.ts and
+  // the reminders cron, but no writer accepted them, so the digest scanned zero
+  // rows forever. The preferences route is the writer.
+  it("stores digestMode and digestTime", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    const res = await PUT(putCtx({ digestMode: true, digestTime: "18:30" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.digestMode).toBe(true);
+    expect(body.digestTime).toBe("18:30");
+    const stored = await testPrisma.notificationPreferences.findUnique({ where: { userId: user.id } });
+    expect(stored!.digestMode).toBe(true);
+    expect(stored!.digestTime).toBe("18:30");
+  });
+
+  it("rejects a digestTime that is not HH:MM", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    for (const digestTime of ["25:00", "9:00", "18:60", "evening", 930]) {
+      const res = await PUT(putCtx({ digestTime }));
+      expect(res.status, `digestTime=${digestTime}`).toBe(400);
+    }
+  });
 });
 
 // ─── Helper functions (pure logic) ─────────────────────────────────────────
@@ -248,6 +289,7 @@ describe("notificationPrefs helpers", () => {
     paymentReminderEmail: true,
     paymentReminderPush: true,
     invitesEnabled: true,
+    digestMode: false,
     reminder24h: true,
     reminder2h: true,
     reminder1h: true,
@@ -267,10 +309,23 @@ describe("notificationPrefs helpers", () => {
     paymentReminderEmail: false,
     paymentReminderPush: false,
     invitesEnabled: false,
+    digestMode: false,
     reminder24h: false,
     reminder2h: false,
     reminder1h: false,
   };
+
+  // ADR 0018: digest mode replaces Tier 2 pushes only for the Event's organizer.
+  it("digest mode suppresses non-critical Tier 2 pushes for the organizer, never a player", () => {
+    const digest = { ...allEnabled, digestMode: true };
+    expect(wantsPushForJobType(digest, "player_joined", true)).toBe(false);
+    expect(wantsPushForJobType(digest, "reminder", true)).toBe(false);
+    expect(wantsPushForJobType(digest, "player_joined", false)).toBe(true);
+    expect(wantsPushForJobType(digest, "reminder", false)).toBe(true);
+    expect(wantsPushForJobType(digest, "game_full", true)).toBe(true);
+    expect(wantsPushForJobType(digest, "spot_available", true)).toBe(true);
+    expect(wantsPushForJobType(digest, "payment_self_reported", true)).toBe(true);
+  });
 
   describe("wantsEmailReminder", () => {
     it("returns true when all relevant flags are enabled", () => {
@@ -348,6 +403,7 @@ describe("wantsPushWithOverrides", () => {
     eventDetailsPush: true, postGamePush: true, weeklySummaryEmail: true,
     paymentReminderEmail: true, paymentReminderPush: true,
     invitesEnabled: true,
+    digestMode: false,
     reminder24h: true, reminder2h: true, reminder1h: true,
   };
 
@@ -381,5 +437,59 @@ describe("wantsPushWithOverrides", () => {
     const overrides = { mutePlayerActivity: null, muteReminders: null, mutePostGame: true, muteEventDetails: null };
     expect(wantsPushWithOverrides(prefs, "post_game", overrides)).toBe(false);
     expect(wantsPushWithOverrides(prefs, "reminder", overrides)).toBe(true);
+  });
+});
+
+// ─── PUT /api/events/[id]/auto-confirm ───────────────────────────────────────
+
+function autoConfirmCtx(eventId: string, body: unknown) {
+  const request = new Request(`http://localhost/api/events/${eventId}/auto-confirm`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { request, params: { id: eventId } } as any;
+}
+
+async function seedAutoEvent(id = "evt-auto-1") {
+  const owner = await seedUser();
+  return testPrisma.event.create({
+    data: { id, title: "Auto Game", location: "Pitch", dateTime: new Date(), maxPlayers: 10, ownerId: owner.id, isRecurring: true },
+  });
+}
+
+function asEventRole(isOwner = true, isAdmin = false) {
+  mockCheckOwnership.mockResolvedValue({ isOwner, isAdmin, session: null });
+}
+
+describe("PUT /api/events/[id]/auto-confirm", () => {
+  it("stores enabled and threshold for the event owner", async () => {
+    const event = await seedAutoEvent();
+    const enabled = await putAutoConfirm(autoConfirmCtx(event.id, { autoConfirmEnabled: true }));
+    expect(enabled.status).toBe(200);
+    expect(await enabled.json()).toEqual({ autoConfirmEnabled: true, autoConfirmThreshold: 3 });
+    expect((await testPrisma.event.findUnique({ where: { id: event.id } }))!.autoConfirmEnabled).toBe(true);
+    const threshold = await putAutoConfirm(autoConfirmCtx(event.id, { autoConfirmThreshold: 5 }));
+    expect(threshold.status).toBe(200);
+    expect((await threshold.json()).autoConfirmThreshold).toBe(5);
+  });
+  it("rejects an invalid threshold, flag, or empty update", async () => {
+    const event = await seedAutoEvent();
+    for (const body of [
+      { autoConfirmThreshold: 1 }, { autoConfirmThreshold: 6 }, { autoConfirmThreshold: 2.5 },
+      { autoConfirmThreshold: "3" }, { autoConfirmEnabled: "yes" }, {},
+    ]) {
+      const res = await putAutoConfirm(autoConfirmCtx(event.id, body));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+  });
+  it("returns 404 for a missing event", async () => {
+    const res = await putAutoConfirm(autoConfirmCtx("missing-event", { autoConfirmEnabled: true }));
+    expect(res.status).toBe(404);
+  });
+  it("returns 403 for a non-owner non-admin, and lets an event admin through", async () => {
+    const event = await seedAutoEvent();
+    asEventRole(false, false);
+    expect((await putAutoConfirm(autoConfirmCtx(event.id, { autoConfirmEnabled: true }))).status).toBe(403);
+    asEventRole(false, true);
+    expect((await putAutoConfirm(autoConfirmCtx(event.id, { autoConfirmEnabled: true }))).status).toBe(200);
   });
 });

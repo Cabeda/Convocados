@@ -16,9 +16,9 @@ import { logEvent } from "../../../../lib/eventLog.server";
  * Body: { sourceName: string, targetName: string }
  *
  * The collapse itself lives in `mergePlayerIdentity` (shared with the
- * cross-account merge in ADR 0040): rewrites GameHistory teamsSnapshot and
- * denormalized names, reassigns game-scoped children, deletes the source rows,
- * then ELO is recalculated from the rewritten history.
+ * cross-account merge in ADR 0040): repoints the durable occurrence rows and
+ * denormalized names, deletes the source rows, then ELO is recalculated from
+ * the durable Game lineups.
  *
  * Admin/owner only.
  */

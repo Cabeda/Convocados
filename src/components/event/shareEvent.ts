@@ -33,6 +33,42 @@ export function buildEventShareText(
     .join("\n");
 }
 
+export interface ResultShareInput {
+  teamOneName: string;
+  teamTwoName: string;
+  scoreOne: number | null;
+  scoreTwo: number | null;
+  /** Season the game counted in; absent when it did not count. */
+  seasonName?: string | null;
+  /** RP this game paid the viewer (3/1/0); only shown with a score. */
+  delta?: number | null;
+  /** The viewer's shared Place in the Season after this game. */
+  place?: number | null;
+  /** Tier name after this game (e.g. "Gold"), from the caller's i18n table. */
+  tierName?: string | null;
+}
+
+/** The result, plus what it paid the viewer — the text the recap's share tile sends. */
+export function buildResultShareText(input: ResultShareInput): string {
+  const { teamOneName, teamTwoName, scoreOne, scoreTwo } = input;
+  const lines = [`${teamOneName} ${scoreOne ?? "–"}–${scoreTwo ?? "–"} ${teamTwoName}`];
+  // A payout exists only once the score lands; a scoreless game must never
+  // claim points it has not paid yet.
+  if (scoreOne !== null && scoreTwo !== null && input.seasonName) {
+    const parts: string[] = [];
+    if (input.delta !== null && input.delta !== undefined) parts.push(input.delta > 0 ? `+${input.delta} RP` : `${input.delta} RP`);
+    if (input.tierName) parts.push(input.tierName);
+    if (input.place !== null && input.place !== undefined && input.place > 0) parts.push(`#${input.place}`);
+    if (parts.length > 0) lines.push(`${input.seasonName}: ${parts.join(" · ")}`);
+  }
+  return lines.join("\n");
+}
+
+/** WhatsApp deep link carrying the text and the game URL. */
+export function whatsAppShareUrl(text: string, url: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`;
+}
+
 /**
  * The address people should pass on: the page itself, never its query. A link with `?inviteToken`
  * opens a password-locked game, so it must not travel in a share.
