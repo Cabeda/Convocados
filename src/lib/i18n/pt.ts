@@ -459,7 +459,7 @@ const pt: TranslationKeys = {
   balancedTeams: "Equipas equilibradas por ELO",
   balancedTeamsTooltip: "Usar classificações ELO para equilibrar equipas ao sortear",
   hideEloInTeams: "Esconder ELO nas equipas",
-  hideEloInTeamsTooltip: "Usar ELO para equilibrar equipas mas esconder classificações na vista de equipas",
+  hideEloInTeamsTooltip: "Usar ELO para equilibrar equipas mas esconder classificações dos jogadores na vista de equipas (o dono e os administradores continuam a vê-las)",
   ratings: "Classificação de habilidade",
   rating: "Rating",
   gamesPlayed: "Jogos",

@@ -367,6 +367,7 @@
     <string name="mvp_elo">MVP-ELO</string>
     <string name="elo_ratings">ELO-Bewertungen</string>
     <string name="hide_elo_teams">ELO in Teams ausblenden</string>
+    <string name="hide_elo_teams_desc">Bewertungen bleiben für Eigentümer und Admins sichtbar</string>
     <string name="split_costs">Kosten teilen</string>
     <string name="password_set">Passwort gesetzt — tippen zum Ändern/Entfernen</string>
     <string name="set_password">Passwort festlegen</string>

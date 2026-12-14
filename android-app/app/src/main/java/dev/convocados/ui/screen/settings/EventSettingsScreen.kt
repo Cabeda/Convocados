@@ -286,6 +286,12 @@ fun EventSettingsScreen(
             )
             SettingsLabel(stringResource(R.string.advanced_settings))
             ToggleRow(stringResource(R.string.hide_elo_teams), hideEloInTeams, enabled = eloEnabled) { hideEloInTeams = it; viewModel.toggleHideEloInTeams(eventId, it) }
+            Text(
+                stringResource(R.string.hide_elo_teams_desc),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
             ToggleRow(stringResource(R.string.allow_manual_rating), allowManualRating, enabled = eloEnabled) { allowManualRating = it; viewModel.toggleManualRating(eventId, it) }
             ToggleRow(stringResource(R.string.show_competitive_data), showCompetitiveData) { showCompetitiveData = it; viewModel.toggleShowCompetitiveData(eventId, it) }
 

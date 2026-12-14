@@ -430,7 +430,7 @@ const de: TranslationKeys = {
   balancedTeams: "ELO-ausgeglichene Teams",
   balancedTeamsTooltip: "ELO-Bewertungen verwenden, um Teams beim Zufallsmodus auszugleichen",
   hideEloInTeams: "ELO in Teams ausblenden",
-  hideEloInTeamsTooltip: "ELO zum Ausgleichen verwenden, aber Bewertungen in der Teamansicht ausblenden",
+  hideEloInTeamsTooltip: "ELO zum Ausgleichen verwenden, aber Bewertungen in der Teamansicht vor Spielern ausblenden (Eigentümer und Admins sehen sie weiterhin)",
   ratings: "Fähigkeitsbewertung",
   rating: "Rating",
   gamesPlayed: "Spiele",
