@@ -130,11 +130,14 @@ test.describe("Post-game experience — last-game recap, score, payments", () =>
     });
     expect(mvpRes.status()).toBe(200);
 
-    // ── Step 3: Add 4 players ──
-    const players = ["Alice", "Bob", "Charlie", "Diana"];
+    // ── Step 3: Add the signed-in owner plus 3 others ──
+    // The recap is for people who played (#2405), and the owner is not a
+    // player by default. Link the owner's roster row to their account
+    // (`linkToAccount`) so the viewer is "played", not "absent".
+    const players = [userName, "Alice", "Bob", "Charlie"];
     for (const name of players) {
       const res = await api.post(`/api/events/${eventId}/players`, {
-        data: { name },
+        data: name === userName ? { name, linkToAccount: true } : { name },
       });
       expect(res.status()).toBe(200);
     }
