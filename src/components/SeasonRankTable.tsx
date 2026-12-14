@@ -187,6 +187,13 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
     });
   }, [official, sort, locale]);
 
+  // Players with no Crew sit in their own section below the crewed rows, keeping
+  // their overall Place. Without standings the crew is unknown, so no section.
+  const crewedRows = rows.filter((r) => r.crewName);
+  const uncrewedRows = rows.filter((r) => !r.crewName);
+  const sectioned = crewedRows.length > 0 && uncrewedRows.length > 0;
+  const displayedRows = sectioned ? [...crewedRows, ...uncrewedRows] : rows;
+
   if (error) return <Alert severity="info">{error}</Alert>;
   if (!data) return <Skeleton variant="rounded" height={180} />;
   if (!data.enabled) return null;
@@ -324,7 +331,7 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => {
+              {displayedRows.map((r, rowIndex) => {
                 const open = expanded === r.name;
                 const you = r.name === data.youName;
                 const panelId = `season-rank-panel-${r.officialIndex}`;
@@ -333,6 +340,13 @@ export function SeasonRankTable({ eventId, seasonId, showTransition = true, stan
                 const num = (value: string | number, extra: object = {}) => <TableCell align="center" sx={{ ...NUM, ...extra }}>{value}</TableCell>;
                 return (
                   <Fragment key={r.name}>
+                    {sectioned && rowIndex === crewedRows.length && (
+                      <TableRow sx={{ bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.15 : 0.06) }}>
+                        <TableCell colSpan={columnCount}>
+                          <Typography variant="subtitle2" component="h3" sx={{ m: 0 }}>{t("seasonRankUncrewed")}</Typography>
+                        </TableCell>
+                      </TableRow>
+                    )}
                     <TableRow sx={{ bgcolor: you ? alpha(theme.palette.primary.main, 0.08) : undefined, "& > td": open ? { borderBottom: 0 } : undefined }}>
                       {detail && (
                         <TableCell sx={{ width: CHEVRON_W, minWidth: CHEVRON_W, maxWidth: CHEVRON_W, p: 0.5, ...pinLeft(0, { you }) }}>

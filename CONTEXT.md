@@ -90,7 +90,7 @@ A player's score in one **Season**: 3 for each win, 1 for each draw, 0 for each 
 _Avoid_: Points (the Crew league's score), Elo, rating, Rank (the table, not the number)
 
 ## Season Rank
-The visible table of a **Season**'s players, ordered by **Rank Points**, then fewer Games played, then goal difference, goals for and wins. Rows level on every criterion share one **Place** (1, 2, 2, 4); the name only orders the display and never splits a Place. Everyone who played a qualifying Game has a Place and a **Tier** from the first Game — Season member or guest — and members who have not played yet also appear at zero. Every criterion is a visible column, so the order can be re-derived by reading the table. Goals, assists and MVP awards are shown but never decide a Place.
+The visible table of a **Season**'s players, ordered by **Rank Points**, then fewer Games played, then goal difference, goals for and wins. Rows level on every criterion share one **Place** (1, 2, 2, 4); the name only orders the display and never splits a Place. Everyone who played a qualifying Game has a Place and a **Tier** from the first Game — Season member or guest — and members who have not played yet also appear at zero. Players with no **Crew** are shown in their own "Uncrewed players" section below the crewed rows, keeping their overall Place. Every criterion is a visible column, so the order can be re-derived by reading the table. Goals, assists and MVP awards are shown but never decide a Place.
 _Avoid_: ELO, MMR, rating, points, leaderboard position
 
 ## Place

@@ -189,6 +189,7 @@ const en = {
   leaderboardScope: "Competition",
   seasonRankTitle: "Season Rank",
   seasonRankSubtitle: "Friendly games don't count · {n} qualifying games · win 3 RP, draw 1, loss 0",
+  seasonRankUncrewed: "Uncrewed players",
   seasonRankTier: "Tier",
   seasonRankTopTier: "Top tier",
   seasonRankToNext: "{n} RP to {tier}",

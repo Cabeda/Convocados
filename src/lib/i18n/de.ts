@@ -176,6 +176,7 @@ const de: TranslationKeys = {
   leaderboardScope: "Wettbewerb",
   seasonRankTitle: "Saison-Rang",
   seasonRankSubtitle: "Freundschaftsspiele zählen nicht · {n} gewertete Spiele · Sieg 3 RP, Unentschieden 1, Niederlage 0",
+  seasonRankUncrewed: "Spieler ohne Crew",
   seasonRankTier: "Stufe",
   seasonRankTopTier: "Höchste Stufe",
   seasonRankToNext: "{n} RP bis {tier}",

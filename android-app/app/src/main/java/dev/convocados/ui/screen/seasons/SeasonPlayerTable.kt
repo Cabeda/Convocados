@@ -109,7 +109,8 @@ fun SeasonPlayerTable(
     val statScroll = rememberScrollState()
 
     val sort = sortKey?.let { key -> runCatching { SeasonSort(SeasonSortKey.valueOf(key), sortDescending) }.getOrNull() }
-    val shown = sortRows(table.rows, sort)
+    val shown = sectionedRows(sortRows(table.rows, sort))
+    val sectioned = hasUncrewedSection(shown)
     val columns = when {
         !table.showDetails -> listOf(PlayedColumn)
         hasReadingStats(table.rows) -> DetailColumns + ReadingColumns
@@ -157,7 +158,15 @@ fun SeasonPlayerTable(
             onResetOrder = resetSort,
         )
         HorizontalDivider()
-        shown.forEach { row ->
+        shown.forEachIndexed { shownIndex, row ->
+            if (sectioned && row.crewName.isNullOrBlank() && shown.getOrNull(shownIndex - 1)?.crewName?.isNullOrBlank() == false) {
+                Text(
+                    stringResource(R.string.season_uncrewed_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).testTag("season-uncrewed-heading"),
+                )
+            }
             val index = table.rows.indexOf(row)
             val isOpen = table.showDetails && expandedName == row.name
             SeasonTableRowView(

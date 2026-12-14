@@ -125,6 +125,17 @@ private fun rowOf(
     games = stats?.games.orEmpty(),
 )
 
+/**
+ * Crewed rows first, then the uncrewed: a presentational sectioning of the order already
+ * chosen (official or sorted), never a re-ranking — Places stay overall.
+ */
+fun sectionedRows(rows: List<SeasonTableRow>): List<SeasonTableRow> =
+    rows.filter { !it.crewName.isNullOrBlank() } + rows.filter { it.crewName.isNullOrBlank() }
+
+/** True when both sections exist, so the table shows the "Uncrewed players" heading between them. */
+fun hasUncrewedSection(rows: List<SeasonTableRow>): Boolean =
+    rows.any { !it.crewName.isNullOrBlank() } && rows.any { it.crewName.isNullOrBlank() }
+
 /** Place first, then name: the name only orders the display, it never splits a Place. */
 fun officialOrder(rows: List<SeasonTableRow>): List<SeasonTableRow> =
     rows.sortedWith(compareBy<SeasonTableRow> { if (it.place > 0) it.place else Int.MAX_VALUE }.thenBy { it.name.lowercase() })

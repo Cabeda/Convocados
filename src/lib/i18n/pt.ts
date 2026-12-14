@@ -190,6 +190,7 @@ const pt: TranslationKeys = {
   leaderboardScope: "Competição",
   seasonRankTitle: "Classificação da Época",
   seasonRankSubtitle: "Jogos amigáveis não contam · {n} jogos válidos · vitória 3 RP, empate 1, derrota 0",
+  seasonRankUncrewed: "Jogadores sem equipa",
   seasonRankTier: "Nível",
   seasonRankTopTier: "Nível máximo",
   seasonRankToNext: "{n} RP para {tier}",

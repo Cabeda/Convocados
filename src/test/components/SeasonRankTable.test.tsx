@@ -82,7 +82,10 @@ describe("SeasonRankTable — the one player table", () => {
   it("shows the official Place, with a '=' on rows that share one, and never 'provisional'", async () => {
     await renderTable();
     const rows = bodyRows();
-    expect(rows).toHaveLength(5);
+    // 5 player rows + the "Uncrewed players" divider above the crewless ones (Alice is crewed).
+    expect(rows).toHaveLength(6);
+    expect(screen.getByText("Uncrewed players")).toBeInTheDocument();
+    expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
     const placeOf = (name: string) => within(rows.find((r) => within(r).queryByText(name))!).getAllByRole("cell")[1].textContent;
     expect(placeOf("Alice")).toBe("1");
     // "=" is the visual marker; a screen reader hears "Shared Place 2".
@@ -240,14 +243,15 @@ describe("SeasonRankTable — sorting", () => {
     await renderTable({ standings: standings.map((x) => (x.name === "Alice" ? { ...x, losses: 1 } : x)) });
     const header = (name: RegExp) => screen.getByRole("columnheader", { name });
 
+    // Sorting only re-orders within each section: crewed Alice stays above the uncrewed rows.
     fireEvent.click(within(header(/Draws/)).getByRole("button"));
     expect(header(/Draws/)).toHaveAttribute("aria-sort", "descending");
-    expect(nameOrder()).toEqual(["Bob", "Cara", "Eve", "Alice", "Dan"]);
+    expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
 
     fireEvent.click(within(header(/Losses/)).getByRole("button"));
     expect(header(/Losses/)).toHaveAttribute("aria-sort", "ascending");
     expect(header(/Draws/)).not.toHaveAttribute("aria-sort", "descending");
-    expect(nameOrder()).toEqual(["Bob", "Cara", "Eve", "Dan", "Alice"]);
+    expect(nameOrder()).toEqual(["Alice", "Bob", "Cara", "Eve", "Dan"]);
 
     fireEvent.click(within(header(/Losses/)).getByRole("button"));
     expect(header(/Losses/)).toHaveAttribute("aria-sort", "descending");
@@ -261,8 +265,9 @@ describe("SeasonRankTable — sorting", () => {
 
     fireEvent.click(within(header).getByRole("button"));
     expect(header).toHaveAttribute("aria-sort", "ascending");
-    // Dan has conceded 0; everyone else 2, so fewest-first puts the empty row on top.
-    expect(nameOrder()[0]).toBe("Dan");
+    // Dan has conceded 0; within the uncrewed section fewest-first puts him first there,
+    // below crewed Alice, who heads her own section whatever the sort.
+    expect(nameOrder()).toEqual(["Alice", "Dan", "Bob", "Cara", "Eve"]);
 
     fireEvent.click(within(header).getByRole("button"));
     expect(header).toHaveAttribute("aria-sort", "descending");

@@ -194,6 +194,17 @@ class SeasonTableLogicTest {
         assertEquals("+0", formatRpDelta(0))
     }
 
+    @Test fun `uncrewed players form their own section below the crewed rows, keeping their Place`() {
+        fun row(name: String, place: Int, crew: String?) = SeasonTableRow(name = name, crewName = crew, place = place, rp = 3, tier = 0)
+        val rows = listOf(row("Ana", 1, "Sharks"), row("Guest", 2, null), row("Bruno", 3, "Wolves"), row("Sub", 4, ""))
+        val sectioned = sectionedRows(rows)
+        assertEquals(listOf("Ana", "Bruno", "Guest", "Sub"), sectioned.map { it.name })
+        assertEquals(listOf(1, 3, 2, 4), sectioned.map { it.place })
+        assertTrue(hasUncrewedSection(rows))
+        assertFalse(hasUncrewedSection(rows.filter { !it.crewName.isNullOrBlank() }))
+        assertFalse(hasUncrewedSection(rows.filter { it.crewName.isNullOrBlank() }))
+    }
+
     @Test fun `a game date is formatted for the viewer and survives garbage`() {
         val formatted = formatGameDate("2026-03-05T20:30:00.000Z", Locale.US, ZoneId.of("UTC"))
         assertNotNull(formatted)

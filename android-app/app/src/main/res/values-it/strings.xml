@@ -599,6 +599,7 @@
     <string name="season_edit_details">Modifica nome e date</string>
     <string name="season_members">Membri</string>
     <string name="season_table_caption_ranked">Ordinata per RP, poi meno partite, differenza reti, gol fatti, vittorie</string>
+    <string name="season_uncrewed_section">Giocatori senza squadra</string>
     <string name="season_table_caption_sorted">Ordinata per %1$s (ordine ufficiale: RP)</string>
     <string name="season_table_reset">Ripristina</string>
     <string name="season_col_rp">RP</string>

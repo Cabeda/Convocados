@@ -556,6 +556,7 @@
     <string name="season_edit_details">Edit name &amp; dates</string>
     <string name="season_members">Members</string>
     <string name="season_table_caption_ranked">Ranked by RP, then fewer games, goal difference, goals for, wins</string>
+    <string name="season_uncrewed_section">Uncrewed players</string>
     <string name="season_table_caption_sorted">Sorted by %1$s (official order: RP)</string>
     <string name="season_table_reset">Reset</string>
     <string name="season_col_rp">RP</string>

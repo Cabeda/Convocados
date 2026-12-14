@@ -176,6 +176,7 @@ const it: TranslationKeys = {
   leaderboardScope: "Competizione",
   seasonRankTitle: "Classifica della Stagione",
   seasonRankSubtitle: "Le amichevoli non contano · {n} partite valide · vittoria 3 RP, pareggio 1, sconfitta 0",
+  seasonRankUncrewed: "Giocatori senza squadra",
   seasonRankTier: "Livello",
   seasonRankTopTier: "Livello massimo",
   seasonRankToNext: "{n} RP a {tier}",
