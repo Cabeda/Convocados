@@ -572,26 +572,33 @@ jobs:
                 url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
                 blocker="$(printf '%s' "$url" | grep -o '[0-9]*$')"
               fi
-              owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)' 2>"$HANDOFF_DIR/owner.err" || true)"
-              if [ -z "$owner" ]; then echo "::warning title=Owner lookup failed::config owner missing; escalating without a mention"; fi
+              owner=""
+              if ! owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)' 2>"$HANDOFF_DIR/owner.err")"; then
+                owner=""
+                echo "::warning title=Owner lookup failed::config owner missing; escalating without a mention"
+                cat "$HANDOFF_DIR/owner.err" >&2 || true
+              fi
               mention="${owner:+@$owner }"
               ready_label="${FACTORY_READY_LABEL:-ready-for-agent}"
               blocked_label="${FACTORY_BLOCKED_LABEL:-factory:blocked}"
               # A blocker the picker can already see drains on its own. Mirror
               # admission.ts: it also skips an Issue carrying a waiting label,
               # even when that Issue is offered (ready), so the park would stall.
-              # A failed read is retried, then escalated as unknown rather than
-              # described as unlabelled (#2406: the park used to promise the
-              # owner need not act).
+              # A failed read is retried with linear backoff, then escalated as
+              # unknown rather than described as unlabelled (#2406: the park
+              # used to promise the owner need not act). The hold labels on the
+              # PR stay factory:blocked/needs-human because decisions.ts and
+              # next-fix.ts hardcode them, even when the blocker picker uses a
+              # configured FACTORY_BLOCKED_LABEL.
               blocker_labels=""
               labels_known=0
               for attempt in 1 2 3; do
-                if blocker_labels="$(gh issue view "$blocker" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' 2>"$HANDOFF_DIR/labels.err")"; then
+                if blocker_labels="$(timeout 30s gh issue view "$blocker" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' 2>"$HANDOFF_DIR/labels.err")"; then
                   labels_known=1
                   break
                 fi
                 blocker_labels=""
-                [ "$attempt" = 3 ] || sleep 2
+                [ "$attempt" = 3 ] || sleep "$((attempt * 2))"
               done
               waiting_labels="$(printf '%s\n' needs-human ready-for-human wayfinder:grilling "$blocked_label")"
               blocker_held=""
@@ -603,6 +610,7 @@ jobs:
               done <<< "$waiting_labels"
               if [ "$labels_known" = 0 ]; then
                 echo "::warning title=Blocker labels unreadable::gh issue view #$blocker failed after 3 attempts; parking with the blocker state unknown"
+                cat "$HANDOFF_DIR/labels.err" >&2 || true
                 pickup="${mention}#$blocker's labels could not be read after 3 attempts, so the factory cannot tell whether it is pickable. Fix or close #$blocker so this Change can resume; until then this Change cannot move."
                 escalate=1
               elif [ -n "$blocker_held" ]; then

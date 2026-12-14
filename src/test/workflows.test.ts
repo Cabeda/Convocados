@@ -814,7 +814,6 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
       expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([PIN_TAG]);
-      expect(source, `${script} refresh guard`).toContain('if [ "$current_ref" != "$MORDECAI_REF" ]; then');
     }
   });
 
@@ -865,8 +864,59 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // silently serving the pre-push gate.
     expect(script).toContain(".factory-runtime/.mordecai-ref");
     expect(hooks).toContain(".factory-runtime/.mordecai-ref");
-    expect(script).toContain('if [ "$current_ref" != "$MORDECAI_REF" ]; then');
-    expect(hooks).toContain('if [ "$current_ref" != "$MORDECAI_REF" ]; then');
+  });
+
+  it("refreshes a stale materialized runtime and reuses a matching one", () => {
+    const guard = (path: string) => {
+      const source = readFileSync(join(repoRoot, path), "utf8");
+      const start = source.indexOf("MORDECAI_REF=");
+      const endMarker = 'printf %s "$MORDECAI_REF" > .factory-runtime/.mordecai-ref\nfi';
+      const end = source.indexOf(endMarker, start);
+      expect(start, `${path} guard start`).not.toBe(-1);
+      expect(end, `${path} guard end`).toBeGreaterThan(start);
+      return source.slice(start, end + endMarker.length);
+    };
+    const run = (path: string, current: string | null) => {
+      const dir = mkdtempSync(join(tmpdir(), "mordecai-guard-"));
+      try {
+        const bin = join(dir, "bin");
+        mkdirSync(bin);
+        const calls = join(dir, "git-calls");
+        writeFileSync(join(bin, "git"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(process.env.GIT_CALLS, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.argv[2] === "clone") fs.mkdirSync(".factory-runtime", { recursive: true });
+`, { mode: 0o755 });
+        if (current !== null) {
+          mkdirSync(join(dir, ".factory-runtime"));
+          writeFileSync(join(dir, ".factory-runtime/.mordecai-ref"), current);
+        }
+        const result = spawnSync("bash", ["-euc", guard(path)], {
+          cwd: dir, encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CALLS: calls },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        const clones = existsSync(calls)
+          ? readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[])
+          : [];
+        const markerPath = join(dir, ".factory-runtime/.mordecai-ref");
+        return { clones, marker: existsSync(markerPath) ? readFileSync(markerPath, "utf8") : null };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
+      const matching = run(script, "v1.16.0");
+      expect(matching.clones, `${script} matching ref`).toEqual([]);
+      expect(matching.marker, `${script} matching marker`).toBe("v1.16.0");
+      const stale = run(script, "v1.15.0");
+      expect(stale.clones, `${script} stale clone`).toHaveLength(1);
+      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.16.0"]));
+      expect(stale.marker, `${script} stale marker`).toBe("v1.16.0");
+      const missing = run(script, null);
+      expect(missing.clones, `${script} missing clone`).toHaveLength(1);
+      expect(missing.marker, `${script} missing marker`).toBe("v1.16.0");
+    }
   });
 
   it("forbids rebuilding what the checks already produced", () => {

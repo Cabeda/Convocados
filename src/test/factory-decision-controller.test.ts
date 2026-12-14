@@ -23,7 +23,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
       ...[7, 8].map(number => ({
         number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined,
         labels: options.parked && number === 7
-          ? [{ name: "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }] : [])]
+          ? [{ name: "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
           : [{ name: "needs-human" }],
       })),
       ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: [] }] : []),
@@ -246,11 +246,22 @@ describe("owner decision controller CLI", () => {
     const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", escalated: true, notified: false });
     try {
       f.run("7");
-      const labels = f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? [];
-      expect(labels).not.toContain("factory:blocked");
-      expect(labels).not.toContain("needs-human");
+      const issue = f.state().issues.find(i => i.number === 7);
+      expect(issue).toBeDefined();
+      expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:resume-pending", "scope:keep"]);
       expect(f.state().comments["7"].some(c => c.body.includes("<!-- factory:unblocked:44 -->"))).toBe(true);
       expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("keeps both park and escalation holds while the escalated blocker is open", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "open", escalated: true, notified: false });
+    try {
+      f.run("7");
+      const issue = f.state().issues.find(i => i.number === 7);
+      expect(issue).toBeDefined();
+      expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:blocked", "needs-human", "scope:keep"]);
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
     } finally { f.cleanup(); }
   });
 

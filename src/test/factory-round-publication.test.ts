@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -107,26 +108,28 @@ describe("repair publication follows validated work", () => {
     expect(() => repairBody(dir, target, run2, true)).toThrow();
   });
   const parkCase = (options: {
-    labels?: string[]; failView?: boolean; existingBlocker?: number;
+    labels?: string[]; failView?: boolean; viewFailures?: number; existingBlocker?: number;
     readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
   }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
     expect(step.env.FACTORY_READY_LABEL).toBe("${{ vars.FACTORY_READY_LABEL }}");
     expect(step.env.FACTORY_BLOCKED_LABEL).toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
-    const start = step.run.indexOf('if [ -s "$HANDOFF_DIR/blocker.md" ]; then');
-    const end = step.run.indexOf("# What failed decides who answers it", start);
+    const start = step.run.indexOf('if [ "$ROUND_RESULT" != "success" ]; then');
+    const end = step.run.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
     expect(start).not.toBe(-1);
     expect(end).toBeGreaterThan(start);
     const park = step.run.slice(start, end);
 
     const caseDir = mkdtempSync(path.join(tmpdir(), "factory-park-"));
-    const bin = path.join(caseDir, "bin");
-    mkdirSync(bin);
-    mkdirSync(path.join(caseDir, ".factory-handoff"));
-    writeFileSync(path.join(caseDir, ".factory-handoff/blocker.md"), "Fix the E2E test\nDetails\n");
-    const calls = path.join(caseDir, "calls.jsonl");
-    writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      mkdirSync(path.join(caseDir, ".factory-handoff"));
+      writeFileSync(path.join(caseDir, ".factory-handoff/blocker.md"), "Fix the E2E test\nDetails\n");
+      const calls = path.join(caseDir, "calls.jsonl");
+      const viewCount = path.join(caseDir, "views.count");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
 const fs = require("node:fs");
 const fixture = JSON.parse(process.env.PARK_FIXTURE);
 const args = process.argv.slice(2);
@@ -138,7 +141,13 @@ if (args[0] === "issue" && args[1] === "list") {
   fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ created: body }) + "\\n");
   console.log("https://github.invalid/owner/repo/issues/77");
 } else if (args[0] === "issue" && args[1] === "view") {
-  if (fixture.failView) { process.stderr.write("label lookup failed\\n"); process.exit(1); }
+  let failed = 0;
+  try { failed = Number(fs.readFileSync(process.env.PARK_VIEWS, "utf8")); } catch {}
+  if (failed < fixture.viewFailures) {
+    fs.writeFileSync(process.env.PARK_VIEWS, String(failed + 1));
+    process.stderr.write("label lookup failed\\n");
+    process.exit(1);
+  }
   for (const name of fixture.labels) console.log(name);
 } else if (args[0] === "pr" && args[1] === "comment") {
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
@@ -148,42 +157,54 @@ if (args[0] === "issue" && args[1] === "list") {
   throw new Error("Unexpected gh call: " + args.join(" "));
 }
 `, { mode: 0o755 });
-    writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
 if (process.env.PARK_OWNER_FAIL && process.argv.some(arg => arg.includes("loadConfig().owner"))) process.exit(1);
 process.stdout.write("Cabeda");
 `, { mode: 0o755 });
-    writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    const output = execFileSync("bash", ["-euc", park], {
-      cwd: caseDir, encoding: "utf8", stdio: "pipe",
-      env: {
-        ...env(),
-        PATH: `${bin}:${env().PATH}`,
-        GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", PR: "11",
-        HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
-        PARK_CALLS: calls,
-        PARK_FIXTURE: JSON.stringify({ labels: options.labels ?? [], failView: options.failView ?? false, existingBlocker: options.existingBlocker ?? null }),
-        FACTORY_READY_LABEL: options.readyLabel ?? "",
-        FACTORY_BLOCKED_LABEL: options.blockedLabel ?? "",
-        ...(options.failOwner ? { PARK_OWNER_FAIL: "1" } : {}),
-      },
-    });
-    const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string; created?: string });
-    const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
-    const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
-    const edit = entries[editAt] as string[];
-    const result = {
-      comment: (entries[commentAt] as { comment: string }).comment,
-      labels: edit ? edit.flatMap((arg, index) => edit[index - 1] === "--add-label" ? [arg] : []) : [],
-      order: [commentAt, editAt],
-      created: entries.find(entry => !Array.isArray(entry) && entry.created !== undefined),
-      calls: entries.filter(Array.isArray) as string[][],
-      output,
-    };
-    rmSync(caseDir, { recursive: true, force: true });
-    return result;
+      writeFileSync(path.join(bin, "sleep"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ sleep: process.argv.slice(2) }) + "\\n");
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "timeout"), "#!/bin/sh\nshift\nexec \"$@\"\n", { mode: 0o755 });
+      const output = execFileSync("bash", ["-euc", `set -o pipefail\n${park}`], {
+        cwd: caseDir, encoding: "utf8", stdio: "pipe",
+        env: {
+          ...env(),
+          PATH: `${bin}:${env().PATH}`,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", PR: "11",
+          HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+          ROUND_RESULT: "failure",
+          PARK_CALLS: calls, PARK_VIEWS: viewCount,
+          PARK_FIXTURE: JSON.stringify({
+            labels: options.labels ?? [],
+            viewFailures: options.viewFailures ?? (options.failView ? 3 : 0),
+            existingBlocker: options.existingBlocker ?? null,
+          }),
+          FACTORY_READY_LABEL: options.readyLabel ?? "",
+          FACTORY_BLOCKED_LABEL: options.blockedLabel ?? "",
+          ...(options.failOwner ? { PARK_OWNER_FAIL: "1" } : {}),
+        },
+      });
+      const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string; created?: string; sleep?: string[] });
+      const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
+      const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
+      const edit = entries[editAt] as string[];
+      return {
+        comment: (entries[commentAt] as { comment: string }).comment,
+        labels: edit ? edit.flatMap((arg, index) => edit[index - 1] === "--add-label" ? [arg] : []) : [],
+        order: [commentAt, editAt],
+        created: entries.find(entry => !Array.isArray(entry) && entry.created !== undefined),
+        calls: entries.filter(Array.isArray) as string[][],
+        sleeps: entries.flatMap(entry => !Array.isArray(entry) && entry.sleep !== undefined ? [entry.sleep] : []),
+        output,
+      };
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
   };
 
   it("parks a pickable blocker with the park hold only and no owner escalation", () => {
+    const slug = createHash("sha256").update("Fix the E2E test").digest("hex").slice(0, 12);
     const result = parkCase({ labels: ["ready-for-agent"] });
     expect(result.comment).toContain("<!-- factory:blocked-by:#77 -->");
     expect(result.comment).toContain("**Queued for the factory.**");
@@ -193,8 +214,12 @@ process.stdout.write("Cabeda");
     expect(result.labels).toEqual(["factory:blocked"]);
     expect(result.order[0]).toBeGreaterThanOrEqual(0);
     expect(result.order[0]).toBeLessThan(result.order[1]);
-    expect((result.created as { created: string }).created).toContain("<!-- factory:blocker:");
+    expect((result.created as { created: string }).created).toContain(`<!-- factory:blocker:${slug} -->`);
+    const list = result.calls.find(call => call[0] === "issue" && call[1] === "list");
+    expect(list).toEqual(expect.arrayContaining(["--state", "open", "--search", `factory:blocker:${slug}`, "--json", "number"]));
     expect(result.calls.find(call => call[0] === "issue" && call[1] === "create")).toContain("Fix the E2E test");
+    expect(result.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(1);
+    expect(result.sleeps).toEqual([]);
   });
 
   it("escalates an unlabelled blocker to the owner and adds needs-human", () => {
@@ -222,6 +247,14 @@ process.stdout.write("Cabeda");
     expect(unreadable.output).toContain("::warning title=Blocker labels unreadable::");
     expect(unreadable.labels).toEqual(["factory:blocked", "needs-human"]);
     expect(unreadable.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(3);
+    expect(unreadable.sleeps).toEqual([["2"], ["4"]]);
+
+    const recovered = parkCase({ labels: ["ready-for-agent"], viewFailures: 1 });
+    expect(recovered.comment).toContain("**Queued for the factory.**");
+    expect(recovered.output).not.toContain("::warning");
+    expect(recovered.labels).toEqual(["factory:blocked"]);
+    expect(recovered.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(2);
+    expect(recovered.sleeps).toEqual([["2"]]);
 
     const customReady = parkCase({ labels: ["custom-ready"], readyLabel: "custom-ready" });
     expect(customReady.comment).toContain("already carries `custom-ready`");
@@ -242,8 +275,11 @@ process.stdout.write("Cabeda");
   });
 
   it("reuses an open blocker Issue without filing a duplicate", () => {
+    const slug = createHash("sha256").update("Fix the E2E test").digest("hex").slice(0, 12);
     const result = parkCase({ labels: ["ready-for-agent"], existingBlocker: 77 });
     expect(result.calls.some(call => call[0] === "issue" && call[1] === "create")).toBe(false);
+    const list = result.calls.find(call => call[0] === "issue" && call[1] === "list");
+    expect(list).toEqual(expect.arrayContaining(["--state", "open", "--search", `factory:blocker:${slug}`]));
     expect(result.comment).toContain("#77");
     expect(result.labels).toEqual(["factory:blocked"]);
   });
@@ -263,11 +299,12 @@ process.stdout.write("Cabeda");
     const block = publish.slice(start, end);
 
     const caseDir = mkdtempSync(path.join(tmpdir(), "factory-retry-"));
-    const bin = path.join(caseDir, "bin");
-    mkdirSync(bin);
-    mkdirSync(path.join(caseDir, ".factory-handoff"));
-    const calls = path.join(caseDir, "calls.jsonl");
-    writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      mkdirSync(path.join(caseDir, ".factory-handoff"));
+      const calls = path.join(caseDir, "calls.jsonl");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify(args) + "\\n");
@@ -281,38 +318,40 @@ if (args[0] === "pr" && args[1] === "view") {
   throw new Error("Unexpected gh call: " + args.join(" "));
 }
 `, { mode: 0o755 });
-    writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const code = args.join(" ");
 if (args.some(arg => arg.endsWith("attempt.ts"))) process.exit(process.env.RETRY_ATTEMPT_FAILS ? 1 : 0);
 if (code.includes("writeFileSync") && code.includes("blockKind")) {
-  fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:technical -->\\nblocked\\n");
+  fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + process.env.RETRY_KIND + " -->\\nblocked\\n");
 } else if (code.includes("blockKind")) {
   process.stdout.write(process.env.RETRY_KIND || "technical");
 } else {
   process.stdout.write("Cabeda");
 }
 `, { mode: 0o755 });
-    execFileSync("bash", ["-euc", `if true; then\n${block}`], {
-      cwd: caseDir, encoding: "utf8", stdio: "pipe",
-      env: {
-        ...env(),
-        PATH: `${bin}:${env().PATH}`,
-        GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", PR: "11",
-        HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
-        RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
-        ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
-      },
-    });
-    const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string });
-    const comments = entries.filter((entry): entry is { comment: string } => !Array.isArray(entry)).map(entry => entry.comment);
-    const labels = (entries.filter(Array.isArray) as string[][])
-      .filter(args => args[0] === "pr" && args[1] === "edit")
-      .flatMap(args => args.filter((_arg, index) => args[index - 1] === "--add-label"));
-    rmSync(caseDir, { recursive: true, force: true });
-    return { comment: comments.at(-1) ?? "", labels };
+      execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
+        cwd: caseDir, encoding: "utf8", stdio: "pipe",
+        env: {
+          ...env(),
+          PATH: `${bin}:${env().PATH}`,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", PR: "11",
+          HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+          RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
+          ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
+        },
+      });
+      const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string });
+      const comments = entries.filter((entry): entry is { comment: string } => !Array.isArray(entry)).map(entry => entry.comment);
+      const labels = (entries.filter(Array.isArray) as string[][])
+        .filter(args => args[0] === "pr" && args[1] === "edit")
+        .flatMap(args => args.filter((_arg, index) => args[index - 1] === "--add-label"));
+      return { comment: comments.at(-1) ?? "", labels };
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
   };
 
   it("retries a mechanical round on its remaining budget instead of holding it for the owner", () => {
@@ -327,6 +366,7 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
     expect(exhausted.labels).toEqual(["needs-human"]);
 
     const decision = retryCase({ kind: "decision" });
+    expect(decision.comment).toContain("<!-- factory:block:decision -->");
     expect(decision.comment).not.toContain("factory:retry");
     expect(decision.labels).toEqual(["needs-human"]);
   });
