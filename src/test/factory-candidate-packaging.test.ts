@@ -107,8 +107,32 @@ describe("factory issue candidate handoff", () => {
       pack(f);
       expect(f.output()).not.toContain("packaged=true");
       expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+      // Packaging-forced blocked is salvaged work, not a deliberate slice.
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
       expect(f.git("bundle", "list-heads", join(f.handoff, "change.bundle")))
         .toBe(`${f.git("rev-parse", "HEAD")} refs/heads/factory/2353-mordecai`);
+    } finally { f.cleanup(); }
+  });
+
+  it("(failure, blocked) is salvaged work, not a slice: marker present", () => {
+    const f = fixture({ outcome: "failure", status: "blocked\n" });
+    try {
+      pack(f);
+      expect(f.output()).not.toContain("packaged=true");
+      expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
+      expect(existsSync(join(f.handoff, "change.bundle"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("(success, blocked, oversize pr-body) staging failure marks provenance", () => {
+    const f = fixture({ status: "blocked\n", prBody: `${"x".repeat(25_000)}\n` });
+    try {
+      pack(f);
+      expect(f.output()).not.toContain("packaged=true");
+      expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
+      expect(existsSync(join(f.handoff, "change.bundle"))).toBe(true);
     } finally { f.cleanup(); }
   });
 
@@ -118,6 +142,8 @@ describe("factory issue candidate handoff", () => {
       pack(f);
       expect(f.output()).not.toContain("packaged=true");
       expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+      // Implementer-authored blocked: no provenance marker, slice may ship.
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(false);
       expect(existsSync(join(f.handoff, "change.bundle"))).toBe(true);
     } finally { f.cleanup(); }
   });
@@ -155,6 +181,7 @@ describe("factory issue candidate handoff", () => {
         pack(f);
         expect(f.output()).not.toContain("packaged=true");
         expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+        expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
         expect(f.git("bundle", "list-heads", join(f.handoff, "change.bundle")))
           .toBe(`${f.git("rev-parse", "HEAD")} refs/heads/factory/2353-mordecai`);
       } finally { f.cleanup(); }
@@ -229,12 +256,25 @@ describe("factory issue candidate handoff", () => {
       writeFileSync(join(f.handoff, "status"), "blocked\n");
       expect(bind("skipped", "").status).toBe(0);
       expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+      // Already-blocked handoff: Bind must NOT write the provenance marker —
+      // that is what distinguishes a deliberate slice from a downgrade.
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(false);
 
       // Whitespace variant: Bind trims (JS semantics) like every reader.
       writeFileSync(join(f.handoff, "status"), "review \n");
       expect(bind("skipped", "").status).toBe(0);
       expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
       expect(readFileSync(join(f.handoff, "comment.md"), "utf8")).toContain("Gate 1 did not validate");
+      // Provenance marker: delivery must not ship this downgrade as a slice.
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
+
+      // Gate 1 failure (not skip) downgrades identically: marker + note +
+      // bundle preserved, exit 0.
+      rmSync(join(f.handoff, "validation-failed"), { force: true });
+      writeFileSync(join(f.handoff, "status"), "review\n");
+      expect(bind("failure", head).status).toBe(0);
+      expect(readFileSync(join(f.handoff, "status"), "utf8").trim()).toBe("blocked");
+      expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
       expect(f.git("bundle", "list-heads", join(f.handoff, "change.bundle")))
         .toBe(`${head} refs/heads/factory/2353-mordecai`);
     } finally { f.cleanup(); }

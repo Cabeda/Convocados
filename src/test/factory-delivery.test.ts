@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
   deliveryPlan,
+  sliceBody,
   isDeliverableBranch,
   parseStatus,
   readHandoff,
@@ -126,7 +127,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@ade1cfe97d07710ac11d9e2db5adf15c5042f21a");
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b");
   });
 });
 
@@ -143,6 +144,31 @@ describe("a handoff pushes without opening a Change", () => {
       push: true,
       openChange: false,
     });
+  });
+
+  it("ships an explicit blocked slice only on a no-issue Issue (v1.13+)", () => {
+    expect(deliveryPlan("blocked", "factory/1-thing", true, true, true)).toEqual({ push: true, openChange: true });
+    // Without the no-issue label (sliceShip=false) nothing opens.
+    expect(deliveryPlan("blocked", "factory/1-thing", true, false, true)).toEqual({ push: true, openChange: false });
+    // Collapsed-enum blocked (missing/crashed handoff) never opens.
+    expect(deliveryPlan("blocked", "factory/1-thing", true, true, false)).toEqual({ push: true, openChange: false });
+    expect(deliveryPlan("blocked", "factory/1-thing", false, true, true)).toEqual({ push: false, openChange: false });
+  });
+
+  it("strips every canonical closing form from a slice body (v1.13+)", async () => {
+    const { CLOSING_KEYWORD } = await import("../../scripts/check-pr-closing-keyword.mjs");
+    const forms = [
+      "closes #1", "close #1", "closed #1", "fixes #1", "fix #1", "fixed #1",
+      "resolves #1", "resolve #1", "resolved #1",
+      "Closes #1", "Fixes #1", "Fix #1", "Close #1", "Resolves #1", "Resolved: #1", "Closed: #1",
+      "Fixes Cabeda/Convocados#1", "closes cabeda/convocados#1",
+    ];
+    for (const closing of forms) {
+      const sliced = sliceBody(`## Summary\n\n${closing}\n\nBody.\n`, 1);
+      expect(CLOSING_KEYWORD.test(sliced), closing).toBe(false);
+      expect(sliced).toContain("Slice of #1");
+      expect(sliced).toContain("does not close the Issue");
+    }
   });
 
   it("pushes nothing without a deliverable branch or a bundle", () => {
@@ -216,6 +242,72 @@ describe("every agent that cannot fetch reads a snapshot instead", () => {
     expect(names.indexOf("Capture the review context")).toBeLessThan(
       names.indexOf("Review the Change"),
     );
+  });
+});
+
+describe("executed slice delivery (marker provenance)", () => {
+  async function runDelivery(files: Record<string, string>, labels: string[]) {
+    const { mkdirSync, rmSync } = await import("node:fs");
+    const { execFileSync } = await import("node:child_process");
+    const root = mkdtempSync(path.join(tmpdir(), "factory-slice-"));
+    try {
+      mkdirSync(path.join(root, "bin"));
+      for (const [file, value] of Object.entries(files)) writeFileSync(path.join(root, file), value);
+      const trace = path.join(root, "calls");
+      const script = `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const entry = { token: process.env.GH_TOKEN, args };
+if (args[0] === "pr" && args[1] === "create") {
+  const at = args.indexOf("--body-file");
+  entry.createdBody = at >= 0 ? fs.readFileSync(args[at + 1], "utf8") : null;
+  console.log("https://github.com/example/repo/pull/42");
+}
+if (args[0] === "api") console.log(process.env.MOCK_LABELS ?? "[]");
+fs.appendFileSync(process.env.TRACE, JSON.stringify(entry) + "\\n");
+`;
+      for (const command of ["gh", "git"]) writeFileSync(path.join(root, "bin", command), script, { mode: 0o700 });
+      execFileSync(process.execPath, [path.join(process.cwd(), "scripts/factory/deliver.ts")], {
+        env: { ...process.env, PATH: `${path.join(root, "bin")}:${process.env.PATH}`, TRACE: trace,
+          MOCK_LABELS: JSON.stringify(labels),
+          GH_TOKEN: "installation-token", ISSUE: "937", HANDOFF_DIR: root },
+        stdio: "pipe",
+      });
+      const calls = readFileSync(trace, "utf8").trim().split("\n").filter(Boolean)
+        .map((line) => JSON.parse(line) as { args: string[]; createdBody?: string | null });
+      return {
+        created: calls.filter((c) => c.args.slice(0, 2).join(" ") === "pr create"),
+        pushed: calls.some((c) => c.args.join(" ") === "push --porcelain origin factory/937-test"),
+      };
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+
+  const sliceFiles = (extra: Record<string, string>): Record<string, string> => ({
+    status: "blocked", branch: "factory/937-test", title: "slice",
+    "change.bundle": "bundle", "pr-body.md": "Fixes Cabeda/Convocados#937\n\nSlice body.\n",
+    "comment.md": "notes", "agent-outcome": "success", ...extra,
+  });
+
+  it("(a) a validation-failed marked handoff never opens a slice Change", async () => {
+    const run = await runDelivery(sliceFiles({ "validation-failed": "Gate 1 did not validate.\n" }), ["no-issue"]);
+    expect(run.created).toEqual([]);
+    expect(run.pushed).toBe(true);
+  });
+
+  it("(b) an unmarked blocked slice on a no-issue Issue opens one Change with a stripped body", async () => {
+    const { CLOSING_KEYWORD } = await import("../../scripts/check-pr-closing-keyword.mjs");
+    const run = await runDelivery(sliceFiles({}), ["no-issue"]);
+    expect(run.created).toHaveLength(1);
+    expect(run.created[0].createdBody).toBeTruthy();
+    expect(CLOSING_KEYWORD.test(run.created[0].createdBody ?? "")).toBe(false);
+    expect(run.created[0].createdBody).toContain("Slice of #937");
+  });
+
+  it("(c) a missing-status handoff (collapsed blocked) never opens a Change", async () => {
+    const files = sliceFiles({});
+    delete files.status;
+    const run = await runDelivery(files, ["no-issue"]);
+    expect(run.created).toEqual([]);
   });
 });
 
