@@ -13,7 +13,13 @@ import { AnonymousPlayerIcon, PlayerAvatar } from "../PlayerIdentity";
 import { tappable } from "./styles";
 import { typo } from "./typeScale";
 
-const POSITIONS = [["", "positionNone"], ["GK", "positionGk"], ["DEF", "positionDef"], ["MID", "positionMid"], ["FWD", "positionFwd"]] as const;
+const POSITIONS = [
+  ["", "positionNone", "positionNone"],
+  ["GK", "positionGk", "positionGkShort"],
+  ["DEF", "positionDef", "positionDefShort"],
+  ["MID", "positionMid", "positionMidShort"],
+  ["FWD", "positionFwd", "positionFwdShort"],
+] as const;
 
 interface Props {
   players: readonly Player[];
@@ -49,7 +55,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       onDrop={() => { if (drag && drag.over !== null && drag.over !== drag.from) onMove(players[drag.from].id, { to: drag.over }); setDrag(null); }}
       onDragEnd={() => setDrag(null)}
       sx={{
-        display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, minHeight: 52, py: 0.5, listStyle: "none", borderTop: 1, borderColor: "divider",
+        display: "flex", alignItems: "center", flexWrap: "nowrap", columnGap: 0.5, minHeight: 52, py: 0.5, listStyle: "none", borderTop: 1, borderColor: "divider",
         opacity: drag?.from === index ? 0.4 : 1, boxShadow: drag && drag.over === index && drag.from !== index ? (th) => `inset 0 2px 0 ${th.palette.primary.main}` : "none",
       }}
     >
@@ -67,7 +73,16 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
         <TextField
           select size="small" variant="standard" value={player.position ?? ""}
           onChange={(e) => onSetPosition(player.name, e.target.value || null)}
-          sx={{ minWidth: 88 }} slotProps={{ htmlInput: { "aria-label": `${t("positionLabel")}: ${player.name}` } }}
+          sx={{ minWidth: 64 }}
+          slotProps={{
+            select: {
+              renderValue: (value) => {
+                const option = POSITIONS.find(([v]) => v === value);
+                return option ? t(option[2]) : "";
+              },
+            },
+            htmlInput: { "aria-label": `${t("positionLabel")}: ${player.name}` },
+          }}
         >
           {POSITIONS.map(([value, key]) => <MenuItem key={value} value={value}>{t(key)}</MenuItem>)}
         </TextField>
@@ -75,6 +90,7 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       <Box sx={{ display: "flex", marginLeft: "auto" }}>
         <IconButton
           aria-label={t("ngManageSwapAria", { name: player.name })}
+          title={t("ngManageSwapAria", { name: player.name })}
           aria-haspopup="menu" aria-expanded={swapFor?.id === player.id}
           disabled={players.length < 2}
           onClick={(e) => setSwapFor({ id: player.id, anchor: e.currentTarget })}

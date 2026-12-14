@@ -34,6 +34,12 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const [askingReset, setAskingReset] = useState(false);
   /** An earlier order offered back for a minute after a reset or a swap. */
   const [orderUndo, setOrderUndo] = useState<{ ids: string[]; message: string } | null>(null);
+  // Bumped on every order or roster change so a swap/reset that resolves late cannot install a stale Undo.
+  const orderUndoVersionRef = useRef(0);
+  const invalidateOrderUndo = () => {
+    orderUndoVersionRef.current += 1;
+    setOrderUndo(null);
+  };
 
   // A poll that lands while the organizer's own change is in flight must not undo it.
   const writesRef = useRef({ active: 0, lastEnd: 0 });
@@ -109,6 +115,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     const to = "by" in target ? from + target.by : target.to;
     if (from < 0 || to < 0 || to >= ids.length || to === from) return;
     ids.splice(to, 0, ...ids.splice(from, 1));
+    invalidateOrderUndo();
     applyOrder(ids);
     saveOrder(ids);
   };
@@ -120,25 +127,29 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     if (from < 0 || other < 0 || from === other) return;
     const previous = [...ids];
     [ids[from], ids[other]] = [ids[other], ids[from]];
+    invalidateOrderUndo();
+    const version = orderUndoVersionRef.current;
     applyOrder(ids);
     send(async () => {
       await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
-      setOrderUndo({ ids: previous, message: t("ngOrderSwapped") });
+      if (orderUndoVersionRef.current === version) setOrderUndo({ ids: previous, message: t("ngOrderSwapped") });
     });
   };
 
   const reset = () => {
     setAskingReset(false);
     const previous = [...orderRef.current];
+    invalidateOrderUndo();
+    const version = orderUndoVersionRef.current;
     send(async () => {
       await apiRequest("POST /api/events/{id}/reset-player-order", { params: { id: eventId } });
-      setOrderUndo({ ids: previous, message: t("ngOrderReset") });
+      if (orderUndoVersionRef.current === version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
     });
   };
   const undoOrder = () => {
     if (!orderUndo) return;
     const ids = orderUndo.ids;
-    setOrderUndo(null);
+    invalidateOrderUndo();
     applyOrder(ids);
     saveOrder(ids);
   };
@@ -151,10 +162,19 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const setPosition = (name: string, position: string | null) =>
     send(() => apiRequest("PATCH /api/events/{id}/players", { params: { id: eventId }, body: { name, position } }));
 
+  const removePlayer = (player: Player) => {
+    invalidateOrderUndo();
+    return removal.remove(player);
+  };
+  const undoRemoval = () => {
+    invalidateOrderUndo();
+    return removal.runUndo();
+  };
+
   const ask = (player: Player) => {
     if (!event) return;
     // An anonymous row has nobody to warn: remove at once (Undo is there). A linked player gets the dialog.
-    if (!player.userId) { void removal.remove(player); return; }
+    if (!player.userId) { void removePlayer(player); return; }
     setConfirm({
       player,
       benchEmptyAfter: computeBenchEmptyAfter(player.id, event.players, splitRoster(event.players, event.maxPlayers).active, event.maxPlayers),
@@ -209,7 +229,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           onMove={move} onSwap={swap} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
           onRemove={ask} error={error ?? removal.error} onDismissError={() => { setError(null); removal.clearError(); }}
         />
-        {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
+        {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void undoRemoval()} onDismiss={removal.dismissUndo} />}
         {orderUndo && <UndoToast message={orderUndo.message} onUndo={undoOrder} onDismiss={() => setOrderUndo(null)} />}
       </>
     );
@@ -240,7 +260,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           onConfirm={async () => {
             if (!confirm) return;
             setConfirmBusy(true);
-            try { await removal.remove(confirm.player); } finally { setConfirmBusy(false); setConfirm(null); }
+            try { await removePlayer(confirm.player); } finally { setConfirmBusy(false); setConfirm(null); }
           }}
         />
         <HeaderToast queue={toastQueue} onDone={nextToast} />
