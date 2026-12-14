@@ -130,6 +130,47 @@ describe("Manage lineup — the order", () => {
   });
 });
 
+describe("Manage lineup — swap two players", () => {
+  it("swaps two players in one action, across the playing/bench split, and offers Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({}, (s) => s.on("PUT", "/reorder-players", (c) => { s.state.event.players = (c.body?.playerIds as string[]).map((id) => s.state.event.players.find((p: Row) => p.id === id)); return { ok: true }; }));
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "b", "c", "a"] });
+    expect(await screen.findByText("1. Duda")).toBeInTheDocument();
+    expect(screen.getByText("1. Ana")).toBeInTheDocument();
+    const toast = await screen.findByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Swapped Ana and Duda");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["a", "b", "c", "d"] });
+    await waitFor(() => expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument());
+    expect(screen.getByText("1. Ana")).toBeInTheDocument();
+  });
+
+  it("does not offer a player as their own swap partner", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual(["Swap with Beto", "Swap with Cris", "Swap with Duda"]);
+    expect(screen.queryByRole("menuitem", { name: "Swap with Ana" })).not.toBeInTheDocument();
+  });
+
+  it("says a failed swap could not be saved, puts the order back, and offers no Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({}, (s) => s.on("PUT", "/reorder-players", () => respond(500, { error: "x" })));
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change.");
+    await waitFor(() => expect(screen.queryByText("1. Duda")).not.toBeInTheDocument());
+    expect(screen.getByText("1. Ana")).toBeInTheDocument();
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "b", "c", "a"] });
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+  });
+});
+
 describe("Manage lineup — arrows first, and a tap is never lost", () => {
   it("leads with the arrows: the hint says use them, or drag on a desktop", async () => {
     renderPage();

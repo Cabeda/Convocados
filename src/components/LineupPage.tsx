@@ -34,6 +34,8 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const [askingReset, setAskingReset] = useState(false);
   /** The order before a reset, offered back for a minute. */
   const [resetUndo, setResetUndo] = useState<string[] | null>(null);
+  /** The order before a swap, offered back for a minute. */
+  const [swapUndo, setSwapUndo] = useState<{ previous: string[]; aName: string; bName: string } | null>(null);
 
   // A poll that lands while the organizer's own change is in flight must not undo it.
   const writesRef = useRef({ active: 0, lastEnd: 0 });
@@ -112,6 +114,36 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     applyOrder(ids);
     saveOrder(ids);
   };
+
+  const swap = (player: Player, partner: Player) => {
+    const ids = [...orderRef.current];
+    const a = ids.indexOf(player.id);
+    const b = ids.indexOf(partner.id);
+    if (a < 0 || b < 0 || a === b) return;
+    const previous = [...ids];
+    const held = ids[a];
+    ids[a] = ids[b];
+    ids[b] = held;
+    applyOrder(ids);
+    // The old order is offered back only once the swap is saved, like a reset: a failed swap
+    // takes the error-and-reread path in send() and offers no Undo for a change that never landed.
+    send(async () => {
+      await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
+      setSwapUndo({ previous, aName: player.name, bName: partner.name });
+    });
+  };
+  const undoSwap = () => {
+    if (!swapUndo) return;
+    const ids = swapUndo.previous;
+    setSwapUndo(null);
+    applyOrder(ids);
+    saveOrder(ids);
+  };
+  useEffect(() => {
+    if (!swapUndo) return;
+    const id = setTimeout(() => setSwapUndo(null), UNDO_WINDOW_MS);
+    return () => clearTimeout(id);
+  }, [swapUndo]);
 
   const reset = () => {
     setAskingReset(false);
@@ -192,11 +224,12 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       <>
         <ManageLineup
           players={event.players} maxPlayers={event.maxPlayers} positionsEnabled={!!event.positionsEnabled}
-          onMove={move} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
+          onMove={move} onSwap={swap} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
           onRemove={ask} error={error ?? removal.error} onDismissError={() => { setError(null); removal.clearError(); }}
         />
         {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void removal.runUndo()} onDismiss={removal.dismissUndo} />}
         {resetUndo && <UndoToast message={t("ngOrderReset")} onUndo={undoReset} onDismiss={() => setResetUndo(null)} />}
+        {swapUndo && <UndoToast message={t("ngManageSwapped", { a: swapUndo.aName, b: swapUndo.bName })} onUndo={undoSwap} onDismiss={() => setSwapUndo(null)} />}
       </>
     );
   }
