@@ -115,31 +115,47 @@ export const POST: APIRoute = async ({ params, request }) => {
   // Every key this voter may be stored under — linked Player ids plus the
   // `name:` fallback — matters at write time: a linked row appearing between
   // votes changes the upsert key, and the old-key row would keep counting.
-  const voterPlayers = await prisma.player.findMany({
-    where: { eventId: params.id, userId },
-    select: { id: true, name: true },
-  });
+  const [voterPlayers, voterEventPlayers, mergeLogs] = await Promise.all([
+    prisma.player.findMany({
+      where: { eventId: params.id, userId },
+      select: { id: true, name: true },
+    }),
+    prisma.eventPlayer.findMany({
+      where: { eventId: params.id, userId },
+      select: { name: true },
+    }),
+    prisma.eventLog.findMany({
+      where: { eventId: params.id, action: "player_merged" },
+      select: { details: true },
+    }),
+  ]);
   const voterPlayerId = voterPlayers[0]?.id ?? `name:${voterName}`;
   const voterKeys = [...voterPlayers.map((p) => p.id), `name:${voterName}`];
-  // Names this account may have cast an older vote under: the current
-  // EventPlayer spelling, its linked Player spellings, the session account
-  // name, and the persisted User name. A pre-fix merge deleted the source
-  // Player row and missed snapshot votes (gameId null), leaving them keyed by
-  // the deleted id and the old voterName; only dangling rows matching one of
-  // these names are retired on re-vote, never a live Player-id row of
-  // another voter.
-  const persistedUser = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { name: true },
-  });
+  // Names this account may have cast an older vote under, derived only from
+  // its own linked EventPlayer/Player rows and the server-written merge log
+  // (never the self-editable User.name/session name). A pre-fix merge deleted
+  // the source Player row and missed snapshot votes (gameId null); only
+  // dangling rows matching an alias of this identity are retired on re-vote.
   const voterNames = new Set(
     [
       voterName,
-      session.user?.name ?? "",
-      persistedUser?.name ?? "",
       ...voterPlayers.map((p) => p.name),
+      ...voterEventPlayers.map((e) => e.name),
     ].map((n) => n?.trim()).filter((n): n is string => !!n),
   );
+  for (const log of mergeLogs) {
+    try {
+      const details = JSON.parse(log.details) as {
+        sourceName?: unknown; targetName?: unknown; mergedUserId?: unknown;
+      };
+      if (typeof details.sourceName !== "string" || !details.sourceName.trim()) continue;
+      const targetName = typeof details.targetName === "string" ? details.targetName.trim() : "";
+      const ownMerge = details.mergedUserId === userId || (targetName !== "" && voterNames.has(targetName));
+      if (ownMerge) voterNames.add(details.sourceName.trim());
+    } catch {
+      // Ignore malformed log rows; they cannot authorize retiring a vote.
+    }
+  }
   const staleAliasRows = await prisma.mvpVote.findMany({
     where: {
       gameHistoryId: history.id,

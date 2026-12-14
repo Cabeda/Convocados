@@ -3753,7 +3753,7 @@ describe("snapshot-only banner does not place a refused namesake (finding 3)", (
 describe("pre-fix snapshot-merge orphan retired on re-vote (finding 1)", () => {
   async function seedOrphanHistory(suffix: string) {
     const owner = await prisma.user.create({ data: { id: `owner-orphan-${suffix}`, name: "Olga", email: `oo-${suffix}@test` } });
-    const anaUser = await prisma.user.create({ data: { id: `u-ana-orphan-${suffix}`, name: "Ana", email: `ao-${suffix}@test` } });
+    const anaUser = await prisma.user.create({ data: { id: `u-ana-orphan-${suffix}`, name: "Ana B", email: `ao-${suffix}@test` } });
     const kimUser = await prisma.user.create({ data: { id: `u-kim-orphan-${suffix}`, name: "Kim", email: `ko-${suffix}@test` } });
     const bobUser = await prisma.user.create({ data: { id: `u-bob-orphan-${suffix}`, name: "Bob", email: `bo-${suffix}@test` } });
     const event = await prisma.event.create({
@@ -3786,6 +3786,14 @@ describe("pre-fix snapshot-merge orphan retired on re-vote (finding 1)", () => {
       });
     }
     await prisma.player.create({ data: { eventId: event.id, name: "Ana B", userId: anaUser.id } });
+    // The organizer merge that produced the pre-fix orphan is recorded in the
+    // server-written event log: source "Ana" -> target "Ana B" for this user.
+    await prisma.eventLog.create({
+      data: {
+        eventId: event.id, action: "player_merged", actor: "Olga", actorId: owner.id,
+        details: JSON.stringify({ sourceName: "Ana", targetName: "Ana B", mergedUserId: anaUser.id }),
+      },
+    });
     await prisma.mvpVote.create({
       data: {
         gameHistoryId: history.id, gameId: null,
@@ -3928,5 +3936,56 @@ describe("deleted legacy-id vote with legacy spelling on a renamed ballot (findi
     expect(ballot.participants.find((p: { name: string }) => p.name === "Sam").voteCount).toBe(1);
     expect(ballot.participants.find((p: { name: string }) => p.name === "SAM").voteCount).toBe(0);
     expect(ballot.mvp[0].playerName).toBe("Sam");
+  });
+});
+
+describe("self-editable account name cannot retire another voter's vote (security blocker 1)", () => {
+  it("keeps voter B's name-keyed vote when voter A renames their account to B and re-votes", async () => {
+    const owner = await prisma.user.create({ data: { id: "owner-renameatk", name: "Olga", email: "ora@test" } });
+    const aliceUser = await prisma.user.create({ data: { id: "u-alice-renameatk", name: "Alice", email: "ara@test" } });
+    const bobUser = await prisma.user.create({ data: { id: "u-bob-renameatk", name: "Bob", email: "bra@test" } });
+    const event = await prisma.event.create({
+      data: {
+        title: "Rename attack", location: "Pitch", ownerId: owner.id, mvpEnabled: true,
+        dateTime: kickoff, durationMinutes: 30, teamOneName: "Foxes", teamTwoName: "Lions",
+      },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Foxes", teamTwoName: "Lions", teamsSnapshot: null,
+      },
+    });
+    const game = await prisma.game.create({
+      data: {
+        createdAt: new Date(history.createdAt.getTime() - 86_400_000), eventId: event.id,
+        dateTime: kickoff, status: "played", scoreOne: 1, scoreTwo: 0,
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const [alice, bob, kim] = await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: aliceUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob", userId: bobUser.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Kim" } }),
+    ]);
+    for (const [ep, team, slot] of [[alice.id, "Foxes", 0], [bob.id, "Lions", 0], [kim.id, "Foxes", 1]] as const) {
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep, team, slot, order: slot, status: "active" },
+      });
+    }
+
+    signIn({ id: bobUser.id, name: "Bob" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Kim" }))).status).toBe(200);
+    const bobVote = await prisma.mvpVote.findFirstOrThrow({ where: { gameHistoryId: history.id, voterName: "Bob" } });
+    expect(bobVote.voterPlayerId).toBe("name:Bob");
+
+    // Alice renames her own account to Bob's roster name, then re-votes.
+    await prisma.user.update({ where: { id: aliceUser.id }, data: { name: "Bob" } });
+    signIn({ id: aliceUser.id, name: "Bob" });
+    expect((await castVote(ctx({ id: event.id, historyId: history.id }, "POST", { votedForName: "Kim" }))).status).toBe(200);
+    expect(await prisma.mvpVote.findUnique({ where: { id: bobVote.id } })).not.toBeNull();
+    const rows = await prisma.mvpVote.findMany({ where: { gameHistoryId: history.id } });
+    expect(rows).toHaveLength(2);
+    expect(rows.some((r) => r.id === bobVote.id && r.voterPlayerId === "name:Bob")).toBe(true);
   });
 });

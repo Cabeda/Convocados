@@ -22,6 +22,11 @@ vi.mock("~/lib/authenticate.server", () => ({
 beforeEach(async () => {
   await prisma.mvpVote.deleteMany();
   await prisma.gameHistory.deleteMany();
+  await prisma.gamePayment.deleteMany();
+  await prisma.gameParticipant.deleteMany();
+  await prisma.game.deleteMany();
+  await prisma.eventPlayer.deleteMany();
+  await prisma.eventLog.deleteMany();
   await prisma.playerRating.deleteMany();
   await prisma.player.deleteMany();
   await prisma.teamResult.deleteMany();
@@ -553,5 +558,60 @@ describe("GET /api/me/stats", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.summary.totalGames).toBe(0);
+  });
+
+  it("awards the renamed ballot participant for a deleted-id legacy-spelling vote beside an off-ballot same-spelled row", async () => {
+    const past = new Date(Date.now() - 3 * 3_600_000);
+    const samOwner = await seedUser("user-stats-sam-renamed");
+    const offBallotOwner = await seedUser("user-stats-sam-offballot");
+    const event = await seedEvent("ev-deleted-legacy-offballot", "Deleted legacy off-ballot");
+    await prisma.event.update({
+      where: { id: event.id },
+      data: { dateTime: past, mvpEnabled: true, currentGameId: undefined },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: past, status: "played", scoreOne: 1, scoreTwo: 0,
+        teamOneName: "Ninjas", teamTwoName: "Gunas", teamsSnapshot: null,
+      },
+    });
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: past, status: "played", scoreOne: 1, scoreTwo: 0,
+        createdAt: new Date(history.createdAt.getTime() - 86_400_000),
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    const [samDrawn, samOffBallot] = await Promise.all([
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "SAM", userId: samOwner.id } }),
+      prisma.eventPlayer.create({ data: { eventId: event.id, name: "Sam", userId: offBallotOwner.id } }),
+    ]);
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: samDrawn.id, team: "Ninjas", slot: 0, order: 0, status: "active" },
+    });
+    await prisma.playerRating.createMany({
+      data: [
+        { eventId: event.id, userId: samOwner.id, name: "SAM", rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0 },
+        { eventId: event.id, userId: offBallotOwner.id, name: "Sam", rating: 1500, gamesPlayed: 1, wins: 1, draws: 0, losses: 0 },
+      ],
+    });
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: history.id, gameId: game.id,
+        voterPlayerId: "voter-stats-legacy", voterName: "Voter",
+        votedForPlayerId: "deleted-legacy-sam-id", votedForName: "Sam",
+      },
+    });
+    void samOffBallot;
+
+    vi.mocked(authenticateRequest).mockResolvedValue(null);
+    vi.mocked(getSession).mockResolvedValue({ user: { id: samOwner.id, name: "SAM" } } as any);
+    const samBody = await (await GET(ctx())).json();
+    expect(samBody.summary.totalMvpAwards).toBe(1);
+    expect(samBody.events.find((e: any) => e.eventId === event.id)?.mvpAwards).toBe(1);
+
+    vi.mocked(getSession).mockResolvedValue({ user: { id: offBallotOwner.id, name: "Sam" } } as any);
+    const offBody = await (await GET(ctx())).json();
+    expect(offBody.summary.totalMvpAwards).toBe(0);
   });
 });

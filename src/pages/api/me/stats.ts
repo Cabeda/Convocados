@@ -226,10 +226,25 @@ export const GET: APIRoute = async ({ request }) => {
       }
     }
     const nameVote = v.votedForPlayerId.startsWith("name:") ? v.votedForPlayerId.slice(5) : v.votedForName;
-    const resolved = [
-      resolveBallotName([nameVote], nameVote, rows.players, rows.eventPlayers, true),
-      resolveBallotName([nameVote], nameVote, rows.eventPlayers, rows.players),
-    ].filter((r) => r !== undefined);
+    const rawBallot = ballotByHistory.get(v.gameHistoryId) ?? [];
+    const ballot = rawBallot.length > 0 ? rawBallot : [nameVote];
+    let entryName: string | undefined;
+    if (rawBallot.length > 0) {
+      if (rawBallot.includes(nameVote)) {
+        entryName = nameVote;
+      } else {
+        const normalized = rawBallot.filter((n) => normalizeName(n) === normalizeName(nameVote));
+        entryName = normalized.length === 1 ? normalized[0] : undefined;
+      }
+    } else {
+      entryName = nameVote;
+    }
+    const resolved = entryName
+      ? [
+          resolveBallotName(ballot, entryName, rows.players, rows.eventPlayers, true),
+          resolveBallotName(ballot, entryName, rows.eventPlayers, rows.players),
+        ].filter((r) => r !== undefined)
+      : [];
     const linkedUsers = new Set(
       resolved.filter((r) => r.userId).map((r) => r.userId as string),
     );
@@ -238,8 +253,10 @@ export const GET: APIRoute = async ({ request }) => {
       return { key: `user:${linkedUserId}`, userId: linkedUserId };
     }
     if (resolved.length > 0) return { ...fallback, blocked: true };
-    const hasNormalizedMatch = [...rows.players, ...rows.eventPlayers]
-      .some((r) => normalizeName(r.name) === normalizeName(nameVote));
+    const hasNormalizedMatch = rawBallot.length > 0
+      ? rawBallot.some((n) => normalizeName(n) === normalizeName(nameVote))
+      : [...rows.players, ...rows.eventPlayers]
+        .some((r) => normalizeName(r.name) === normalizeName(nameVote));
     return hasNormalizedMatch ? { ...fallback, blocked: true } : fallback;
   };
   const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string; userId?: string; blocked?: boolean }>>();
@@ -353,10 +370,15 @@ export const GET: APIRoute = async ({ request }) => {
     }
   }
 
-  // Who-played from the durable Game roster, snapshot residue as fallback (mrcokrf9)
+  // Who-played from the same resolved ballot the vote tally uses (durable
+  // Game through the chooser, snapshot only when none resolves), so attendance
+  // and progress cannot disagree with the ballot/banner after a kickoff edit.
   const enrichedHistoryByEvent = new Map(
     await Promise.all(
       [...historyByEvent.entries()].map(async ([eid, rows]) => {
+        if (rows.every((h) => ballotByHistory.has(h.id))) {
+          return [eid, rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] }))] as const;
+        }
         const namesByKey = await occurrenceRosterNamesMap(
           eid,
           rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
