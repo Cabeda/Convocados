@@ -775,21 +775,30 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
     const PIN_SHA = "d8125221ab440417ea7274b2c6015f26f40aacf2";
     const PIN_TAG = "v1.16.0";
+    const ACTIONS = ["factory-runtime", "factory-token"];
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
-      // Raw scan: YAML comments are not parsed values, so pin comments are
-      // checked textually — every Mordecai pin carries this SHA, and any
-      // version comment present names this tag.
-      for (const match of raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@([0-9a-f]{40})(?:\s+#\s+(v[\d.]+))?/g)) {
-        expect(match[1], `${file} pin sha`).toBe(PIN_SHA);
-        if (match[2]) expect(match[2], `${file} pin comment`).toBe(PIN_TAG);
+      // Raw scan: covers job-level reusable workflows too, and every scan
+      // below uses a closed allowlist so a typo or a pin without its version
+      // comment cannot satisfy itself.
+      for (const match of raw.matchAll(/^[ \t]*(?:- )?uses:\s*(Cabeda\/mordecai\/\S+)(?:\s+#.*)?\s*$/gm)) {
+        expect(match[1], `${file} mordecai uses pin`).toMatch(
+          new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${PIN_SHA}$`),
+        );
+      }
+      for (const match of raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/([a-z-]+)@([0-9a-f]{40})(?:\s+#\s+(v[\d.]+))?/g)) {
+        expect(ACTIONS, `${file} ${match[1]} action name`).toContain(match[1]);
+        expect(match[2], `${file} pin sha`).toBe(PIN_SHA);
+        expect(match[3], `${file} pin comment`).toBe(PIN_TAG);
       }
       const doc = parse(raw) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
         for (const step of job.steps ?? []) {
           if (!step.uses?.startsWith("Cabeda/mordecai/")) continue;
+          const action = step.uses.split("/").pop()?.split("@")[0];
+          expect(ACTIONS, `${file} ${jobName} action name`).toContain(action);
           expect(step.uses, `${file} ${jobName} pin`).toBe(
-            `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
+            `Cabeda/mordecai/.github/actions/${action}@${PIN_SHA}`,
           );
           const ref = step.with?.ref;
           if (step.uses?.includes("factory-runtime")) {
@@ -803,7 +812,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       }
     }
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
-      expect(readFileSync(join(repoRoot, script), "utf8"), script).toContain(`MORDECAI_REF=${PIN_TAG}`);
+      const source = readFileSync(join(repoRoot, script), "utf8");
+      expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([PIN_TAG]);
+      expect(source, `${script} refresh guard`).toContain('if [ "$current_ref" != "$MORDECAI_REF" ]; then');
     }
   });
 
@@ -843,17 +854,19 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.16.0");
+    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.16.0"]);
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.16.0");
+    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.16.0"]);
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
     // silently serving the pre-push gate.
     expect(script).toContain(".factory-runtime/.mordecai-ref");
     expect(hooks).toContain(".factory-runtime/.mordecai-ref");
+    expect(script).toContain('if [ "$current_ref" != "$MORDECAI_REF" ]; then');
+    expect(hooks).toContain('if [ "$current_ref" != "$MORDECAI_REF" ]; then');
   });
 
   it("forbids rebuilding what the checks already produced", () => {

@@ -549,6 +549,7 @@ jobs:
           ROUND_RESULT: ${{ needs.round.result }}
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: |
           set -euo pipefail
           set +e
@@ -560,8 +561,8 @@ jobs:
             mkdir -p "$HANDOFF_DIR"
             # Parked on an unrelated blocker: file (or reuse) one Issue for it,
             # hold this Change under factory:blocked, and let the decisions
-            # sweep resume it when the blocker closes. The owner is never the
-            # resume mechanism for a failure the Change did not cause.
+            # sweep resume it when the blocker closes. An unpickable blocker is
+            # escalated to the owner: a wait needs an actor that can move it.
             if [ -s "$HANDOFF_DIR/blocker.md" ]; then
               title="$(head -n 1 "$HANDOFF_DIR/blocker.md" | cut -c1-200)"
               slug="$(printf '%s' "$title" | sha256sum | cut -c1-12)"
@@ -571,18 +572,47 @@ jobs:
                 url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
                 blocker="$(printf '%s' "$url" | grep -o '[0-9]*$')"
               fi
-              owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)')"
+              owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)' 2>"$HANDOFF_DIR/owner.err" || true)"
+              if [ -z "$owner" ]; then echo "::warning title=Owner lookup failed::config owner missing; escalating without a mention"; fi
+              mention="${owner:+@$owner }"
               ready_label="${FACTORY_READY_LABEL:-ready-for-agent}"
-              # A blocker the picker can already see drains on its own; one that
-              # is not in the ready queue needs the owner to put it there
-              # (#2406: the park used to promise the owner need not act). An
-              # unreadable label list escalates rather than parking silently.
-              blocker_labels="$(gh issue view "$blocker" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')" || blocker_labels=""
-              if printf '%s\n' "$blocker_labels" | grep -Fxq -- "$ready_label"; then
+              blocked_label="${FACTORY_BLOCKED_LABEL:-factory:blocked}"
+              # A blocker the picker can already see drains on its own. Mirror
+              # admission.ts: it also skips an Issue carrying a waiting label,
+              # even when that Issue is offered (ready), so the park would stall.
+              # A failed read is retried, then escalated as unknown rather than
+              # described as unlabelled (#2406: the park used to promise the
+              # owner need not act).
+              blocker_labels=""
+              labels_known=0
+              for attempt in 1 2 3; do
+                if blocker_labels="$(gh issue view "$blocker" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' 2>"$HANDOFF_DIR/labels.err")"; then
+                  labels_known=1
+                  break
+                fi
+                blocker_labels=""
+                [ "$attempt" = 3 ] || sleep 2
+              done
+              waiting_labels="$(printf '%s\n' needs-human ready-for-human wayfinder:grilling "$blocked_label")"
+              blocker_held=""
+              while IFS= read -r label; do
+                [ -n "$label" ] || continue
+                if printf '%s\n' "$blocker_labels" | grep -Fxq -- "$label"; then
+                  blocker_held="${blocker_held:+$blocker_held, }$label"
+                fi
+              done <<< "$waiting_labels"
+              if [ "$labels_known" = 0 ]; then
+                echo "::warning title=Blocker labels unreadable::gh issue view #$blocker failed after 3 attempts; parking with the blocker state unknown"
+                pickup="${mention}#$blocker's labels could not be read after 3 attempts, so the factory cannot tell whether it is pickable. Fix or close #$blocker so this Change can resume; until then this Change cannot move."
+                escalate=1
+              elif [ -n "$blocker_held" ]; then
+                pickup="${mention}#$blocker is waiting on a human ($blocker_held), so the factory will not pick it even when it is offered. Clear the hold or fix it yourself; until then this Change cannot move."
+                escalate=1
+              elif printf '%s\n' "$blocker_labels" | grep -Fxq -- "$ready_label"; then
                 pickup="**Queued for the factory.** #$blocker already carries \`$ready_label\`, so the factory resumes this Change on its own when it closes."
                 escalate=""
               else
-                pickup="@$owner #$blocker is not in the ready queue: only you can label it \`$ready_label\`. Fix it, or label it so the factory can; until then this Change cannot move."
+                pickup="${mention}#$blocker is not in the ready queue: only you can label it \`$ready_label\`. Fix it, or label it so the factory can; until then this Change cannot move."
                 escalate=1
               fi
               {

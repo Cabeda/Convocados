@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -20,7 +20,12 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
   writeFileSync(data, JSON.stringify({
     failAck: options.failAck,
     issues: [
-      ...[7, 8].map(number => ({ number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined, labels: [{ name: options.parked && number === 7 ? "factory:blocked" : "needs-human" }] })),
+      ...[7, 8].map(number => ({
+        number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined,
+        labels: options.parked && number === 7
+          ? [{ name: "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }] : [])]
+          : [{ name: "needs-human" }],
+      })),
       ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: [] }] : []),
     ],
     comments: Object.fromEntries([7, 8].map(number => [number, [
@@ -40,7 +45,10 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
         { id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" },
       ]
     : options.parked
-      ? [{ id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:00Z" }]
+      ? [
+          { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:00Z" },
+          ...(options.escalated ? [{ id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }] : []),
+        ]
       : [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }];
   writeFileSync(path.join(dir, "bin/gh"), `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -229,6 +237,18 @@ describe("owner decision controller CLI", () => {
     try {
       f.run("7");
       expect(f.state().issues.find(i => i.number === 7)?.labels.some(l => l.name === "factory:blocked")).toBe(false);
+      expect(f.state().comments["7"].some(c => c.body.includes("<!-- factory:unblocked:44 -->"))).toBe(true);
+      expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("releases both park and escalation holds when an escalated blocker closes", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", escalated: true, notified: false });
+    try {
+      f.run("7");
+      const labels = f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? [];
+      expect(labels).not.toContain("factory:blocked");
+      expect(labels).not.toContain("needs-human");
       expect(f.state().comments["7"].some(c => c.body.includes("<!-- factory:unblocked:44 -->"))).toBe(true);
       expect(f.run("7", "pending")).toContain("resumed=true");
     } finally { f.cleanup(); }
