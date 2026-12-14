@@ -148,7 +148,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     outputs:
-      run: ${{ steps.admit.outputs.run }}
+      run: ${{ steps.reserve.outputs.run }}
       reason: ${{ steps.admit.outputs.reason }}
     steps:
       - uses: actions/checkout@v7
@@ -176,10 +176,20 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi
           node scripts/factory/admission.ts "${args[@]}"
           cat "$GITHUB_OUTPUT"
+      # v1.15.0 requires a reserved attempt before any lease can be claimed;
+      # the budget marker is also what caps this Issue's retries. Without it
+      # --claim exits 65 ("attempt not reserved") and no run starts.
+      - name: Reserve the attempt before inference
+        id: reserve
+        if: steps.admit.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: node scripts/factory/issue-attempt.ts
       # Durable lease: stops the heartbeat re-offering this Issue and counts
       # it against the slots until the TTL expires. No model sees this token.
       - name: Lease the issue to this run
-        if: steps.admit.outputs.run == 'true'
+        if: steps.reserve.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}

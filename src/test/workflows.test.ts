@@ -1399,11 +1399,16 @@ exit 0
     expect(issue.jobs?.admit?.concurrency?.queue).toBe("max");
   });
 
-  it("leases the issue only after admission says run", () => {
+  it("reserves the attempt, then leases the issue only after admission says run", () => {
     const issue = loadWf("factory-issue.yml");
-    const claim = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    const steps = issue.jobs?.admit?.steps ?? [];
+    const reserve = steps.find((s) => (s.run ?? "").includes("issue-attempt.ts"));
+    const claim = steps.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    expect(reserve).toBeTruthy();
     expect(claim).toBeTruthy();
-    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+    expect((reserve!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.reserve.outputs.run == 'true'");
+    expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
   });
 
   it("tolerates a missing review artifact so publishing can synthesize the refuse", () => {

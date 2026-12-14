@@ -23,8 +23,11 @@ interface Job {
   needs?: string | string[];
   if?: string;
   permissions?: Record<string, unknown> | string;
+  outputs?: Record<string, string>;
   steps?: Array<{
     name?: string;
+    id?: string;
+    if?: string;
     uses?: string;
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
@@ -128,6 +131,22 @@ describe("delivery runs after the work, with a fresh token", () => {
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
     expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b");
+  });
+
+  it("reserves the attempt before claiming the lease, and gates the run on it", () => {
+    // Mordecai v1.15.0's admission --claim rejects a run with no reservation
+    // marker ("attempt not reserved", exit 65), so without this step every
+    // admitted run dies before the factory job starts.
+    const admit = jobs().admit;
+    const steps = admit?.steps ?? [];
+    const reserve = steps.find((s) => s.id === "reserve");
+    const claim = steps.find((s) => s.name === "Lease the issue to this run");
+    expect(reserve?.run).toContain("issue-attempt.ts");
+    expect(reserve?.if).toContain("steps.admit.outputs.run == 'true'");
+    expect(String(reserve?.env?.ISSUE ?? "")).toContain("github.event.issue.number");
+    expect(claim?.if).toContain("steps.reserve.outputs.run == 'true'");
+    expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
+    expect(admit?.outputs?.run).toBe("${{ steps.reserve.outputs.run }}");
   });
 });
 
