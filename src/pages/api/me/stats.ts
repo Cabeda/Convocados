@@ -144,7 +144,7 @@ export const GET: APIRoute = async ({ request }) => {
     }
     const nameVote = v.votedForPlayerId.startsWith("name:") ? v.votedForPlayerId.slice(5) : v.votedForName;
     const resolved = [
-      resolveBallotName([nameVote], nameVote, rows.players, rows.eventPlayers),
+      resolveBallotName([nameVote], nameVote, rows.players, rows.eventPlayers, true),
       resolveBallotName([nameVote], nameVote, rows.eventPlayers, rows.players),
     ].filter((r) => r !== undefined);
     const linkedUsers = new Set(

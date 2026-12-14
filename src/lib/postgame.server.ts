@@ -493,12 +493,13 @@ export async function computePostGameStatus(
       ? latestHistory.dateTime.toISOString()
       : gameEnded ? event.dateTime.toISOString() : null,
     // The settled viewer's own roster spelling (the row that made them a
-    // player) heads the names: `viewerRosterNames` dedupes by normalized
+    // player) is passed separately: `viewerRosterNames` dedupes by normalized
     // name, Player rows first, so a case-renamed viewer's drawn spelling
-    // (SAM) would otherwise be dropped in favour of the legacy row's (Sam)
-    // and the exact team match could never fire. An undrawn namesake has no
-    // settled row, so nothing is added for them.
-    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerPlayer ? [viewerPlayer.name, ...viewerNames] : viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false, !!viewerPlayer) : null,
+    // (SAM) would otherwise be dropped in favour of the legacy row's (Sam),
+    // and matching any listed name would place SAM on Sam's side when both
+    // are drawn. Only the settled spelling places the viewer. An undrawn
+    // namesake has no settled row, so nothing is added for them.
+    viewerTeam: session?.user ? viewerTeamIndex(lineup?.teams ?? null, viewerNames, lineup?.playedNames ?? [], lineup?.fromGame ?? false, viewerPlayer?.name ?? null) : null,
     lastGamePlayerCount: (lineup?.playedNames.length ?? 0) || null,
     ...staticFields,
   };
@@ -518,40 +519,40 @@ async function collectorPaymentMethods(
 }
 
 /**
- * The index of the team (0 = score one) whose drawn lineup contains any of
- * `names`, or null. With no Game row the frozen snapshot is the only record
- * and the viewer's name matches it case-insensitively, as before. On a
- * durable Game, exact-case wins first and a normalized match counts only
- * when the viewer's own roster spelling is among who played
- * (`playedNames`) and it resolves to exactly one lineup player — so an
- * undrawn case-variant namesake (SAM beside drawn Sam) is not placed on
- * Sam's side while `isPlayer` says he did not play.
+ * The index of the team (0 = score one) whose drawn lineup contains the
+ * viewer, or null. With no Game row the frozen snapshot is the only record
+ * and the viewer's names match it case-insensitively, as before. With a
+ * settled row (`settledName`, the viewer's drawn roster spelling) only that
+ * spelling places the viewer — exact-case first, then a normalized match
+ * resolving to exactly one lineup player — so a legacy spelling in `names`
+ * (SAM's pre-rename `Sam` row) can never place the viewer on a drawn
+ * namesake's side while `isPlayer` says he played his own. On a durable
+ * Game without a settled row there is no placement at all: an undrawn
+ * case-variant namesake (SAM beside drawn Sam) is not placed on Sam's side.
  */
 function viewerTeamIndex(
   teams: SnapshotTeams | null,
   names: readonly string[],
   playedNames: readonly string[] = [],
   fromGame = false,
-  hasSettledRow = false,
+  settledName: string | null = null,
 ): 0 | 1 | null {
   if (!teams) return null;
+  if (settledName) {
+    const exactIdx = teams.findIndex((team) => team.players.some((p) => p === settledName));
+    if (exactIdx === 0 || exactIdx === 1) return exactIdx;
+    if (fromGame && !playedNames.includes(settledName)) return null;
+    const matches: number[] = [];
+    teams.forEach((team, ti) => {
+      for (const p of team.players) {
+        if (normalizeName(p) === normalizeName(settledName)) matches.push(ti);
+      }
+    });
+    return matches.length === 1 && (matches[0] === 0 || matches[0] === 1) ? matches[0] : null;
+  }
   if (!fromGame) {
     const idx = teams.findIndex((team) => team.players.some((p) => isNameInList(names, p)));
     return idx === 0 || idx === 1 ? idx : null;
   }
-  // On a durable Game only the settled (drawn) row places the viewer: a
-  // legacy Player spelling linked to an undrawn namesake (Sam for SAM)
-  // would otherwise exact-match the drawn player's side while `isPlayer`
-  // says the viewer did not play.
-  if (!hasSettledRow) return null;
-  const exactIdx = teams.findIndex((team) => team.players.some((p) => names.includes(p)));
-  if (exactIdx === 0 || exactIdx === 1) return exactIdx;
-  if (!names.some((n) => playedNames.includes(n))) return null;
-  const matches: number[] = [];
-  teams.forEach((team, ti) => {
-    for (const p of team.players) {
-      if (names.some((n) => normalizeName(n) === normalizeName(p))) matches.push(ti);
-    }
-  });
-  return matches.length === 1 && (matches[0] === 0 || matches[0] === 1) ? matches[0] : null;
+  return null;
 }

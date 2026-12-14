@@ -1,4 +1,4 @@
-import { prisma, type Prisma } from "./db.server";
+import { prisma } from "./db.server";
 import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import { occurrenceRoster } from "./gameRoster.server";
@@ -30,9 +30,12 @@ interface OccurrenceGameRow {
   dateTime: Date;
   createdAt: Date;
   status: string;
+  scoreOne?: number | null;
+  scoreTwo?: number | null;
+  source?: string;
 }
 
-const OCCURRENCE_GAME_SELECT = { id: true, eventId: true, dateTime: true, createdAt: true, status: true } as const;
+const OCCURRENCE_GAME_SELECT = { id: true, eventId: true, dateTime: true, createdAt: true, status: true, scoreOne: true, scoreTwo: true, source: true } as const;
 
 interface OccurrenceHistoryRow {
   id: string;
@@ -40,9 +43,31 @@ interface OccurrenceHistoryRow {
   dateTime: Date;
   createdAt: Date;
   teamsSnapshot?: string | null;
+  status?: string;
+  scoreOne?: number | null;
+  scoreTwo?: number | null;
+  source?: string;
 }
 
-const OCCURRENCE_HISTORY_SELECT = { id: true, dateTime: true, createdAt: true, teamsSnapshot: true } as const;
+const OCCURRENCE_HISTORY_SELECT = { id: true, dateTime: true, createdAt: true, teamsSnapshot: true, status: true, scoreOne: true, scoreTwo: true, source: true } as const;
+
+/** Durable roster rows per candidate Game, for the backfill-derivation check. */
+async function participantsByGameFor(
+  gameIds: readonly string[],
+): Promise<Map<string, Array<{ name: string; team: string | null }>>> {
+  const out = new Map<string, Array<{ name: string; team: string | null }>>();
+  if (gameIds.length === 0) return out;
+  const rows = await prisma.gameParticipant.findMany({
+    where: { gameId: { in: [...gameIds] }, archivedAt: null, status: { not: "pending" } },
+    select: { gameId: true, team: true, eventPlayer: { select: { name: true } } },
+  });
+  for (const row of rows) {
+    const list = out.get(row.gameId) ?? [];
+    list.push({ name: row.eventPlayer.name, team: row.team });
+    out.set(row.gameId, list);
+  }
+  return out;
+}
 
 /** The history row for one occurrence: by id when the caller carries it, else the earliest row at its dateTime. */
 function pickOccurrenceHistory(
@@ -114,6 +139,7 @@ function chooseOccurrenceGame(
   games: readonly OccurrenceGameRow[],
   histories: readonly OccurrenceHistoryRow[],
   occurrenceHistory: OccurrenceHistoryRow | null,
+  participantsByGame?: ReadonlyMap<string, readonly { name: string; team: string | null }[]>,
 ): string | null {
   const forEvent = games.filter((g) => g.eventId === event.id);
   const occurrenceCreatedAt = occurrenceHistory?.createdAt ?? null;
@@ -153,17 +179,47 @@ function chooseOccurrenceGame(
     return false;
   };
 
+  // A backfill-created Game is derived from its history: the expand copies
+  // score/status/source onto it and draws its roster from the frozen
+  // snapshot, so those fields still agree. Creation order agrees too in a
+  // pure backfill sweep (Games created in occurrence order); a later
+  // occurrence's Game re-timed onto this time was created in the later
+  // occurrence's turn, after a Game sitting at a later time — an inversion —
+  // and its roster is that later lineup, not this snapshot.
+  const isBackfillDerived = (g: OccurrenceGameRow, h: OccurrenceHistoryRow): boolean => {
+    if (g.scoreOne !== h.scoreOne || g.scoreTwo !== h.scoreTwo) return false;
+    if ((g.source ?? "live") !== (h.source ?? "live")) return false;
+    if (h.status && g.status !== (h.status === "cancelled" ? "cancelled" : "played")) return false;
+    const monotonic = !forEvent.some(
+      (o) => o.id !== g.id && o.createdAt.getTime() < g.createdAt.getTime() && o.dateTime.getTime() > g.dateTime.getTime(),
+    );
+    if (monotonic) return true;
+    const snapshot = parseTeamsSnapshot(h.teamsSnapshot ?? null);
+    if (!snapshot) return false;
+    const snapSet = new Set(snapshot.flatMap((t) => t.players.map((n) => `${t.name}\u0000${n}`)));
+    const rows = participantsByGame?.get(g.id) ?? [];
+    if (rows.length === 0) return false;
+    const partSet = new Set(rows.map((r) => `${r.team ?? ""}\u0000${r.name}`));
+    return partSet.size === snapSet.size && [...snapSet].every((x) => partSet.has(x));
+  };
+
   // At its own time, with the same guards the off-time branches carry: a later
   // occurrence's Game re-timed exactly onto this occurrence sits at its time
-  // too, and the latest-created pick would hand this occurrence's seat and
+  // too, and a latest-created pick would hand this occurrence's seat and
   // ballot to that later roster. In production this occurrence's own Game was
   // created when it became current — before its history materialised and
   // before the next genuine occurrence existed (its Game or history, whichever
   // came first) — while a later occurrence's Game was created when THAT
-  // occurrence became current, after both. A candidate claimed backward by a
-  // later genuine occurrence, or created after either bound, is excluded and
-  // adoption fails closed to the snapshot bridge instead of falling through
-  // to a branch that could re-adopt it.
+  // occurrence became current, after both. The advance-snapshot case inverts
+  // the created-before-history bound for the successor (created in the same
+  // advance, before the snapshot), so among eligible candidates the own Game
+  // is the earliest-created: every later at-time Game is a successor created
+  // at a later advance. A candidate claimed backward by a later genuine
+  // occurrence, or created after either bound, is excluded — except a sole
+  // candidate the backfill derived from this history (created after it, the
+  // expand's order), which the bounds would otherwise exclude wholesale.
+  // Exclusion fails closed to the snapshot bridge instead of falling through
+  // to a branch that could re-adopt the Game.
   const atCandidates = forEvent.filter((g) => g.dateTime.getTime() === occurrenceDt.getTime());
   if (atCandidates.length > 0) {
     const thisExistedAt = occurrenceHistory ? occurrenceHistory.createdAt.getTime() : Infinity;
@@ -181,14 +237,28 @@ function chooseOccurrenceGame(
     const nextExistedAt = nextGenuine
       ? Math.min(nextGenuine.createdAt.getTime(), nextAtTimeGame?.createdAt.getTime() ?? Infinity)
       : Infinity;
-    const eligible = atCandidates.filter((g) => {
-      if (g.createdAt.getTime() > thisExistedAt) return false;
-      if (g.createdAt.getTime() > nextExistedAt) return false;
-      if (claimedBackwardByLaterThan(occurrenceDt, g.dateTime.getTime())) return false;
-      return true;
-    });
-    const atOccurrence = eligible.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-    return atOccurrence ? atOccurrence.id : null;
+    const claimed = (g: OccurrenceGameRow) =>
+      claimedBackwardByLaterThan(occurrenceDt, g.dateTime.getTime());
+    // A Game sharing its history's id is the deliberate pairing the manual
+    // historical-entry path creates in one transaction.
+    const idMatch = occurrenceHistory
+      ? atCandidates.find((g) => g.id === occurrenceHistory.id)
+      : undefined;
+    if (idMatch && !claimed(idMatch)) return idMatch.id;
+    const eligible = atCandidates
+      .filter((g) => {
+        if (g.createdAt.getTime() > thisExistedAt) return false;
+        if (g.createdAt.getTime() > nextExistedAt) return false;
+        if (claimed(g)) return false;
+        return true;
+      })
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+    if (eligible.length > 0) return eligible[0].id;
+    if (atCandidates.length === 1 && occurrenceHistory) {
+      const sole = atCandidates[0];
+      if (!claimed(sole) && isBackfillDerived(sole, occurrenceHistory)) return sole.id;
+    }
+    return null;
   }
 
   // Backward re-timing first: an occurrence whose kickoff was edited earlier
@@ -314,6 +384,11 @@ function chooseOccurrenceGame(
   // occurrence, and adopting it would seat its fresh roster on an old,
   // Game-less history.
   if (current.status !== "played") return null;
+  // The same creation bound every other branch carries: this occurrence's
+  // own Game was created before its history materialised, so a current Game
+  // created after the history existed belongs to a later occurrence that was
+  // re-timed to at/before this time. Fail closed to the snapshot bridge.
+  if (occurrenceCreatedAt && current.createdAt.getTime() > occurrenceCreatedAt.getTime()) return null;
   if (current.dateTime.getTime() <= occurrenceDt.getTime()) return current.id;
   const advancedPast = occurrenceCreatedAt !== null &&
     histories.some(
@@ -340,24 +415,20 @@ async function settledGame(
   }) ?? (occurrenceRef?.createdAt
     ? { id: occurrenceRef.id ?? "", dateTime: occurrenceDt, createdAt: occurrenceRef.createdAt }
     : null);
-  const cutoff = prevHistoryCutoff(histories, occurrenceDt, occurrenceHistory?.createdAt ?? null);
+  // Every Game of the event, not just the drift intervals: the chooser's
+  // guards (claimed-by-a-later-occurrence, backfill creation order) are only
+  // sound over the full set — a scoped load can hide the intermediate Game
+  // that proves a candidate belongs to a later occurrence.
   const games = await prisma.game.findMany({
-    where: {
-      eventId: event.id,
-      OR: [
-        { dateTime: occurrenceDt },
-        ...(occurrenceDt.getTime() < event.dateTime.getTime()
-          ? [{ dateTime: { gt: occurrenceDt, lt: event.dateTime } }]
-          : []),
-        ...(cutoff !== -Infinity
-          ? [{ dateTime: { gt: new Date(cutoff), lt: occurrenceDt } }]
-          : [{ dateTime: { lt: occurrenceDt } }]),
-        ...(event.currentGameId ? [{ id: event.currentGameId }] : []),
-      ],
-    },
+    where: { eventId: event.id },
     select: OCCURRENCE_GAME_SELECT,
   });
-  const id = chooseOccurrenceGame(event, occurrenceDt, games, histories, occurrenceHistory);
+  // Roster rows are consulted only for a sole at-time candidate, so load
+  // just the Games sitting at this occurrence's time.
+  const participantsByGame = await participantsByGameFor(
+    games.filter((g) => g.dateTime.getTime() === occurrenceDt.getTime()).map((g) => g.id),
+  );
+  const id = chooseOccurrenceGame(event, occurrenceDt, games, histories, occurrenceHistory, participantsByGame);
   return id ? { id } : null;
 }
 
@@ -537,17 +608,15 @@ export interface SettledOccurrence {
 async function resolveOccurrenceGames(
   occurrences: SettledOccurrence[],
 ): Promise<Map<string, string | null>> {
-  const currentGameIds = new Set<string>();
   const eventIds = new Set<string>();
   for (const o of occurrences) {
     eventIds.add(o.event.id);
-    if (o.event.currentGameId) currentGameIds.add(o.event.currentGameId);
   }
 
   const histories = eventIds.size > 0
     ? await prisma.gameHistory.findMany({
         where: { eventId: { in: [...eventIds] } },
-        select: { id: true, eventId: true, dateTime: true, createdAt: true, teamsSnapshot: true },
+        select: { id: true, eventId: true, dateTime: true, createdAt: true, teamsSnapshot: true, status: true, scoreOne: true, scoreTwo: true, source: true },
       })
     : [];
   const historiesByEvent = new Map<string, OccurrenceHistoryRow[]>();
@@ -557,7 +626,6 @@ async function resolveOccurrenceGames(
     historiesByEvent.set(h.eventId, list);
   }
 
-  const or: Prisma.GameWhereInput[] = [];
   const occurrenceRows = new Map<string, OccurrenceHistoryRow | null>();
   for (const o of occurrences) {
     const dateTime = o.latestHistory?.dateTime ?? o.event.dateTime;
@@ -569,25 +637,23 @@ async function resolveOccurrenceGames(
       ? { id: o.latestHistory.id ?? o.key, dateTime, createdAt: o.latestHistory.createdAt }
       : null);
     occurrenceRows.set(o.key, occurrenceHistory);
-    or.push({ eventId: o.event.id, dateTime });
-    if (dateTime.getTime() < o.event.dateTime.getTime()) {
-      or.push({ eventId: o.event.id, dateTime: { gt: dateTime, lt: o.event.dateTime } });
-    }
-    const cutoff = prevHistoryCutoff(rows, dateTime, occurrenceHistory?.createdAt ?? null);
-    if (cutoff !== -Infinity) {
-      or.push({ eventId: o.event.id, dateTime: { gt: new Date(cutoff), lt: dateTime } });
-    } else {
-      or.push({ eventId: o.event.id, dateTime: { lt: dateTime } });
-    }
   }
-  if (currentGameIds.size > 0) or.push({ id: { in: [...currentGameIds] } });
 
-  const games = or.length
+  // Every Game of the involved events (see `settledGame`): the chooser's
+  // guards are only sound over the full set, in a fixed number of reads.
+  const games = eventIds.size > 0
     ? await prisma.game.findMany({
-        where: { OR: or },
+        where: { eventId: { in: [...eventIds] } },
         select: OCCURRENCE_GAME_SELECT,
       })
     : [];
+
+  const occurrenceTimes = new Set(
+    occurrences.map((o) => (o.latestHistory?.dateTime ?? o.event.dateTime).getTime()),
+  );
+  const participantsByGame = await participantsByGameFor(
+    games.filter((g) => occurrenceTimes.has(g.dateTime.getTime())).map((g) => g.id),
+  );
 
   const out = new Map<string, string | null>();
   for (const o of occurrences) {
@@ -598,6 +664,7 @@ async function resolveOccurrenceGames(
       games,
       historiesByEvent.get(o.event.id) ?? [],
       occurrenceRows.get(o.key) ?? null,
+      participantsByGame,
     ));
   }
   return out;

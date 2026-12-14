@@ -26,7 +26,7 @@ import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.ser
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
 import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
-import { resolveMirrorGame, applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
+import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
 const log = createLogger("history-patch");
 
@@ -449,10 +449,20 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
   if (!body || typeof body !== "object") return Response.json({ error: "Invalid JSON body." }, { status: 400 });
 
-  // Dual-write target: the occurrence Game (ADR 0016). Resolved once so the
-  // isFriendly early-return and the main score/status/teams path below both
-  // mirror onto the same row.
-  const mirrorGame = await resolveMirrorGame(params.id ?? "", params.historyId ?? "", entry.dateTime);
+  // Dual-write target: the occurrence Game (ADR 0016), resolved through the
+  // same chooser that granted the seat above — permission is not target row.
+  // A latest-created-at-dateTime mirror would write this occurrence's score,
+  // teams and payments onto a successor Game re-timed onto the same time.
+  // Resolved once so the isFriendly early-return, the cost edit and the main
+  // score/status/teams path below all mirror onto the same row, and the
+  // response projection serves that row (explicit null = resolved no-Game).
+  const chooserGameId = lazyGame ? lazyGame.id : await settledGameId(event, entry);
+  const mirrorGame = chooserGameId
+    ? await prisma.game.findUnique({
+        where: { id: chooserGameId, eventId: params.id ?? "" },
+        select: { id: true, eventId: true, dateTime: true, paymentMode: true },
+      })
+    : null;
 
   // The finance gate GET applies, short-circuited for the owner/admin the
   // mutation seam already resolved (they always pass it).
@@ -460,12 +470,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     servedPatchSnapshots(
       params.id!,
       row,
-      // Read projection only: when the write mirror (by id/dateTime) found
-      // no Game, a kickoff edit may still have re-timed this occurrence's
-      // Game — resolve it through the chooser so the response serves the
-      // durable roll, not the frozen snapshot. The write mirror above is
-      // unchanged.
-      mirrorGame?.id ?? (await settledGameId(event, row)),
+      chooserGameId,
       isOwner || isAdmin || await canReadEventFinances(request, event, session.user.id),
     );
 
@@ -537,8 +542,9 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const costCurrency = String(body.costCurrency ?? "EUR").trim().slice(0, 10) || "EUR";
     await ensureEntry();
 
-    // Try to find the corresponding Game for this history entry
-    const game = await prisma.game.findUnique({ where: { id: params.historyId } });
+    // The occurrence Game is the chooser-resolved mirror above, never a
+    // by-historyId guess at a same-time successor.
+    const game = mirrorGame;
 
     // Determine old share amount from existing payments
     const eventCost = await prisma.eventCost.findUnique({

@@ -147,15 +147,36 @@ export interface BallotRow {
  * matches it. When the counterpart table already has an exact row for the
  * name, that row identifies the entry, and the normalized row is the same
  * person only when both rows link to the one account.
+ *
+ * `counterpartAuthoritative` is for the legacy Player table, resolved
+ * against the EventPlayer roster the ballot names came from: an exact
+ * Player row linked to a different account than the exact EventPlayer row
+ * is that other account's pre-rename residue (SAM's legacy `Sam` row), not
+ * this entry — the EventPlayer row names the entry instead. Resolving the
+ * EventPlayer table passes false: its exact row is the entry even when a
+ * legacy row of the same spelling belongs to someone else.
  */
 export function resolveBallotName<T extends BallotRow>(
   ballotNames: readonly string[],
   name: string,
   rows: readonly T[],
   counterpartRows: readonly BallotRow[] = [],
+  counterpartAuthoritative = false,
 ): T | undefined {
   const exact = rows.find((r) => r.name === name);
-  if (exact) return exact;
+  if (exact) {
+    if (counterpartAuthoritative) {
+      const counterpartExact = counterpartRows.find((r) => r.name === name);
+      if (
+        counterpartExact?.userId &&
+        exact.userId &&
+        counterpartExact.userId !== exact.userId
+      ) {
+        return undefined;
+      }
+    }
+    return exact;
+  }
   const needle = normalizeName(name);
   if (ballotNames.filter((n) => normalizeName(n) === needle).length !== 1) return undefined;
   const normalized = rows.filter((r) => normalizeName(r.name) === needle);
@@ -201,7 +222,7 @@ export function buildBallotParticipants<V extends { votedForPlayerId: string; vo
   const seen = new Set<string>();
   const participants: BallotParticipantEntry[] = [];
   for (const name of ballotNames) {
-    const player = resolveBallotName(ballotNames, name, players, eventPlayers);
+    const player = resolveBallotName(ballotNames, name, players, eventPlayers, true);
     const eventPlayer = resolveBallotName(ballotNames, name, eventPlayers, players);
     const id = player?.id ?? eventPlayer?.id ?? `name:${name}`;
     if (seen.has(id)) continue;

@@ -164,7 +164,7 @@ export async function buildMvpSummaries(
         // Sam has a legacy Player row. A resolved row counts only when it
         // is linked to this viewer — an unlinked same-named legacy row is
         // never the stored voter id.
-        const player = resolveBallotName(names, viewerPlayer.name, players, eventPlayers);
+        const player = resolveBallotName(names, viewerPlayer.name, players, eventPlayers, true);
         if (player?.userId === sessionUserId) voterIds = [player.id];
       }
       // The vote endpoint stores a voter with no linked Player row under
