@@ -527,6 +527,12 @@ class EventDetailViewModel @Inject constructor(
             val balance = runCatching { api.fetchBalance(eventId) }.getOrNull()
             // ADR 0025: co-play suggestions are owner/admin-only (server-gated).
             val ev = repository.getEventDetail(eventId).firstOrNull() ?: event.value
+            // The profile is fetched once, fire-and-forget, in init: while that call is in flight — or
+            // after it has failed — an owner looks like a stranger here, and nothing would re-check.
+            // Retry once per load so owner-only fetches below (ratings, co-play) decide with it in hand.
+            if (_user.value == null) {
+                runCatching { _user.value = api.fetchUserInfo() }
+            }
             val isOwner = _user.value?.id != null && ev?.ownerId == _user.value?.id
             val isManager = isOwner || following?.isAdmin == true
             val teamRatings = if (

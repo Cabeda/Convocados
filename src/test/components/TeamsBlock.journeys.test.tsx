@@ -104,6 +104,17 @@ describe("Teams — what the block says", () => {
     expect(await screen.findByRole("img", { name: "rating 1231" })).toHaveTextContent("1231");
   });
 
+  it("shows a rating to the owner and to an admin even when competitive data is hidden from players", async () => {
+    const ratings = (s: ReturnType<typeof fakeServer>) => s.on("GET", "/ratings", () => ({ data: [{ name: "Rui Costa", rating: 1231.4 }] }));
+    asOwner();
+    renderPage(game({ balanced: true, eloEnabled: true, hideEloInTeams: true, showCompetitiveData: false }), ratings);
+    expect(await screen.findByRole("img", { name: "rating 1231" })).toHaveTextContent("1231");
+    cleanup();
+    mockSession.data = { user: { id: "u-1", name: "Jose Silva" } };
+    renderPage(game({ balanced: true, eloEnabled: true, hideEloInTeams: true, showCompetitiveData: false, isAdmin: true }), ratings);
+    expect(await screen.findByRole("img", { name: "rating 1231" })).toHaveTextContent("1231");
+  });
+
   it("shows how even the teams are as each side's win chance, and says Balanced only inside the band", async () => {
     renderPage(game({ teamBalance: { percent: [52, 48], balanced: true } }));
     expect(await screen.findByTestId("team-balance")).toHaveTextContent("Team 1 52% · 48% Team 2 · Balanced");

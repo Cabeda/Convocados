@@ -132,6 +132,48 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `an owner whose profile fetch failed at startup still fetches team ratings on load`() = runTest {
+        val hiddenEvent = mockEvent.copy(
+            eloEnabled = true,
+            hideEloInTeams = true,
+            showCompetitiveData = false,
+            players = listOf(Player("p1", "Alice", 0), Player("p2", "Bob", 1)),
+            teamResults = listOf(
+                TeamResult("t1", "Ninjas", listOf(TeamMember("p1", "Alice", 0))),
+                TeamResult("t2", "Gunas", listOf(TeamMember("p2", "Bob", 0))),
+            ),
+        )
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(hiddenEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(hiddenEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        // Owner, but not a follow-admin: manager status can only come from the profile.
+        coEvery { api.getFollowState(eventId) } returns FollowStateResponse(following = true, isAdmin = false)
+        // The one-shot profile fetch in init fails; the retry in load() must recover the owner.
+        var profileCalls = 0
+        coEvery { api.fetchUserInfo() } coAnswers {
+            profileCalls++
+            if (profileCalls == 1) throw java.io.IOException("offline")
+            UserProfile(id = "user-1", name = "Owner", email = "owner@test.com")
+        }
+        coEvery { api.fetchRatings(eventId, null) } returns PaginatedRatings(
+            data = listOf(
+                PlayerRating("r1", "Alice", 1200),
+                PlayerRating("r2", "Bob", 980),
+            )
+        )
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+
+            assertEquals(mapOf("Alice" to 1200, "Bob" to 980), expectMostRecentItem().teamRatings)
+            coVerify { api.fetchRatings(eventId, null) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `hidden competitive data does not fetch team ratings`() = runTest {
         val hiddenEvent = mockEvent.copy(eloEnabled = true, showCompetitiveData = false)
         coEvery { repository.getEventDetail(eventId) } returns flowOf(hiddenEvent)
