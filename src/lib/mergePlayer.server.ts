@@ -81,12 +81,15 @@ export async function mergePlayerIdentity(
     }
   }
 
+  // Vote rewrites key off the history's event, not the nullable Game link:
+  // a snapshot-ballot vote carries no gameId, and missing it would strand
+  // the old spelling for the same double-count the rewrites prevent.
   await tx.mvpVote.updateMany({
-    where: { voterName: sourceName, game: { eventId } },
+    where: { voterName: sourceName, gameHistory: { eventId } },
     data: { voterName: targetName },
   });
   await tx.mvpVote.updateMany({
-    where: { votedForName: sourceName, game: { eventId } },
+    where: { votedForName: sourceName, gameHistory: { eventId } },
     data: { votedForName: targetName },
   });
   // Name-derived vote ids (`name:<old>`) rewrite too, mirroring claim:
@@ -94,7 +97,7 @@ export async function mergePlayerIdentity(
   // are dropped first so the unique (gameHistoryId, voterPlayerId) holds.
   // Without this a re-vote after merge keys a second row and double-counts.
   const collapsing = await tx.mvpVote.findMany({
-    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    where: { voterPlayerId: `name:${sourceName}`, gameHistory: { eventId } },
     select: { id: true, gameHistoryId: true },
   });
   for (const vote of collapsing) {
@@ -105,13 +108,45 @@ export async function mergePlayerIdentity(
     if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
   }
   await tx.mvpVote.updateMany({
-    where: { voterPlayerId: `name:${sourceName}`, game: { eventId } },
+    where: { voterPlayerId: `name:${sourceName}`, gameHistory: { eventId } },
     data: { voterPlayerId: `name:${targetName}` },
   });
   await tx.mvpVote.updateMany({
-    where: { votedForPlayerId: `name:${sourceName}`, game: { eventId } },
+    where: { votedForPlayerId: `name:${sourceName}`, gameHistory: { eventId } },
     data: { votedForPlayerId: `name:${targetName}` },
   });
+  // Player-id voter keys rewrite too: the source Player rows are deleted
+  // below, and a vote keyed by a deleted id can never be retired by the
+  // re-vote swap (its computable keys are the target's), so it would keep
+  // counting beside the new choice. Same clash handling as `name:` above.
+  const sourcePlayerIds = (
+    await tx.player.findMany({ where: { eventId, name: sourceName }, select: { id: true } })
+  ).map((p) => p.id);
+  if (sourcePlayerIds.length > 0) {
+    const collapsingByPlayerId = await tx.mvpVote.findMany({
+      where: { voterPlayerId: { in: sourcePlayerIds }, gameHistory: { eventId } },
+      select: { id: true, gameHistoryId: true },
+    });
+    const claimedHistories = new Set<string>();
+    for (const vote of collapsingByPlayerId) {
+      const clash = claimedHistories.has(vote.gameHistoryId)
+        ? true
+        : await tx.mvpVote.findFirst({
+            where: { gameHistoryId: vote.gameHistoryId, voterPlayerId: `name:${targetName}` },
+            select: { id: true },
+          });
+      if (clash) await tx.mvpVote.delete({ where: { id: vote.id } });
+      else claimedHistories.add(vote.gameHistoryId);
+    }
+    await tx.mvpVote.updateMany({
+      where: { voterPlayerId: { in: sourcePlayerIds }, gameHistory: { eventId } },
+      data: { voterPlayerId: `name:${targetName}` },
+    });
+    await tx.mvpVote.updateMany({
+      where: { votedForPlayerId: { in: sourcePlayerIds }, gameHistory: { eventId } },
+      data: { votedForPlayerId: `name:${targetName}` },
+    });
+  }
   await tx.teamMember.updateMany({
     where: { name: sourceName, team: { eventId } },
     data: { name: targetName },

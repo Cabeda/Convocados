@@ -202,6 +202,65 @@ export function resolveBallotName<T extends BallotRow>(
   return normalized[0];
 }
 
+export interface SnapshotBridgeRow {
+  id: string;
+  name: string;
+  userId?: string | null;
+  /** EventPlayer rows are the current identity; Player rows are legacy residue. */
+  kind?: "eventPlayer" | "player";
+}
+
+/**
+ * The viewer's linked row a frozen snapshot names, for the legacy snapshot
+ * bridge (no durable Game resolved). EventPlayer rows decide first —
+ * exact-case names its own row, a normalized match counts only when every
+ * EventPlayer row in the event with that normalized name belongs to the
+ * viewer — so an undrawn case-variant namesake (SAM beside a snapshot
+ * naming Sam, on another account) never takes the seat, while a single
+ * participant renamed in case alone (the event's only `sam` EventPlayer)
+ * still bridges. Legacy Player rows bridge only when no EventPlayer row
+ * names the snapshot name for another account. `rows` must carry the
+ * event's linked rows for *all* accounts: with only the viewer's rows the
+ * disambiguation is invisible.
+ */
+export function linkedRowForSnapshotNames<T extends SnapshotBridgeRow>(
+  snapshotNames: readonly string[],
+  rows: readonly T[],
+  userId: string,
+): T | undefined {
+  const isEP = (r: T) => r.kind !== "player";
+  // EventPlayer admissions first, across every snapshot name: an account
+  // linked to both an EventPlayer and a legacy Player row under different
+  // snapshot names is seated by its EventPlayer (the current identity),
+  // never by the residue row another snapshot name happens to list first.
+  for (const snapshotName of snapshotNames) {
+    if (!snapshotName?.trim()) continue;
+    const exactEPs = rows.filter((r) => isEP(r) && r.name?.trim() === snapshotName.trim());
+    const viewerExactEP = exactEPs.find((r) => r.userId === userId);
+    if (viewerExactEP) return viewerExactEP;
+    const needle = normalizeName(snapshotName);
+    const normalizedEPs = rows.filter((r) => isEP(r) && normalizeName(r.name) === needle);
+    const viewerNormalizedEP = normalizedEPs.find((r) => r.userId === userId);
+    if (viewerNormalizedEP && normalizedEPs.every((r) => r.userId === userId)) return viewerNormalizedEP;
+  }
+  // Legacy Player rows bridge only a snapshot name no EventPlayer row
+  // names (exact or normalized, any account): an exact EventPlayer for
+  // the name is that name's current owner, and a normalized one makes
+  // the snapshot spelling ambiguous.
+  for (const snapshotName of snapshotNames) {
+    if (!snapshotName?.trim()) continue;
+    const needle = normalizeName(snapshotName);
+    if (rows.some((r) => isEP(r) && normalizeName(r.name) === needle)) continue;
+    const exactPlayers = rows.filter((r) => !isEP(r) && r.name?.trim() === snapshotName.trim());
+    const viewerExactPlayer = exactPlayers.find((r) => r.userId === userId);
+    if (viewerExactPlayer && exactPlayers.every((r) => r.userId === userId)) return viewerExactPlayer;
+    const normalizedPlayers = rows.filter((r) => !isEP(r) && normalizeName(r.name) === needle);
+    const viewerNormalizedPlayer = normalizedPlayers.find((r) => r.userId === userId);
+    if (viewerNormalizedPlayer && normalizedPlayers.every((r) => r.userId === userId)) return viewerNormalizedPlayer;
+  }
+  return undefined;
+}
+
 export interface BallotParticipantEntry {
   id: string;
   name: string;
@@ -256,9 +315,37 @@ export function buildBallotParticipants<V extends { votedForPlayerId: string; vo
     }
     participants.push({ id, name: displayName, voteCount: 0 });
   }
+  // Votes stored before the endpoint canonicalised by-id targets alias a
+  // legacy Player id its entry no longer resolves (SAM's pre-rename `Sam`
+  // row beside a drawn Sam/SAM pair). The row's linked EventPlayer names
+  // its entry when that row is on the ballot; otherwise its exact name
+  // names the same-spelled entry, mirroring the endpoint's resolution.
+  for (const player of players) {
+    if (aliasToId.has(player.id)) continue;
+    const linkedEventPlayers = player.userId
+      ? eventPlayers.filter((e) => e.userId === player.userId)
+      : [];
+    linkedEventPlayers.sort(
+      (a, b) =>
+        Number(normalizeName(a.name) !== normalizeName(player.name)) -
+        Number(normalizeName(b.name) !== normalizeName(player.name)),
+    );
+    let canonical: string | undefined;
+    for (const eventPlayer of linkedEventPlayers) {
+      canonical = aliasToId.get(eventPlayer.id);
+      if (canonical) break;
+    }
+    canonical ??= aliasToId.get(`name:${player.name}`);
+    if (canonical) aliasToId.set(player.id, canonical);
+  }
   const tally = new Map<string, BallotMvpEntry>();
   for (const vote of votes) {
-    const canonical = aliasToId.get(vote.votedForPlayerId) ?? vote.votedForPlayerId;
+    // A stored id whose row was since deleted (a merge) still names its
+    // participant by the denormalized ballot spelling it was stored with.
+    const canonical =
+      aliasToId.get(vote.votedForPlayerId) ??
+      aliasToId.get(`name:${vote.votedForName}`) ??
+      vote.votedForPlayerId;
     const existing = tally.get(canonical);
     if (existing) existing.voteCount++;
     else {

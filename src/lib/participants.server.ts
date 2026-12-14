@@ -1,5 +1,5 @@
 import { prisma } from "./db.server";
-import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
+import { drawnNamesFromSnapshot, linkedRowForSnapshotNames, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import { occurrenceRoster } from "./gameRoster.server";
 import { parseTeamsSnapshot } from "./gameSnapshot";
@@ -514,10 +514,10 @@ async function settledGameEventPlayer(
         gameId: game.id,
         durable: gameParticipants.length > 0,
         participants: gameParticipants,
-        legacyNames: frozenNames,
         frozenNames,
         frozenExactNames,
         linked: [],
+        eventRows: [],
         paymentUserIds: new Set<string>(),
         payerUserIds: new Set<string>(),
       } as SettledOccurrenceRoster,
@@ -554,14 +554,17 @@ async function settledGameEventPlayer(
   // Legacy rows with no durable link: match the frozen roster names to a row
   // this account is linked to (EventPlayer, or the legacy roster Player), then
   // trust only that row's userId — never the self-editable User.name.
+  // Every linked row in the event, not just the viewer's: the bridge is
+  // exact-case first, and only the event's rows show whether an exact row
+  // for the snapshot name belongs to another account.
   const [eventPlayers, players] = await Promise.all([
     prisma.eventPlayer.findMany({
-      where: { eventId: event.id, userId },
-      select: { id: true, name: true },
+      where: { eventId: event.id, userId: { not: null } },
+      select: { id: true, name: true, userId: true },
     }),
     prisma.player.findMany({
-      where: { eventId: event.id, userId },
-      select: { id: true, name: true },
+      where: { eventId: event.id, userId: { not: null } },
+      select: { id: true, name: true, userId: true },
     }),
   ]);
   // Reached only when no Game resolved (legacy snapshot bridge) or on a
@@ -571,7 +574,7 @@ async function settledGameEventPlayer(
   // same-named unlinked roster row (#1723). Only with no Game does the
   // snapshot-resolved roster (by history id/dateTime, for callers that did
   // not carry the snapshot) join the caller's frozen names.
-  const legacyNames = new Set([
+  const legacyNames = [
     ...(latestHistory?.lineupNames ?? []),
     ...namesFromTeamsSnapshot(latestHistory?.teamsSnapshot),
     ...(game ? [] : (await occurrenceRoster(event.id, {
@@ -580,8 +583,15 @@ async function settledGameEventPlayer(
       dateTime: occurrenceDt,
       teamsSnapshot: latestHistory?.teamsSnapshot,
     })).playedNames),
-  ].map(normalizeName));
-  return linkedPlayerForNames(legacyNames, [...eventPlayers, ...players]);
+  ];
+  return linkedRowForSnapshotNames(
+    legacyNames,
+    [
+      ...eventPlayers.map((p) => ({ ...p, kind: "eventPlayer" as const })),
+      ...players.map((p) => ({ ...p, kind: "player" as const })),
+    ],
+    userId,
+  ) ?? null;
 }
 
 /**
@@ -765,21 +775,23 @@ function authorizedDrawnParticipants(
   return inFrozen.length > 0 || completeFrozen ? inFrozen : roster.participants;
 }
 
-/** The frozen-name bridge to the account's linked EventPlayer, or null. */
-function linkedPlayerForNames(
-  needle: ReadonlySet<string>,
-  linked: readonly SettledGameEventPlayer[],
-): SettledGameEventPlayer | null {
-  if (needle.size === 0) return null;
-  return linked.find((p) => needle.has(normalizeName(p.name))) ?? null;
-}
-
+/**
+ * How many accounts the frozen-name bridge admits for one occurrence: the
+ * distinct linked accounts `linkedRowForSnapshotNames` seats, over the
+ * event's linked rows — the same exact-first rule as the single seat, so
+ * an undrawn namesake (SAM beside a snapshot naming Sam) counts nobody.
+ */
 function legacyEligibleVoterCount(
-  linked: readonly { name: string }[],
-  needle: ReadonlySet<string>,
+  snapshotNames: readonly string[],
+  linked: readonly { name: string; userId: string | null }[],
+  eventRows: readonly { id: string; name: string; userId: string | null; kind?: "eventPlayer" | "player" }[],
 ): number {
-  if (needle.size === 0) return 0;
-  return new Set(linked.filter((p) => needle.has(normalizeName(p.name))).map((p) => normalizeName(p.name))).size;
+  const userIds = new Set(linked.map((p) => p.userId).filter((id): id is string => !!id));
+  let count = 0;
+  for (const uid of userIds) {
+    if (linkedRowForSnapshotNames(snapshotNames, eventRows, uid)) count++;
+  }
+  return count;
 }
 
 interface SettledOccurrenceRoster {
@@ -789,13 +801,13 @@ interface SettledOccurrenceRoster {
     team: string | null;
     eventPlayer: { id: string; name: string; userId: string | null };
   }>;
-  /** The frozen roster names of this occurrence, when no durable side was drawn. */
-  legacyNames: Set<string>;
   /** Frozen names (or the caller's resolved lineup), for the no-side fallback. */
   frozenNames: Set<string>;
   /** The same frozen names with their exact case, to disambiguate a case-variant namesake. */
   frozenExactNames: string[];
-  linked: Array<{ id: string; name: string; userId: string | null }>;
+  linked: Array<{ id: string; name: string; userId: string | null; kind?: "eventPlayer" | "player" }>;
+  /** The event's linked rows for every account, for the exact-first bridge. */
+  eventRows: Array<{ id: string; name: string; userId: string | null; kind?: "eventPlayer" | "player" }>;
   /** Accounts linked to a row on this Game's payment roll (`includePayments`). */
   paymentUserIds: Set<string>;
   /** The account linked to the Game's payer row, when there is one. */
@@ -858,11 +870,20 @@ async function settledOccurrenceRosters(
     participantsByGame.set(row.gameId, list);
   }
   const linkedByEvent = new Map<string, SettledOccurrenceRoster["linked"]>();
-  for (const p of [...linkedEvents, ...linkedPlayers]) {
+  for (const p of linkedEvents) {
     const list = linkedByEvent.get(p.eventId) ?? [];
-    list.push({ id: p.id, name: p.name, userId: p.userId });
+    list.push({ id: p.id, name: p.name, userId: p.userId, kind: "eventPlayer" });
     linkedByEvent.set(p.eventId, list);
   }
+  for (const p of linkedPlayers) {
+    const list = linkedByEvent.get(p.eventId) ?? [];
+    list.push({ id: p.id, name: p.name, userId: p.userId, kind: "player" });
+    linkedByEvent.set(p.eventId, list);
+  }
+  // The bridge reads the event's linked rows for every account (the loads
+  // above are already linked-only), so its exact-first rule can see an
+  // exact row belonging to another account.
+  const eventRowsByEvent = linkedByEvent;
   const paymentUserIdsByGame = new Map<string, Set<string>>();
   for (const row of onRoll) {
     if (!row.eventPlayer?.userId) continue;
@@ -891,10 +912,10 @@ async function settledOccurrenceRosters(
       gameId,
       durable: !!gameId && durable.has(gameId),
       participants: gameId ? participantsByGame.get(gameId) ?? [] : [],
-      legacyNames: new Set(legacy.map(normalizeName)),
       frozenNames: new Set(frozen.map(normalizeName)),
       frozenExactNames: frozen,
       linked: linkedByEvent.get(o.event.id) ?? [],
+      eventRows: eventRowsByEvent.get(o.event.id) ?? [],
       paymentUserIds: (gameId && paymentUserIdsByGame.get(gameId)) || new Set<string>(),
       payerUserIds: (gameId && payerUserIdsByGame.get(gameId)) || new Set<string>(),
     });
@@ -924,7 +945,7 @@ export async function settledGameEligibleVotersByOccurrence(
       );
       out.set(o.key, voters.size);
     } else {
-      out.set(o.key, legacyEligibleVoterCount(roster.linked, roster.legacyNames));
+      out.set(o.key, legacyEligibleVoterCount(roster.frozenExactNames, roster.linked, roster.eventRows));
     }
   }
   return out;
@@ -958,10 +979,7 @@ export async function settledGamePlayersByOccurrence(
     } else {
       out.set(
         o.key,
-        linkedPlayerForNames(
-          roster.legacyNames,
-          roster.linked.filter((p) => p.userId === userId),
-        ),
+        linkedRowForSnapshotNames(roster.frozenExactNames, roster.eventRows, userId) ?? null,
       );
     }
   }
@@ -1000,19 +1018,13 @@ export async function settledGameEditorsByOccurrence(
         // First save: still accepts a linked player named in the snapshot.
         out.set(
           o.key,
-          !!linkedPlayerForNames(
-            roster.legacyNames,
-            roster.linked.filter((p) => p.userId === userId),
-          ),
+          !!linkedRowForSnapshotNames(roster.frozenExactNames, roster.eventRows, userId),
         );
       }
     } else {
       out.set(
         o.key,
-        !!linkedPlayerForNames(
-          roster.legacyNames,
-          roster.linked.filter((p) => p.userId === userId),
-        ),
+        !!linkedRowForSnapshotNames(roster.frozenExactNames, roster.eventRows, userId),
       );
     }
   }
