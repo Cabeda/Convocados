@@ -325,6 +325,109 @@ describe("Manage lineup — swap, and Undo", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("keeps the swap Undo usable when a refetch removes a player, and leaves the removed player out", async () => {
+    const user = userEvent.setup();
+    renderPage({ positionsEnabled: true }, (s) => {
+      s.on("PUT", "/reorder-players", (c) => {
+        const ids = c.body?.playerIds as string[];
+        const current = s.state.event.players.map((p: Row) => p.id);
+        if (ids.length !== current.length || !current.every((id: string) => ids.includes(id))) {
+          return respond(400, { error: "playerIds must contain exactly the current players." });
+        }
+        applyOrder(s, ids);
+        return { ok: true };
+      });
+      s.on("PATCH", "/players", () => {
+        s.state.event.players = s.state.event.players.filter((p: Row) => p.id !== "c");
+        return { ok: true };
+      });
+    });
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Players swapped");
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    await user.click(screen.getByLabelText(/Position: Ana/));
+    await user.click(await screen.findByRole("option", { name: "Goalkeeper" }));
+    await waitFor(() => expect(rosterOrder()).toEqual(["Duda", "Beto", "Ana"]));
+    await user.click(within(screen.getByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["a", "b", "d"] });
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Duda"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the reset Undo usable when a refetch adds a player, and does not drop the new player", async () => {
+    const user = userEvent.setup();
+    const eva: Row = { id: "e", name: "Eva", userId: null };
+    renderPage({ positionsEnabled: true }, (s) => {
+      s.on("POST", "/reset-player-order", () => { s.state.event.players = [...players.map((p) => ({ ...p }))]; return { ok: true }; });
+      s.on("PUT", "/reorder-players", (c) => {
+        const ids = c.body?.playerIds as string[];
+        const current = s.state.event.players.map((p: Row) => p.id);
+        if (ids.length !== current.length || !current.every((id: string) => ids.includes(id))) {
+          return respond(400, { error: "playerIds must contain exactly the current players." });
+        }
+        applyOrder(s, ids);
+        return { ok: true };
+      });
+      s.on("PATCH", "/players", () => {
+        if (!s.state.event.players.some((p: Row) => p.id === eva.id)) s.state.event.players.push({ ...eva });
+        return { ok: true };
+      });
+    });
+    await user.click(await screen.findByRole("button", { name: "Move Beto up" }));
+    await waitFor(() => expect(screen.getByText("1. Beto")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Reset order to sign-up order" }));
+    await user.click(await screen.findByRole("button", { name: "Reset order" }));
+    const toast = await screen.findByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Order reset");
+    await waitFor(() => expect(server.sent("POST", "/reset-player-order")).toHaveLength(1));
+    await user.click(screen.getByLabelText(/Position: Ana/));
+    await user.click(await screen.findByRole("option", { name: "Goalkeeper" }));
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda", "Eva"]));
+    await user.click(within(screen.getByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["b", "a", "c", "d", "e"] });
+    await waitFor(() => expect(rosterOrder()).toEqual(["Beto", "Ana", "Cris", "Duda", "Eva"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("saves the swap Undo with a player added by the refetch of a position save still in flight", async () => {
+    const user = userEvent.setup();
+    const eva: Row = { id: "e", name: "Eva", userId: null };
+    let releasePatch!: () => void;
+    const patchGate = new Promise<void>((r) => { releasePatch = r; });
+    renderPage({ positionsEnabled: true }, (s) => {
+      s.on("PUT", "/reorder-players", (c) => {
+        const ids = c.body?.playerIds as string[];
+        const current = s.state.event.players.map((p: Row) => p.id);
+        if (ids.length !== current.length || !current.every((id: string) => ids.includes(id))) {
+          return respond(400, { error: "playerIds must contain exactly the current players." });
+        }
+        applyOrder(s, ids);
+        return { ok: true };
+      });
+      s.on("PATCH", "/players", async () => {
+        await patchGate;
+        if (!s.state.event.players.some((p: Row) => p.id === eva.id)) s.state.event.players.push({ ...eva });
+        return { ok: true };
+      });
+    });
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Players swapped");
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    await user.click(screen.getByLabelText(/Position: Ana/));
+    await user.click(await screen.findByRole("option", { name: "Goalkeeper" }));
+    await waitFor(() => expect(server.sent("PATCH", "/players")).toHaveLength(1));
+    await user.click(within(screen.getByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
+    releasePatch();
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["a", "b", "c", "d", "e"] });
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda", "Eva"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("never shows a swap Undo after the order changed while the swap was saving", async () => {
     const user = userEvent.setup();
     let release!: () => void;
@@ -458,6 +561,7 @@ describe("Manage lineup — positions", () => {
     const name = within(first).getByText(/Christopher Alexander/);
     expect(cssFor(name)).toMatch(/flex:\s*1 1 12rem/);
     expect(cssFor(name)).toMatch(/min-width:\s*0/);
+    expect(name).toHaveAttribute("title", "Christopher Alexander");
     expect(within(first).getByText("GK")).toBeInTheDocument();
     const field = within(first).getByLabelText(/Position: Christopher Alexander/).closest(".MuiFormControl-root") as HTMLElement;
     expect(field).not.toBeNull();

@@ -43,8 +43,10 @@ function applyOrderOp(base: string[], op: OrderOp): string[] | null {
     [ids[from], ids[other]] = [ids[other], ids[from]];
     return ids;
   }
+  // A restore must name exactly the current players: ids no longer present drop out, and
+  // players the roster gained since the snapshot was taken keep their place at the end.
   const wanted = op.ids.filter((id) => base.includes(id));
-  return wanted.length === base.length && base.every((id) => wanted.includes(id)) ? wanted : null;
+  return [...wanted, ...base.filter((id) => !wanted.includes(id))];
 }
 
 /** /events/[id]/lineup — the organizer's page for the list: order, positions, remove. Not part of the game page. */
@@ -79,6 +81,12 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     return () => { writesRef.current.active -= 1; writesRef.current.lastEnd = Date.now(); };
   }, []);
 
+  // The order as the viewer sees it now, kept in step with every tap — so a second tap before the first has
+  // been saved is worked out from the first, not from the order the server last sent. `refetch` resyncs it in
+  // the same step that replaces the roster, so a queued write never reads the pre-refetch order.
+  const orderRef = useRef<string[]>([]);
+  useEffect(() => { orderRef.current = (event?.players ?? []).map((p) => p.id); }, [event]);
+
   const refetch = useCallback(async () => {
     const started = Date.now();
     try {
@@ -89,6 +97,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       setLocked(!!data.locked);
       if (!data.locked) {
         confirmedOrderRef.current = data.players.map((p) => p.id);
+        orderRef.current = data.players.map((p) => p.id);
         setEvent(data);
       }
     } catch (e) {
@@ -115,11 +124,6 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const removal = useRosterRemoval({
     eventId, players: event?.players ?? [], setEvent, refetch, beginWrite, perms, notify: setToast,
   });
-
-  // The order as the viewer sees it now, kept in step with every tap — so a second tap before the first has
-  // been saved is worked out from the first, not from the order the server last sent.
-  const orderRef = useRef<string[]>([]);
-  useEffect(() => { orderRef.current = (event?.players ?? []).map((p) => p.id); }, [event]);
 
   // Requests go out one after the other, in the order they were tapped, so the last tap is the one that stands.
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -167,7 +171,13 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           if (orderUndoVersionRef.current === op.version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
           return;
         }
-        const base = confirmedOrderRef.current.filter((id) => orderRef.current.includes(id));
+        if (op.kind === "set") {
+          // A restore must name the roster the server has now: the refetch that would
+          // have brought it here is skipped while this write is queued.
+          const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
+          if (!data.locked && data.players) confirmedOrderRef.current = data.players.map((p) => p.id);
+        }
+        const base = op.kind === "set" ? [...confirmedOrderRef.current] : confirmedOrderRef.current.filter((id) => orderRef.current.includes(id));
         const previous = [...base];
         const ids = applyOrderOp(base, op);
         if (!ids) return;
