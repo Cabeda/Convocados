@@ -113,4 +113,28 @@ describe("repository governance (GH-1088)", () => {
     expect(adr).toMatch(/supersedes/i);
     expect(adr).not.toMatch(/Soonest-first,\s*\n?\s*capped at 3/i);
   });
+
+  it("CONTEXT.md calls the signed-in surface Home, not the retired My games dashboard", () => {
+    const context = read("CONTEXT.md");
+    const follow = context.slice(context.indexOf("## Follow\n"), context.indexOf("## Device Registry"));
+    expect(follow).toMatch(/appears on the User's \*\*Home\*\*, under \*\*Manage my games\*\*/);
+    expect(follow).toMatch(/sees the game on their \*\*Home\*\*/);
+    expect(follow).toMatch(/Triggered on \*\*Home\*\* load/);
+    expect(follow).not.toMatch(/"My games" dashboard/i);
+    expect(follow).not.toMatch(/on their dashboard/i);
+    expect(follow).not.toMatch(/Triggered on dashboard load/i);
+    // The route key is unchanged (ADR 0041): only the prose term retires.
+    expect(context).toMatch(/web `\/dashboard`/);
+  });
+
+  it("CONTEXT.md Discover is region-ranked, not global soonest-first", () => {
+    const context = read("CONTEXT.md");
+    const discover = context.slice(context.indexOf("## Discover\n"), context.indexOf("## Home action item"));
+    expect(discover).toMatch(/region-first/i);
+    expect(discover).toMatch(/25 km-equivalent bonus for a preferred sport/);
+    expect(discover).toMatch(/preferred-sport first, then soonest/);
+    expect(discover).not.toMatch(/Ordered soonest-first/i);
+    // The viewer-less full listing (`/public`) keeps its own soonest-first order.
+    expect(discover).toMatch(/full public listing \(`\/public`\)[^.]*stays soonest-first/);
+  });
 });
