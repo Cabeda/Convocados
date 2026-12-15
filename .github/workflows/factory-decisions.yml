@@ -202,7 +202,11 @@ jobs:
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
       - name: Complete the successful wake
-        if: steps.decisions.outputs.resumed == 'true'
+        # Re-check paused at completion time: wake.sh exits 0 without
+        # dispatching when paused, so a pause flipped in after pick would
+        # otherwise strip the pending label for a wake that never happened
+        # and strand the Change with no tracked label.
+        if: steps.decisions.outputs.resumed == 'true' && vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_DECISION_TARGET: ${{ matrix.issue }}

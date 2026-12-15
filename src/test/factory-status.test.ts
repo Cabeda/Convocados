@@ -191,6 +191,13 @@ describe("factory CLI entry points resolve the ready label through config", () =
       });
       expect(whitespace.status, whitespace.stderr).toBe(0);
       expect(whitespace.stdout).toContain("| Offered to factory | 1 |");
+      const customBlocked = spawnCli(dir, "backlog-report.ts", {
+        FACTORY_READY_LABEL: " custom-ready ", FACTORY_BLOCKED_LABEL: " custom:blocked ",
+        ISSUES_JSON: JSON.stringify([[{ number: 88, labels: [{ name: "custom:blocked" }] }]]),
+        PULLS_JSON: JSON.stringify([[]]),
+      });
+      expect(customBlocked.status, customBlocked.stderr).toBe(0);
+      expect(customBlocked.stdout).toContain("| Hold to diagnose | 1 |");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -218,6 +225,20 @@ describe("factory CLI entry points resolve the ready label through config", () =
       });
       expect(whitespace.status, whitespace.stderr).toBe(0);
       expect(readFileSync(calls, "utf8")).toContain("--label ready-for-agent");
+      fakeGh(dir, [
+        'printf "%s\\n" "$*" >> "$CALLS"',
+        'case "$1" in',
+        '  pr) echo "[]" ;;',
+        '  *) printf "%s" "$ISSUES_JSON" ;;',
+        "esac",
+      ]);
+      writeFileSync(calls, "");
+      const customBlocked = spawnCli(dir, "status.ts", {
+        CALLS: calls, FACTORY_BLOCKED_LABEL: " custom:blocked ",
+        ISSUES_JSON: JSON.stringify([{ number: 9, createdAt: "2026-12-11T00:00:00Z", labels: [{ name: "custom:blocked" }] }]),
+      });
+      expect(customBlocked.status, customBlocked.stderr).toBe(0);
+      expect(customBlocked.stdout).toMatch(/Ready label, but held\s+1\s+#9/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

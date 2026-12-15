@@ -923,11 +923,21 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(decisions).toContain("github.event.label.name == 'needs-human'");
     expect(decisions).toContain("vars.FACTORY_PAUSED != 'true'");
     const decisionsDoc = parse(readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8")) as unknown as {
-      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
+      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown> }> }>;
     };
     for (const jobName of ["pick", "triage"]) {
       expect(decisionsDoc.jobs[jobName]?.if, `${jobName} job paused guard`).toContain("vars.FACTORY_PAUSED != 'true'");
     }
+    // The wake step must see the paused var (wake.sh no-ops on it), and the
+    // complete step must re-check it: wake.sh exits 0 when paused, so without
+    // the conjunct a pause flipped in after pick strips factory:resume-pending
+    // for a wake that never dispatched.
+    const decideSteps = decisionsDoc.jobs.wake?.steps ?? [];
+    const wakeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("wake.sh"));
+    expect(wakeStep?.env?.FACTORY_PAUSED, "wake step binds FACTORY_PAUSED").toBe("${{ vars.FACTORY_PAUSED }}");
+    const completeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("decisions.ts --complete"));
+    expect(String(completeStep?.if ?? ""), "complete step re-checks paused").toContain("vars.FACTORY_PAUSED != 'true'");
+    expect(String(completeStep?.if ?? ""), "complete step still requires the wake").toContain("steps.decisions.outputs.resumed == 'true'");
     for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
       for (const step of job.steps ?? []) {
         if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {

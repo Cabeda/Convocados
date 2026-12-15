@@ -131,6 +131,8 @@ describe("repair publication follows validated work", () => {
     expect(step.run).toContain('import {readFileSync, writeFileSync} from "node:fs";');
     expect(step.run).toContain('import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";');
     expect(step.run).toContain('blockKind(read("status"), read("agent-outcome"), read("owner-question.json"))');
+    expect(step.run).toContain('console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")))');
+    expect(step.run).toContain("for (const label of waitingOnHumanLabels()) console.log(label);");
     expect(step.run).toContain('blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question, process.env.BLOCK_FACTS)');
     const start = step.run.indexOf('if [ "$ROUND_RESULT" != "success" ]; then');
     const end = step.run.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
@@ -791,6 +793,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(retried.timeouts.every(timeout => timeout[0] === "30s")).toBe(true);
 
     const exhausted = retryCase({ attemptFails: true });
+    expect(exhausted.comment.split("ROUND-REPLY-SENTINEL")).toHaveLength(2);
     expect(exhausted.comment).toContain("<!-- factory:block:technical -->");
     expect(exhausted.comment).toContain("head abc1234");
     expect(exhausted.calls).toContainEqual(["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable']);
@@ -802,6 +805,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(exhausted.nodeCalls).toContainEqual(["scripts/factory/attempt.ts", "11", "review"]);
 
     const decision = retryCase({ kind: "decision" });
+    expect(decision.comment.split("ROUND-REPLY-SENTINEL")).toHaveLength(2);
     expect(decision.comment).toContain("<!-- factory:block:decision -->");
     expect(decision.comment).toContain("head abc1234");
     expect(decision.comment).not.toContain("factory:retry");
