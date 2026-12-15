@@ -8,6 +8,8 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
+import { detectLocale } from "~/lib/i18n";
+import { formatDateInTz } from "~/lib/timezones";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 
 interface SeasonSummary {
@@ -27,6 +29,7 @@ type CadenceChoice = (typeof CADENCE_CHOICES)[number];
 
 export default function SeasonListPage({ eventId }: { eventId: string }) {
   const t = useT();
+  const locale = detectLocale();
   const [seasons, setSeasons] = useState<SeasonSummary[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [cadence, setCadence] = useState<CadenceChoice>("manual");
@@ -143,6 +146,17 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
     cancelled: t("seasonStatusCancelled"),
   }[status] ?? status);
 
+  // Registration windows are UTC calendar days (ADR 0059; `seasonDayKey` on
+  // the server, `slice(0, 10)` on the detail page), so pin UTC here too —
+  // browser-local formatting reads both boundaries a day early west of UTC.
+  const formatSeasonDay = (iso: string) =>
+    formatDateInTz(new Date(iso), locale, "UTC", { dateStyle: "medium" });
+
+  const seasonWindowLabel = (season: SeasonSummary) =>
+    season.registrationOpensAt && season.registrationClosesAt
+      ? `${formatSeasonDay(season.registrationOpensAt)} – ${formatSeasonDay(season.registrationClosesAt)}`
+      : null;
+
   const renderSeason = (season: SeasonSummary) => (
     <Card
       key={season.id}
@@ -157,9 +171,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
           <Stack spacing={0.5} sx={{ alignItems: "flex-end" }}>
             <Chip size="small" label={statusLabel(season.status)} />
             <Typography variant="body2" color="text.secondary">
-              {[season.registrationOpensAt
-                ? `${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(season.registrationOpensAt))} – ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(season.registrationClosesAt))}`
-                : null,
+              {[seasonWindowLabel(season),
                 t("seasonMemberCount", { n: season.memberCount })].filter(Boolean).join(" · ")}
             </Typography>
           </Stack>

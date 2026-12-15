@@ -3,6 +3,7 @@ import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import SeasonListPage from "~/components/SeasonListPage";
+import SeasonPage from "~/components/SeasonPage";
 
 // The typed client parses JSON by content type; a bare `new Response(body)` is text/plain.
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -16,6 +17,28 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+/** Run with the device zone west of UTC, where UTC-midnight days shift back a day. */
+async function withDeviceZone(zone: string, run: () => Promise<void>) {
+  const originalTz = process.env.TZ;
+  process.env.TZ = zone;
+  try {
+    await run();
+  } finally {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  }
+}
+
+const Q1_2027 = {
+  id: "season-2027-q1",
+  name: "2027 Q1",
+  status: "registration",
+  registrationOpensAt: "2027-01-01T00:00:00.000Z",
+  registrationClosesAt: "2027-03-31T00:00:00.000Z",
+  memberCount: 12,
+  currentMembership: null,
+};
 
 describe("SeasonListPage", () => {
   it("lists current and past Seasons with links to their details", async () => {
@@ -124,5 +147,116 @@ describe("SeasonListPage", () => {
 
     expect(await screen.findByText("No Seasons yet.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Season calendar" })).not.toBeInTheDocument();
+  });
+
+  // GH #2279: the stored window is a UTC calendar day (ADR 0059), so the card
+  // must not shift it to the browser's local day west of UTC.
+  it("renders the UTC calendar day west of UTC, for current and past Seasons", async () => {
+    localStorage.removeItem("convocados-locale");
+    await withDeviceZone("America/Sao_Paulo", async () => {
+      const fetchMock = vi.mocked(fetch);
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [
+        Q1_2027,
+        {
+          id: "season-2025-q1",
+          name: "2025 Q1",
+          status: "completed",
+          registrationOpensAt: "2025-01-01T00:00:00.000Z",
+          registrationClosesAt: "2025-03-31T00:00:00.000Z",
+          memberCount: 9,
+          currentMembership: null,
+        },
+        {
+          id: "season-open-ended",
+          name: "Open-ended Season",
+          status: "registration",
+          registrationOpensAt: "2027-01-01T00:00:00.000Z",
+          registrationClosesAt: "",
+          memberCount: 3,
+          currentMembership: null,
+        },
+      ] }), { status: 200, headers: JSON_HEADERS }));
+
+      renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+      expect(await screen.findByText(/1 Jan 2027/)).toBeInTheDocument();
+      expect(screen.getByText(/31 Mar 2027/)).toBeInTheDocument();
+      expect(screen.queryByText(/31 Dec 2026/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/30 Mar 2027/)).not.toBeInTheDocument();
+      // The past-Seasons branch shares renderSeason and must agree too.
+      expect(screen.getByText(/1 Jan 2025/)).toBeInTheDocument();
+      expect(screen.getByText(/31 Mar 2025/)).toBeInTheDocument();
+      expect(screen.queryByText(/31 Dec 2024/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/30 Mar 2025/)).not.toBeInTheDocument();
+      // A boundary the API did not send renders no window, never "Invalid Date".
+      expect(screen.getByText(/Open-ended Season/)).toBeInTheDocument();
+      expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
+    });
+  });
+
+  it("agrees with the Season detail page on both boundary dates west of UTC", async () => {
+    localStorage.removeItem("convocados-locale");
+    await withDeviceZone("America/Sao_Paulo", async () => {
+      vi.mocked(fetch).mockImplementation((input) => {
+        const url = String(input);
+        if (url.includes("crew-proposals")) {
+          return Promise.resolve(new Response(JSON.stringify({ canPropose: false, canReview: true, candidates: [], proposals: [] }), { status: 200, headers: JSON_HEADERS }));
+        }
+        if (url.includes("/seasons/season-2027-q1")) {
+          return Promise.resolve(new Response(JSON.stringify({ season: {
+            id: "season-2027-q1",
+            name: "2027 Q1",
+            status: "registration",
+            registrationOpensAt: Q1_2027.registrationOpensAt,
+            registrationClosesAt: Q1_2027.registrationClosesAt,
+            crews: [],
+            activeMembers: [],
+            viewerEventPlayerId: null,
+            viewerMembership: null,
+            registrationOpen: true,
+            hasOtherLiveSeason: false,
+          } }), { status: 200, headers: JSON_HEADERS }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ seasons: [Q1_2027] }), { status: 200, headers: JSON_HEADERS }));
+      });
+
+      renderWithTheme(<SeasonListPage eventId="event-1" />);
+      expect(await screen.findByText(/1 Jan 2027 – 31 Mar 2027/)).toBeInTheDocument();
+
+      cleanup();
+      renderWithTheme(<SeasonPage eventId="event-1" seasonId="season-2027-q1" />);
+      await screen.findByRole("heading", { name: "2027 Q1" });
+
+      // The detail page's slice(0, 10) days are the days the list printed.
+      expect(screen.getByLabelText("Registration opens")).toHaveValue("2027-01-01");
+      expect(screen.getByLabelText("Registration closes")).toHaveValue("2027-03-31");
+    });
+  });
+
+  it("formats the Season window in the app locale, not the browser's", async () => {
+    const ptDay = (iso: string) =>
+      new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+    const enDay = (iso: string) =>
+      new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+    expect(ptDay(Q1_2027.registrationOpensAt)).not.toBe(enDay(Q1_2027.registrationOpensAt));
+
+    localStorage.setItem("convocados-locale", "pt");
+    try {
+      await withDeviceZone("America/Sao_Paulo", async () => {
+        vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [Q1_2027] }), { status: 200, headers: JSON_HEADERS }));
+
+        renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+        await screen.findByText("2027 Q1");
+        expect(document.body.textContent).toContain(
+          `${ptDay(Q1_2027.registrationOpensAt)} – ${ptDay(Q1_2027.registrationClosesAt)}`,
+        );
+        expect(document.body.textContent).not.toContain(
+          `${enDay(Q1_2027.registrationOpensAt)} – ${enDay(Q1_2027.registrationClosesAt)}`,
+        );
+      });
+    } finally {
+      localStorage.removeItem("convocados-locale");
+    }
   });
 });
