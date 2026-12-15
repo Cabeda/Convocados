@@ -22,7 +22,7 @@ import { AddFriendPanel } from "./AddFriendPanel";
 import { LineupCount, RosterRows, SectionHead } from "./Lineup";
 import { NextGameHeader } from "./NextGameHeader";
 import { GameMeta } from "./GameMeta";
-import { LiveScore } from "./LiveScore";
+import { LiveScore, LiveSetsScore } from "./LiveScore";
 import { WhoCollects } from "./WhoCollects";
 import { PageSection, nextArea, rosterArea } from "./PageSection";
 import { PlayAgain } from "./PlayAgain";
@@ -374,6 +374,17 @@ export function NextGame(p: NextGameProps) {
       <Box role="status" aria-live="polite" aria-atomic data-testid="roster-announcement" sx={srOnly}>{announcement}</Box>
       <NextGameHeader phase={phase} date={date} timezone={event.timezone} now={now} startMs={startMs} showLabel={p.recapVisible} meta={meta} />
 
+      {phase === "live" && isSetsScoringSport(event.sport) && (
+        <LiveSetsScore
+          eventId={p.eventId}
+          teamOneName={event.teamResults[0]?.name || event.teamOneName || t("tbTeam1")}
+          teamTwoName={event.teamResults[1]?.name || event.teamTwoName || t("tbTeam2")}
+          scoreSets={event.gameScoreSets ?? []}
+          canScore={perms.isOwner || perms.isAdmin || perms.isParticipant}
+          onChange={({ scoreOne, scoreTwo, scoreSets }) => p.setEvent((e) => e ? { ...e, gameScoreOne: scoreOne, gameScoreTwo: scoreTwo, gameScoreSets: scoreSets } : e)}
+          beginWrite={beginWrite}
+        />
+      )}
       {phase === "live" && !isSetsScoringSport(event.sport) && (
         <LiveScore
           eventId={p.eventId}

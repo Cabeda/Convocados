@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.SetScore
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
@@ -25,6 +27,8 @@ import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
+import dev.convocados.ui.screen.event.story.matchScoreFromSets
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.NextGameUi
@@ -307,5 +311,41 @@ class EventStoryUiTest {
         themed { LiveScore("Foxes", "Lions", 0, 0, canScore = false, onIncrement = {}, onCorrect = { _, _ -> }) }
         composeRule.onNodeWithTag("live-score-one").assertIsDisplayed()
         composeRule.onNodeWithTag("live-score-add-one").assertDoesNotExist()
+    }
+
+    @Test fun `a non-scorer sees the sets won and the set lines but no controls`() {
+        themed { LiveSetsScore("Foxes", "Lions", listOf(SetScore(6, 4), SetScore(6, 6, 7, 5)), canScore = false, onSetsChange = {}) }
+        composeRule.onNodeWithTag("live-score-one").assertTextEquals("2")
+        composeRule.onNodeWithTag("live-score-two").assertTextEquals("0")
+        composeRule.onNode(hasText("6-4 · 6-6 (7-5)")).assertIsDisplayed()
+        composeRule.onNodeWithTag("live-score-set-add").assertDoesNotExist()
+        composeRule.onNodeWithTag("live-score-set-0-one-inc").assertDoesNotExist()
+    }
+
+    @Test fun `a scorer's taps hand the whole next set list back`() {
+        var sent: List<SetScore>? = null
+        themed { LiveSetsScore("Foxes", "Lions", listOf(SetScore(5, 4)), canScore = true, onSetsChange = { sent = it }) }
+        composeRule.onNodeWithTag("live-score-set-0-one-inc").performClick()
+        assertEquals(listOf(SetScore(6, 4)), sent)
+        composeRule.onNodeWithTag("live-score-set-0-one-dec").performClick()
+        assertEquals(listOf(SetScore(4, 4)), sent)
+        composeRule.onNodeWithTag("live-score-set-0-tb-toggle").performClick()
+        assertEquals(listOf(SetScore(5, 4, 0, 0)), sent)
+        composeRule.onNodeWithTag("live-score-set-add").performClick()
+        assertEquals(listOf(SetScore(5, 4), SetScore(0, 0)), sent)
+    }
+
+    @Test fun `a decrement at love-all stays at zero`() {
+        var sent: List<SetScore>? = null
+        themed { LiveSetsScore("Foxes", "Lions", listOf(SetScore(0, 2)), canScore = true, onSetsChange = { sent = it }) }
+        composeRule.onNodeWithTag("live-score-set-0-one-dec").performClick()
+        assertEquals(listOf(SetScore(0, 2)), sent)
+    }
+
+    @Test fun `sets won follow the watch completion rule`() {
+        assertEquals(1 to 0, matchScoreFromSets(listOf(SetScore(6, 4), SetScore(3, 2))))
+        assertEquals(0 to 1, matchScoreFromSets(listOf(SetScore(6, 6, 5, 7))))
+        assertEquals(0 to 0, matchScoreFromSets(listOf(SetScore(6, 6))))
+        assertEquals(0 to 0, matchScoreFromSets(listOf(SetScore(6, 6, 6, 6))))
     }
 }

@@ -234,6 +234,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun fetchLiveScore(eventId: String): LiveScore = client.getAllowGuest("/api/events/$eventId/live-score")
     suspend fun incrementLiveScore(eventId: String, side: String): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(side = side, delta = 1))
     suspend fun correctLiveScore(eventId: String, side: String, score: Int): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(side = side, score = score))
+    suspend fun updateLiveScoreSets(eventId: String, scoreSets: List<SetScore>?): LiveScore = client.post("/api/events/$eventId/live-score", LiveScoreRequest(scoreSets = scoreSets))
 
     // ── History / Score ───────────────────────────────────────────────────
     suspend fun updateScore(eventId: String, historyId: String, scoreOne: Int? = null, scoreTwo: Int? = null, scoreSets: List<SetScore>? = null): GameHistory {
@@ -608,7 +609,7 @@ data class CreateEventRequest(
 @Serializable data class DurationRequest(val durationMinutes: Int)
 @Serializable data class PasswordRequest(val password: String?)
 @Serializable data class PasswordVerifyRequest(val password: String)
-@Serializable data class LiveScoreRequest(val side: String, val delta: Int? = null, val score: Int? = null)
+@Serializable data class LiveScoreRequest(val side: String? = null, val delta: Int? = null, val score: Int? = null, val scoreSets: List<SetScore>? = null)
 @Serializable data class ScoreRequest(val scoreOne: Int? = null, val scoreTwo: Int? = null, val scoreSets: List<SetScore>? = null)
 @Serializable data class ScalarScoreRequest(val scoreOne: Int, val scoreTwo: Int)
 @Serializable data class HistoryPaymentsRequest(val paymentsSnapshot: List<PaymentSnapshotEntry>)

@@ -148,6 +148,7 @@ import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGameUi
 import dev.convocados.ui.screen.event.story.isSetsScoringSport
@@ -1170,6 +1171,20 @@ class EventDetailViewModel @Inject constructor(
     fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
     fun correctLiveScore(eventId: String, side: String, score: Int) = pushLiveScore { api.correctLiveScore(eventId, side, score) }
 
+    private var liveSetsWrite = 0
+
+    /** Sets are one list: show the tapped list at once (so the next tap builds on it), then take the server's. */
+    fun updateLiveScoreSets(eventId: String, scoreSets: List<SetScore>) {
+        val previous = _state.value.liveScore
+        val write = ++liveSetsWrite
+        _state.value = _state.value.copy(liveScore = LiveScore(previous?.scoreOne, previous?.scoreTwo, scoreSets))
+        viewModelScope.launch {
+            runCatching { api.updateLiveScoreSets(eventId, scoreSets) }
+                .onSuccess { if (write == liveSetsWrite) _state.value = _state.value.copy(liveScore = it) }
+                .onFailure { e -> if (write == liveSetsWrite) _state.value = _state.value.copy(liveScore = previous, error = parseApiErrorMessage(e) ?: "Failed to update score") }
+        }
+    }
+
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
             runCatching { call() }
@@ -1936,14 +1951,24 @@ fun EventDetailScreen(
                                         nowMs = nowMs,
                                         onSetPrice = onPayments,
                                     )
-                                    if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport)) {
+                                    if (gamePhase == NextGamePhase.Live) {
                                         val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
-                                        LiveScore(
-                                            ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
-                                            ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
-                                            { viewModel.incrementLiveScore(eventId, it) },
-                                            { side, score -> viewModel.correctLiveScore(eventId, side, score) },
-                                        )
+                                        val liveTeamOne = ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName
+                                        val liveTeamTwo = ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName
+                                        if (isSetsScoringSport(ev.sport)) {
+                                            LiveSetsScore(
+                                                liveTeamOne, liveTeamTwo,
+                                                ds.liveScore?.scoreSets.orEmpty(), canScore,
+                                                { viewModel.updateLiveScoreSets(eventId, it) },
+                                            )
+                                        } else {
+                                            LiveScore(
+                                                liveTeamOne, liveTeamTwo,
+                                                ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
+                                                { viewModel.incrementLiveScore(eventId, it) },
+                                                { side, score -> viewModel.correctLiveScore(eventId, side, score) },
+                                            )
+                                        }
                                     }
                                     WhoCollects(
                                         eventId = eventId,

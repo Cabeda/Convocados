@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Alert, Box, Button, IconButton, TextField } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { useT } from "~/lib/useT";
+import type { SetScore } from "~/lib/scoring";
+import { TennisScoreBand } from "../../HistoryCardFull";
 import { Scoreboard } from "./Scoreboard";
 export type LiveScoreValue = { scoreOne: number | null; scoreTwo: number | null };
 type Side = "one" | "two";
@@ -50,6 +52,58 @@ export function LiveScore({ eventId, teamOneName, teamTwoName, scoreOne, scoreTw
           <Button size="small" onClick={() => setCorrecting(null)}>{t("cancel")}</Button>
         </Box>
       )}
+    </Box>
+  );
+}
+
+export type LiveSetsValue = { scoreOne: number | null; scoreTwo: number | null; scoreSets: SetScore[] | null };
+
+/** The live Game's sets (tennis/padel): +/- a game or a tiebreak point per set, saved on every tap.
+ *  The difference from the scalar board is only this: a set's games live in a list, so each tap
+ *  sends the whole next list — computed from the latest list we hold, so two taps in flight
+ *  still add up — and the server answers with the list it stored. */
+export function LiveSetsScore({ eventId, teamOneName, teamTwoName, scoreSets, canScore, onChange, beginWrite }: {
+  eventId: string; teamOneName: string; teamTwoName: string; scoreSets: SetScore[];
+  canScore: boolean; onChange: (value: LiveSetsValue) => void; beginWrite: () => () => void;
+}) {
+  const t = useT();
+  const [error, setError] = useState(false);
+  const latest = useRef(scoreSets);
+  useEffect(() => { latest.current = scoreSets; }, [scoreSets]);
+  const sendSets = async (next: SetScore[]) => {
+    setError(false);
+    latest.current = next;
+    const end = beginWrite();
+    try {
+      const res = await fetch(`/api/events/${eventId}/live-score`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scoreSets: next }) });
+      if (!res.ok) throw new Error("live score");
+      const body = (await res.json()) as LiveSetsValue;
+      // A newer tap is already in flight on top of this list: its answer wins, this one is stale.
+      if (latest.current === next) { latest.current = body.scoreSets ?? next; onChange(body); }
+    } catch {
+      setError(true);
+      if (latest.current === next) latest.current = scoreSets;
+    } finally { end(); }
+  };
+  const onBandChange: Dispatch<SetStateAction<SetScore[]>> = (updater) => {
+    const next = typeof updater === "function" ? (updater as (current: SetScore[]) => SetScore[])(latest.current) : updater;
+    void sendSets(next);
+  };
+  return (
+    <Box data-testid="live-score" sx={{ mt: 2 }}>
+      {error && <Alert severity="error" sx={{ mb: 1.5 }}>{t("somethingWentWrong")}</Alert>}
+      <TennisScoreBand
+        teamOneName={teamOneName}
+        teamTwoName={teamTwoName}
+        scoreSets={scoreSets}
+        fallbackScoreOne={0}
+        fallbackScoreTwo={0}
+        canEdit={canScore}
+        onChange={onBandChange}
+        setLabel={t("scoreSetLabel")}
+        addSetLabel={t("addScoreSet")}
+        tiebreakLabel={t("tiebreakLabel")}
+      />
     </Box>
   );
 }

@@ -45,6 +45,9 @@
     <string name="add_to_list">Add to list</string>
     <string name="cancel">Cancel</string>
     <string name="score">Score</string>
+    <string name="live_set">Set</string>
+    <string name="live_add_set">Add set</string>
+    <string name="tiebreak">Tiebreak</string>
     <string name="ratings">Ratings</string>
     <string name="no_ratings">No ratings yet</string>
     <string name="rankings">Rankings</string>

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
+import dev.convocados.data.api.SetScore
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.theme.style
@@ -441,4 +442,109 @@ fun LiveScore(
         confirmButton = { TextButton(onClick = { value.toIntOrNull()?.takeIf { it >= 0 }?.let { onCorrect(correcting!!, it); correcting = null } }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/**
+ * The live Game's sets (tennis/padel): minus/plus a game per set and a point per tiebreak, sent as the
+ * whole next list on every tap — the same write the history editor and the watch make, against the live
+ * Game. The big numerals are sets won, derived with the watch's completion rule, so every surface
+ * agrees on when a set is won.
+ */
+@Composable
+fun LiveSetsScore(
+    teamOneName: String, teamTwoName: String, scoreSets: List<SetScore>,
+    canScore: Boolean, onSetsChange: (List<SetScore>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    fun updateSet(index: Int, update: (SetScore) -> SetScore) {
+        onSetsChange(scoreSets.mapIndexed { i, set -> if (i == index) update(set) else set })
+    }
+    val match = matchScoreFromSets(scoreSets)
+    Column(modifier.fillMaxWidth().padding(top = 12.dp).testTag("live-score"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            listOf(teamOneName to match.first, teamTwoName to match.second).forEachIndexed { index, (name, won) ->
+                Column(Modifier.weight(1f), horizontalAlignment = if (index == 0) Alignment.Start else Alignment.End) {
+                    Text(name, style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(won.toString(), style = StoryNumeralRole.Xl.style(), modifier = Modifier.testTag(if (index == 0) "live-score-one" else "live-score-two"))
+                }
+            }
+        }
+        if (scoreSets.isNotEmpty()) {
+            Text(scoreSets.joinToString(" · ") { formatLiveSet(it) }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+        if (canScore) {
+            scoreSets.forEachIndexed { index, set ->
+                val hasTiebreak = set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("${stringResource(R.string.live_set)} ${index + 1}", style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        listOf("one" to set.teamOne, "two" to set.teamTwo).forEach { (side, value) ->
+                            TextButton(
+                                onClick = { updateSet(index) { if (side == "one") it.copy(teamOne = maxOf(0, it.teamOne - 1)) else it.copy(teamTwo = maxOf(0, it.teamTwo - 1)) } },
+                                modifier = Modifier.testTag("live-score-set-$index-$side-dec"),
+                            ) { Text("-1") }
+                            Text(value.toString(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("live-score-set-$index-$side"))
+                            TextButton(
+                                onClick = { updateSet(index) { if (side == "one") it.copy(teamOne = it.teamOne + 1) else it.copy(teamTwo = it.teamTwo + 1) } },
+                                modifier = Modifier.testTag("live-score-set-$index-$side-inc"),
+                            ) { Text("+1") }
+                        }
+                        TextButton(
+                            onClick = { updateSet(index) { if (hasTiebreak) it.copy(tiebreakTeamOne = null, tiebreakTeamTwo = null) else it.copy(tiebreakTeamOne = 0, tiebreakTeamTwo = 0) } },
+                            modifier = Modifier.testTag("live-score-set-$index-tb-toggle"),
+                        ) { Text(if (hasTiebreak) "× ${stringResource(R.string.tiebreak)}" else stringResource(R.string.tiebreak)) }
+                    }
+                    if (hasTiebreak) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.tiebreak), style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf("one" to (set.tiebreakTeamOne ?: 0), "two" to (set.tiebreakTeamTwo ?: 0)).forEach { (side, value) ->
+                                TextButton(
+                                    onClick = { updateSet(index) { if (side == "one") it.copy(tiebreakTeamOne = maxOf(0, (it.tiebreakTeamOne ?: 0) - 1)) else it.copy(tiebreakTeamTwo = maxOf(0, (it.tiebreakTeamTwo ?: 0) - 1)) } },
+                                    modifier = Modifier.testTag("live-score-set-$index-tb-$side-dec"),
+                                ) { Text("-1") }
+                                Text(value.toString(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("live-score-set-$index-tb-$side"))
+                                TextButton(
+                                    onClick = { updateSet(index) { if (side == "one") it.copy(tiebreakTeamOne = (it.tiebreakTeamOne ?: 0) + 1) else it.copy(tiebreakTeamTwo = (it.tiebreakTeamTwo ?: 0) + 1) } },
+                                    modifier = Modifier.testTag("live-score-set-$index-tb-$side-inc"),
+                                ) { Text("+1") }
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(
+                onClick = { onSetsChange(scoreSets + SetScore(0, 0)) },
+                enabled = scoreSets.size < 5,
+                modifier = Modifier.testTag("live-score-set-add"),
+            ) { Text(stringResource(R.string.live_add_set)) }
+        }
+    }
+}
+
+private fun formatLiveSet(set: SetScore): String {
+    val base = "${set.teamOne}-${set.teamTwo}"
+    return if (set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null) "$base (${set.tiebreakTeamOne}-${set.tiebreakTeamTwo})" else base
+}
+
+/** Sets won so far, under the watch's rule: a tiebreak set is won on tiebreak points, any other on games. */
+internal fun matchScoreFromSets(sets: List<SetScore>): Pair<Int, Int> = sets.fold(0 to 0) { score, set ->
+    if (!isCompletedLiveSet(set)) score
+    else {
+        val hasTiebreak = set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null
+        val teamOneWon = if (hasTiebreak) set.tiebreakTeamOne!! > set.tiebreakTeamTwo!! else set.teamOne > set.teamTwo
+        val teamTwoWon = if (hasTiebreak) set.tiebreakTeamTwo!! > set.tiebreakTeamOne!! else set.teamTwo > set.teamOne
+        when {
+            teamOneWon -> (score.first + 1) to score.second
+            teamTwoWon -> score.first to (score.second + 1)
+            else -> score
+        }
+    }
+}
+
+private fun isCompletedLiveSet(set: SetScore): Boolean {
+    if (set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null) {
+        return maxOf(set.tiebreakTeamOne, set.tiebreakTeamTwo) >= 7 && kotlin.math.abs(set.tiebreakTeamOne - set.tiebreakTeamTwo) >= 2
+    }
+    val high = maxOf(set.teamOne, set.teamTwo)
+    return high >= 6 && (kotlin.math.abs(set.teamOne - set.teamTwo) >= 2 || high >= 7)
 }

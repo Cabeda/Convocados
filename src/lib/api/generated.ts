@@ -903,9 +903,10 @@ export interface ApiOperations {
       id: string;
     };
     body: {
-      side: "one" | "two";
+      side?: "one" | "two";
       delta?: number;
       score?: number;
+      scoreSets?: { teamOne: number; teamTwo: number; tiebreakTeamOne?: number; tiebreakTeamTwo?: number }[] | null;
     };
   };
   "POST /api/events/{id}/players": {

@@ -29,6 +29,9 @@
     <string name="add_to_list">Zur Liste hinzufügen</string>
     <string name="cancel">Abbrechen</string>
     <string name="score">Ergebnis</string>
+    <string name="live_set">Satz</string>
+    <string name="live_add_set">Satz hinzufügen</string>
+    <string name="tiebreak">Tiebreak</string>
     <string name="ratings">Wertungen</string>
     <string name="no_ratings">Noch keine Wertungen</string>
     <string name="rankings">Rangliste</string>

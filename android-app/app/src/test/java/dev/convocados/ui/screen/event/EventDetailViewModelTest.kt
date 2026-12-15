@@ -1889,4 +1889,31 @@ class EventDetailViewModelTest {
         }
     }
 
+    @Test
+    fun `live sets take the server's list, and a failed save hands the old score back`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returns LiveScore(null, null, listOf(SetScore(5, 4)))
+        coEvery { api.updateLiveScoreSets(eventId, listOf(SetScore(6, 4))) } returns LiveScore(1, 0, listOf(SetScore(6, 4)))
+        coEvery { api.updateLiveScoreSets(eventId, listOf(SetScore(6, 5))) } throws RuntimeException("offline")
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(listOf(SetScore(5, 4)), expectMostRecentItem().liveScore?.scoreSets)
+            viewModel.updateLiveScoreSets(eventId, listOf(SetScore(6, 4)))
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0, listOf(SetScore(6, 4))), expectMostRecentItem().liveScore)
+            viewModel.updateLiveScoreSets(eventId, listOf(SetScore(6, 5)))
+            advanceUntilIdle()
+            val reverted = expectMostRecentItem()
+            assertEquals(LiveScore(1, 0, listOf(SetScore(6, 4))), reverted.liveScore)
+            assertEquals("Failed to update score", reverted.error)
+            coVerify { api.updateLiveScoreSets(eventId, listOf(SetScore(6, 4))) }
+            coVerify { api.updateLiveScoreSets(eventId, listOf(SetScore(6, 5))) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
 }
