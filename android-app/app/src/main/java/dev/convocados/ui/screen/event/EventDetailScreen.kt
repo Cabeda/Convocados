@@ -92,6 +92,7 @@ import dev.convocados.ui.screen.games.formatEventDateInTz
 import dev.convocados.ui.screen.games.formatRelativeDate
 import dev.convocados.ui.screen.games.sportEmoji
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
+import dev.convocados.ui.screen.seasons.PollWhileResumed
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
 import dev.convocados.ui.screen.event.story.EventMenuSheet
@@ -388,6 +389,9 @@ internal fun mergePlayerSuggestions(
         .take(30)
 }
 
+/** Web parity cadence for the live-score poll: the web event page refetches every 10 s. */
+internal const val LIVE_SCORE_POLL_MS: Long = 10_000L
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class EventDetailViewModel @Inject constructor(
@@ -399,6 +403,10 @@ class EventDetailViewModel @Inject constructor(
 ) : ViewModel() {
     private val _eventId = MutableStateFlow<String?>(null)
     private val _optimisticTeamResults = MutableStateFlow<List<TeamResult>?>(null)
+
+    /** The one in-flight background score read, and the write generation it must not outrun (see [refreshLiveScore]). */
+    private var liveScoreRefreshJob: Job? = null
+    private var liveScoreGeneration = 0
 
     /** Names this device added to the event (guest rows): closes the signed-out entry and lets the visitor take the row back. */
     private val addedHere = _eventId.flatMapLatest { id ->
@@ -515,6 +523,8 @@ class EventDetailViewModel @Inject constructor(
 
     fun load(eventId: String) {
         _optimisticTeamResults.value = null
+        // A reload supersedes any background score read still in flight.
+        liveScoreGeneration++
         _eventId.value = eventId
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = event.value == null)
@@ -1173,8 +1183,32 @@ class EventDetailViewModel @Inject constructor(
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
             runCatching { call() }
-                .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                .onSuccess {
+                    // This write is now the newest score: any background read that started before it
+                    // must not land afterwards and put the older score back.
+                    liveScoreGeneration++
+                    _state.value = _state.value.copy(liveScore = it)
+                }
                 .onFailure { e -> _state.value = _state.value.copy(error = parseApiErrorMessage(e) ?: "Failed to update score") }
+        }
+    }
+
+    /**
+     * One background live-score read — the screen polls this every [LIVE_SCORE_POLL_MS] while resumed, so a
+     * score tapped on another phone reaches this screen without leaving it (web parity). Best-effort: a failed
+     * read keeps the score already on screen and surfaces nothing, and a read that started before a local tap
+     * or a reload finished is dropped rather than overwriting the newer score. One read at a time; a tick for a
+     * previous event is ignored. The endpoint is guest-readable, so a read-only audience follows the game too.
+     */
+    fun refreshLiveScore(eventId: String) {
+        if (_eventId.value != eventId || liveScoreRefreshJob?.isActive == true) return
+        val generationAtStart = liveScoreGeneration
+        liveScoreRefreshJob = viewModelScope.launch {
+            runCatching { api.fetchLiveScore(eventId) }.getOrNull()?.let { score ->
+                if (generationAtStart == liveScoreGeneration && _eventId.value == eventId) {
+                    _state.value = _state.value.copy(liveScore = score)
+                }
+            }
         }
     }
 
@@ -1644,6 +1678,13 @@ fun EventDetailScreen(
         }
     }
     LaunchedEffect(eventId) { viewModel.load(eventId) }
+    // The score follows other phones: while resumed, re-read just the live score every 10 s (the web refetches
+    // its event page on the same cadence). Gated like the score block itself — hidden for sets-scoring sports,
+    // whose scoring is the match-events feed, not this scalar score.
+    PollWhileResumed(
+        intervalMs = LIVE_SCORE_POLL_MS,
+        enabled = state.event?.let { !isSetsScoringSport(it.sport) } ?: false,
+    ) { viewModel.refreshLiveScore(eventId) }
     // `?action=pay` (a link, or the payment-nudge push) lands on the recap's pay row; the payment dialog is only the
     // fallback for a page whose recap is hidden. The recap says whether it shows that row; a slow answer is waited for.
     var payRowShown by remember { mutableStateOf(false) }

@@ -1889,4 +1889,99 @@ class EventDetailViewModelTest {
         }
     }
 
+    @Test
+    fun `a score written on another device reaches the screen on the next refresh`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        // Initial load, then the same read after another phone tapped, then after that phone reset the score.
+        coEvery { api.fetchLiveScore(eventId) } returnsMany listOf(LiveScore(1, 0), LiveScore(3, 1), LiveScore(null, null))
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0), expectMostRecentItem().liveScore)
+
+            // No reload and no local tap: the background refresh alone folds the remote score in.
+            viewModel.refreshLiveScore(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(3, 1), expectMostRecentItem().liveScore)
+
+            // The reverse path: a reset on the other phone clears the score here too.
+            viewModel.refreshLiveScore(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(null, null), expectMostRecentItem().liveScore)
+
+            // A tick for a previous event neither fetches nor applies.
+            viewModel.refreshLiveScore("other-event")
+            advanceUntilIdle()
+            assertEquals(LiveScore(null, null), viewModel.state.value.liveScore)
+            coVerify(exactly = 0) { api.fetchLiveScore("other-event") }
+
+            // The poll cadence stays the web's 10 s.
+            assertEquals(10_000L, LIVE_SCORE_POLL_MS)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a failed live-score refresh keeps the score on screen and says nothing`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        var scoreCalls = 0
+        coEvery { api.fetchLiveScore(eventId) } coAnswers {
+            scoreCalls++
+            if (scoreCalls == 1) LiveScore(2, 1) else throw ApiException(500, "down")
+        }
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 1), expectMostRecentItem().liveScore)
+
+            // Offline tick: the last score stays, and no background error reaches the viewer.
+            viewModel.refreshLiveScore(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 1), viewModel.state.value.liveScore)
+            assertNull(viewModel.state.value.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a poll that started before my own tap cannot put the old score back`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        val staleRead = CompletableDeferred<LiveScore>()
+        var scoreCalls = 0
+        coEvery { api.fetchLiveScore(eventId) } coAnswers {
+            scoreCalls++
+            if (scoreCalls == 1) LiveScore(1, 0) else staleRead.await()
+        }
+        coEvery { api.incrementLiveScore(eventId, "one") } returns LiveScore(2, 0)
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0), expectMostRecentItem().liveScore)
+
+            // The poll's read is in flight on a slow network ...
+            viewModel.refreshLiveScore(eventId)
+            runCurrent()
+
+            // ... when my own tap lands first and shows the newer score.
+            viewModel.incrementLiveScore(eventId, "one")
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 0), viewModel.state.value.liveScore)
+
+            // The stale read finally answers with the pre-tap score: dropped, not applied.
+            staleRead.complete(LiveScore(1, 0))
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 0), viewModel.state.value.liveScore)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
 }
