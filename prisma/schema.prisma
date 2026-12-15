@@ -977,7 +977,8 @@ model NotificationPreferences {
 
   // ADR 0018: Organizer daily digest mode
   digestMode           Boolean  @default(false)
-  digestTime           String   @default("09:00") // HH:MM in user's timezone
+  digestTime           String   @default("09:00") // HH:MM wall clock in digestTimezone
+  digestTimezone       String? // IANA zone digestTime is in; null on legacy rows reads as the server zone
   // When the daily digest last went out; the cron's once-a-day claim.
   digestLastSentAt     DateTime?
 

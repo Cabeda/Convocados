@@ -78,6 +78,33 @@ describe("NotificationSettingsSection — organizer digest", () => {
     const time = await screen.findByLabelText("Summary time");
     fireEvent.change(time, { target: { value: "18:30" } });
     fireEvent.blur(time);
-    await waitFor(() => expect(puts).toContainEqual({ digestTime: "18:30" }));
+    // #2309: the zone the time was picked in travels with it, so the server
+    // reads 18:30 on this browser's clock instead of its own.
+    await waitFor(() => expect(puts).toContainEqual(
+      expect.objectContaining({ digestTime: "18:30", digestTimezone: expect.any(String) }),
+    ));
+    const saved = puts.find((p) => (p as { digestTime?: string }).digestTime === "18:30") as { digestTimezone: string };
+    expect(saved.digestTimezone.length).toBeGreaterThan(0);
+  });
+
+  it("captures the zone when the daily summary is switched on, before any time is chosen", async () => {
+    // The default 09:00 applies from the moment the switch flips; without the
+    // zone captured here it would be read on the server's clock (#2309).
+    stubPushBrowser({ hasSubscription: false, permission: "default" });
+    const puts: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const put = String(input) === "/api/me/notification-preferences" && init?.method === "PUT";
+      if (put) puts.push(JSON.parse(String(init.body)));
+      const body = put ? {} : { digestMode: false, digestTime: "09:00", digestTimezone: null };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+
+    renderWithTheme(<NotificationSettingsSection />);
+    const toggle = await screen.findByRole("switch", { name: /for games I organize/i });
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(puts).toContainEqual(
+      expect.objectContaining({ digestMode: true, digestTimezone: expect.any(String) }),
+    ));
   });
 });

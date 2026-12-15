@@ -278,4 +278,83 @@ describe("processOrganizerDigests", () => {
     const retry = await processOrganizerDigests();
     expect(retry.sent).toContain(user.id);
   });
+
+  // #2309: digestTime is the user's wall clock. These pass `now` explicitly so
+  // the server's own clock/zone cannot leak into the expectation.
+  const futureEvent = { dateTime: new Date("2026-08-01T19:00:00Z") };
+
+  it("delivers at the user's wall-clock time in a non-UTC zone (#2309)", async () => {
+    const user = await seedUser();
+    // 09:00 picked in Lisbon; in July that is 08:00 UTC. The pre-fix server
+    // read 09:00 on its UTC clock and missed this tick entirely.
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime: "09:00", digestTimezone: "Europe/Lisbon" },
+    });
+    await seedEvent(user.id, futureEvent);
+
+    const result = await processOrganizerDigests(new Date("2026-07-15T08:00:00Z"));
+
+    expect(result.sent).toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not deliver before the chosen time (#2309)", async () => {
+    const user = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime: "09:00", digestTimezone: "UTC" },
+    });
+    await seedEvent(user.id, futureEvent);
+
+    // The old symmetric ±30min window claimed this tick and delivered ~08:30.
+    const result = await processOrganizerDigests(new Date("2026-01-15T08:35:00Z"));
+
+    expect(result.sent).toHaveLength(0);
+    expect(mockSendPush).not.toHaveBeenCalled();
+  });
+
+  it("sends once across the midnight wrap, not once per calendar day (#2309)", async () => {
+    const user = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime: "23:50", digestTimezone: "UTC" },
+    });
+    await seedEvent(user.id, futureEvent);
+
+    const beforeMidnight = await processOrganizerDigests(new Date("2026-01-15T23:55:00Z"));
+    // Same window, next calendar day: the claim is anchored at the 23:50
+    // window opening, so this tick must not send a second copy.
+    const afterMidnight = await processOrganizerDigests(new Date("2026-01-16T00:10:00Z"));
+
+    expect(beforeMidnight.sent).toContain(user.id);
+    expect(afterMidnight.sent).not.toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("a 00:10 choice fires after midnight, not the evening before (#2309)", async () => {
+    const user = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime: "00:10", digestTimezone: "UTC" },
+    });
+    await seedEvent(user.id, futureEvent);
+
+    const eveningBefore = await processOrganizerDigests(new Date("2026-01-15T23:55:00Z"));
+    const afterMidnight = await processOrganizerDigests(new Date("2026-01-16T00:10:00Z"));
+
+    expect(eveningBefore.sent).toHaveLength(0);
+    expect(afterMidnight.sent).toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the server zone for a stored zone Intl rejects (#2309)", async () => {
+    const user = await seedUser();
+    const now = new Date();
+    const digestTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime, digestTimezone: "Bogus/Zone" },
+    });
+    await seedEvent(user.id);
+
+    const result = await processOrganizerDigests();
+
+    expect(result.sent).toContain(user.id);
+  });
 });

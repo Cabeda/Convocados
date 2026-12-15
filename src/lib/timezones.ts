@@ -46,6 +46,29 @@ export const COMMON_TIMEZONES = [
 
 export type TimezoneValue = (typeof COMMON_TIMEZONES)[number]["value"];
 
+/** True when `Intl` accepts the value as an IANA timezone name. */
+export function isValidIanaTimezone(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Minutes since midnight on the wall clock in `timezone` (0–1439).
+ * An empty or unknown zone reads as UTC, matching `formatDateInTz` above —
+ * callers that mean "the server's zone" resolve that zone themselves first.
+ */
+export function wallClockMinutesInTimezone(date: Date, timezone: string): number {
+  const tz = isValidIanaTimezone(timezone) ? timezone : "UTC";
+  const local = toDateTimeLocalValue(date, tz);
+  const [hour, minute] = local.slice(11).split(":").map(Number);
+  return hour * 60 + minute;
+}
+
 /** Detect the user's local IANA timezone, falling back to UTC */
 export function detectTimezone(): string {
   try {

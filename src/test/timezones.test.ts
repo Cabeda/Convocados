@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatDateInTz, dateFormatTag, toDateTimeLocalValue, fromDateTimeLocalValue, detectTimezone } from "~/lib/timezones";
+import { formatDateInTz, dateFormatTag, toDateTimeLocalValue, fromDateTimeLocalValue, detectTimezone, isValidIanaTimezone, wallClockMinutesInTimezone } from "~/lib/timezones";
 
 describe("dateFormatTag", () => {
   it("resolves every app locale to its BCP-47 formatting tag", () => {
@@ -120,6 +120,43 @@ describe("toDateTimeLocalValue", () => {
     const winterUtc = new Date("2024-01-15T19:00:00Z");
     const result = toDateTimeLocalValue(winterUtc, "Europe/Lisbon");
     expect(result).toBe("2024-01-15T19:00");
+  });
+});
+
+describe("isValidIanaTimezone", () => {
+  it("accepts IANA names the digest zone field carries", () => {
+    expect(isValidIanaTimezone("Europe/Lisbon")).toBe(true);
+    expect(isValidIanaTimezone("UTC")).toBe(true);
+    expect(isValidIanaTimezone("America/New_York")).toBe(true);
+  });
+
+  it("rejects empty, unknown and non-string values", () => {
+    expect(isValidIanaTimezone("")).toBe(false);
+    expect(isValidIanaTimezone("Mars/Olympus_Mons")).toBe(false);
+    expect(isValidIanaTimezone(null)).toBe(false);
+    expect(isValidIanaTimezone(undefined)).toBe(false);
+    expect(isValidIanaTimezone(42)).toBe(false);
+  });
+});
+
+describe("wallClockMinutesInTimezone", () => {
+  // 2026-07-15T08:00Z is 09:00 in summer Lisbon (WEST, UTC+1) — the #2309 case.
+  const lisbonNineAm = new Date("2026-07-15T08:00:00Z");
+
+  it("reads the wall clock in the given zone, not the host zone", () => {
+    expect(wallClockMinutesInTimezone(lisbonNineAm, "Europe/Lisbon")).toBe(9 * 60);
+    expect(wallClockMinutesInTimezone(lisbonNineAm, "UTC")).toBe(8 * 60);
+    expect(wallClockMinutesInTimezone(lisbonNineAm, "America/New_York")).toBe(4 * 60);
+  });
+
+  it("falls back to UTC for an empty or unknown zone", () => {
+    expect(wallClockMinutesInTimezone(lisbonNineAm, "")).toBe(8 * 60);
+    expect(wallClockMinutesInTimezone(lisbonNineAm, "Bogus/Zone")).toBe(8 * 60);
+  });
+
+  it("is 0 at zoned midnight, never 1440", () => {
+    expect(wallClockMinutesInTimezone(new Date("2026-01-15T00:00:00Z"), "UTC")).toBe(0);
+    expect(wallClockMinutesInTimezone(new Date("2026-07-14T23:00:00Z"), "Europe/Lisbon")).toBe(0);
   });
 });
 

@@ -130,6 +130,18 @@ relevant section or dialog. Service worker `notificationclick` already opens the
 - Web event page gains `useEffect` for `action` query param routing.
 - Android `NotificationActionReceiver` extended with `ACTION_CONFIRM_PAYMENT`.
 
+## Amendment (2026-12-15, #2309): the digest time is read in the user's zone
+
+`digestTime` is a browser-local wall clock, so the zone it was picked in is
+stored beside it as `digestTimezone` (IANA, captured from the browser whenever
+the time is saved or digest mode is switched on) and the cron interprets the
+time in that zone. Rows written before the zone existed hold `null` and keep
+the old server-zone reading until the user next saves a summary time. The
+delivery window is [digestTime, digestTime + 30min) in that zone — opening at
+the chosen time rather than ±30min around it — computed circularly so it wraps
+midnight, and the once-a-day claim is anchored at the window's opening instant
+in the user's zone, so a window that crosses midnight still sends once.
+
 ## Amendment (2026-11-30): the first nudge is sent at game end and names the payer
 
 - Stage 1 no longer waits for the five-minute maintenance tick. The occurrence's `post_game` scheduled job (which runs at

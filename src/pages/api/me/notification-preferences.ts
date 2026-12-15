@@ -4,6 +4,7 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { DEFAULTS } from "~/lib/notificationPrefs.server";
 import type { NotificationPrefs } from "~/lib/notificationPrefs.server";
 import { createLogger } from "~/lib/logger.server";
+import { isValidIanaTimezone } from "~/lib/timezones";
 
 const log = createLogger("notification-prefs");
 
@@ -29,7 +30,7 @@ export const GET: APIRoute = async ({ request }) => {
     where: { userId: session.user.id },
   });
 
-  return Response.json(prefs ? preferencesPayload(prefs) : { ...DEFAULTS, digestTime: "09:00", userId: session.user.id });
+  return Response.json(prefs ? preferencesPayload(prefs) : { ...DEFAULTS, digestTime: "09:00", digestTimezone: null, userId: session.user.id });
 };
 
 /** PUT /api/me/notification-preferences — update notification preferences */
@@ -60,8 +61,21 @@ export const PUT: APIRoute = async ({ request }) => {
   if (digestTime !== undefined && (typeof digestTime !== "string" || !TIME_PATTERN.test(digestTime))) {
     return Response.json({ error: `Field "digestTime" must be HH:MM` }, { status: 400 });
   }
-  const timeData = typeof digestTime === "string" ? { digestTime } : {};
-  if (Object.keys(data).length === 0 && !digestTime) {
+  // digestTime is the user's wall clock; without its zone the server can only
+  // guess, which is the #2309 defect. A zone sent on its own is still a valid
+  // partial update (the client sends it together with the time it qualifies).
+  const digestTimezone = body.digestTimezone;
+  if (
+    digestTimezone !== undefined &&
+    !(typeof digestTimezone === "string" && digestTimezone.length <= 100 && isValidIanaTimezone(digestTimezone))
+  ) {
+    return Response.json({ error: `Field "digestTimezone" must be an IANA timezone` }, { status: 400 });
+  }
+  const timeData = {
+    ...(typeof digestTime === "string" ? { digestTime } : {}),
+    ...(typeof digestTimezone === "string" ? { digestTimezone } : {}),
+  };
+  if (Object.keys(data).length === 0 && Object.keys(timeData).length === 0) {
     return Response.json({ error: "No valid fields provided" }, { status: 400 });
   }
 
@@ -71,6 +85,6 @@ export const PUT: APIRoute = async ({ request }) => {
     update: { ...data, ...timeData },
   });
 
-  log.info({ userId: session.user.id, fields: [...Object.keys(data), ...(digestTime ? ["digestTime"] : [])] }, "Notification preferences updated");
+  log.info({ userId: session.user.id, fields: [...Object.keys(data), ...Object.keys(timeData)] }, "Notification preferences updated");
   return Response.json(preferencesPayload(prefs));
 };

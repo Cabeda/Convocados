@@ -5,6 +5,7 @@ import {
 } from "@mui/material";
 import NotificationsIcon from "@mui/icons-material/Notifications";
 import { useT } from "~/lib/useT";
+import { detectTimezone } from "~/lib/timezones";
 import { DEFAULTS } from "~/lib/notificationPrefsDefaults";
 import { DevicePushSection } from "~/components/DevicePushSection";
 import { apiRequest } from "~/lib/api/client";
@@ -18,6 +19,10 @@ export function NotificationSettingsSection() {
   // The last value the server acknowledged. The edited value lives in
   // `digestTime`, so comparing against it would always be a no-op.
   const [savedDigestTime, setSavedDigestTime] = useState("09:00");
+  // The zone the saved digestTime is expressed in, as the server last
+  // acknowledged it. digestTime is this browser's wall clock, so the zone it
+  // was picked in has to travel with it or the server reads it as its own time.
+  const [savedDigestTimezone, setSavedDigestTimezone] = useState<string | null>(null);
   const [savingDigestTime, setSavingDigestTime] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -35,6 +40,9 @@ export function NotificationSettingsSection() {
           setDigestTime(body.digestTime);
           setSavedDigestTime(body.digestTime);
         }
+        if (typeof body.digestTimezone === "string") {
+          setSavedDigestTimezone(body.digestTimezone);
+        }
         setPrefs(merged);
       })
       .catch(() => {})
@@ -47,9 +55,20 @@ export function NotificationSettingsSection() {
     setPrefs(updated);
     setSaving(true);
     try {
-      await apiRequest("PUT /api/me/notification-preferences", {
-        body: { [field]: newValue },
-      });
+      // Switching the digest on captures the zone even if the user never
+      // touches the time field — otherwise the default 09:00 is read on the
+      // server's clock. Toggling anything else leaves both digest fields be.
+      if (field === "digestMode" && newValue) {
+        const digestTimezone = detectTimezone();
+        await apiRequest("PUT /api/me/notification-preferences", {
+          body: { digestMode: true, digestTimezone },
+        });
+        setSavedDigestTimezone(digestTimezone);
+      } else {
+        await apiRequest("PUT /api/me/notification-preferences", {
+          body: { [field]: newValue },
+        });
+      }
       setSnackbar(t("notificationsSaved"));
     } catch {
       setPrefs(prefs);
@@ -60,12 +79,16 @@ export function NotificationSettingsSection() {
   };
 
   const saveDigestTime = async (value: string) => {
-    if (value === savedDigestTime) return;
+    // The zone travels with the time: re-saving the same wall clock from a
+    // new zone (travel, a second device) must still update where it applies.
+    const digestTimezone = detectTimezone();
+    if (value === savedDigestTime && digestTimezone === savedDigestTimezone) return;
     const previous = savedDigestTime;
     setSavingDigestTime(true);
     try {
-      await apiRequest("PUT /api/me/notification-preferences", { body: { digestTime: value } });
+      await apiRequest("PUT /api/me/notification-preferences", { body: { digestTime: value, digestTimezone } });
       setSavedDigestTime(value);
+      setSavedDigestTimezone(digestTimezone);
       setSnackbar(t("notificationsSaved"));
     } catch {
       setDigestTime(previous);

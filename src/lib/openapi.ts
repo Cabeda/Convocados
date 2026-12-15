@@ -59,13 +59,14 @@ const notificationPreferenceToggleNames = [
 const notificationPreferencesResponseSchema = {
   type: "object",
   // Both branches always answer the digest pair (a stored row, or the column default).
-  required: ["userId", ...notificationPreferenceToggleNames, "digestMode", "digestTime"],
+  required: ["userId", ...notificationPreferenceToggleNames, "digestMode", "digestTime", "digestTimezone"],
   properties: {
     id: { type: "string" },
     userId: { type: "string" },
     ...Object.fromEntries(notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }])),
     digestMode: { type: "boolean" },
     digestTime: { type: "string" },
+    digestTimezone: { type: ["string", "null"] },
     createdAt: { type: "string" },
     updatedAt: { type: "string" },
   },
@@ -2289,7 +2290,8 @@ export const openApiSpec = {
                     notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }]),
                   ),
                   digestMode: { type: "boolean" },
-                  digestTime: { type: "string", description: "Digest time, HH:MM" },
+                  digestTime: { type: "string", description: "Digest time, HH:MM wall clock in digestTimezone" },
+                  digestTimezone: { type: "string", description: "IANA timezone digestTime is expressed in, e.g. Europe/Lisbon" },
                 },
               },
             },

@@ -127,6 +127,7 @@ describe("GET /api/me/notification-preferences", () => {
     expect(body.reminder1h).toBe(false);
     expect(body.digestMode).toBe(false);
     expect(body.digestTime).toBe("09:00");
+    expect(body.digestTimezone).toBeNull();
   });
 
   it("returns stored preferences when they exist", async () => {
@@ -269,6 +270,44 @@ describe("PUT /api/me/notification-preferences", () => {
       const res = await PUT(putCtx({ digestTime }));
       expect(res.status, `digestTime=${digestTime}`).toBe(400);
     }
+  });
+
+  // #2309: digestTime is a wall clock; the zone it was picked in is stored
+  // with it so the cron does not read it on the server's clock.
+  it("stores digestTimezone alongside digestTime", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    const res = await PUT(putCtx({ digestMode: true, digestTime: "09:00", digestTimezone: "Europe/Lisbon" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.digestTime).toBe("09:00");
+    expect(body.digestTimezone).toBe("Europe/Lisbon");
+    const stored = await testPrisma.notificationPreferences.findUnique({ where: { userId: user.id } });
+    expect(stored!.digestTimezone).toBe("Europe/Lisbon");
+  });
+
+  it("rejects a digestTimezone that is not an IANA timezone", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    for (const digestTimezone of ["Mars/Olympus_Mons", "", 42]) {
+      const res = await PUT(putCtx({ digestTime: "09:00", digestTimezone }));
+      expect(res.status, `digestTimezone=${digestTimezone}`).toBe(400);
+    }
+  });
+
+  it("accepts digestTimezone on its own and preserves it across later partial updates", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    const first = await PUT(putCtx({ digestTimezone: "Europe/Lisbon" }));
+    expect(first.status).toBe(200);
+
+    // A later write that does not mention the zone (e.g. an Android boolean
+    // toggle) must leave it alone, not reset the digest to the server zone.
+    const second = await PUT(putCtx({ digestTime: "18:30", pushEnabled: false }));
+    expect(second.status).toBe(200);
+    const stored = await testPrisma.notificationPreferences.findUnique({ where: { userId: user.id } });
+    expect(stored!.digestTime).toBe("18:30");
+    expect(stored!.digestTimezone).toBe("Europe/Lisbon");
   });
 });
 

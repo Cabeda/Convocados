@@ -360,7 +360,7 @@ Tracked per (Event, Player) pair. Distinct from `paymentEnforcementLevel` (join-
 _Avoid_: payment escalation ladder, dunning
 
 ## Organizer Digest
-A daily summary notification replacing real-time Tier 2 pushes for event Owners/Admins who opt in (`digestMode`, default off). Fires at a configurable time (`digestTime`, default "09:00") the day before the game.
+A daily summary notification replacing real-time Tier 2 pushes for event Owners/Admins who opt in (`digestMode`, default off). Fires at a configurable wall-clock time (`digestTime`, default "09:00", read in the user's stored `digestTimezone`) the day before the game.
 
 Contents: attendance count, open spots, pending payments, actions needed (e.g., confirm self-reported payments).
 
