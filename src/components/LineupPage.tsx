@@ -130,6 +130,12 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const removal = useRosterRemoval({
     eventId, players: event?.players ?? [], setEvent, refetch, beginWrite, perms, notify: setToast,
   });
+  // Exactly one Undo survives: installing an order Undo (swap or reset) dismisses a live
+  // removal Undo, mirroring how a removal dismisses the order Undo.
+  const offerOrderUndo = (ids: string[], message: string) => {
+    removal.dismissUndo();
+    setOrderUndo({ ids, message });
+  };
 
   // Requests go out one after the other, in the order they were tapped, so the last tap is the one that stands.
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -175,7 +181,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           // The reset has landed: offer its Undo from the snapshot already captured, before any
           // confirmatory read. A failed or players-less read after this point must not turn the
           // successful reset into a save error and discard the Undo the dialog promised.
-          if (orderUndoVersionRef.current === op.version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
+          if (orderUndoVersionRef.current === op.version) offerOrderUndo(previous, t("ngOrderReset"));
           try {
             const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
             if (!data.locked && data.players) confirmedOrderRef.current = data.players.map((p) => p.id);
@@ -189,7 +195,11 @@ export default function LineupPage({ eventId }: { eventId: string }) {
         // during that save is invisible here until this read. Reading it at run time covers a
         // restore, a swap and a move alike — never the pre-refetch order.
         const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
-        if (!data.locked && data.players) confirmedOrderRef.current = data.players.map((p) => p.id);
+        // A read that gives no usable roster is a failed save like a GET error: never build a
+        // PUT on the stale confirmed order. The catch alerts in plain words and the tail
+        // refetch settles the list on the server's roster.
+        if (data.locked || !data.players) throw new Error("No current roster to order against");
+        confirmedOrderRef.current = data.players.map((p) => p.id);
         const base = [...confirmedOrderRef.current];
         const previous = [...base];
         const ids = applyOrderOp(base, op);
@@ -203,7 +213,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
         await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
         confirmedOrderRef.current = ids;
         if (op.kind === "swap" && orderUndoVersionRef.current === op.version) {
-          setOrderUndo({ ids: previous, message: t("ngOrderSwapped") });
+          offerOrderUndo(previous, t("ngOrderSwapped"));
         }
       } catch {
         setError(t("ngManageError"));

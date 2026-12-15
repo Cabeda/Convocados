@@ -369,6 +369,67 @@ describe("Manage lineup — swap, and Undo", () => {
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
   });
 
+  it("dismisses a removal Undo when a later swap saves, so only one Undo is live", async () => {
+    const user = userEvent.setup();
+    const undo = { name: "Ana", order: 0, userId: null, removedAt: Date.now() };
+    renderPage({}, (s) => {
+      onExactPut(s);
+      s.on("DELETE", "/players", (c) => {
+        s.state.event.players = s.state.event.players.filter((p: Row) => p.id !== c.body?.playerId);
+        return { ok: true, undo };
+      });
+      s.on("POST", "/undo-remove", () => ({ ok: true }));
+    });
+    await user.click(await screen.findByRole("button", { name: "Remove Ana" }));
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Ana removed");
+    await user.click(screen.getByRole("button", { name: "Swap Beto with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "c", "b"] });
+    await waitFor(() => expect(screen.getAllByTestId("undo-toast")).toHaveLength(1));
+    const toast = screen.getByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Players swapped");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["b", "c", "d"] });
+    expect(server.sent("POST", "/undo-remove")).toHaveLength(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(rosterOrder()).toEqual(["Beto", "Cris", "Duda"]));
+  });
+
+  it("dismisses a removal Undo when a later reset saves, so only one Undo is live", async () => {
+    const user = userEvent.setup();
+    const undo = { name: "Ana", order: 0, userId: null, removedAt: Date.now() };
+    renderPage({}, (s) => {
+      onExactPut(s);
+      s.on("DELETE", "/players", (c) => {
+        s.state.event.players = s.state.event.players.filter((p: Row) => p.id !== c.body?.playerId);
+        return { ok: true, undo };
+      });
+      s.on("POST", "/reset-player-order", () => {
+        const byId = new Map(s.state.event.players.map((p: Row) => [p.id, p]));
+        s.state.event.players = players.map((p) => byId.get(p.id)).filter((p): p is Row => !!p);
+        return { ok: true };
+      });
+      s.on("POST", "/undo-remove", () => ({ ok: true }));
+    });
+    await user.click(await screen.findByRole("button", { name: "Remove Ana" }));
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Ana removed");
+    await user.click(screen.getByRole("button", { name: "Move Cris up" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["c", "b", "d"] });
+    await user.click(screen.getByRole("button", { name: "Reset order to sign-up order" }));
+    await user.click(await screen.findByRole("button", { name: "Reset order" }));
+    await waitFor(() => expect(screen.getAllByTestId("undo-toast")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("undo-toast")).toHaveTextContent("Order reset"));
+    await user.click(within(screen.getByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["c", "b", "d"] });
+    expect(server.sent("POST", "/undo-remove")).toHaveLength(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps the swap Undo usable when a refetch adds a player, and does not drop the new player", async () => {
     const user = userEvent.setup();
     const eva: Row = { id: "e", name: "Eva", userId: null };
@@ -612,6 +673,69 @@ describe("Manage lineup — swap, and Undo", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
     expect(server.sent("PUT", "/reorder-players")).toHaveLength(0);
     await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Duda"]));
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+  });
+
+  it("sends no PUT when a queued swap's fresh read has no players", async () => {
+    const user = userEvent.setup();
+    let releasePatch!: () => void;
+    const patchGate = new Promise<void>((r) => { releasePatch = r; });
+    let armed = false;
+    let reads = 0;
+    renderPage({ positionsEnabled: true }, (s) => {
+      onExactPut(s);
+      s.on("PATCH", "/players", async () => {
+        await patchGate;
+        s.state.event.players = s.state.event.players.filter((p: Row) => p.id !== "c");
+        armed = true;
+        return { ok: true };
+      });
+      // Read 1 after the PATCH is its (discarded) tail refetch; read 2 is the swap's pre-write read.
+      s.on("GET", "/api/events/evt-1", () => {
+        if (armed) { reads += 1; if (reads === 2) return { ...s.state.event, players: undefined }; }
+        return s.state.event;
+      });
+    });
+    await user.click(await screen.findByLabelText(/Position: Ana/));
+    await user.click(await screen.findByRole("option", { name: "Goalkeeper" }));
+    await waitFor(() => expect(server.sent("PATCH", "/players")).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Cris" }));
+    releasePatch();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    expect(server.sent("PUT", "/reorder-players")).toHaveLength(0);
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Duda"]));
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+  });
+
+  it("sends no PUT when a queued swap's fresh read is locked, so a concurrent reorder stands", async () => {
+    const user = userEvent.setup();
+    let releasePatch!: () => void;
+    const patchGate = new Promise<void>((r) => { releasePatch = r; });
+    let armed = false;
+    let reads = 0;
+    renderPage({ positionsEnabled: true }, (s) => {
+      onExactPut(s);
+      s.on("PATCH", "/players", async () => {
+        await patchGate;
+        applyOrder(s, ["d", "c", "b", "a"]);
+        armed = true;
+        return { ok: true };
+      });
+      s.on("GET", "/api/events/evt-1", () => {
+        if (armed) { reads += 1; if (reads === 2) return { ...s.state.event, locked: true }; }
+        return s.state.event;
+      });
+    });
+    await user.click(await screen.findByLabelText(/Position: Ana/));
+    await user.click(await screen.findByRole("option", { name: "Goalkeeper" }));
+    await waitFor(() => expect(server.sent("PATCH", "/players")).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Cris" }));
+    releasePatch();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    expect(server.sent("PUT", "/reorder-players")).toHaveLength(0);
+    await waitFor(() => expect(rosterOrder()).toEqual(["Duda", "Cris", "Beto", "Ana"]));
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
   });
 
