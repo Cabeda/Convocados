@@ -117,6 +117,93 @@ describe("processPaymentEscalation", () => {
     );
   });
 
+  it("fires one payment_nudge webhook per event stage, not one per debtor", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const event = await seedPastEvent(owner.id, 1);
+    const debtors = await Promise.all(
+      Array.from({ length: 9 }, (_, i) => seedUser({ name: `Debtor ${i}` })),
+    );
+    for (let i = 0; i < debtors.length; i++) {
+      await seedOwedPayment(event.id, `Debtor ${i}`, 5, "pending", debtors[i].id);
+    }
+
+    const result = await processPaymentEscalation();
+
+    expect(result.stage1Sent).toHaveLength(9);
+    expect(mockSendPush).toHaveBeenCalledTimes(9);
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0][2]).toMatchObject({ stage: 1, amountCents: 4500, currency: "EUR" });
+    expect(nudges[0][2]).not.toHaveProperty("playerName");
+  });
+
+  it("lists all nudged debtors once when showDebtorNames is enabled", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const debtorA = await seedUser({ name: "Debtor A" });
+    const debtorB = await seedUser({ name: "Debtor B" });
+    const event = await seedPastEvent(owner.id, 1);
+    await prisma.event.update({ where: { id: event.id }, data: { showDebtorNames: true } });
+    await seedOwedPayment(event.id, "Debtor A", 5, "pending", debtorA.id);
+    await seedOwedPayment(event.id, "Debtor B", 5, "pending", debtorB.id);
+
+    await processPaymentEscalation();
+
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0][2]).toMatchObject({ amountCents: 1000, playerNames: ["Debtor A", "Debtor B"] });
+    expect(nudges[0][2]).not.toHaveProperty("playerName");
+  });
+
+  it("flushes already-nudged debtors' webhook when a later debtor errors", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const debtorA = await seedUser({ name: "Debtor A" });
+    const debtorB = await seedUser({ name: "Debtor B" });
+    const event = await seedPastEvent(owner.id, 1);
+    await seedOwedPayment(event.id, "Debtor A", 5, "pending", debtorA.id);
+    await seedOwedPayment(event.id, "Debtor B", 5, "pending", debtorB.id);
+    mockSendPush.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("push failed"));
+
+    await expect(processPaymentEscalation()).rejects.toThrow("push failed");
+
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0][2]).toMatchObject({ stage: 1, amountCents: 500 });
+  });
+
+  it("batches only genuine pending debtors when another has self-reported", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const pendingDebtor = await seedUser({ name: "Pending" });
+    const sentDebtor = await seedUser({ name: "Sent" });
+    const event = await seedPastEvent(owner.id, 1);
+    await prisma.event.update({ where: { id: event.id }, data: { showDebtorNames: true } });
+    await seedOwedPayment(event.id, "Pending", 5, "pending", pendingDebtor.id);
+    await seedOwedPayment(event.id, "Sent", 5, "sent", sentDebtor.id);
+
+    await processPaymentEscalation();
+
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0][2]).toMatchObject({ amountCents: 500, playerName: "Pending" });
+    expect(JSON.stringify(nudges[0][2])).not.toContain("Sent");
+  });
+
+  it("groups mixed stages into one webhook per stage", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const stage1Debtor = await seedUser({ name: "Stage1" });
+    const stage2Debtor = await seedUser({ name: "Stage2" });
+    const event = await seedPastEvent(owner.id, 50);
+    await seedOwedPayment(event.id, "Stage1", 5, "pending", stage1Debtor.id);
+    await seedOwedPayment(event.id, "Stage2", 5, "pending", stage2Debtor.id);
+    await prisma.paymentNudgeStage.create({
+      data: { eventId: event.id, userId: stage2Debtor.id, stage: 1, lastSentAt: new Date(Date.now() - 49 * 3600_000) },
+    });
+
+    await processPaymentEscalation();
+
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges.map((call) => call[2].stage).sort()).toEqual([1, 2]);
+  });
+
   it("sends stage 2 follow-up after 48h", async () => {
     const owner = await seedUser({ name: "Owner" });
     const debtor = await seedUser({ name: "Debtor" });

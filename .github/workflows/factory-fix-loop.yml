@@ -108,9 +108,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
         with:
-          ref: v1.19.0
+          ref: v1.20.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -217,9 +217,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
         with:
-          ref: v1.19.0
+          ref: v1.20.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -322,9 +322,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
         with:
-          ref: v1.19.0
+          ref: v1.20.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -350,7 +350,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -524,9 +524,9 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
         with:
-          ref: v1.19.0
+          ref: v1.20.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -535,7 +535,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -574,51 +574,54 @@ jobs:
               slug="$(printf '%s' "$title" | sha256sum | cut -c1-12)"
               blocker=""
               list_known=0
-              for attempt in 1 2; do
+              for attempt in 1 2 3; do
                 if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
-                  list_known=1
-                  break
+                  if [ -n "$blocker" ]; then
+                    list_known=1
+                    break
+                  fi
+                  # Successful but empty: could be search lag from a previous
+                  # round's landed create. Re-check with backoff before
+                  # believing the slug is absent.
+                  if [ "$attempt" = 3 ]; then
+                    list_known=1
+                    break
+                  fi
+                  sleep "$((attempt * 2))"
+                else
+                  blocker=""
+                  [ "$attempt" = 3 ] || sleep 2
                 fi
-                blocker=""
-                [ "$attempt" = 2 ] || sleep 2
               done
               if [ "$list_known" = 0 ]; then
-                echo "::error title=Blocker lookup failed::gh issue list failed after 2 attempts; refusing to file a possible duplicate"
+                echo "::error title=Blocker lookup failed::gh issue list failed after 3 attempts; refusing to file a possible duplicate"
                 cat "$HANDOFF_DIR/blocker-list.err" >&2 || true
                 exit 1
               fi
               if [ -z "$blocker" ]; then
                 { head -c 10000 "$HANDOFF_DIR/blocker.md"; echo; echo "<!-- factory:blocker:$slug -->"; } > "$HANDOFF_DIR/blocker-issue.md"
                 url=""
-                for attempt in 1 2; do
-                  if [ "$attempt" = 2 ]; then
-                    # Search indexing can lag a just-created Issue; re-list
-                    # once more after backoff before risking a duplicate create.
-                    sleep 2
+                if ! url="$(timeout 30s gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"; then
+                  url=""
+                  # Ambiguous failure: the Issue may exist server-side, and
+                  # search indexing can lag it for several seconds. Re-list by
+                  # slug with backoff; never issue a second create.
+                  for relist in 1 2 3; do
+                    sleep "$((relist * 2))"
                     if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
                       if [ -n "$blocker" ]; then break; fi
                     else
                       blocker=""
                     fi
+                  done
+                  if [ -z "$blocker" ]; then
+                    echo "::error title=Blocker create failed::gh issue create failed and slug re-lists found nothing; refusing a duplicate"
+                    exit 1
                   fi
-                  if url="$(timeout 30s gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"; then
-                    break
-                  fi
-                  url=""
-                  sleep 2
-                  # Ambiguous failure: the Issue may exist server-side. Re-list
-                  # by slug before retrying so a retry never duplicates it
-                  # (best-effort: search indexing can lag a just-created Issue).
-                  if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
-                    if [ -n "$blocker" ]; then break; fi
-                  else
-                    blocker=""
-                  fi
-                  [ "$attempt" = 2 ] || sleep 2
-                done
+                fi
                 if [ -z "$blocker" ]; then blocker="$(printf '%s' "$url" | grep -o '[0-9]*$' || true)"; fi
                 if [ -z "$blocker" ]; then
-                  echo "::error title=Blocker create failed::gh issue create failed after 2 attempts and slug re-list found nothing"
+                  echo "::error title=Blocker create failed::created blocker number could not be read; refusing to park"
                   exit 1
                 fi
               fi
@@ -633,8 +636,10 @@ jobs:
                 echo "::warning title=Owner lookup empty::config owner was empty; falling back to the repository owner"
               fi
               mention="${owner:+@$owner }"
-              ready_label="$(printf '%s' "${FACTORY_READY_LABEL:-ready-for-agent}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-              blocked_label="$(printf '%s' "${FACTORY_BLOCKED_LABEL:-factory:blocked}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              ready_label="$(printf '%s' "${FACTORY_READY_LABEL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -n "$ready_label" ] || ready_label="ready-for-agent"
+              blocked_label="$(printf '%s' "${FACTORY_BLOCKED_LABEL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -n "$blocked_label" ] || blocked_label="factory:blocked"
               # A blocker the picker can already see drains on its own. Mirror
               # admission.ts: it also skips an Issue carrying a waiting label,
               # even when that Issue is offered (ready), so the park would stall.
@@ -709,14 +714,14 @@ jobs:
             # model provider's balance). With a round left, leave the Change
             # pickable so the next scheduled round retries it — the budget, not
             # this branch, is what ends the loop.
-            kind="$(HANDOFF_DIR="$HANDOFF_DIR" node --input-type=module -e '
+            kind="$(HANDOFF_DIR="$HANDOFF_DIR" timeout 30s node --input-type=module -e '
               import {readFileSync} from "node:fs";
               import {blockKind} from "./scripts/factory/block-report.ts";
               const dir = process.env.HANDOFF_DIR;
               const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
               console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")));
             ')"
-            if [ "$kind" = "technical" ] && node scripts/factory/attempt.ts "$PR" review > /dev/null; then
+            if [ "$kind" = "technical" ] && timeout 30s node scripts/factory/attempt.ts "$PR" review > /dev/null; then
               {
                 echo "<!-- factory:retry -->"
                 echo "**Round failed mechanically; retrying.** It did not finish, so nothing was published and the review is unanswered. The Attempt it spent is recorded; the next scheduled round picks the Change up again."
@@ -729,7 +734,7 @@ jobs:
             fi
             timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
             BLOCK_FACTS="$(timeout 30s gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,mergeable --jq '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable' 2>/dev/null || true)"
-            BLOCK_FACTS="$BLOCK_FACTS" node --input-type=module -e '
+            BLOCK_FACTS="$BLOCK_FACTS" timeout 30s node --input-type=module -e '
               import {readFileSync, writeFileSync} from "node:fs";
               import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";
               import {loadConfig} from "./scripts/factory/config.mjs";
