@@ -22,7 +22,7 @@ describe("backlog triage publisher", () => {
         "esac",
       ].join("\n"), { mode: 0o755 });
       chmodSync(join(dir, "gh"), 0o755);
-      const run = (issues: object, readyLabel = " custom-ready ") => {
+      const run = (issues: object, readyLabel = " custom-ready ", blockedLabel = "") => {
         writeFileSync(log, "");
         const result = spawnSync(process.execPath, [join(repoRoot, "scripts/factory/triage.ts")], {
           cwd: repoRoot,
@@ -34,6 +34,7 @@ describe("backlog triage publisher", () => {
             // (trim-then-default); an env-or-default revert posts the padded
             // name and fails to skip an already custom-ready issue.
             FACTORY_READY_LABEL: readyLabel,
+            FACTORY_BLOCKED_LABEL: blockedLabel,
             ISSUES: JSON.stringify(issues),
             COMMENTS: JSON.stringify([{ user: { login: "Cabeda" }, body: "<!-- factory:triage:ready -->" }]),
           },
@@ -61,6 +62,17 @@ describe("backlog triage publisher", () => {
       expect(whitespaceSkipped.result.status).toBe(0);
       expect(whitespaceSkipped.calls).not.toContain("/comments?per_page=");
       expect(whitespaceSkipped.calls).not.toContain("POST");
+
+      // Blocked label resolves through blockedLabel(): padded custom holds,
+      // whitespace-only falls back to the default hold.
+      const paddedBlocked = run([{ number: 88, labels: [{ name: "custom:blocked" }] }], " custom-ready ", " custom:blocked ");
+      expect(paddedBlocked.result.status).toBe(0);
+      expect(paddedBlocked.calls).not.toContain("/comments?per_page=");
+      expect(paddedBlocked.calls).not.toContain("POST");
+      const whitespaceBlocked = run([{ number: 88, labels: [{ name: "factory:blocked" }] }], " custom-ready ", "   ");
+      expect(whitespaceBlocked.result.status).toBe(0);
+      expect(whitespaceBlocked.calls).not.toContain("/comments?per_page=");
+      expect(whitespaceBlocked.calls).not.toContain("POST");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

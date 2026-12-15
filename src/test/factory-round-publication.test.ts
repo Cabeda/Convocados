@@ -111,7 +111,7 @@ describe("repair publication follows validated work", () => {
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
-    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean; initialLagLists?: number;
+    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean; initialLagLists?: number; emptyCreate?: boolean;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -125,6 +125,7 @@ describe("repair publication follows validated work", () => {
     // blockKind arguments or a broken import path the fakes would hide.
     expect(step.run).toContain('import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)');
     expect(step.run).toContain('import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"');
+    expect(step.run).toContain("waitingOnHumanLabels()");
     expect(step.run).toContain('import {readFileSync} from "node:fs";');
     expect(step.run).toContain('import {blockKind} from "./scripts/factory/block-report.ts";');
     expect(step.run).toContain('import {readFileSync, writeFileSync} from "node:fs";');
@@ -192,7 +193,7 @@ if (args[0] === "issue" && args[1] === "list") {
     process.stderr.write("create timed out after landing\\n");
     process.exit(1);
   }
-  console.log("https://github.invalid/owner/repo/issues/77");
+  console.log(fixture.emptyCreate ? "" : "https://github.invalid/owner/repo/issues/77");
 } else if (args[0] === "issue" && args[1] === "view") {
   if (fixture.hangView) setTimeout(() => {}, 5000);
   else {
@@ -309,6 +310,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               listLagAfterCreate: options.listLagAfterCreate ?? 0,
               failFirstRelistAfterCreate: options.failFirstRelistAfterCreate ?? false,
               initialLagLists: options.initialLagLists ?? 0,
+              emptyCreate: options.emptyCreate ?? false,
               hangComment: options.hangComment ?? false,
               hangCreate: options.hangCreate ?? false,
               existingBlocker: options.existingBlocker ?? null,
@@ -489,6 +491,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(escalatedRetry.failed).toBe(false);
     expect(escalatedRetry.edits).toBe(2);
     expect(escalatedRetry.labels).toEqual(["factory:blocked", "needs-human"]);
+    for (const call of escalatedRetry.calls.filter(call => call[0] === "pr" && call[1] === "edit")) {
+      expect(call).toEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked", "--add-label", "needs-human"]);
+    }
 
     const editDown = parkCase({ labels: [], failEditAlways: true, expectFailure: true });
     expect(editDown.failed).toBe(true);
@@ -499,6 +504,15 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(queuedRetry.failed).toBe(false);
     expect(queuedRetry.edits).toBe(2);
     expect(queuedRetry.labels).toEqual(["factory:blocked"]);
+    for (const call of queuedRetry.calls.filter(call => call[0] === "pr" && call[1] === "edit")) {
+      expect(call).toEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked"]);
+    }
+
+    const emptyCreate = parkCase({ labels: ["ready-for-agent"], emptyCreate: true, expectFailure: true });
+    expect(emptyCreate.failed).toBe(true);
+    expect(emptyCreate.comments).toEqual([]);
+    expect(emptyCreate.edits).toBe(0);
+    expect(emptyCreate.output).toContain("created blocker number could not be read");
 
     const commentHang = parkCase({ labels: [], hangComment: true, expectFailure: true });
     expect(commentHang.failed).toBe(true);
@@ -822,6 +836,11 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(commentHang.failed).toBe(true);
     expect(commentHang.comments).toEqual([]);
     expect(commentHang.edits).toBe(1);
+
+    const technicalCommentHang = retryCase({ hangComment: true });
+    expect(technicalCommentHang.failed).toBe(true);
+    expect(technicalCommentHang.comments).toEqual([]);
+    expect(technicalCommentHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[2] === "pr" && timeout[3] === "comment")).toBe(true);
 
     const editHang = retryCase({ kind: "decision", hangEdit: true });
     expect(editHang.failed).toBe(true);

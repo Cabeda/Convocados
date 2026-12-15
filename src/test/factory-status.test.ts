@@ -184,6 +184,13 @@ describe("factory CLI entry points resolve the ready label through config", () =
       });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain("| Offered to factory | 1 |");
+      const whitespace = spawnCli(dir, "backlog-report.ts", {
+        FACTORY_READY_LABEL: "   ",
+        ISSUES_JSON: JSON.stringify([[{ number: 88, labels: [{ name: "ready-for-agent" }] }]]),
+        PULLS_JSON: JSON.stringify([[]]),
+      });
+      expect(whitespace.status, whitespace.stderr).toBe(0);
+      expect(whitespace.stdout).toContain("| Offered to factory | 1 |");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -205,6 +212,12 @@ describe("factory CLI entry points resolve the ready label through config", () =
       const recorded = readFileSync(calls, "utf8");
       expect(recorded).toContain("issue list --repo Cabeda/Convocados --state open --label custom-ready");
       expect(recorded).not.toContain("--label  custom-ready");
+      writeFileSync(calls, "");
+      const whitespace = spawnCli(dir, "status.ts", {
+        CALLS: calls, FACTORY_READY_LABEL: "   ",
+      });
+      expect(whitespace.status, whitespace.stderr).toBe(0);
+      expect(readFileSync(calls, "utf8")).toContain("--label ready-for-agent");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
