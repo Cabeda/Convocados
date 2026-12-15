@@ -932,6 +932,21 @@ describe("owner decision controller CLI", () => {
     } finally { ownerResume.cleanup(); }
   });
 
+  it("continues a multi-target sweep past a deleted blocker", () => {
+    const f = fixture("stranger", "No decision yet", {
+      notified: false, presetLabels: ["factory:blocked"], blockerIssueState: "deleted",
+      extraComments: [{
+        body: "<!-- factory:blocked-by:#44 -->\nParked on a deleted blocker.",
+        login: "convocarados-factory[bot]", created_at: "2026-12-05T09:59:58Z",
+      }],
+    });
+    try {
+      expect(f.run("")).toContain("resumed=false");
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:decision:"))).toBe(false);
+      expect(f.state().comments["8"].some(c => c.body.includes("factory:decision:501"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
   it("posts a fresh unblocked ack after an earlier park cycle for the same blocker", () => {
     const f = fixture("convocarados-factory[bot]", "parked", {
       parked: "closed", notified: false,
