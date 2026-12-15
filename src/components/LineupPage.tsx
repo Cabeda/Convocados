@@ -31,8 +31,14 @@ function applyOrderOp(base: string[], op: OrderOp): string[] | null {
   const ids = [...base];
   if (op.kind === "move") {
     const from = ids.indexOf(op.playerId);
-    const to = "by" in op.target ? from + op.target.by : op.target.to;
-    if (from < 0 || to < 0 || to >= ids.length || to === from) return null;
+    if (from < 0) return null;
+    // A drag names an absolute place: if the roster shrank since the drop, the same drag now
+    // lands at the new last row instead of evaporating. An arrow move stays a one-step move,
+    // so at the edge (only reachable here through a shrink) it remains a no-op.
+    const to = "by" in op.target
+      ? from + op.target.by
+      : Math.min(Math.max(op.target.to, 0), ids.length - 1);
+    if (to < 0 || to >= ids.length || to === from) return null;
     ids.splice(to, 0, ...ids.splice(from, 1));
     return ids;
   }
@@ -171,16 +177,22 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           if (orderUndoVersionRef.current === op.version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
           return;
         }
-        if (op.kind === "set") {
-          // A restore must name the roster the server has now: the refetch that would
-          // have brought it here is skipped while this write is queued.
-          const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
-          if (!data.locked && data.players) confirmedOrderRef.current = data.players.map((p) => p.id);
-        }
-        const base = op.kind === "set" ? [...confirmedOrderRef.current] : confirmedOrderRef.current.filter((id) => orderRef.current.includes(id));
+        // Every queued order write must name the roster the server has now: the refetch of an
+        // earlier save is skipped while this write is queued, so a player who joined or left
+        // during that save is invisible here until this read. Reading it at run time covers a
+        // restore, a swap and a move alike — never the pre-refetch order.
+        const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
+        if (!data.locked && data.players) confirmedOrderRef.current = data.players.map((p) => p.id);
+        const base = [...confirmedOrderRef.current];
         const previous = [...base];
         const ids = applyOrderOp(base, op);
-        if (!ids) return;
+        if (!ids) {
+          // Nothing was sent. Say so when the player who was tapped is still here but the
+          // swap's partner is gone; an actor who left, an arrow move already at the edge and
+          // a drag clamped onto its own place need no word — their intent is moot or met.
+          if (op.kind === "swap" && base.includes(op.playerId)) setError(t("ngManageError"));
+          return;
+        }
         await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
         confirmedOrderRef.current = ids;
         if (op.kind === "swap" && orderUndoVersionRef.current === op.version) {

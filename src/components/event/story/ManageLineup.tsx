@@ -66,7 +66,9 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
       {player.userId
         ? <PlayerAvatar userId={player.userId} name={player.name} image={player.image} size={24} clickable={false} />
         : <span title={t("anonymousPlayer")}><AnonymousPlayerIcon /></span>}
-      <Typography title={player.name} sx={{ flex: positionsEnabled ? "1 1 12rem" : "1 1 4rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...typo.caption }}>
+      <Typography title={player.name} sx={positionsEnabled
+        ? { flex: "1 1 12rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...typo.caption }
+        : { flex: "1 1 4rem", minWidth: 0, overflowWrap: "anywhere", ...typo.caption }}>
         {index < maxPlayers ? `${index + 1}. ` : `${index - maxPlayers + 1}. `}{player.name}
       </Typography>
       {positionsEnabled && (
