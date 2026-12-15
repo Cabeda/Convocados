@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; blockerIssueState?: "closed" | "open" | "deleted"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string; id?: number }>; runtimeSha?: string; attemptsPerTask?: number; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean; resumes?: Array<{ createdAt: string }> } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; blockerIssueState?: "closed" | "open" | "deleted"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string; id?: number }>; runtimeSha?: string; attemptsPerTask?: number; pullRequest?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean; resumes?: Array<{ createdAt: string }> } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -22,7 +22,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
     labelRegistry: ["factory:blocked", "needs-human", "scope:keep", "no-issue", "ready-for-agent"],
     issues: [
       ...[7, 8].map(number => ({
-        number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined,
+        number, state: options.state ?? "open", pull_request: options.ownerMerge || options.pullRequest ? {} : undefined,
         labels: options.presetLabels && number === 7
           ? options.presetLabels.map(name => ({ name }))
           : options.parked && number === 7
@@ -87,8 +87,15 @@ if (args.includes('DELETE')) {
   }
   issue.labels = issue.labels.filter(item => item.name !== label);
 } else if (args[0] === 'api') {
-  if (endpoint.includes('/pulls/')) result = { head: { sha: 'a'.repeat(40) } };
-  else if (endpoint.includes('issues?')) {
+  if (!args.includes('--method') && !(args.includes('--paginate') && args.includes('--slurp'))) {
+    process.stderr.write('HTTP 400 missing --paginate --slurp\\n'); process.exit(1);
+  }
+  if (endpoint.includes('/pulls/')) {
+    const prNumber = Number(endpoint.match(/pulls\\/(\\d+)/)?.[1]);
+    const prIssue = state.issues.find(issue => issue.number === prNumber);
+    if (!prIssue?.pull_request) { process.stderr.write('HTTP 404 not a pull request\\n'); process.exit(1); }
+    result = { head: { sha: 'a'.repeat(40) }, base: { ref: 'main' }, mergeable: 'MERGEABLE' };
+  } else if (endpoint.includes('issues?')) {
     const label = decodeURIComponent(endpoint.match(/labels=([^&]+)/)[1]);
     result = state.issues.filter(issue => issue.labels.some(item => item.name === label));
   } else if (endpoint.includes('/comments?')) result = state.comments[number];
@@ -1228,6 +1235,15 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("includes captured PR head/base/mergeable facts on a generic decision notice", () => {
+    const f = fixture("stranger", "No decision yet", { notified: false, pullRequest: true });
+    try {
+      f.run("7");
+      const notice = f.state().comments["7"].map(c => c.body).find(body => body.includes("factory:decision:501"));
+      expect(notice).toContain("State when this hold was posted: head aaaaaaa into main, mergeable=MERGEABLE");
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {
@@ -1458,7 +1474,7 @@ describe("owner decision controller CLI", () => {
       presetEvents: [
         { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
         { id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T09:30:00Z" },
-        { id: 504, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:30Z" },
+        { id: 504, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:02:00Z" },
       ],
       extraComments: [{ body: "<!-- factory:unblocked:44 -->\nBlocker closed.", login: roleLogin("janitor"), created_at: "2026-12-05T10:01:00Z" }],
     });

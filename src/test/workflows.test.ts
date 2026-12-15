@@ -964,7 +964,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // Doctor needs the branch and review signing key before the label check
     // can run: without them the setup check dies on missing context first.
     const setupDoc = parse(readFileSync(join(workflowsDir, "factory-setup.yml"), "utf8")) as unknown as {
-      jobs: { doctor: { steps: Array<{ name?: string; run?: string; if?: string; env?: Record<string, unknown> }> } };
+      jobs: { doctor: { steps: Array<{ name?: string; run?: string; if?: string; uses?: string; with?: Record<string, string>; env?: Record<string, unknown> }> } };
     };
     const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
     expect(doctorStep?.if, "doctor runs only for the reviewer role").toBe("matrix.role == 'reviewer'");
@@ -986,6 +986,21 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const withToken = runGate("x");
     expect(withToken.status, "a present OWNER_TOKEN passes the preflight").toBe(0);
     expect(withToken.stdout.trim()).toBe("");
+    const setupToken = setupDoc.jobs.doctor.steps.find(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"));
+    expect(setupToken?.with?.role, "setup mints each matrix leg's role").toBe("${{ matrix.role }}");
+    expect(setupToken?.with?.identities).toBe("${{ secrets.FACTORY_IDENTITIES }}");
+    expect(setupToken?.with?.["legacy-id"]).toBe("${{ vars.FACTORY_APP_ID }}");
+    expect(setupToken?.with?.["legacy-key"]).toBe("${{ secrets.FACTORY_APP_KEY }}");
+    const issueDoc = parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as unknown as {
+      jobs: Record<string, { steps?: Array<{ id?: string; if?: string; run?: string; env?: Record<string, unknown> }> }>;
+    };
+    const reserveStep = Object.values(issueDoc.jobs).flatMap(job => job.steps ?? []).find(step => step.id === "reserve");
+    expect(reserveStep?.if, "reserve runs only after an admitted decision").toBe("steps.admit.outputs.run == 'true'");
+    expect(reserveStep?.run).toContain("node scripts/factory/issue-attempt.ts");
+    expect(reserveStep?.env?.GH_TOKEN, "reserve uses the workflow token").toBe("${{ github.token }}");
+    expect(reserveStep?.env?.ISSUE, "reserve accepts event and workflow_dispatch issue targets").toBe("${{ github.event.issue.number || inputs.issue }}");
+    expect(reserveStep?.env?.FACTORY_ATTEMPTS_PER_TASK).toBe("${{ vars.FACTORY_ATTEMPTS_PER_TASK }}");
+    expect(reserveStep?.env?.FACTORY_ISSUES_PER_DAY).toBe("${{ vars.FACTORY_ISSUES_PER_DAY }}");
     expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
     // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
     // would make the doctor's separate-review-key check permanently green.

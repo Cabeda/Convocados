@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
 import { attemptWindowStart, issueAttemptsUsed, issueBudget, parseAttempt } from "../../scripts/factory/issue-attempt.ts";
@@ -45,11 +49,81 @@ describe("issue attempt ledger", () => {
     const limits = { attemptsPerTask: 100, issuesPerDay: 2 };
     const existing = { id: 1, body: record, user: { login: "github-actions[bot]" } };
     expect(issueBudget("59", record, owner, limits, [existing], [], janitor)).toBe("Attempt already reserved");
-    const marker = (runId: number) => ({ id: runId, body: `<!-- factory:issue-attempt:59:${runId}:1 -->`, user: { login: "github-actions[bot]" } });
+    const marker = (runId: number, issue = 59) => ({ id: runId, body: `<!-- factory:issue-attempt:${issue}:${runId}:1 -->`, user: { login: "github-actions[bot]" } });
     expect(issueBudget("59", record, owner, limits, [], [marker(1), marker(2)], janitor)).toBe("Daily issue budget exhausted");
+    expect(issueBudget("59", record, owner, limits, [], [marker(1), marker(2, 58)], janitor)).toBe("Daily issue budget exhausted");
     expect(issueBudget("59", record, owner, limits, [], [marker(1)], janitor)).toBeNull();
     const forged = { id: 99, body: "<!-- factory:issue-attempt:59:99:1 -->", user: { login: "outside-contributor" } };
     expect(issueBudget("59", record, owner, limits, [], [marker(1), forged], janitor)).toBeNull();
+  });
+
+  it("reserve CLI posts the reservation, emits run=true and uses the UTC day and janitor window", () => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-attempt-cli-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const callsPath = join(dir, "calls");
+      const output = join(dir, "output");
+      let history: unknown[] = [];
+      let today: unknown[] = [];
+      const state = join(dir, "state.json");
+      writeFileSync(join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+const endpoint = args.find(arg => arg.startsWith("repos/")) ?? "";
+if (args.includes("--method")) process.exit(0);
+const data = JSON.parse(fs.readFileSync(process.env.STATE, "utf8"));
+if (endpoint.includes("/issues/59/comments?")) process.stdout.write(JSON.stringify([data.history]));
+else if (endpoint.includes("/issues/comments?")) process.stdout.write(JSON.stringify([data.today]));
+else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exit(1); }
+`, { mode: 0o755 });
+      const run = () => {
+        writeFileSync(callsPath, "");
+        writeFileSync(output, "");
+        writeFileSync(state, JSON.stringify({ history, today }));
+        const result = spawnSync(process.execPath, ["scripts/factory/issue-attempt.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: callsPath, GITHUB_OUTPUT: output,
+            STATE: state, GITHUB_REPOSITORY: "owner/repo", ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2",
+          },
+        });
+        const calls = readFileSync(callsPath, "utf8").trim().split("\n").filter(Boolean)
+          .map(line => JSON.parse(line) as string[]);
+        return { result, calls, output: readFileSync(output, "utf8") };
+      };
+
+      const accepted = run();
+      expect(accepted.result.status, accepted.result.stderr).toBe(0);
+      expect(accepted.output).toBe("run=true\n");
+      expect(accepted.calls.some(args => args.includes("--method") && args.includes("POST") &&
+        args.includes("body=<!-- factory:issue-attempt:59:77:2 -->"))).toBe(true);
+      const todayCall = accepted.calls.find(args => args.some(arg => arg.includes("/issues/comments?")));
+      expect(todayCall?.some(arg => arg.includes(`since=${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`))).toBe(true);
+
+      history = Array.from({ length: 10 }, (_, index) => ({
+        id: index + 1, body: `<!-- factory:issue-attempt:59:1:${index + 1} -->`, user: { login: "github-actions[bot]" },
+      }));
+      const refused = run();
+      expect(refused.result.status, refused.result.stderr).toBe(0);
+      expect(refused.output).toBe("run=false\n");
+      expect(refused.result.stdout).toContain("Issue attempt budget exhausted");
+      expect(refused.calls.some(args => args.includes("POST"))).toBe(false);
+
+      history = [...history, {
+        id: 20,
+        body: `<!-- factory:technical-retry:1:${"a".repeat(40)}:0123456789abcdef -->\n<!-- factory:budget-build:${"a".repeat(40)} -->`,
+        user: { login: janitor },
+      }];
+      const renewed = run();
+      expect(renewed.result.status, renewed.result.stderr).toBe(0);
+      expect(renewed.output).toBe("run=true\n");
+      expect(renewed.calls.some(args => args.includes("POST"))).toBe(true);
+      today = [];
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("renews the attempt window on an owner resume or a janitor budget-build", () => {

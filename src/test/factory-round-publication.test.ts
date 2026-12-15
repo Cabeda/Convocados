@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,7 +113,7 @@ describe("repair publication follows validated work", () => {
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
     hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean; initialLagLists?: number; emptyCreate?: boolean; createOutput?: string;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
-    blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
+    blockerContent?: string | null; genericKind?: string; attemptFails?: boolean; omitReply?: boolean;
   }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
@@ -149,7 +149,7 @@ describe("repair publication follows validated work", () => {
       if (options.blockerContent !== null) {
         writeFileSync(path.join(caseDir, ".factory-handoff/blocker.md"), options.blockerContent ?? `${options.title ?? "Fix the E2E test"}\nDetails\n`);
       }
-      writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
+      if (!options.omitReply) writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
       const calls = path.join(caseDir, "calls.jsonl");
       const viewCount = path.join(caseDir, "views.count");
       writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
@@ -677,13 +677,51 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       .toBe(`${"A".repeat(10_000)}\n<!-- factory:blocker:${slugOf("A".repeat(200))} -->\n`);
   });
 
+  it("publishes the repaired body through the CLI and applies no-issue for a closing-free body", () => {
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-publish-cli-"));
+    try {
+      const bare = body().replace("Closes #7\n", "");
+      writeFileSync(path.join(caseDir, "pr-body.md"), bare);
+      const log = path.join(caseDir, "calls.jsonl");
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const head = "a".repeat(40);
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (args[0] === "pr" && args[1] === "view") {
+  console.log(JSON.stringify({ body: ${JSON.stringify(bare)}, headRefOid: ${JSON.stringify(head)} }));
+} else if (args[0] === "pr" && args[1] === "edit") {
+  // accepted
+} else {
+  process.stderr.write("unexpected: " + args.join(" ") + "\\n"); process.exit(1);
+}
+`, { mode: 0o755 });
+      const result = spawnSync(process.execPath, [path.join(root, "scripts/factory/round-publication.ts"), "publish-body"], {
+        cwd: root, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+          HANDOFF_DIR: caseDir,
+          REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head }),
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      expect(calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--body-file", path.join(caseDir, "pr-body.md")]);
+      expect(calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "no-issue"]);
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
   it("accepts the section headings in the casing the Change already uses", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
     const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean; hangEdit?: boolean; hangView?: boolean; hangKind?: boolean; hangNotice?: boolean; hangAttempt?: boolean }) => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean; hangEdit?: boolean; hangView?: boolean; hangKind?: boolean; hangNotice?: boolean; hangAttempt?: boolean; omitReply?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
     const start = publish.indexOf("# What failed decides who answers it");
@@ -697,7 +735,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       const bin = path.join(caseDir, "bin");
       mkdirSync(bin);
       mkdirSync(path.join(caseDir, ".factory-handoff"));
-      writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
+      if (!options.omitReply) writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
       const calls = path.join(caseDir, "calls.jsonl");
       writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
 const fs = require("node:fs");
@@ -894,6 +932,20 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(viewHang.comment).not.toContain("head abc1234");
     expect(viewHang.labels).toEqual(["needs-human"]);
     expect(viewHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[2] === "pr" && timeout[3] === "view")).toBe(true);
+  });
+  it("still posts comments and labels when reply.md is missing", () => {
+    const parked = parkCase({ labels: ["ready-for-agent"], omitReply: true });
+    expect(parked.failed).toBe(false);
+    expect(parked.comment).toContain("**Parked on an unrelated blocker.**");
+    expect(parked.labels).toEqual(["factory:blocked"]);
+    const retried = retryCase({ omitReply: true });
+    expect(retried.failed).toBe(false);
+    expect(retried.comment).toContain("<!-- factory:retry -->");
+    expect(retried.edits).toBe(0);
+    const decision = retryCase({ kind: "decision", omitReply: true });
+    expect(decision.failed).toBe(false);
+    expect(decision.comment).toContain("<!-- factory:block:decision -->");
+    expect(decision.labels).toEqual(["needs-human"]);
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

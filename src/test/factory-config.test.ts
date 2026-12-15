@@ -278,6 +278,41 @@ if (all.includes("/rules/branches/")) {
     }
   });
 
+  it("requires pull-request/update rules, the GitHub Actions CI check and no last-push deadlock", async () => {
+    const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
+    const bootstrap = {
+      ...config,
+      roles: { implementer: {}, reviewer: { identity: "reviewer" } },
+      autonomy: { mergeTwoWayDoors: false },
+      limits: { concurrentChanges: 1 },
+    };
+    const valid = [
+      { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+      { type: "update" },
+      { type: "required_status_checks", parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } },
+    ];
+    expect(setupProblems(bootstrap, valid, 123)).toEqual([]);
+    expect(setupProblems(bootstrap, valid.filter(rule => rule.type !== "update"), 123))
+      .toContainEqual(expect.stringContaining("Require pull requests"));
+    const wrongCi = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [
+        { context: "CI", integration_id: 999 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } }
+      : rule);
+    expect(setupProblems(bootstrap, wrongCi, 123))
+      .toContainEqual(expect.stringContaining("Require CI from GitHub Actions"));
+    const singleBot = { ...bootstrap, roles: { implementer: {}, reviewer: {} } };
+    const lastPush = valid.map(rule => rule.type === "pull_request"
+      ? { ...rule, parameters: { required_approving_review_count: 0, require_last_push_approval: true } }
+      : rule);
+    expect(setupProblems(singleBot, lastPush, 123))
+      .toContainEqual(expect.stringContaining("Single-bot operation requires native approval count zero"));
+  });
+
   it("accepts a complete bootstrap configuration", async () => {
     const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
     const bootstrap = {
