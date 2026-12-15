@@ -574,16 +574,27 @@ jobs:
               slug="$(printf '%s' "$title" | sha256sum | cut -c1-12)"
               blocker=""
               list_known=0
-              for attempt in 1 2; do
+              for attempt in 1 2 3; do
                 if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
-                  list_known=1
-                  break
+                  if [ -n "$blocker" ]; then
+                    list_known=1
+                    break
+                  fi
+                  # Successful but empty: could be search lag from a previous
+                  # round's landed create. Re-check with backoff before
+                  # believing the slug is absent.
+                  if [ "$attempt" = 3 ]; then
+                    list_known=1
+                    break
+                  fi
+                  sleep "$((attempt * 2))"
+                else
+                  blocker=""
+                  [ "$attempt" = 3 ] || sleep 2
                 fi
-                blocker=""
-                [ "$attempt" = 2 ] || sleep 2
               done
               if [ "$list_known" = 0 ]; then
-                echo "::error title=Blocker lookup failed::gh issue list failed after 2 attempts; refusing to file a possible duplicate"
+                echo "::error title=Blocker lookup failed::gh issue list failed after 3 attempts; refusing to file a possible duplicate"
                 cat "$HANDOFF_DIR/blocker-list.err" >&2 || true
                 exit 1
               fi

@@ -111,7 +111,7 @@ describe("repair publication follows validated work", () => {
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
-    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean;
+    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean; initialLagLists?: number;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -155,6 +155,11 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify(args) + "\\n");
 if (args[0] === "issue" && args[1] === "list") {
   if (fixture.failList) { process.stderr.write("list lookup failed\\n"); process.exit(1); }
+  let initialLists = 0;
+  try { initialLists = Number(fs.readFileSync(process.env.PARK_INITIAL_LISTS, "utf8")); } catch {}
+  initialLists += 1;
+  fs.writeFileSync(process.env.PARK_INITIAL_LISTS, String(initialLists));
+  if (initialLists <= fixture.initialLagLists) { console.log(""); process.exit(0); }
   let failedLists = 0;
   try { failedLists = Number(fs.readFileSync(process.env.PARK_LISTS, "utf8")); } catch {}
   if (failedLists < fixture.listFailures) {
@@ -281,7 +286,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
             ROUND_RESULT: "failure",
             PARK_CALLS: calls, PARK_VIEWS: viewCount, PARK_EDITS: path.join(caseDir, "edits.count"),
-            PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"), PARK_LISTS_AFTER: path.join(caseDir, "lists-after.count"), PARK_RELIST_FAILED: path.join(caseDir, "relist-failed.marker"),
+            PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"), PARK_LISTS_AFTER: path.join(caseDir, "lists-after.count"), PARK_RELIST_FAILED: path.join(caseDir, "relist-failed.marker"), PARK_INITIAL_LISTS: path.join(caseDir, "initial-lists.count"),
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
             ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
@@ -303,6 +308,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               failCreateOnceLanded: options.failCreateOnceLanded ?? false,
               listLagAfterCreate: options.listLagAfterCreate ?? 0,
               failFirstRelistAfterCreate: options.failFirstRelistAfterCreate ?? false,
+              initialLagLists: options.initialLagLists ?? 0,
               hangComment: options.hangComment ?? false,
               hangCreate: options.hangCreate ?? false,
               existingBlocker: options.existingBlocker ?? null,
@@ -379,7 +385,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.calls).toContainEqual(["pr", "comment", "11", "--repo", "owner/repo", "--body-file", ".factory-handoff/decision.md"]);
     expect(result.calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked"]);
     expect(result.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(1);
-    expect(result.sleeps).toEqual([]);
+    expect(result.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(3);
+    expect(result.sleeps).toEqual([["2"], ["4"]]);
     expect(result.timeouts.length).toBeGreaterThan(0);
     expect(result.timeouts.every(timeout => timeout[0] === "30s")).toBe(true);
     for (const verb of [["issue", "list"], ["issue", "create"], ["issue", "view"], ["pr", "comment"], ["pr", "edit"]]) {
@@ -420,7 +427,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(unreadable.output).toContain("::warning title=Blocker labels unreadable::");
     expect(unreadable.labels).toEqual(["factory:blocked", "needs-human"]);
     expect(unreadable.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(3);
-    expect(unreadable.sleeps).toEqual([["2"], ["4"]]);
+    expect(unreadable.sleeps).toEqual([["2"], ["4"], ["2"], ["4"]]);
 
     expect(unreadable.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "view")).toHaveLength(3);
     expect(unreadable.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "view").every(timeout => timeout[0] === "30s")).toBe(true);
@@ -430,7 +437,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(recovered.output).not.toContain("::warning");
     expect(recovered.labels).toEqual(["factory:blocked"]);
     expect(recovered.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(2);
-    expect(recovered.sleeps).toEqual([["2"]]);
+    expect(recovered.sleeps).toEqual([["2"], ["4"], ["2"]]);
 
     const hung = parkCase({ labels: ["ready-for-agent"], hangView: true });
     expect(hung.comment).toContain("labels could not be read after 3 attempts");
@@ -470,8 +477,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     const createDown = parkCase({ labels: ["ready-for-agent"], failCreateAlways: true, expectFailure: true });
     expect(createDown.failed).toBe(true);
     expect(createDown.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
-    expect(createDown.sleeps).toEqual([["2"], ["4"], ["6"]]);
-    expect(createDown.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "list")).toHaveLength(4);
+    expect(createDown.sleeps).toEqual([["2"], ["4"], ["2"], ["4"], ["6"]]);
+    expect(createDown.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "list")).toHaveLength(6);
     const afterCreate = createDown.sequence.slice(createDown.sequence.findIndex(step => step[0] === "issue" && step[1] === "create") + 1);
     expect(afterCreate).toEqual([["sleep", "2"], ["issue", "list"], ["sleep", "4"], ["issue", "list"], ["sleep", "6"], ["issue", "list"]]);
     expect(createDown.comments).toEqual([]);
@@ -502,13 +509,14 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
 
     const listRecovered = parkCase({ labels: ["ready-for-agent"], listFailures: 1 });
     expect(listRecovered.failed).toBe(false);
-    expect(listRecovered.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(2);
-    expect(listRecovered.sleeps).toEqual([["2"]]);
+    expect(listRecovered.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(3);
+    expect(listRecovered.sleeps).toEqual([["2"], ["4"]]);
     expect(listRecovered.labels).toEqual(["factory:blocked"]);
 
     const createLagged = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true, listLagAfterCreate: 1 });
     expect(createLagged.failed).toBe(false);
     expect(createLagged.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
+    expect(createLagged.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(5);
     expect(createLagged.comment).toContain("factory:blocked-by:#77");
 
     const paddedBlocked = parkCase({ labels: ["ready-for-agent", "custom:blocked"], blockedLabel: " custom:blocked " });
@@ -534,7 +542,18 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(createLanded.failed).toBe(false);
     expect(createLanded.comment).toContain("factory:blocked-by:#77");
     expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
-    expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "list").length).toBeGreaterThanOrEqual(2);
+    const landedLists = createLanded.calls.filter(call => call[0] === "issue" && call[1] === "list");
+    expect(landedLists).toHaveLength(4);
+    for (const list of landedLists) {
+      expect(list).toEqual(["issue", "list", "--repo", "owner/repo", "--state", "open", "--search", list[7], "--json", "number", "--jq", ".[0].number // \"\""]);
+    }
+
+    const initialLag = parkCase({ labels: ["ready-for-agent"], existingBlocker: 77, initialLagLists: 2 });
+    expect(initialLag.failed).toBe(false);
+    expect(initialLag.calls.some(call => call[0] === "issue" && call[1] === "create")).toBe(false);
+    expect(initialLag.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(3);
+    expect(initialLag.sleeps).toEqual([["2"], ["4"]]);
+    expect(initialLag.comment).toContain("factory:blocked-by:#77");
 
     const ownerHang = parkCase({ labels: [], hangOwner: true });
     expect(ownerHang.failed).toBe(false);
@@ -575,8 +594,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.comments).toEqual([]);
     expect(result.edits).toBe(0);
     expect(result.calls.some(call => call[0] === "issue" && call[1] === "create")).toBe(false);
-    expect(result.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(2);
-    expect(result.sleeps).toEqual([["2"]]);
+    expect(result.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(3);
+    expect(result.sleeps).toEqual([["2"], ["2"]]);
     expect(result.output).toContain("::error title=Blocker lookup failed::");
     expect(result.output).toContain("list lookup failed");
   });

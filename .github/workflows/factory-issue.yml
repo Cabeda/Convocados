@@ -202,8 +202,10 @@ jobs:
           BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}
           REASON: ${{ steps.reserve.outputs.reason }}
         run: |
+          blocked_label="$(printf '%s' "$BLOCKED_LABEL" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          [ -n "$blocked_label" ] || blocked_label="factory:blocked"
           gh issue comment "$ISSUE" --body "**Blocked.** The factory could not reserve an attempt: ${REASON:-budget exhausted}. Renew the attempt window with \`/factory resume\` to unblock it."
-          gh issue edit "$ISSUE" --add-label "$BLOCKED_LABEL"
+          gh issue edit "$ISSUE" --add-label "$blocked_label"
       # Durable lease: stops the heartbeat re-offering this Issue and counts
       # it against the slots until the TTL expires. No model sees this token.
       - name: Lease the issue to this run
