@@ -61,6 +61,7 @@ object DesignSystemCatalog {
         Page("/notifications", "src/pages/notifications.astro"),
         Page("/oauth/consent", "src/pages/oauth/consent.astro"),
         Page("/privacy", "src/pages/privacy.astro"),
+        Page("/prototype", "src/pages/prototype.astro"),
         Page("/public", "src/pages/public.astro"),
         Page("/settings/notifications", "src/pages/settings/notifications.astro"),
         Page("/terms", "src/pages/terms.astro"),
@@ -204,6 +205,7 @@ object DesignSystemCatalog {
         "src/components/event/story/WhoCollects.tsx",
         "src/components/payments/ShareRow.tsx",
         "src/components/payments/UnsettledGameCard.tsx",
+        "src/components/prototype/PrototypePage.tsx",
         "src/components/rank/UncertaintyDemo.tsx",
         "src/components/team/useTeamDrag.tsx",
     )

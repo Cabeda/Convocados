@@ -78,6 +78,7 @@ describe("design-system registry", () => {
     expect(isAnonymousRoute("/public")).toBe(true);
     expect(isAnonymousRoute("/public?view=table")).toBe(true);
     expect(isAnonymousRoute("/public?view=map")).toBe(true);
+    expect(isAnonymousRoute("/prototype")).toBe(true);
     expect(isAnonymousRoute("/dashboard?view=table")).toBe(false);
     expect(registry.web.states.filter(({ name }) => name.startsWith("public-")).every(({ route }) => isAnonymousRoute(route))).toBe(true);
   });

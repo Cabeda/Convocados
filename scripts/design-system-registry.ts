@@ -20,7 +20,7 @@ export function reviewNameForRoute(route: string): string {
 
 export function isAnonymousRoute(pattern: string): boolean {
   const pathname = pattern.split("?")[0] ?? pattern;
-  return /^(\/$|\/(docs|auth|invite)(\/|$)|\/(public|privacy|terms)$)/.test(pathname);
+  return /^(\/$|\/(docs|auth|invite|prototype)(\/|$)|\/(public|privacy|terms)$)/.test(pathname);
 }
 
 export function isSupportedPrepareCommand(command: string): boolean {

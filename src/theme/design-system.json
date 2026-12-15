@@ -214,6 +214,10 @@
         "source": "src/pages/privacy.astro"
       },
       {
+        "route": "/prototype",
+        "source": "src/pages/prototype.astro"
+      },
+      {
         "route": "/public",
         "source": "src/pages/public.astro"
       },
@@ -413,6 +417,7 @@
       "src/components/event/story/WhoCollects.tsx",
       "src/components/payments/ShareRow.tsx",
       "src/components/payments/UnsettledGameCard.tsx",
+      "src/components/prototype/PrototypePage.tsx",
       "src/components/rank/UncertaintyDemo.tsx",
       "src/components/team/useTeamDrag.tsx"
     ]

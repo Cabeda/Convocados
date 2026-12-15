@@ -1,0 +1,13 @@
+---
+export const prerender = true;
+import BaseLayout from "../layouts/BaseLayout.astro";
+import PrototypePage from "../components/prototype/PrototypePage";
+---
+
+<BaseLayout
+  title="Interactive prototype — Convocados"
+  description="A working concept for bringing every friend group's games into Convocados."
+  mainTransitionName="page-prototype"
+>
+  <PrototypePage client:only="react" />
+</BaseLayout>
