@@ -962,7 +962,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // Doctor needs the branch and review signing key before the label check
     // can run: without them the setup check dies on missing context first.
     const setupDoc = parse(readFileSync(join(workflowsDir, "factory-setup.yml"), "utf8")) as unknown as {
-      jobs: { doctor: { steps: Array<{ run?: string; env?: Record<string, unknown> }> } };
+      jobs: { doctor: { steps: Array<{ run?: string; if?: string; env?: Record<string, unknown> }> } };
     };
     const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
     expect(doctorStep?.if, "doctor runs only for the reviewer role").toBe("matrix.role == 'reviewer'");
