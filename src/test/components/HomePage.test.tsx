@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import HomePage, { FeaturedGameCard } from "~/components/HomePage";
@@ -204,6 +204,24 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
       expect(screen.getAllByText("Sunday Football").length).toBeGreaterThan(0);
       expect(screen.getAllByText("Midweek Football").length).toBeGreaterThan(0);
     });
+  });
+
+  it("gives discover cards a readable title, localized capacity, and an identifiable join link", async () => {
+    const title = "Saturday football at the community sports centre";
+    buildFetch({
+      ...homePayload,
+      discover: [
+        { ...discover[0], title, location: "", spotsLeft: 1, playerCount: 3 },
+        { ...discover[0], id: "evt-full", title: "Full court", spotsLeft: 0, playerCount: 4 },
+      ],
+    });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByRole("article", { name: title });
+    expect(within(card).getByRole("heading", { name: title })).toBeVisible();
+    expect(within(card).getByText("1 spot left")).toBeVisible();
+    expect(within(card).getByRole("link", { name: `Join ${title}` })).toHaveAttribute("href", "/events/evt-pub-1");
+    expect(within(screen.getByRole("article", { name: "Full court" })).getByText("Full")).toBeVisible();
   });
 
   it("loads the home feed through the API client", async () => {

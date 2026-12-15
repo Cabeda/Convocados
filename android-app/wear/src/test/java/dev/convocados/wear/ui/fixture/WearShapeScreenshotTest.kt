@@ -58,6 +58,10 @@ class WearShapeScreenshotTest {
     fun tennisRound() = shot("round_tennis") { tennis() }
 
     @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun tennisSmallestSupportedRound() = shot("smallest_round_tennis") { tennis() }
+
+    @Test
     @Config(qualifiers = "w390dp-h390dp-round")
     fun gamesRound() = shot("round_games") { games() }
 
@@ -131,6 +135,11 @@ class WearShapeScreenshotTest {
     @Test
     @Config(qualifiers = "w390dp-h390dp-round")
     fun quickTennisRound() = shot("round_quick_tennis") { quickTennis() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun quickTennisSmallestSupportedRound() =
+        shot("smallest_round_quick_tennis") { quickTennis() }
 
     // The offline add (#1343): the default list, and the row a queued add
     // leaves behind. Captured on both shapes because the row renders inside

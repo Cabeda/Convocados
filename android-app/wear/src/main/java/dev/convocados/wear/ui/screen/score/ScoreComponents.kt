@@ -226,6 +226,7 @@ internal fun TeamScoreButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.large,
+    verticalPadding: Dp = 10.dp,
     /**
      * Bottom content padding override. Compact tiles reserve space for the
      * clock/status band drawn over them; a layout that already reserves that
@@ -355,8 +356,8 @@ internal fun TeamScoreButton(
             .padding(
                 start = 6.dp,
                 end = 6.dp,
-                top = 10.dp,
-                bottom = bottomPadding ?: if (compactScore) 34.dp else 10.dp,
+                top = verticalPadding,
+                bottom = bottomPadding ?: if (compactScore) 34.dp else verticalPadding,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

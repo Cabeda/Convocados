@@ -36,6 +36,7 @@ import { detectLocale, type Locale, type TFunction } from "~/lib/i18n";
 import { GameCard, type GameSummary } from "./GameCard";
 import { display } from "./event/story/typeScale";
 import { matchDay } from "~/theme/tokens";
+import { DiscoverGameCard, discoverGameGrid } from "./DiscoverGameCard";
 
 const POLL_INTERVAL = 30_000;
 const HIGH_INTENT_HOURS = 48;
@@ -269,56 +270,19 @@ function ActionCard({ action, locale, t }: { action: HomeAction; locale: Locale;
   );
 }
 
-function DiscoverCard({ game, locale, t }: { game: DiscoverGame; locale: Locale; t: TFunction }) {  const date = new Date(game.dateTime);
-  const isFull = game.spotsLeft === 0;
-  const sportPreset = getSportPreset(game.sport);
+function DiscoverCard({ game, locale, t }: { game: DiscoverGame; locale: Locale; t: TFunction }) {
+  const date = new Date(game.dateTime);
   const rule = parseRecurrenceRule(game.recurrenceRule ?? null);
-  const displayDate = rule && date < new Date() ? nextOccurrence(date, rule, new Date(), game.timezone || "UTC") : date;
-  const recurrenceDesc = rule ? describeRecurrenceRule(rule, locale) : null;
+  const timezone = game.timezone ?? "UTC";
+  const advances = !!rule && date < new Date();
+  const displayDate = advances ? nextOccurrence(date, rule, new Date(), timezone) : date;
+  const kickoff = formatKickoff(displayDate, locale, timezone);
   return (
-    <Paper elevation={2} sx={{ borderRadius: 3, p: 2.5, height: "100%", display: "flex", flexDirection: "column", gap: 1 }}>
-      <Typography variant="subtitle1" fontWeight={700} noWrap>
-        <a href={`/events/${game.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-          {game.title}
-        </a>
-      </Typography>
-      <Stack spacing={0.5}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-          <AccessTimeIcon fontSize="small" color="action" />
-          <Typography variant="body2" color="text.secondary">
-            {rule && date < new Date()
-              ? `${t("nextGame")}: ${formatKickoff(displayDate, locale, game.timezone ?? "UTC")}`
-              : formatKickoff(displayDate, locale, game.timezone ?? "UTC")}
-            {recurrenceDesc && ` · ${recurrenceDesc}`}
-          </Typography>
-        </Box>
-        {game.location && (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <LocationOnIcon fontSize="small" color="action" />
-            <Typography variant="body2" color="text.secondary" noWrap>
-              {game.location}
-            </Typography>
-          </Box>
-        )}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-          <PeopleIcon fontSize="small" color="action" />
-          <Typography variant="body2" color="text.secondary">
-            {game.playerCount}/{game.maxPlayers}
-          </Typography>
-          {isFull ? (
-            <Chip label={t("full")} size="small" color="error" sx={{ ml: 0.5 }} />
-          ) : (
-            <Chip label={t("spotsLeft", { n: game.spotsLeft })} size="small" color="success" sx={{ ml: 0.5 }} />
-          )}
-        </Box>
-      </Stack>
-      <Box sx={{ mt: "auto", pt: 1, display: "flex", alignItems: "center", gap: 1 }}>
-        <Chip label={t(sportPreset.labelKey as Parameters<typeof t>[0])} size="small" variant="outlined" color="primary" />
-        <Button variant="contained" size="small" href={`/events/${game.id}`} sx={{ ml: "auto", borderRadius: 2 }}>
-          {t("joinGame")}
-        </Button>
-      </Box>
-    </Paper>
+    <DiscoverGameCard game={game} dateTime={displayDate.toISOString()}
+      kickoff={advances ? `${t("nextGame")}: ${kickoff}` : kickoff}
+      recurrence={rule ? describeRecurrenceRule(rule, locale) : game.isRecurring ? t("recurring") : null}
+      t={t}
+    />
   );
 }
 
@@ -591,13 +555,7 @@ export default function HomePage() {
                     </Button>
                   </Box>
                   {discover.length > 0 ? (
-                    <Box
-                      sx={{
-                        display: "grid",
-                        gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr", md: "1fr 1fr 1fr" },
-                        gap: 2,
-                      }}
-                    >
+                    <Box sx={discoverGameGrid}>
                       {discover.map((g) => <DiscoverCard key={g.id} game={g} locale={locale} t={t} />)}
                     </Box>
                   ) : (

@@ -1,5 +1,6 @@
 ---
 import { docsNav } from '../lib/docsNav';
+import { matchDay, tokens } from '../theme/tokens';
 
 interface Props {
   title: string;
@@ -9,6 +10,11 @@ const { title, description } = Astro.props;
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/docs';
 
 const sections = docsNav;
+const themeVariables = Object.entries(matchDay.colors).flatMap(([mode, colors]) => [
+  ...Object.entries(colors).map(([role, value]) => `--docs-${mode}-${role}: ${value}`),
+  `--docs-${mode}-divider: ${tokens.palette[mode as keyof typeof tokens.palette].divider}`,
+  `--docs-${mode}-muted: ${tokens.palette[mode as keyof typeof tokens.palette].secondary.main}`,
+]).join(";");
 
 // Flatten for prev/next
 const allPages = sections.flatMap((s) => s.items);
@@ -18,7 +24,7 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" style={themeVariables}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -26,46 +32,45 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
     {description && <meta name="description" content={description} />}
     <link rel="icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <style>
-      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    <style is:global>
+      .docs, .docs *, .docs *::before, .docs *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-      :root {
-        --bg: #ffffff;
-        --bg-sidebar: #f8f9fa;
+      .docs {
+        color-scheme: light;
+        --bg: var(--docs-light-paper);
+        --bg-sidebar: var(--docs-light-base);
         --text: #1a1a2e;
-        --text-muted: #6b7280;
-        --border: #e5e7eb;
-        --primary: #1976d2;
-        --primary-light: #e3f2fd;
+        --text-muted: var(--docs-light-muted);
+        --border: var(--docs-light-divider);
+        --primary: var(--docs-light-primary);
+        --primary-light: var(--docs-light-container);
         --code-bg: #f1f5f9;
         --code-block-bg: #1e293b;
         --code-block-text: #e2e8f0;
-        --link: #1976d2;
-        --nav-hover: #e3f2fd;
-        --nav-active: #1976d2;
-        --nav-active-bg: #e3f2fd;
+        --link: var(--primary);
+        --nav-hover: var(--primary-light);
+        --nav-active: var(--docs-light-onContainer);
+        --nav-active-bg: var(--primary-light);
       }
 
       @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #121212;
-          --bg-sidebar: #1e1e1e;
+        .docs {
+          color-scheme: dark;
+          --bg: var(--docs-dark-base);
+          --bg-sidebar: var(--docs-dark-paper);
           --text: #e0e0e0;
-          --text-muted: #9e9e9e;
-          --border: #333333;
-          --primary: #90caf9;
-          --primary-light: #1a2332;
+          --text-muted: var(--docs-dark-muted);
+          --border: var(--docs-dark-divider);
+          --primary: var(--docs-dark-primary);
+          --primary-light: var(--docs-dark-container);
           --code-bg: #2d2d2d;
           --code-block-bg: #0d1117;
           --code-block-text: #c9d1d9;
-          --link: #90caf9;
-          --nav-hover: #2a2a2a;
-          --nav-active: #90caf9;
-          --nav-active-bg: #1a2332;
+          --nav-active: var(--docs-dark-onContainer);
         }
       }
 
-      body {
+      .docs {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         color: var(--text);
         background: var(--bg);
@@ -163,7 +168,9 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
       /* Content */
       .docs-content {
         flex-grow: 1;
+        min-width: 0;
         max-width: 800px;
+        overflow-wrap: anywhere;
         padding: 40px 48px 80px;
       }
 
@@ -220,6 +227,7 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
         line-height: 1.6;
       }
       .docs-content pre code {
+        overflow-wrap: normal;
         background: none;
         padding: 0;
         color: inherit;
@@ -227,6 +235,10 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
       }
 
       .docs-content table {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+        overflow-wrap: normal;
         width: 100%;
         border-collapse: collapse;
         margin-bottom: 20px;
@@ -316,6 +328,9 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
 
       /* Mobile */
       @media (max-width: 768px) {
+        .docs-topbar { gap: 4px; padding-inline: 8px; }
+        .docs-topbar .brand { white-space: nowrap; font-size: 0.9rem; }
+        .docs-topbar a.nav-link { padding-inline: 4px; }
         .menu-toggle { display: block; }
         .docs-sidebar {
           position: fixed;
@@ -342,9 +357,15 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
         .docs-nav-footer { flex-direction: column; }
         .docs-nav-footer .next { margin-left: 0; text-align: left; }
       }
+      @media (max-width: 360px) {
+        .docs-topbar { gap: 2px; }
+        .docs-topbar .brand { gap: 4px; white-space: normal; }
+        .docs-topbar a.nav-link { padding-inline: 2px; font-size: 0.75rem; }
+        .menu-toggle { padding-inline: 6px; }
+      }
     </style>
   </head>
-  <body>
+  <body class="docs">
     <div class="docs-topbar">
       <button class="menu-toggle" id="menuToggle" aria-label="Toggle menu">&#9776;</button>
       <a class="brand" href="/">&#9917; Convocados</a>
@@ -369,7 +390,7 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
         ))}
       </nav>
 
-      <div class="docs-content">
+      <main class="docs-content">
         <slot />
 
         {(prev || next) && (
@@ -388,7 +409,7 @@ const next = currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : n
             ) : <span />}
           </div>
         )}
-      </div>
+      </main>
     </div>
 
     <script is:inline>

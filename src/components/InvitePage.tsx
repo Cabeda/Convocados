@@ -4,6 +4,7 @@ import {
 } from "@mui/material";
 import HowToRegIcon from "@mui/icons-material/HowToReg";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
+import { ThemeModeProvider } from "./ThemeModeProvider";
 import { useLocale } from "~/lib/useT";
 import { formatDateInTz } from "~/lib/timezones";
 import { apiRequest, ApiError } from "~/lib/api/client";
@@ -37,6 +38,10 @@ interface InviteData {
 const acceptedMarkerKey = (token: string) => `invite-accepted:${token}`;
 
 export function InvitePage({ token }: { token: string }) {
+  return <ThemeModeProvider><InviteContent token={token} /></ThemeModeProvider>;
+}
+
+function InviteContent({ token }: { token: string }) {
   const { locale, t } = useLocale();
   const [data, setData] = useState<InviteData | null>(null);
   const [loading, setLoading] = useState(true);
