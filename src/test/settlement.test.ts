@@ -562,6 +562,33 @@ describe("getSettlementSummary (privacy)", () => {
     expect(s.people.some((p) => p.name === "Ana" && p.isPayer)).toBe(true);
   });
 
+  it("manager sees rating games and the re-rank gate per person; players see neither", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Bruno", rating: 1000, gamesPlayed: 2 } });
+    await prisma.playerRating.create({ data: { eventId: event.id, name: "Carla", rating: 1000, gamesPlayed: 9 } });
+    // The manager is Ana herself: her own row must never offer the trigger.
+    await linkUser("Ana", "owner-settlement");
+
+    const s = await getSettlementSummary(event.id, { role: "owner", userId: "owner-settlement" });
+    const byName = (n: string) => s.people.find((p) => p.name === n);
+    expect(byName("Bruno")?.ratingGamesPlayed).toBe(2);
+    expect(byName("Bruno")?.canRerank).toBe(true);
+    expect(byName("Carla")?.ratingGamesPlayed).toBe(9);
+    expect(byName("Carla")?.canRerank).toBe(false);
+    expect(byName("Ana")?.ratingGamesPlayed).toBe(0); // no rating row reads as 0 games
+    expect(byName("Ana")?.canRerank).toBe(false); // own row
+
+    await linkUser("Bruno", "user-bruno");
+    const sp = await getSettlementSummary(event.id, { role: "player", userId: "user-bruno" });
+    for (const p of sp.people) {
+      expect(p.ratingGamesPlayed).toBeNull();
+      expect(p.canRerank).toBe(false);
+    }
+  });
+
   it("player sees receivers + own debt only, no other debtor names", async () => {
     const { event, game } = await seedEvent({ cost: 60 });
     await syncGamePayments(game.id, event.id);

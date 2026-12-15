@@ -673,6 +673,10 @@ data class AttendanceRecord(
     val attendanceRate: Double = 0.0,
     val currentStreak: Int = 0,
     val lastPlayed: String? = null,
+    /** Rating games (manager-only payload; null for other viewers). */
+    val ratingGamesPlayed: Int? = null,
+    /** Server-computed re-rank gate for this player. */
+    val canRerank: Boolean = false,
 )
 
 @Serializable
@@ -807,6 +811,10 @@ data class SettlementPerson(
     val owedToAmount: Double = 0.0,
     val owedAmount: Double = 0.0,
     val lines: List<SettlementLine> = emptyList(),
+    /** Rating games (manager-only payload; null for other viewers). */
+    val ratingGamesPlayed: Int? = null,
+    /** Server-computed re-rank gate for this person. */
+    val canRerank: Boolean = false,
 )
 
 @Serializable

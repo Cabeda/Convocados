@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { calculateAttendance } from "~/lib/attendance";
+import { calculateAttendance, withRatingGamesPlayed } from "~/lib/attendance";
 
 function makeEntry(dateTime: string, teamOne: string[], teamTwo: string[], status = "played") {
   return {
@@ -141,6 +141,28 @@ describe("calculateAttendance", () => {
       expect(p.attendanceRate).toBe(1);
       expect(p.currentStreak).toBe(1);
     }
+  });
+
+  it("withRatingGamesPlayed: a null map (non-manager viewer) leaks no count and offers no trigger", () => {
+    const enriched = withRatingGamesPlayed([{ name: "Rookie" }], null, null, 3);
+    expect(enriched[0].ratingGamesPlayed).toBeNull();
+    expect(enriched[0].canRerank).toBe(false);
+  });
+
+  it("withRatingGamesPlayed: ≤max rating games offer, veterans and the viewer's own row do not", () => {
+    const byName = new Map([["rookie", 1], ["veteran", 4], ["self", 0]]);
+    const enriched = withRatingGamesPlayed(
+      [{ name: "Rookie" }, { name: "Veteran" }, { name: "Self" }, { name: "New" }],
+      byName,
+      "self",
+      3,
+    );
+    const byPlayer = new Map(enriched.map((p) => [p.name, p]));
+    expect(byPlayer.get("Rookie")).toMatchObject({ ratingGamesPlayed: 1, canRerank: true });
+    expect(byPlayer.get("Veteran")).toMatchObject({ ratingGamesPlayed: 4, canRerank: false });
+    expect(byPlayer.get("Self")?.canRerank).toBe(false);
+    // No rating row yet: 0 games, offerable — the server reset creates the row.
+    expect(byPlayer.get("New")).toMatchObject({ ratingGamesPlayed: 0, canRerank: true });
   });
 
   it("handles player appearing in different teams across games", () => {

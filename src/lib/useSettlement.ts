@@ -30,6 +30,10 @@ export interface SettlementPerson {
   owedToAmount: number;
   owedAmount: number;
   lines: Array<{ gameId: string; dateTime: string; amount: number; status: string; role: "debtor" | "payer" }>;
+  /** Rating games (manager-only payload; absent/null for other viewers). */
+  ratingGamesPlayed?: number | null;
+  /** Server-computed re-rank gate: manager, ratings on, ≤3 rating games, not self. */
+  canRerank?: boolean;
 }
 
 export interface SettlementSummary {

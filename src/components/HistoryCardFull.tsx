@@ -13,7 +13,7 @@ import {
   Alert, TextField, Autocomplete, InputAdornment,
   alpha, useTheme, useMediaQuery, IconButton, Tooltip, Dialog, DialogTitle,
   DialogContent, DialogActions, Menu, MenuItem, ListItemIcon, ListItemText, Typography,
-  Popover, Snackbar,
+  Popover,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -44,10 +44,10 @@ import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
 import { formatDateInTz } from "~/lib/timezones";
 import { formatSetScore, hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
 import { formatMoney, toCents } from "~/lib/money";
-import { apiRequest, ApiError, apiErrorMessage, type ApiInput } from "~/lib/api/client";
+import { apiRequest, ApiError, type ApiInput } from "~/lib/api/client";
 import { PaymentConfigDialog, type PaymentConfigGame } from "./PaymentConfigDialog";
 import { playerInputPasswordManagerProps } from "./event/PlayerAutocomplete";
-import { KnowPlayerCard } from "./KnowPlayerCard";
+import { RerankDialogs, type RerankTarget } from "./RerankDialogs";
 import { RE_RERANK_MAX_GAMES } from "~/lib/playerSeeding";
 
 type PlayerOption =
@@ -492,28 +492,7 @@ export function HistoryCardFull({
   // The game count is captured when the control is opened, from the same
   // authoritative list that decided it may render — the dialog's copy must never
   // fall back to "0 games" for a player whose row is missing.
-  const [rerankTarget, setRerankTarget] = useState<{ name: string; gamesPlayed: number } | null>(null);
-  const [rerankFor, setRerankFor] = useState<string | null>(null);
-  const [rerankNotice, setRerankNotice] = useState<string | null>(null);
-  // Shown inside the confirm, where the action happened: a failure keeps the
-  // dialog open and reports the server's own reason. A 400 here is not only the
-  // "too many games" refusal — a player who left the group keeps a rating row
-  // and their snapshot rows, and the server answers "not in this game".
-  const [rerankError, setRerankError] = useState<string | null>(null);
-  const requestRerank = async (target: { name: string; gamesPlayed: number }) => {
-    setRerankError(null);
-    setError(null);
-    try {
-      await apiRequest("POST /api/events/{id}/know-player/reset", {
-        params: { id: eventId },
-        body: { candidateName: target.name },
-      });
-      setRerankTarget(null);
-      setRerankFor(target.name);
-    } catch (requestError) {
-      setRerankError(apiErrorMessage(requestError, t("somethingWentWrong")));
-    }
-  };
+  const [rerankTarget, setRerankTarget] = useState<RerankTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -1244,64 +1223,8 @@ export function HistoryCardFull({
         </DialogActions>
       </Dialog>
 
-      {/* Rating re-evaluation confirm — same copy/gate as the roster flow. */}
-      <Dialog open={rerankTarget !== null} onClose={() => setRerankTarget(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>
-          {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
-        </DialogTitle>
-        <DialogContent>
-          {(rerankTarget?.gamesPlayed ?? 0) > 0
-            ? t("knowPlayerRerankConfirm", { name: rerankTarget?.name ?? "" })
-            : t("knowPlayerResetConfirm", { name: rerankTarget?.name ?? "" })}
-          {rerankError && (
-            <Alert severity="error" sx={{ mt: 1.5, borderRadius: 2 }}>{rerankError}</Alert>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
-          <Button
-            color="error" variant="contained"
-            onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
-          >
-            {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Organizer-requested re-rank: the deck for this player, co-players vote too. */}
-      <Dialog open={rerankFor !== null} onClose={() => setRerankFor(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
-        <DialogContent>
-          {rerankFor && (
-            <KnowPlayerCard
-              eventId={eventId}
-              preferredCandidateName={rerankFor}
-              onUnavailable={() => {
-                // The reset already ran; when no comparison can be asked for
-                // (not on the upcoming roster, or the viewer is the candidate)
-                // say it landed instead of closing a destructive step silently.
-                const name = rerankFor;
-                setRerankFor(null);
-                setRerankNotice(t("knowPlayerRerankRequested", { name }));
-              }}
-            />
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRerankFor(null)}>{t("done")}</Button>
-        </DialogActions>
-      </Dialog>
-
-      <Snackbar
-        open={!!rerankNotice}
-        autoHideDuration={6000}
-        onClose={() => setRerankNotice(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity="success" variant="filled" onClose={() => setRerankNotice(null)}>
-          {rerankNotice}
-        </Alert>
-      </Snackbar>
+      {/* Rating re-evaluation: confirm → reset → deck, shared with the other surfaces. */}
+      <RerankDialogs eventId={eventId} target={rerankTarget} onTargetChange={setRerankTarget} />
 
       {/* "Who paid this game?" config — switch the mode back on a past game */}
       <PaymentConfigDialog

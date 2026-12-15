@@ -28,6 +28,7 @@ import { enqueueNotification } from "./notificationQueue.server";
 import { isGameEnded } from "./gameStatus";
 import { fireWebhooks } from "./webhook.server";
 import { loadGameLineupNames } from "./gameRoster.server";
+import { RE_RERANK_MAX_GAMES } from "./playerSeeding";
 
 export { shareFor } from "./gameCost";
 
@@ -1210,6 +1211,14 @@ export interface SettlementPersonView {
   owedToAmount: number; // what others owe them (unpaid shares across games they paid)
   owedAmount: number; // their own unpaid shares
   lines: Array<{ gameId: string; dateTime: string; amount: number; status: string; role: "debtor" | "payer" }>;
+  /**
+   * Rating games played (PlayerRating.gamesPlayed) — the server's own ≤3
+   * re-rank gate input. Manager-only, like the ratings endpoint itself: null
+   * for every other viewer, and for external (non-player) payers.
+   */
+  ratingGamesPlayed: number | null;
+  /** Manager + ratings on + ≤3 rating games + not the viewer's own row. */
+  canRerank: boolean;
 }
 
 export interface SettlementSummaryView {
@@ -1239,7 +1248,7 @@ export async function getSettlementSummary(
   const [event, eventCost] = await Promise.all([
     prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, currentGameId: true, maxPlayers: true },
+      select: { id: true, currentGameId: true, maxPlayers: true, eloEnabled: true },
     }),
     prisma.eventCost.findUnique({ where: { eventId }, select: { currency: true } }),
   ]);
@@ -1296,7 +1305,7 @@ export async function getSettlementSummary(
     const key = personKey(name, isPlayer);
     let p = peopleMap.get(key);
     if (!p) {
-      p = { name, isPlayer, isPayer: false, owedToAmount: 0, owedAmount: 0, lines: [] };
+      p = { name, isPlayer, isPayer: false, owedToAmount: 0, owedAmount: 0, lines: [], ratingGamesPlayed: null, canRerank: false };
       peopleMap.set(key, p);
     }
     return p;
@@ -1397,6 +1406,25 @@ export async function getSettlementSummary(
       }
       return p;
     });
+  }
+
+  // Rating re-evaluation gate (manager-only, like GET ratings): a person with
+  // no rating row reads as 0 games, matching the reset endpoint's own count.
+  // The viewer's own row never offers it — the deck cannot serve a voter their
+  // own comparison. Non-managers keep null/false: no leak, no trigger.
+  if (isManager && event.eloEnabled) {
+    const ratings = await prisma.playerRating.findMany({
+      where: { eventId },
+      select: { name: true, gamesPlayed: true },
+    });
+    const ratingGamesByName = new Map(ratings.map((r) => [r.name.toLowerCase(), r.gamesPlayed]));
+    const viewerKey = viewerEventPlayerName ? personKey(viewerEventPlayerName, true) : null;
+    for (const p of people) {
+      if (!p.isPlayer) continue;
+      const games = ratingGamesByName.get(p.name.toLowerCase()) ?? 0;
+      p.ratingGamesPlayed = games;
+      p.canRerank = games <= RE_RERANK_MAX_GAMES && personKey(p.name, p.isPlayer) !== viewerKey;
+    }
   }
 
   // Active participant count of the current game — drives the per-share display.

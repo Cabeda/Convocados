@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,6 +28,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.GameHistory
 import dev.convocados.ui.screen.games.formatRelativeDate
+import dev.convocados.ui.screen.rankings.PlayerRerankHost
+import dev.convocados.ui.screen.rankings.PlayerRerankViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -73,7 +76,12 @@ fun EventHistoryScreen(
     val history by viewModel.history.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val hasMore by viewModel.hasMore.collectAsState()
-    LaunchedEffect(eventId) { viewModel.load(eventId) }
+    val rerankVm: PlayerRerankViewModel = hiltViewModel()
+    val gateReady by rerankVm.gateReady.collectAsState()
+    LaunchedEffect(eventId) {
+        viewModel.load(eventId)
+        rerankVm.load(eventId)
+    }
 
     val accent = MaterialTheme.colorScheme.primary
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
@@ -122,6 +130,19 @@ fun EventHistoryScreen(
                                     Text("${eu.name} ${if (eu.delta > 0) "+" else ""}${eu.delta}",
                                         color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                    if (gateReady && rerankVm.canRerank(eu.name)) {
+                                        IconButton(
+                                            onClick = { rerankVm.requestRerank(eu.name) },
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.RestartAlt,
+                                                stringResource(R.string.know_player_rerank_action, eu.name),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -133,4 +154,5 @@ fun EventHistoryScreen(
             }
         }
     }
+    PlayerRerankHost(eventId, rerankVm)
 }

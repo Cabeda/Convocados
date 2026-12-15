@@ -1,5 +1,33 @@
 /** Attendance calculation logic — pure functions, no DB dependency */
 
+/**
+ * Attach the rating gate fields the re-rank trigger needs. `ratingGamesPlayed`
+ * is PlayerRating.gamesPlayed (the reset endpoint's own ≤3 count), NOT the
+ * attendance appearances above — friendly/unprocessed games make them differ.
+ * A null map means "not for this viewer" (non-manager or ratings off): every
+ * player then reads null/false, so no count leaks and no trigger renders.
+ * A missing rating row reads as 0 games, matching the server reset.
+ */
+export function withRatingGamesPlayed<T extends { name: string }>(
+  players: T[],
+  ratingGamesByName: ReadonlyMap<string, number> | null,
+  selfName: string | null,
+  maxGames: number,
+): Array<T & { ratingGamesPlayed: number | null; canRerank: boolean }> {
+  const selfKey = selfName?.toLowerCase() ?? null;
+  return players.map((p) => {
+    if (!ratingGamesByName) return { ...p, ratingGamesPlayed: null, canRerank: false };
+    const games = ratingGamesByName.get(p.name.toLowerCase()) ?? 0;
+    return {
+      ...p,
+      ratingGamesPlayed: games,
+      // The viewer's own row never offers it: the deck cannot serve a voter
+      // their own comparison.
+      canRerank: games <= maxGames && p.name.toLowerCase() !== selfKey,
+    };
+  });
+}
+
 export interface AttendanceRecord {
   name: string;
   gamesPlayed: number;

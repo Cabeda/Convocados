@@ -434,3 +434,95 @@ describe("PaymentsPage self-report rows (#1757)", () => {
     expect(posts[0].body).toMatchObject({ gameId: "g2", eventPlayerId: "ep-ana" });
   });
 });
+
+describe("PaymentsPage rating re-evaluation on people rows (#2316)", () => {
+  const person = (overrides: Record<string, unknown>) => ({
+    name: "Cara",
+    isPlayer: true,
+    isPayer: false,
+    owedToAmount: 0,
+    owedAmount: 6,
+    lines: [{ gameId: "g1", dateTime: "2026-08-01T20:00:00Z", amount: 6, status: "pending", role: "debtor" }],
+    ratingGamesPlayed: 0,
+    canRerank: true,
+    ...overrides,
+  });
+
+  function mockRerankServer(reset: { status: number; body: unknown }) {
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      calls.push({ method, url: u, body: init?.body as string | undefined });
+      const headers = new Headers({ "Content-Type": "application/json" });
+      const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, headers, json: async () => body });
+      if (u === SETTLEMENT_URL) {
+        return reply(200, summary({
+          viewerRole: "owner",
+          games: [],
+          people: [
+            person({ name: "Ana", isPayer: true, owedToAmount: 12, owedAmount: 0, ratingGamesPlayed: 1 }),
+            person({ name: "Bruno", ratingGamesPlayed: 9, canRerank: false }),
+            person({ name: "Cara", ratingGamesPlayed: 0 }),
+            person({ name: "Venue", isPlayer: false, isPayer: true, owedToAmount: 12, owedAmount: 0, ratingGamesPlayed: null, canRerank: false }),
+          ],
+        }));
+      }
+      if (u.includes("/know-player/reset")) return reply(reset.status, reset.body);
+      if (u.includes("/know-player")) return reply(200, { done: true });
+      return reply(404, { error: "not found" });
+    }));
+    return calls;
+  }
+
+  it("offers the trigger only where the server gated it in, posts nothing until confirm, then resets", async () => {
+    const calls = mockRerankServer({ status: 200, body: { ok: true } });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    // Ana (payer, 1 rating game) and Cara (debtor, 0 rating games) are offered;
+    // Bruno (veteran) and Venue (external payer) are not.
+    await screen.findByRole("button", { name: /rank Ana again/i });
+    expect(screen.getByRole("button", { name: /rank Cara again/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rank Bruno again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rank Venue again/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /rank Cara again/i }));
+    expect(await screen.findByText(/Clear Cara's ranking reads/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.includes("/know-player/reset"))).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset ranking reads" }));
+    await waitFor(() => {
+      const posts = calls.filter((c) => c.method === "POST" && c.url.includes("/know-player/reset"));
+      expect(posts).toHaveLength(1);
+      expect(JSON.parse(posts[0].body!)).toEqual({ candidateName: "Cara" });
+    });
+    // The deck has nothing to ask for Cara, so the landed reset is announced.
+    expect(await screen.findByText(/Re-rank requested for Cara/)).toBeInTheDocument();
+  });
+
+  it("shows the localized too-many-games refusal and keeps the confirm open", async () => {
+    mockRerankServer({
+      status: 400,
+      body: { error: "This player already has games — edit their initial rating instead of re-ranking by opinion." },
+    });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /rank Ana again/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Request re-rank" }));
+
+    expect(await screen.findByText(/Too many games played to re-rank/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Request re-rank" })).toBeInTheDocument();
+  });
+
+  it("shows the server's own reason for any other refusal", async () => {
+    mockRerankServer({ status: 400, body: { error: "That player is not in this game." } });
+    renderWithTheme(<PaymentsPage eventId="e1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /rank Cara again/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset ranking reads" }));
+
+    expect(await screen.findByText("That player is not in this game.")).toBeInTheDocument();
+    expect(screen.queryByText(/Too many games played to re-rank/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset ranking reads" })).toBeInTheDocument();
+  });
+});

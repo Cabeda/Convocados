@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +43,8 @@ import dev.convocados.ui.components.MatchEventItem
 import dev.convocados.ui.components.MatchEventPlayer
 import dev.convocados.ui.components.MatchEventsSection
 import dev.convocados.ui.screen.games.formatRelativeDate
+import dev.convocados.ui.screen.rankings.PlayerRerankHost
+import dev.convocados.ui.screen.rankings.PlayerRerankViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -313,12 +316,17 @@ fun HistoryDetailScreen(
     val matchEvents by viewModel.matchEvents.collectAsState()
     val matchEventsLoaded by viewModel.matchEventsLoaded.collectAsState()
     val matchEventsSaving by viewModel.matchEventsSaving.collectAsState()
+    val rerankVm: PlayerRerankViewModel = hiltViewModel()
+    val gateReady by rerankVm.gateReady.collectAsState()
     var editing by remember { mutableStateOf(false) }
     var scoreOneText by remember { mutableStateOf("") }
     var scoreTwoText by remember { mutableStateOf("") }
     var scoreSets by remember { mutableStateOf<List<SetScore>>(emptyList()) }
 
-    LaunchedEffect(eventId, historyId) { viewModel.load(eventId, historyId) }
+    LaunchedEffect(eventId, historyId) {
+        viewModel.load(eventId, historyId)
+        rerankVm.load(eventId)
+    }
     LaunchedEffect(history) {
         history?.let {
             scoreOneText = it.scoreOne?.toString() ?: ""
@@ -446,8 +454,15 @@ fun HistoryDetailScreen(
                         updates.forEach { eu ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(eu.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("${if (eu.delta > 0) "+" else ""}${eu.delta}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                                     color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else if (eu.delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                                if (gateReady && rerankVm.canRerank(eu.name)) {
+                                    IconButton(onClick = { rerankVm.requestRerank(eu.name) }, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Default.RestartAlt, stringResource(R.string.know_player_rerank_action, eu.name), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
                             }
                         }
                     }
@@ -483,6 +498,7 @@ fun HistoryDetailScreen(
             }
         }
     }
+    PlayerRerankHost(eventId, rerankVm)
 }
 
 @Composable private fun ScoreColumn(name: String, score: Int?, color: androidx.compose.ui.graphics.Color, scoreSets: List<SetScore>?, teamOne: Boolean, modifier: Modifier = Modifier) {

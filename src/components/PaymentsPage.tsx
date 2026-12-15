@@ -2,12 +2,15 @@ import { useState, useEffect } from "react";
 import {
   Container, Paper, Typography, Box, Stack, Button, Chip, Alert,
   Divider, List, ListItem, ListItemText, CircularProgress, Snackbar,
+  IconButton, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import { useT } from "~/lib/useT";
 import type { TranslationKey } from "~/lib/i18n";
 import { formatMoney, formatShortDate, toCents } from "~/lib/money";
-import { useSettlement, type SettlementGame } from "~/lib/useSettlement";
+import { useSettlement, type SettlementGame, type SettlementPerson } from "~/lib/useSettlement";
+import { RerankDialogs, type RerankTarget } from "./RerankDialogs";
 import { PaymentConfigDialog } from "./PaymentConfigDialog";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
@@ -32,6 +35,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
   const settlement = useSettlement(eventId);
   const { data, loading, loadError, actionFailed, busyKeys, shareKey, anyBusy } = settlement;
   const [configGame, setConfigGame] = useState<SettlementGame | null>(null);
+  const [rerankTarget, setRerankTarget] = useState<RerankTarget | null>(null);
   const [undo, setUndo] = useState<Undoable | null>(null);
 
   // "Who collects?" on the event page lands here with ?collect=1: the question for the coming game opens once. The
@@ -75,6 +79,22 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
   };
 
   const reportSent = (gameId: string, eventPlayerId: string) => settlement.reportSent(gameId, eventPlayerId);
+
+  // Rating re-evaluation for one person — the server already answered the gate
+  // (manager, ratings on, ≤3 rating games, not the viewer's own row), so the
+  // row only renders the trigger it was offered.
+  const rerankButton = (p: SettlementPerson) => p.canRerank && p.ratingGamesPlayed != null ? (
+    <Tooltip title={t("knowPlayerRerankAction", { name: p.name })}>
+      <IconButton
+        size="small"
+        aria-label={t("knowPlayerRerankAction", { name: p.name })}
+        data-testid={`rerank-player-${p.name}`}
+        onClick={() => setRerankTarget({ name: p.name, gamesPlayed: p.ratingGamesPlayed ?? 0 })}
+      >
+        <RestartAltIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  ) : null;
 
   if (loading) {
     return (
@@ -167,6 +187,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
                   primary={t("paymentsIsOwed", { name: p.name, amount: formatMoney(toCents(p.owedToAmount), data.currency) })}
                   secondary={p.lines.length > 0 ? `${t("paymentsUnsettledGames")} · ${p.lines.length}` : ""}
                 />
+                {rerankButton(p)}
               </ListItem>
             ))}
           </List>
@@ -179,6 +200,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
                 <ListItemText
                   primary={t("paymentsOwes", { name: p.name, amount: formatMoney(toCents(p.owedAmount), data.currency) })}
                 />
+                {rerankButton(p)}
               </ListItem>
             ))}
           </List>
@@ -241,6 +263,8 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
           </Button>
         }
       />
+
+      <RerankDialogs eventId={eventId} target={rerankTarget} onTargetChange={setRerankTarget} />
 
       <PaymentConfigDialog
         open={!!configGame}

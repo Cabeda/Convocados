@@ -10,6 +10,14 @@ vi.mock("~/lib/db.server", async () => {
   return { prisma: p };
 });
 
+const mockGetSession = vi.fn().mockResolvedValue(null);
+vi.mock("~/lib/auth.helpers.server", () => ({
+  getSession: (...args: any[]) => mockGetSession(...args),
+  checkOwnership: vi.fn().mockResolvedValue({ isOwner: false, isAdmin: false, session: null }),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
+}));
+
+import { checkOwnership } from "~/lib/auth.helpers.server";
 import { GET } from "~/pages/api/events/[id]/attendance";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -69,6 +77,9 @@ async function seedGame(eventId: string, dateTime: string, teamOne: string[], te
 }
 
 beforeEach(async () => {
+  mockGetSession.mockResolvedValue(null);
+  vi.mocked(checkOwnership).mockResolvedValue({ isOwner: false, isAdmin: false, session: null } as never);
+  await testPrisma.playerRating.deleteMany();
   await testPrisma.gameParticipant.deleteMany();
   await testPrisma.game.deleteMany();
   await testPrisma.eventPlayer.deleteMany();
@@ -165,5 +176,75 @@ describe("GET /api/events/:id/attendance", () => {
 
     const alice = body.players.find((p: any) => p.name === "Alice");
     expect(alice.lastPlayed).toBe(new Date("2026-01-08").toISOString());
+  });
+
+  it("non-manager viewers get no rating-game counts and no re-rank offer", async () => {
+    const event = await seedEvent();
+    await seedGame(event.id, "2026-01-01", ["Alice"], ["Bob"]);
+    await testPrisma.playerRating.create({ data: { eventId: event.id, name: "Bob", rating: 1000, gamesPlayed: 1 } });
+
+    const res = await GET(getCtx(event.id));
+    const body = await res.json();
+    for (const p of body.players) {
+      expect(p.ratingGamesPlayed).toBeNull();
+      expect(p.canRerank).toBe(false);
+    }
+  });
+
+  it("manager viewers get rating-game counts with the gate answered per player", async () => {
+    await testPrisma.user.upsert({
+      where: { id: "owner-att" },
+      update: {},
+      create: { id: "owner-att", name: "Boss", email: "owner-att@test.com" },
+    });
+    const event = await seedEvent({ ownerId: "owner-att" });
+    await seedGame(event.id, "2026-01-01", ["Alice", "Bob"], ["Charlie"]);
+    await testPrisma.playerRating.create({ data: { eventId: event.id, name: "Bob", rating: 1000, gamesPlayed: 1 } });
+    await testPrisma.playerRating.create({ data: { eventId: event.id, name: "Charlie", rating: 1000, gamesPlayed: 9 } });
+    // The manager is Alice: her own row never offers the trigger.
+    const aliceEp = await testPrisma.eventPlayer.findFirstOrThrow({ where: { eventId: event.id, name: "Alice" } });
+    await testPrisma.eventPlayer.update({ where: { id: aliceEp.id }, data: { userId: "owner-att" } });
+
+    mockGetSession.mockResolvedValue({ user: { id: "owner-att", name: "Boss" } });
+    vi.mocked(checkOwnership).mockResolvedValue({
+      isOwner: true,
+      isAdmin: false,
+      session: { user: { id: "owner-att", name: "Boss" } },
+    } as never);
+
+    const res = await GET(getCtx(event.id));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const byName = (n: string) => body.players.find((p: any) => p.name === n);
+    expect(byName("Bob")).toMatchObject({ ratingGamesPlayed: 1, canRerank: true });
+    expect(byName("Charlie")).toMatchObject({ ratingGamesPlayed: 9, canRerank: false });
+    expect(byName("Alice")).toMatchObject({ ratingGamesPlayed: 0, canRerank: false });
+    // Attendance appearances are untouched by the enrichment.
+    expect(byName("Bob").gamesPlayed).toBe(1);
+  });
+
+  it("with ratings off, even a manager gets no counts and no offer", async () => {
+    await testPrisma.user.upsert({
+      where: { id: "owner-att" },
+      update: {},
+      create: { id: "owner-att", name: "Boss", email: "owner-att@test.com" },
+    });
+    const event = await seedEvent({ ownerId: "owner-att", eloEnabled: false });
+    await seedGame(event.id, "2026-01-01", ["Alice"], ["Bob"]);
+    await testPrisma.playerRating.create({ data: { eventId: event.id, name: "Bob", rating: 1000, gamesPlayed: 1 } });
+
+    mockGetSession.mockResolvedValue({ user: { id: "owner-att", name: "Boss" } });
+    vi.mocked(checkOwnership).mockResolvedValue({
+      isOwner: true,
+      isAdmin: false,
+      session: { user: { id: "owner-att", name: "Boss" } },
+    } as never);
+
+    const res = await GET(getCtx(event.id));
+    const body = await res.json();
+    for (const p of body.players) {
+      expect(p.ratingGamesPlayed).toBeNull();
+      expect(p.canRerank).toBe(false);
+    }
   });
 });

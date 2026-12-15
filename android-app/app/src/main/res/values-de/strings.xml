@@ -338,6 +338,9 @@
     <string name="know_player_reset_confirm">Die Stimmen zu %1$s löschen und von vorne anfangen? Das Rating geht auf 1000 zurück, bis die Gruppe ihn erneut einordnet.</string>
     <string name="know_player_rerank_seed">Neu-Einordnung anfragen</string>
     <string name="know_player_rerank_confirm">Spieler, die mit %1$s gespielt haben, um eine neue Einordnung bitten? Das aktuelle Rating bleibt der Startpunkt — ihre Stimmen können es bewegen.</string>
+    <string name="know_player_rerank_action">%1$s erneut einordnen</string>
+    <string name="know_player_rerank_requested">Neubewertung für %1$s angefordert. Mitspieler werden um ihre Stimme gebeten.</string>
+    <string name="know_player_rerank_refused">Zu viele Spiele für eine Neu-Einordnung — passe stattdessen das Anfangsrating an.</string>
     <string name="set_initial_rating">Startwertung festlegen</string>
     <string name="set_initial_rating_confirm">Startwertung für %1$s festlegen</string>
     <string name="initial_rating">Initial</string>

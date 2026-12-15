@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo } from "react";
 import {
   Container, Paper, Typography, Box, Stack, Button,
-  CircularProgress, Alert, Chip, alpha, useTheme,
+  CircularProgress, Alert, Chip, alpha, useTheme, IconButton, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
+import { RerankDialogs, type RerankTarget } from "./RerankDialogs";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
@@ -14,11 +16,16 @@ import { dateFormatTag } from "~/lib/timezones";
 
 interface AttendanceRecord {
   name: string;
+  /** Attendance appearances — NOT the rating-game count the re-rank gate reads. */
   gamesPlayed: number;
   totalGames: number;
   attendanceRate: number;
   currentStreak: number;
   lastPlayed: string | null;
+  /** Rating games (manager-only payload; absent/null for other viewers). */
+  ratingGamesPlayed?: number | null;
+  /** Server-computed re-rank gate: manager, ratings on, ≤3 rating games, not self. */
+  canRerank?: boolean;
 }
 
 interface AttendanceData {
@@ -48,7 +55,7 @@ function AttendanceBar({ rate }: { rate: number }) {
   );
 }
 
-function PlayerRow({ player }: { player: AttendanceRecord }) {
+function PlayerRow({ player, onRerank }: { player: AttendanceRecord; onRerank?: (player: AttendanceRecord) => void }) {
   const t = useT();
   const locale = detectLocale();
   const pct = `${Math.round(player.attendanceRate * 100)}%`;
@@ -64,7 +71,21 @@ function PlayerRow({ player }: { player: AttendanceRecord }) {
       <Stack spacing={1}>
         <Stack direction="row" justifyContent="space-between" alignItems="center">
           <Typography variant="subtitle2" fontWeight={600}>{player.name}</Typography>
-          <AttendanceBadge rate={player.attendanceRate} />
+          <Stack direction="row" spacing={0.5} alignItems="center">
+            {player.canRerank && player.ratingGamesPlayed != null && onRerank && (
+              <Tooltip title={t("knowPlayerRerankAction", { name: player.name })}>
+                <IconButton
+                  size="small"
+                  aria-label={t("knowPlayerRerankAction", { name: player.name })}
+                  data-testid={`rerank-player-${player.name}`}
+                  onClick={() => onRerank(player)}
+                >
+                  <RestartAltIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+            <AttendanceBadge rate={player.attendanceRate} />
+          </Stack>
         </Stack>
         <AttendanceBar rate={player.attendanceRate} />
         <Stack direction="row" spacing={2} flexWrap="wrap" sx={{ "& > *": { minWidth: "fit-content" } }}>
@@ -88,6 +109,7 @@ export default function AttendanceStatsPage({ eventId }: { eventId: string }) {
   const [data, setData] = useState<AttendanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [rerankTarget, setRerankTarget] = useState<RerankTarget | null>(null);
 
   useEffect(() => {
     apiRequest("GET /api/events/{id}/attendance", { params: { id: eventId } })
@@ -145,12 +167,17 @@ export default function AttendanceStatsPage({ eventId }: { eventId: string }) {
                 />
                 <Stack spacing={1.5}>
                   {data.players.map((p) => (
-                    <PlayerRow key={p.name} player={p} />
+                    <PlayerRow
+                      key={p.name}
+                      player={p}
+                      onRerank={(player) => setRerankTarget({ name: player.name, gamesPlayed: player.ratingGamesPlayed ?? 0 })}
+                    />
                   ))}
                 </Stack>
               </>
             )}
           </Stack>
+          <RerankDialogs eventId={eventId} target={rerankTarget} onTargetChange={setRerankTarget} />
         </Container>
       </ResponsiveLayout>
     </ThemeModeProvider>

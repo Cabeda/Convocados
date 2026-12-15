@@ -382,6 +382,9 @@
     <string name="know_player_reset_confirm">Clear %1$s\'s ranking reads and start again? Their rating returns to 1000 until the group ranks them again.</string>
     <string name="know_player_rerank_seed">Request re-rank</string>
     <string name="know_player_rerank_confirm">Ask players who played with %1$s to re-rank them? Their rating stays the starting point — co-players\' votes can move it.</string>
+    <string name="know_player_rerank_action">Rank %1$s again</string>
+    <string name="know_player_rerank_requested">Re-rank requested for %1$s. Co-players will be asked to vote.</string>
+    <string name="know_player_rerank_refused">Too many games played to re-rank — edit their initial rating instead.</string>
     <string name="set_initial_rating">Set initial rating</string>
     <string name="set_initial_rating_confirm">Set initial rating for %1$s</string>
     <string name="initial_rating">Initial</string>
