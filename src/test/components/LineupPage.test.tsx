@@ -144,6 +144,72 @@ describe("Manage lineup — the order", () => {
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
   });
 
+  it("keeps the reset Undo with no error when the confirmatory read after a successful reset fails", async () => {
+    const user = userEvent.setup();
+    let failNextRead = false;
+    renderPage({}, (s) => {
+      s.on("POST", "/reset-player-order", () => { failNextRead = true; s.state.event.players = [...players.map((p) => ({ ...p }))]; return { ok: true }; });
+      s.on("PUT", "/reorder-players", (c) => { applyOrder(s, c.body?.playerIds as string[]); return { ok: true }; });
+      s.on("GET", "/api/events/evt-1", () => {
+        if (failNextRead) { failNextRead = false; return respond(500, { error: "x" }); }
+        return s.state.event;
+      });
+    });
+    await user.click(await screen.findByRole("button", { name: "Move Beto up" }));
+    await waitFor(() => expect(screen.getByText("1. Beto")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Reset order to sign-up order" }));
+    await user.click(await screen.findByRole("button", { name: "Reset order" }));
+    const toast = await screen.findByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Order reset");
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["b", "a", "c", "d"] });
+    await waitFor(() => expect(rosterOrder()).toEqual(["Beto", "Ana", "Cris", "Duda"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the reset Undo with no error when the confirmatory read after a successful reset has no players", async () => {
+    const user = userEvent.setup();
+    let stripNextRead = false;
+    renderPage({}, (s) => {
+      s.on("POST", "/reset-player-order", () => { stripNextRead = true; s.state.event.players = [...players.map((p) => ({ ...p }))]; return { ok: true }; });
+      s.on("PUT", "/reorder-players", (c) => { applyOrder(s, c.body?.playerIds as string[]); return { ok: true }; });
+      s.on("GET", "/api/events/evt-1", () => {
+        if (stripNextRead) { stripNextRead = false; return { ...s.state.event, players: undefined }; }
+        return s.state.event;
+      });
+    });
+    await user.click(await screen.findByRole("button", { name: "Move Beto up" }));
+    await waitFor(() => expect(screen.getByText("1. Beto")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Reset order to sign-up order" }));
+    await user.click(await screen.findByRole("button", { name: "Reset order" }));
+    const toast = await screen.findByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Order reset");
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["b", "a", "c", "d"] });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says a failed reset in plain words and offers no Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({}, (s) => {
+      s.on("POST", "/reset-player-order", () => respond(500, { error: "x" }));
+      s.on("PUT", "/reorder-players", (c) => { applyOrder(s, c.body?.playerIds as string[]); return { ok: true }; });
+    });
+    await user.click(await screen.findByRole("button", { name: "Move Beto up" }));
+    await waitFor(() => expect(screen.getByText("1. Beto")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Reset order to sign-up order" }));
+    await user.click(await screen.findByRole("button", { name: "Reset order" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    expect(rosterOrder()).toEqual(["Beto", "Ana", "Cris", "Duda"]);
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+  });
+
   it("never shows a reset Undo after the order changed while the reset was saving", async () => {
     const user = userEvent.setup();
     let release!: () => void;

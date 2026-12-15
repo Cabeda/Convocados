@@ -101,7 +101,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       setFailed(false);
       setNotFound(false);
       setLocked(!!data.locked);
-      if (!data.locked) {
+      if (!data.locked && data.players) {
         confirmedOrderRef.current = data.players.map((p) => p.id);
         orderRef.current = data.players.map((p) => p.id);
         setEvent(data);
@@ -172,9 +172,16 @@ export default function LineupPage({ eventId }: { eventId: string }) {
         if (op.kind === "reset") {
           const previous = [...confirmedOrderRef.current.filter((id) => orderRef.current.includes(id))];
           await apiRequest("POST /api/events/{id}/reset-player-order", { params: { id: eventId } });
-          const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
-          confirmedOrderRef.current = data.players.map((p) => p.id);
+          // The reset has landed: offer its Undo from the snapshot already captured, before any
+          // confirmatory read. A failed or players-less read after this point must not turn the
+          // successful reset into a save error and discard the Undo the dialog promised.
           if (orderUndoVersionRef.current === op.version) setOrderUndo({ ids: previous, message: t("ngOrderReset") });
+          try {
+            const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
+            if (!data.locked && data.players) confirmedOrderRef.current = data.players.map((p) => p.id);
+          } catch {
+            // Confirmatory read only — the tail refetch resyncs the confirmed order.
+          }
           return;
         }
         // Every queued order write must name the roster the server has now: the refetch of an
