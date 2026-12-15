@@ -876,7 +876,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "next-issue.ts": ["FACTORY_BLOCKED_LABEL"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
-      "doctor.mjs": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "doctor.mjs": ["FACTORY_BLOCKED_LABEL"],
       "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
     };
     let checked = 0;
@@ -924,15 +924,24 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(decisions).toContain("github.event.label.name == 'needs-human'");
     expect(decisions).toContain("vars.FACTORY_PAUSED != 'true'");
     const decisionsDoc = parse(readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8")) as unknown as {
-      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown> }> }>;
+      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown>; "continue-on-error"?: unknown }> }>;
     };
-    for (const jobName of ["pick", "triage", "decide"]) {
+    const squeeze = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
+    for (const jobName of ["pick", "triage"]) {
       expect(decisionsDoc.jobs[jobName]?.if, `${jobName} job paused guard`).toContain("vars.FACTORY_PAUSED != 'true'");
     }
-    // One failing decide leg must not skip the wake for successful targets;
-    // a cancelled run must not dispatch either.
-    expect(decisionsDoc.jobs.wake?.if, "wake job runs per-leg").toContain("always()");
-    expect(decisionsDoc.jobs.wake?.if, "wake job skips cancelled runs").toContain("!cancelled()");
+    // Exact expressions: a leading && swapped to || survives a substring pin
+    // while letting decide run when paused, and always() || !cancelled() lets
+    // a cancelled run dispatch.
+    expect(squeeze(decisionsDoc.jobs.decide?.if), "decide job gate is exactly !paused && targets")
+      .toBe("vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'");
+    expect(squeeze(decisionsDoc.jobs.wake?.if), "wake job gate is exactly always && !cancelled && targets")
+      .toBe("always() && !cancelled() && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'");
+    // The decide step re-checks paused at step time: a pause flipped in while
+    // the leg was queued or minting its token must not mutate.
+    const decideJobSteps = decisionsDoc.jobs.decide?.steps ?? [];
+    const decideStep = decideJobSteps.find(step => typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts"));
+    expect(squeeze(decideStep?.if), "decide decisions step paused guard").toBe("vars.FACTORY_PAUSED != 'true'");
     // The wake step must see the paused var (wake.sh no-ops on it), and the
     // complete step must re-check it: wake.sh exits 0 when paused, so without
     // the conjunct a pause flipped in after pick strips factory:resume-pending
@@ -940,11 +949,22 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const decideSteps = decisionsDoc.jobs.wake?.steps ?? [];
     const wakeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("wake.sh"));
     expect(wakeStep?.env?.FACTORY_PAUSED, "wake step binds FACTORY_PAUSED").toBe("${{ vars.FACTORY_PAUSED }}");
+    expect(wakeStep?.["continue-on-error"], "wake step must not swallow a failed dispatch").not.toBe(true);
     const completeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("decisions.ts --complete"));
     // Exact match: prepending always() would complete the handoff even when
     // wake.sh itself failed, stripping pending for a dispatch that never ran.
     expect(String(completeStep?.if ?? ""), "complete step gate is exactly resumed && !paused")
       .toBe("steps.decisions.outputs.resumed == 'true' && vars.FACTORY_PAUSED != 'true'");
+    // Doctor needs the branch and review signing key before the label check
+    // can run: without them the setup check dies on missing context first.
+    const setupDoc = parse(readFileSync(join(workflowsDir, "factory-setup.yml"), "utf8")) as unknown as {
+      jobs: { doctor: { steps: Array<{ run?: string; env?: Record<string, unknown> }> } };
+    };
+    const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
+    expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
+    expect(doctorStep?.env?.FACTORY_REVIEW_KEY, "doctor step binds the review signing key")
+      .toBe("${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}");
+    expect(doctorStep?.env?.FACTORY_BLOCKED_LABEL, "doctor step binds the blocked label").toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
     for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
       for (const step of job.steps ?? []) {
         if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {

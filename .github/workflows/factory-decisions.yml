@@ -147,6 +147,9 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"issues":"write","pull_requests":"write"}'
       - id: decisions
+        # Re-check paused at step time too: a pause flipped in while this leg
+        # was queued or minting its token must not post acks or strip holds.
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}

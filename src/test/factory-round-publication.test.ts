@@ -124,6 +124,7 @@ describe("repair publication follows validated work", () => {
     // the fakes below dispatch on behaviour, these pins catch swapped
     // blockKind arguments or a broken import path the fakes would hide.
     expect(step.run).toContain('import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)');
+    expect(step.run.split('import {loadConfig} from "./scripts/factory/config.mjs"').length - 1, "both inline config imports kept").toBe(2);
     expect(step.run).toContain('import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"');
     expect(step.run).toContain("waitingOnHumanLabels()");
     expect(step.run).toContain('import {readFileSync} from "node:fs";');
@@ -497,6 +498,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     for (const call of escalatedRetry.calls.filter(call => call[0] === "pr" && call[1] === "edit")) {
       expect(call).toEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked", "--add-label", "needs-human"]);
     }
+    expect(escalatedRetry.timeouts.filter(timeout => timeout[0] === "30s" && timeout[2] === "pr" && timeout[3] === "edit")).toHaveLength(2);
 
     const editDown = parkCase({ labels: [], failEditAlways: true, expectFailure: true });
     expect(editDown.failed).toBe(true);
@@ -510,6 +512,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     for (const call of queuedRetry.calls.filter(call => call[0] === "pr" && call[1] === "edit")) {
       expect(call).toEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked"]);
     }
+    expect(queuedRetry.timeouts.filter(timeout => timeout[0] === "30s" && timeout[2] === "pr" && timeout[3] === "edit")).toHaveLength(2);
 
     const emptyCreate = parkCase({ labels: ["ready-for-agent"], emptyCreate: true, expectFailure: true });
     expect(emptyCreate.failed).toBe(true);
@@ -872,6 +875,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(noticeHang.failed).toBe(true);
     expect(noticeHang.comments).toEqual([]);
     expect(noticeHang.edits).toBe(1);
+    expect(noticeHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[1] === "node" &&
+      timeout.some(arg => String(arg).includes("blockNotice("))), "the notice node is time-bounded").toBe(true);
 
     const attemptHang = retryCase({ kind: "technical", hangAttempt: true });
     expect(attemptHang.failed).toBe(false);
