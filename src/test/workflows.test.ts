@@ -1533,13 +1533,13 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
         writeFileSync(join(binDir, "gh"), body, { mode: 0o755 });
         chmodSync(join(binDir, "gh"), 0o755);
       };
-      const runPick = () => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
+      const runPick = (extra: Record<string, string> = {}) => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
         cwd: repoRoot,
         encoding: "utf8",
         env: {
           ...process.env,
           FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "prov/model",
-          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`,
+          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`, ...extra,
         },
       });
       writeStub(`#!/bin/sh
@@ -1572,6 +1572,23 @@ exit 0
 `);
       const empty = runPick();
       expect(empty.stdout).toContain("admission --pick is empty");
+      // Padded custom ready var: admission must fetch with the trimmed label
+      // (readyLabel()), or gh --label " custom-ready " matches nothing in
+      // production and the picker silently offers no work. The stub models
+      // gh's label filter instead of ignoring argv.
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    prev=""; label=""
+    for a in "$@"; do if [ "$prev" = "--label" ]; then label="$a"; fi; prev="$a"; done
+    if [ "$label" = "custom-ready" ]; then echo '[{"number":57,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"custom-ready"}],"comments":[]}]'; else echo '[]'; fi ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const padded = runPick({ FACTORY_READY_LABEL: " custom-ready " });
+      expect(padded.status).toBe(0);
+      expect(padded.stdout).toContain("#57");
       writeStub("#!/bin/sh\nexit 1\n");
       expect(runPick().status).toBe(1);
     } finally {
