@@ -129,116 +129,123 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
     // own push, but the event's webhook fires once per stage instead of once per
     // debtor (which flooded group relays like the WhatsApp integration).
     const nudgedByStage = new Map<1 | 2 | 3, { amountCents: number; names: string[] }>();
-
-    for (const payment of gamePayments) {
-      if (payment.status === "paid") continue;
-      const userId = payment.userId;
-      if (!userId) continue;
-      activeUserIds.add(userId);
-      // The whole same-currency debt on this Event, not just this occurrence.
-      const owed = owedByUserCurrency.get(`${event.id}::${userId}::${currency}`) ?? payment.amount;
-
-      // `sent` is the payer's self-report; the outstanding step is the
-      // organizer's confirmation, so no stage — and not the organizer alert —
-      // may nudge or name them as delinquent.
-      const selfReported = payment.status === "sent";
-
-      // Get or create nudge stage tracker
-      const tracker = await prisma.paymentNudgeStage.upsert({
-        where: { eventId_userId: { eventId: event.id, userId } },
-        create: { eventId: event.id, userId, stage: 0 },
-        update: {},
-      });
-
-      // Already alerted organizer — done with this player
-      if (tracker.organiserAlert) continue;
-
-      // Paced by the previous send: an old occurrence elsewhere on the Event
-      // must not advance a fresh debt one stage per 5-minute tick.
-      const hoursSinceLastSent = tracker.lastSentAt
-        ? (now.getTime() - tracker.lastSentAt.getTime()) / (60 * 60 * 1000)
-        : Number.POSITIVE_INFINITY;
-
-      // Prefs gate the push only — the escalation stage, the webhook fact and
-      // the organizer alert are domain facts and run regardless of the
-      // debtor's channel choices (ADR 0051).
-      const prefs = await getNotificationPrefs(userId);
-      const wantsPush = wantsPaymentReminderPush(prefs);
-
-      const url = `/events/${event.id}?action=pay`;
-
-      // Collect the group-facing nudge fact per stage; names only when
-      // showDebtorNames (group privacy is domain policy, not a client concern).
-      // A self-reported payer gets no nudge webhook either: the payload carries
-      // no status, so a subscriber could only relay the accusation this Change
-      // removed.
-      const recordNudgeWebhook = (stage: 1 | 2 | 3) => {
-        if (selfReported) return;
-        const entry = nudgedByStage.get(stage) ?? { amountCents: 0, names: [] };
-        entry.amountCents += Math.round(owed * 100);
-        if (event.showDebtorNames) entry.names.push(payment.playerName);
-        nudgedByStage.set(stage, entry);
-      };
-
-      // Stage progression based on time since game end. Each stage is claimed before it is sent.
-      const amount = formatMoney(toCents(owed), currency);
-      if (tracker.stage === 0 && hoursSinceEnd >= STAGE_1_DELAY_H) {
-        // Stage 1: soft nudge
-        if (!(await claimStage(event.id, userId, 0, { stage: 1, lastSentAt: now }))) continue;
-        if (wantsPush && !selfReported) {
-          const text = payerName
-            ? nudgeText("payNudgeStage1Payer", { amount, payer: payerName })
-            : nudgeText("payNudgeStage1", { amount });
-          await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
-        }
-        result.stage1Sent.push(`${userId}:${event.id}`);
-        recordNudgeWebhook(1);
-      } else if (tracker.stage === 1 && hoursSinceEnd >= STAGE_2_DELAY_H && hoursSinceLastSent >= STAGE_2_DELAY_H) {
-        // Stage 2: follow-up
-        if (!(await claimStage(event.id, userId, 1, { stage: 2, lastSentAt: now }))) continue;
-        if (wantsPush && !selfReported) {
-          const text = payerName
-            ? nudgeText("payNudgeStage2Payer", { amount, payer: payerName, title: event.title })
-            : nudgeText("payNudgeStage2", { amount, title: event.title });
-          await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
-        }
-        result.stage2Sent.push(`${userId}:${event.id}`);
-        recordNudgeWebhook(2);
-      } else if (tracker.stage === 2 && hoursSinceEnd >= STAGE_3_DELAY_H && hoursSinceLastSent >= STAGE_3_DELAY_H - STAGE_2_DELAY_H) {
-        // Stage 3: social proof
-        if (!(await claimStage(event.id, userId, 2, { stage: 3, lastSentAt: now }))) continue;
-        if (wantsPush && !selfReported) {
-          const text = nudgeText("payNudgeStage3", { paid: String(paidCount), total: String(totalPayments), unpaid: String(totalPayments - paidCount) });
-          await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
-        }
-        result.stage3Sent.push(`${userId}:${event.id}`);
-        recordNudgeWebhook(3);
-      } else if (tracker.stage === 3 && hoursSinceEnd >= ORGANIZER_ALERT_DELAY_H && hoursSinceLastSent >= ORGANIZER_ALERT_DELAY_H - STAGE_3_DELAY_H) {
-        // Organizer alert — stop nudging, tell the owner
-        if (!(await claimStage(event.id, userId, 3, { organiserAlert: true }))) continue;
-        result.organizerAlerts.push(`${userId}:${event.id}`);
-        eventOrganizerAlerts.push(`${userId}:${event.id}`);
-        // A self-reported payer is awaiting the organizer's confirmation, not
-        // delinquent: tell the owner to confirm instead of naming them unpaid.
-        if (selfReported) eventSelfReportedNames.push(payment.playerName);
-        else eventDebtorNames.push(payment.playerName);
-      }
-    }
-
     // One group-facing payment_nudge per stage per ended occurrence. Names stay
     // behind showDebtorNames; keep the singular field for one debtor so
     // existing subscribers keep their payload, and list them when there are many.
-    for (const [stage, { amountCents, names }] of nudgedByStage) {
-      fireWebhooks(event.id, "payment_nudge", {
-        ...occurrenceFields,
-        stage,
-        amountCents,
-        currency,
-        // Absent, not empty, when nothing is known: a subscriber must never
-        // render "pay via []" for an event nobody configured.
-        ...(paymentMethods.length > 0 ? { paymentMethods } : {}),
-        ...(names.length === 1 ? { playerName: names[0] } : names.length > 1 ? { playerNames: names } : {}),
-      }).catch(() => {});
+    // Flushed in `finally` so an error on a later debtor cannot drop the facts
+    // of debtors already claimed and pushed in this pass.
+    const flushNudgeWebhooks = () => {
+      for (const [stage, { amountCents, names }] of nudgedByStage) {
+        fireWebhooks(event.id, "payment_nudge", {
+          ...occurrenceFields,
+          stage,
+          amountCents,
+          currency,
+          // Absent, not empty, when nothing is known: a subscriber must never
+          // render "pay via []" for an event nobody configured.
+          ...(paymentMethods.length > 0 ? { paymentMethods } : {}),
+          ...(names.length === 1 ? { playerName: names[0] } : names.length > 1 ? { playerNames: names } : {}),
+        }).catch(() => {});
+      }
+    };
+
+    try {
+      for (const payment of gamePayments) {
+        if (payment.status === "paid") continue;
+        const userId = payment.userId;
+        if (!userId) continue;
+        activeUserIds.add(userId);
+        // The whole same-currency debt on this Event, not just this occurrence.
+        const owed = owedByUserCurrency.get(`${event.id}::${userId}::${currency}`) ?? payment.amount;
+
+        // `sent` is the payer's self-report; the outstanding step is the
+        // organizer's confirmation, so no stage — and not the organizer alert —
+        // may nudge or name them as delinquent.
+        const selfReported = payment.status === "sent";
+
+        // Get or create nudge stage tracker
+        const tracker = await prisma.paymentNudgeStage.upsert({
+          where: { eventId_userId: { eventId: event.id, userId } },
+          create: { eventId: event.id, userId, stage: 0 },
+          update: {},
+        });
+
+        // Already alerted organizer — done with this player
+        if (tracker.organiserAlert) continue;
+
+        // Paced by the previous send: an old occurrence elsewhere on the Event
+        // must not advance a fresh debt one stage per 5-minute tick.
+        const hoursSinceLastSent = tracker.lastSentAt
+          ? (now.getTime() - tracker.lastSentAt.getTime()) / (60 * 60 * 1000)
+          : Number.POSITIVE_INFINITY;
+
+        // Prefs gate the push only — the escalation stage, the webhook fact and
+        // the organizer alert are domain facts and run regardless of the
+        // debtor's channel choices (ADR 0051).
+        const prefs = await getNotificationPrefs(userId);
+        const wantsPush = wantsPaymentReminderPush(prefs);
+
+        const url = `/events/${event.id}?action=pay`;
+
+        // Collect the group-facing nudge fact per stage; names only when
+        // showDebtorNames (group privacy is domain policy, not a client concern).
+        // A self-reported payer gets no nudge webhook either: the payload carries
+        // no status, so a subscriber could only relay the accusation this Change
+        // removed.
+        const recordNudgeWebhook = (stage: 1 | 2 | 3) => {
+          if (selfReported) return;
+          const entry = nudgedByStage.get(stage) ?? { amountCents: 0, names: [] };
+          entry.amountCents += Math.round(owed * 100);
+          if (event.showDebtorNames) entry.names.push(payment.playerName);
+          nudgedByStage.set(stage, entry);
+        };
+
+        // Stage progression based on time since game end. Each stage is claimed before it is sent.
+        const amount = formatMoney(toCents(owed), currency);
+        if (tracker.stage === 0 && hoursSinceEnd >= STAGE_1_DELAY_H) {
+          // Stage 1: soft nudge
+          if (!(await claimStage(event.id, userId, 0, { stage: 1, lastSentAt: now }))) continue;
+          if (wantsPush && !selfReported) {
+            const text = payerName
+              ? nudgeText("payNudgeStage1Payer", { amount, payer: payerName })
+              : nudgeText("payNudgeStage1", { amount });
+            await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
+          }
+          result.stage1Sent.push(`${userId}:${event.id}`);
+          recordNudgeWebhook(1);
+        } else if (tracker.stage === 1 && hoursSinceEnd >= STAGE_2_DELAY_H && hoursSinceLastSent >= STAGE_2_DELAY_H) {
+          // Stage 2: follow-up
+          if (!(await claimStage(event.id, userId, 1, { stage: 2, lastSentAt: now }))) continue;
+          if (wantsPush && !selfReported) {
+            const text = payerName
+              ? nudgeText("payNudgeStage2Payer", { amount, payer: payerName, title: event.title })
+              : nudgeText("payNudgeStage2", { amount, title: event.title });
+            await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
+          }
+          result.stage2Sent.push(`${userId}:${event.id}`);
+          recordNudgeWebhook(2);
+        } else if (tracker.stage === 2 && hoursSinceEnd >= STAGE_3_DELAY_H && hoursSinceLastSent >= STAGE_3_DELAY_H - STAGE_2_DELAY_H) {
+          // Stage 3: social proof
+          if (!(await claimStage(event.id, userId, 2, { stage: 3, lastSentAt: now }))) continue;
+          if (wantsPush && !selfReported) {
+            const text = nudgeText("payNudgeStage3", { paid: String(paidCount), total: String(totalPayments), unpaid: String(totalPayments - paidCount) });
+            await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
+          }
+          result.stage3Sent.push(`${userId}:${event.id}`);
+          recordNudgeWebhook(3);
+        } else if (tracker.stage === 3 && hoursSinceEnd >= ORGANIZER_ALERT_DELAY_H && hoursSinceLastSent >= ORGANIZER_ALERT_DELAY_H - STAGE_3_DELAY_H) {
+          // Organizer alert — stop nudging, tell the owner
+          if (!(await claimStage(event.id, userId, 3, { organiserAlert: true }))) continue;
+          result.organizerAlerts.push(`${userId}:${event.id}`);
+          eventOrganizerAlerts.push(`${userId}:${event.id}`);
+          // A self-reported payer is awaiting the organizer's confirmation, not
+          // delinquent: tell the owner to confirm instead of naming them unpaid.
+          if (selfReported) eventSelfReportedNames.push(payment.playerName);
+          else eventDebtorNames.push(payment.playerName);
+        }
+      }
+    } finally {
+      flushNudgeWebhooks();
     }
 
     // Drop trackers for users with no remaining unsettled payment on this

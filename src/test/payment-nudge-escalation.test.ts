@@ -154,6 +154,39 @@ describe("processPaymentEscalation", () => {
     expect(nudges[0][2]).not.toHaveProperty("playerName");
   });
 
+  it("flushes already-nudged debtors' webhook when a later debtor errors", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const debtorA = await seedUser({ name: "Debtor A" });
+    const debtorB = await seedUser({ name: "Debtor B" });
+    const event = await seedPastEvent(owner.id, 1);
+    await seedOwedPayment(event.id, "Debtor A", 5, "pending", debtorA.id);
+    await seedOwedPayment(event.id, "Debtor B", 5, "pending", debtorB.id);
+    mockSendPush.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("push failed"));
+
+    await expect(processPaymentEscalation()).rejects.toThrow("push failed");
+
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0][2]).toMatchObject({ stage: 1, amountCents: 500 });
+  });
+
+  it("batches only genuine pending debtors when another has self-reported", async () => {
+    const owner = await seedUser({ name: "Owner" });
+    const pendingDebtor = await seedUser({ name: "Pending" });
+    const sentDebtor = await seedUser({ name: "Sent" });
+    const event = await seedPastEvent(owner.id, 1);
+    await prisma.event.update({ where: { id: event.id }, data: { showDebtorNames: true } });
+    await seedOwedPayment(event.id, "Pending", 5, "pending", pendingDebtor.id);
+    await seedOwedPayment(event.id, "Sent", 5, "sent", sentDebtor.id);
+
+    await processPaymentEscalation();
+
+    const nudges = mockFireWebhooks.mock.calls.filter((call) => call[1] === "payment_nudge");
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0][2]).toMatchObject({ amountCents: 500, playerName: "Pending" });
+    expect(JSON.stringify(nudges[0][2])).not.toContain("Sent");
+  });
+
   it("groups mixed stages into one webhook per stage", async () => {
     const owner = await seedUser({ name: "Owner" });
     const stage1Debtor = await seedUser({ name: "Stage1" });
