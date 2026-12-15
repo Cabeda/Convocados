@@ -125,6 +125,10 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
     const eventDebtorNames: string[] = [];
     const eventSelfReportedNames: string[] = [];
     const eventOrganizerAlerts: string[] = [];
+    // Batch the group-facing nudge fact per stage: every debtor still gets their
+    // own push, but the event's webhook fires once per stage instead of once per
+    // debtor (which flooded group relays like the WhatsApp integration).
+    const nudgedByStage = new Map<1 | 2 | 3, { amountCents: number; names: string[] }>();
 
     for (const payment of gamePayments) {
       if (payment.status === "paid") continue;
@@ -163,22 +167,17 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
 
       const url = `/events/${event.id}?action=pay`;
 
-      // Lean webhook fact per nudge; names only when showDebtorNames (group
-      // privacy is domain policy, not a client concern). A self-reported payer
-      // gets no nudge webhook either: the payload carries no status, so a
-      // subscriber could only relay the accusation this Change removed.
-      const fireNudgeWebhook = (stage: 1 | 2 | 3) => {
+      // Collect the group-facing nudge fact per stage; names only when
+      // showDebtorNames (group privacy is domain policy, not a client concern).
+      // A self-reported payer gets no nudge webhook either: the payload carries
+      // no status, so a subscriber could only relay the accusation this Change
+      // removed.
+      const recordNudgeWebhook = (stage: 1 | 2 | 3) => {
         if (selfReported) return;
-        return fireWebhooks(event.id, "payment_nudge", {
-          ...occurrenceFields,
-          stage,
-          amountCents: Math.round(owed * 100),
-          currency,
-          // Absent, not empty, when nothing is known: a subscriber must never
-          // render "pay via []" for an event nobody configured.
-          ...(paymentMethods.length > 0 ? { paymentMethods } : {}),
-          ...(event.showDebtorNames ? { playerName: payment.playerName } : {}),
-        }).catch(() => {});
+        const entry = nudgedByStage.get(stage) ?? { amountCents: 0, names: [] };
+        entry.amountCents += Math.round(owed * 100);
+        if (event.showDebtorNames) entry.names.push(payment.playerName);
+        nudgedByStage.set(stage, entry);
       };
 
       // Stage progression based on time since game end. Each stage is claimed before it is sent.
@@ -193,7 +192,7 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
           await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
         }
         result.stage1Sent.push(`${userId}:${event.id}`);
-        fireNudgeWebhook(1);
+        recordNudgeWebhook(1);
       } else if (tracker.stage === 1 && hoursSinceEnd >= STAGE_2_DELAY_H && hoursSinceLastSent >= STAGE_2_DELAY_H) {
         // Stage 2: follow-up
         if (!(await claimStage(event.id, userId, 1, { stage: 2, lastSentAt: now }))) continue;
@@ -204,7 +203,7 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
           await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
         }
         result.stage2Sent.push(`${userId}:${event.id}`);
-        fireNudgeWebhook(2);
+        recordNudgeWebhook(2);
       } else if (tracker.stage === 2 && hoursSinceEnd >= STAGE_3_DELAY_H && hoursSinceLastSent >= STAGE_3_DELAY_H - STAGE_2_DELAY_H) {
         // Stage 3: social proof
         if (!(await claimStage(event.id, userId, 2, { stage: 3, lastSentAt: now }))) continue;
@@ -213,7 +212,7 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
           await sendPushToUser(userId, event.title, text.body, url, undefined, text.i18n);
         }
         result.stage3Sent.push(`${userId}:${event.id}`);
-        fireNudgeWebhook(3);
+        recordNudgeWebhook(3);
       } else if (tracker.stage === 3 && hoursSinceEnd >= ORGANIZER_ALERT_DELAY_H && hoursSinceLastSent >= ORGANIZER_ALERT_DELAY_H - STAGE_3_DELAY_H) {
         // Organizer alert — stop nudging, tell the owner
         if (!(await claimStage(event.id, userId, 3, { organiserAlert: true }))) continue;
@@ -224,6 +223,22 @@ export async function processPaymentEscalation(scope: EscalationScope = {}): Pro
         if (selfReported) eventSelfReportedNames.push(payment.playerName);
         else eventDebtorNames.push(payment.playerName);
       }
+    }
+
+    // One group-facing payment_nudge per stage per ended occurrence. Names stay
+    // behind showDebtorNames; keep the singular field for one debtor so
+    // existing subscribers keep their payload, and list them when there are many.
+    for (const [stage, { amountCents, names }] of nudgedByStage) {
+      fireWebhooks(event.id, "payment_nudge", {
+        ...occurrenceFields,
+        stage,
+        amountCents,
+        currency,
+        // Absent, not empty, when nothing is known: a subscriber must never
+        // render "pay via []" for an event nobody configured.
+        ...(paymentMethods.length > 0 ? { paymentMethods } : {}),
+        ...(names.length === 1 ? { playerName: names[0] } : names.length > 1 ? { playerNames: names } : {}),
+      }).catch(() => {});
     }
 
     // Drop trackers for users with no remaining unsettled payment on this
