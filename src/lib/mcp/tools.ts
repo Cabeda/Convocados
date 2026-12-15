@@ -6,6 +6,8 @@ import { getEventBalanceSummary } from "../balance.server";
 import { canReadEventFinances } from "../eventReadAccess.server";
 import { checkEventAdmin } from "../auth.helpers.server";
 import { checkAccess } from "../eventAccess";
+import { servedTeamsSnapshots } from "../gameRoster.server";
+import { settledGameIdsByOccurrence } from "../participants.server";
 import { McpError } from "./errors";
 import { WRITE_TOOLS } from "./writeTools";
 
@@ -187,16 +189,43 @@ async function getBalance(args: Record<string, unknown>, ctx: AuthContext) {
 async function getHistory(args: Record<string, unknown>, ctx: AuthContext) {
   const eventId = args.eventId as string;
   await assertEventReadable(eventId, ctx);
-  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { ownerId: true, showCompetitiveData: true } });
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, ownerId: true, showCompetitiveData: true, dateTime: true, currentGameId: true },
+  });
   if (!event) throw new McpError("Game not found", -32001, 404);
   const isOwner = !!ctx.userId && ctx.userId === event.ownerId;
   const isAdmin = ctx.userId ? await checkEventAdmin(eventId, ctx.userId) : false;
   const hideCompetitive = !event.showCompetitiveData && !isOwner && !isAdmin;
 
   const rows = await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "desc" }, take: 20 });
+  // Who played each occurrence, served from the durable Game roster through
+  // the chooser-resolved Game (frozen snapshot only pre-Game) — the same
+  // served lineup the history list shows, with the response shape unchanged.
+  const servedTeamsByHistory = new Map<string, string | null>();
+  if (rows.length > 0) {
+    const gameIdByHistoryId = await settledGameIdsByOccurrence(
+      rows.map((r) => ({
+        key: r.id,
+        event,
+        latestHistory: { id: r.id, teamsSnapshot: r.teamsSnapshot, dateTime: r.dateTime, createdAt: r.createdAt },
+      })),
+    );
+    const served = await servedTeamsSnapshots(
+      eventId,
+      rows.map((r) => ({
+        key: r.id,
+        gameId: gameIdByHistoryId.get(r.id) ?? null,
+        dateTime: r.dateTime,
+        teamsSnapshot: r.teamsSnapshot,
+      })),
+    );
+    for (const [historyId, servedSnapshot] of served) servedTeamsByHistory.set(historyId, servedSnapshot);
+  }
   return {
     history: rows.map((r) => ({
       ...r,
+      teamsSnapshot: servedTeamsByHistory.has(r.id) ? servedTeamsByHistory.get(r.id) ?? null : r.teamsSnapshot,
       scoreOne: hideCompetitive ? null : r.scoreOne,
       scoreTwo: hideCompetitive ? null : r.scoreTwo,
       scoreSets: hideCompetitive ? null : r.scoreSets,

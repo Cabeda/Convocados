@@ -3,7 +3,7 @@ import { prisma } from "../../../lib/db.server";
 import { getSession } from "../../../lib/auth.helpers.server";
 import { authenticateRequest } from "../../../lib/authenticate.server";
 import { calculateAttendance } from "../../../lib/attendance";
-import { occurrenceRosterNamesMap } from "../../../lib/gameRoster.server";
+import { occurrenceRosterNamesMap, servedTeamsSnapshots } from "../../../lib/gameRoster.server";
 import { settledGameIdsByOccurrence } from "../../../lib/participants.server";
 import { derivePlayerProgress, type FormResult, type PlayerProgressSeason } from "../../../lib/playerProgress";
 import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
@@ -137,6 +137,11 @@ export const GET: APIRoute = async ({ request }) => {
   // canonicalises to the ballot entry that row resolved to at write time,
   // which is not always its own account (see canonicalVote below).
   const ballotByHistory = new Map<string, string[]>();
+  // The sides each occurrence was played on, served from the durable Game
+  // roster (frozen snapshot only pre-Game) — the same served lineup the
+  // history list shows, so form cannot credit a side the snapshot froze
+  // before a roster edit/rename.
+  const servedTeamsByHistory = new Map<string, string | null>();
   if (allEventIds.length > 0) {
     try {
       const [statHistories, statEvents] = await Promise.all([
@@ -177,6 +182,21 @@ export const GET: APIRoute = async ({ request }) => {
           })),
         );
         for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+        try {
+          const servedTeams = await servedTeamsSnapshots(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, served] of servedTeams) servedTeamsByHistory.set(historyId, served);
+        } catch {
+          // Form falls back to the frozen teams for this event; the ballot
+          // resolution above (and the tally it feeds) is unaffected.
+        }
       }
     } catch {
       // Ballot resolution is an enhancement over the row-keyed tally below;
@@ -424,7 +444,7 @@ export const GET: APIRoute = async ({ request }) => {
 
   // ── Player progress (engagement block) ──────────────────────────────────
   // Derived from the rows already loaded above: enriched rosters give played
-  // games / co-players / quest / streaks, snapshots+scores give form.
+  // games / co-players / quest / streaks, served teams+scores give form.
   const myNames = new Set([...playerNameByEvent.values()].map((n) => n.toLowerCase()));
   const hasMe = (names: string[] | undefined, eventId: string) => {
     const mine = (playerNameByEvent.get(eventId) ?? "").toLowerCase();
@@ -441,7 +461,13 @@ export const GET: APIRoute = async ({ request }) => {
     for (const row of rows) {
       if (row.status !== "played" || !hasMe(row.playerNames, eid)) continue;
       let result: FormResult | null = null;
-      const teams = parseTeamsSnapshot(row.teamsSnapshot);
+      // Served teams (durable Game roster, frozen only pre-Game) decide the
+      // side — never a served `null` falling back to the frozen snapshot,
+      // which would resurrect a ghost side on an emptied roster.
+      const servedSnapshot = servedTeamsByHistory.has(row.id)
+        ? servedTeamsByHistory.get(row.id) ?? null
+        : row.teamsSnapshot;
+      const teams = parseTeamsSnapshot(servedSnapshot);
       if (teams && row.scoreOne !== null && row.scoreTwo !== null) {
         const mine = (playerNameByEvent.get(eid) ?? "").toLowerCase();
         const idx = teams.findIndex((t) => t.players.some((n) => n.toLowerCase() === mine));
