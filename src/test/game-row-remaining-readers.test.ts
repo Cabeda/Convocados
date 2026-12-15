@@ -25,15 +25,25 @@ vi.mock("~/lib/authenticate.server", () => ({
   }),
 }));
 
+vi.mock("~/lib/gameRoster.server", async () => {
+  const actual = await vi.importActual<any>("~/lib/gameRoster.server");
+  return {
+    ...actual,
+    servedTeamsSnapshots: vi.fn(actual.servedTeamsSnapshots),
+  };
+});
+
 import { getSession } from "~/lib/auth.helpers.server";
 import { authenticateRequest } from "~/lib/authenticate.server";
 import { GET as getMeStats } from "~/pages/api/me/stats";
 import { GET as getAttendance } from "~/pages/api/events/[id]/attendance";
 import { getAutoConfirmedUserIds } from "~/lib/autoConfirm.server";
 import { TOOLS } from "~/lib/mcp/tools";
+import { servedTeamsSnapshots } from "~/lib/gameRoster.server";
 
 const mockGetSession = vi.mocked(getSession);
 const mockAuthenticateRequest = vi.mocked(authenticateRequest);
+const mockServedTeamsSnapshots = vi.mocked(servedTeamsSnapshots);
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -118,6 +128,13 @@ async function seedDisagreeingOccurrence() {
  */
 async function seedRetimedDisagreeingOccurrence() {
   const rita = await seedUser("rita-retimed-readers", "Real Rita");
+  return { rita, ...(await seedRetimedDisagreeingOccurrenceFor(rita, "")) };
+}
+
+async function seedRetimedDisagreeingOccurrenceFor(
+  rita: Awaited<ReturnType<typeof seedUser>>,
+  suffix: string,
+) {
   const base = Date.now();
   const event = await prisma.event.create({
     data: {
@@ -127,7 +144,7 @@ async function seedRetimedDisagreeingOccurrence() {
   });
   const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
   const bobEp = await seedEventPlayer(event.id, "Bob");
-  await seedEventPlayer(event.id, "Ghost Gary", (await seedUser("ghost-retimed-readers", "Ghost Gary")).id);
+  await seedEventPlayer(event.id, "Ghost Gary", (await seedUser(`ghost-retimed-readers${suffix}`, "Ghost Gary")).id);
 
   await prisma.gameHistory.create({
     data: {
@@ -164,7 +181,75 @@ async function seedRetimedDisagreeingOccurrence() {
       gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
     },
   });
-  return { rita, event, driftHistoryId: driftHistory.id };
+  return { event, driftHistoryId: driftHistory.id };
+}
+
+/**
+ * The mirror of `seedAdvancedPastBackwardDrift` in
+ * `celebration-readers-game-rows.test.ts`, with differing scores: a null
+ * advance duplicate at T (stale 0-1) comes first by dateTime, the
+ * snapshot-carrying original at T+1d (corrected 3-1) second, and both
+ * resolve through the chooser to the one played Game (at T+1d, created
+ * before both histories; the successor Game at T+7d was created before the
+ * snapshot history materialised, which is what makes that history an
+ * advance duplicate for the forward branch and lets the null row at T
+ * resolve the same Game forward). Collapsing onto the snapshot sibling is
+ * what makes the corrected score/date win.
+ */
+async function seedBackwardDuplicatePair() {
+  const ana = await seedUser("ana-backward-duplicate", "Ana");
+  const base = Date.now();
+  const t = new Date(base - 14 * DAY);
+  const snapAt = new Date(base - 13 * DAY);
+  const nextAt = new Date(base - 7 * DAY);
+  const event = await prisma.event.create({
+    data: {
+      title: "Backward duplicate readers", location: "Pitch",
+      dateTime: nextAt, maxPlayers: 10, ownerId: ana.id,
+    },
+  });
+  const anaEp = await seedEventPlayer(event.id, "Ana", ana.id);
+  const bobEp = await seedEventPlayer(event.id, "Bob");
+  const game = await prisma.game.create({
+    data: {
+      eventId: event.id, dateTime: snapAt, status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+      createdAt: new Date(base - 16 * DAY),
+    },
+  });
+  await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: anaEp.id, order: 0, team: "A" } });
+  await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+  const nextGame = await prisma.game.create({
+    data: {
+      eventId: event.id, dateTime: nextAt, status: "upcoming",
+      teamOneName: "A", teamTwoName: "B",
+      createdAt: new Date(base - 15 * DAY),
+    },
+  });
+  await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: t, status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 0, scoreTwo: 1,
+      teamsSnapshot: null,
+      createdAt: new Date(base - 11 * DAY),
+    },
+  });
+  await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: snapAt, status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+      teamsSnapshot: snapshot([["A", ["Ana"]], ["B", ["Bob"]]]),
+      createdAt: new Date(base - 12 * DAY),
+    },
+  });
+  await prisma.event.update({ where: { id: event.id }, data: { currentGameId: nextGame.id } });
+  await prisma.playerRating.create({
+    data: {
+      eventId: event.id, userId: ana.id, name: "Ana", rating: 1200,
+      gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+    },
+  });
+  return { ana, event, snapAt };
 }
 
 /** A played Game emptied of participants, over a frozen Ghost/Bob snapshot. */
@@ -625,5 +710,152 @@ describe("Game-row remaining readers (#2176)", () => {
     expect(result.history[0].teamsSnapshot).toBeNull();
     expect(result.history[0].scoreOne).toBe(3);
     expect(result.history[0].scoreTwo).toBe(1);
+  });
+
+  it("autoConfirm does not ignore a missed pre-Game occurrence once enough played Games exist", async () => {
+    const rita = await seedUser("rita-mixed-window", "Real Rita");
+    const ghost = await seedUser("ghost-mixed-window", "Ghost Gary");
+    const event = await seedAutoConfirmEvent("Mixed-window regulars");
+    const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+    const ghostEp = await seedEventPlayer(event.id, "Ghost Gary", ghost.id);
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+
+    // O1+O2 are played Games (with their histories); O3, the newest settled
+    // occurrence, is pre-Game and names Ghost/Bob only. The last two settled
+    // occurrences are therefore O2+O3: Rita missed O3 and must not qualify,
+    // while Ghost attended both and must.
+    const base = Date.now();
+    const rounds: Array<{ daysAgo: number; players: Array<[unknown, string]> }> = [
+      { daysAgo: 21, players: [[ritaEp, "A"], [bobEp, "B"]] },
+      { daysAgo: 14, players: [[ritaEp, "A"], [ghostEp, "A"], [bobEp, "B"]] },
+    ];
+    for (const { daysAgo, players } of rounds) {
+      const at = new Date(base - daysAgo * DAY);
+      const game = await prisma.game.create({
+        data: {
+          eventId: event.id, dateTime: at, status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          createdAt: new Date(at.getTime() - DAY),
+        },
+      });
+      for (const [ep, team] of players) {
+        await prisma.gameParticipant.create({
+          data: { gameId: game.id, eventPlayerId: (ep as any).id, order: 0, team: team as string },
+        });
+      }
+      await prisma.gameHistory.create({
+        data: {
+          eventId: event.id, dateTime: at, status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          teamsSnapshot: snapshot([
+            ["A", players.filter(([, team]) => team === "A").map(([ep]) => (ep as any).name)],
+            ["B", players.filter(([, team]) => team === "B").map(([ep]) => (ep as any).name)],
+          ]),
+          createdAt: at,
+        },
+      });
+    }
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 7 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B",
+        teamsSnapshot: snapshot([["A", ["Ghost Gary"]], ["B", ["Bob"]]]),
+        createdAt: new Date(base - 6 * DAY),
+      },
+    });
+
+    const result = await getAutoConfirmedUserIds(event.id);
+    expect(result.has(rita.id)).toBe(false);
+    expect(result.has(ghost.id)).toBe(true);
+  });
+
+  it("autoConfirm credits a sole linked row for a case-variant snapshot spelling", async () => {
+    const sam = await seedUser("sam-normalized", "Sam");
+    const event = await seedAutoConfirmEvent("Normalized regulars");
+    await seedEventPlayer(event.id, "Sam", sam.id);
+
+    // The only EventPlayer row in the event is linked `Sam`; both pre-Game
+    // snapshots name the lowercase spelling. Only the normalized-unique
+    // branch can credit Sam — deleting it loses an earned auto-confirm.
+    for (const daysAgo of [14, 7]) {
+      await prisma.gameHistory.create({
+        data: {
+          eventId: event.id, dateTime: new Date(Date.now() - daysAgo * DAY), status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          teamsSnapshot: snapshot([["A", ["sam"]], ["B", ["Bob"]]]),
+        },
+      });
+    }
+
+    const result = await getAutoConfirmedUserIds(event.id);
+    expect(result.has(sam.id)).toBe(true);
+  });
+
+  it("a backward duplicate pair collapses onto the snapshot sibling in attendance and stats form", async () => {
+    const { ana, event, snapAt } = await seedBackwardDuplicatePair();
+
+    const attendanceRes = await getAttendance({
+      params: { id: event.id },
+      request: new Request(`http://localhost/api/events/${event.id}/attendance`),
+    } as any);
+    expect(attendanceRes.status).toBe(200);
+    const attendance = await attendanceRes.json();
+    // One occurrence, not two — and the snapshot sibling's date, so
+    // keep-first in `playedGameOccurrences` would report the null row's
+    // earlier date as Ana's lastPlayed.
+    expect(attendance.totalGames).toBe(1);
+    expect(attendance.players.find((p: any) => p.name === "Ana")).toMatchObject({
+      gamesPlayed: 1,
+      totalGames: 1,
+      lastPlayed: snapAt.toISOString(),
+    });
+
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: ana.id, name: ana.name } } as any);
+    const statsRes = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(statsRes.status).toBe(200);
+    const stats = await statsRes.json();
+    // The snapshot sibling's corrected 3-1 win, not the null duplicate's
+    // stale 0-1 — keep-first in the stats collapse would yield ["L"].
+    expect(stats.progress.form).toEqual(["W"]);
+    expect(stats.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+  });
+
+  it("a served-teams failure blanks only that event's form and leaves later events intact", async () => {
+    const rita = await seedUser("rita-served-failure", "Real Rita");
+    const first = await seedRetimedDisagreeingOccurrenceFor(rita, "-fail");
+    const second = await seedRetimedDisagreeingOccurrenceFor(rita, "-ok");
+
+    // The served-teams read rejects for the first event only; every other
+    // read (chooser, ballot names) succeeds.
+    const actualServed = mockServedTeamsSnapshots.getMockImplementation();
+    mockServedTeamsSnapshots.mockImplementation(async (eventId: string, occurrences: any, db: any) => {
+      if (eventId === first.event.id) throw new Error("served teams read failed");
+      return actualServed!(eventId, occurrences, db);
+    });
+    try {
+      mockAuthenticateRequest.mockResolvedValue(null);
+      mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+      const res = await getMeStats({
+        request: new Request("http://localhost/api/me/stats"),
+        url: new URL("http://localhost/api/me/stats"),
+      } as any);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+
+      // First event: attendance (ballot resolution) is unaffected by the
+      // served failure, but its form letter blanks instead of resurrecting
+      // the frozen losing side. Second event: form and attendance intact —
+      // the failure did not abort the per-event loop.
+      const byEvent = new Map<string, any>(body.events.map((e: any) => [e.eventId, e]));
+      expect(byEvent.get(first.event.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+      expect(byEvent.get(second.event.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+      expect(body.progress.form).toEqual(["W"]);
+    } finally {
+      if (actualServed) mockServedTeamsSnapshots.mockImplementation(actualServed);
+    }
   });
 });

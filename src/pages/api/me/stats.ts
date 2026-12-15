@@ -168,25 +168,37 @@ export const GET: APIRoute = async ({ request }) => {
       for (const [eid, rowsForEvent] of historiesByStatEvent) {
         const statEvent = statEventById.get(eid);
         if (!statEvent) continue;
-        const gameIds = await settledGameIdsByOccurrence(
-          rowsForEvent.map((h) => ({
-            key: h.id,
-            event: statEvent,
-            latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
-          })),
-        );
-        for (const [historyId, gameId] of gameIds) gameIdByHistory.set(historyId, gameId);
-        const namesByHistory = await occurrenceRosterNamesMap(
-          eid,
-          rowsForEvent.map((h) => ({
-            key: h.id,
-            gameId: gameIds.get(h.id) ?? null,
-            historyId: h.id,
-            dateTime: h.dateTime,
-            teamsSnapshot: h.teamsSnapshot,
-          })),
-        );
-        for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+        const blankServed = () => {
+          for (const h of rowsForEvent) servedTeamsByHistory.set(h.id, null);
+        };
+        let gameIds: Awaited<ReturnType<typeof settledGameIdsByOccurrence>>;
+        try {
+          gameIds = await settledGameIdsByOccurrence(
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              event: statEvent,
+              latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
+            })),
+          );
+          for (const [historyId, gameId] of gameIds) gameIdByHistory.set(historyId, gameId);
+          const namesByHistory = await occurrenceRosterNamesMap(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              historyId: h.id,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+        } catch {
+          // Isolated to this event, like the served read below: its form
+          // blanks (served null) rather than resurrecting the frozen teams,
+          // and later events keep their own ballot/chooser/served maps.
+          blankServed();
+          continue;
+        }
         try {
           const servedTeams = await servedTeamsSnapshots(
             eid,
@@ -199,8 +211,9 @@ export const GET: APIRoute = async ({ request }) => {
           );
           for (const [historyId, served] of servedTeams) servedTeamsByHistory.set(historyId, served);
         } catch {
-          // Form falls back to the frozen teams for this event; the ballot
-          // resolution above (and the tally it feeds) is unaffected.
+          // Blank this event's form — a served null, never the frozen teams;
+          // the ballot resolution above (and the tally it feeds) is unaffected.
+          blankServed();
         }
       }
     } catch {
