@@ -550,6 +550,7 @@ jobs:
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_OWNER: ${{ vars.FACTORY_OWNER }}
         run: |
           set -euo pipefail
           set +e

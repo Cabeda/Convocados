@@ -115,6 +115,7 @@ describe("repair publication follows validated work", () => {
     const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
     expect(step.env.FACTORY_READY_LABEL).toBe("${{ vars.FACTORY_READY_LABEL }}");
     expect(step.env.FACTORY_BLOCKED_LABEL).toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
+    expect(step.env.FACTORY_OWNER).toBe("${{ vars.FACTORY_OWNER }}");
     const start = step.run.indexOf('if [ "$ROUND_RESULT" != "success" ]; then');
     const end = step.run.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
     expect(start).not.toBe(-1);
@@ -189,6 +190,10 @@ fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ sleep: process.argv.s
       const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
       const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
       const edit = entries[editAt] as string[];
+      // The park branch must exit before the generic failure handler: exactly
+      // one park comment and one label edit, never a second hold notice.
+      expect(entries.filter(entry => !Array.isArray(entry) && entry.comment !== undefined)).toHaveLength(1);
+      expect(entries.filter(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit")).toHaveLength(1);
       return {
         comment: (entries[commentAt] as { comment: string }).comment,
         labels: edit ? edit.flatMap((arg, index) => edit[index - 1] === "--add-label" ? [arg] : []) : [],
