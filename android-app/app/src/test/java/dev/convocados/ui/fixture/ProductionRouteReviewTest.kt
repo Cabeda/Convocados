@@ -11,6 +11,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -18,6 +20,7 @@ import dev.convocados.data.api.HomeResponse
 import dev.convocados.data.datastore.SettingsStore
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.UserRepository
+import dev.convocados.designsystem.DesignSystemCatalog
 import dev.convocados.ui.screen.attendance.AttendanceScreen
 import dev.convocados.ui.screen.attendance.AttendanceViewModel
 import dev.convocados.ui.screen.create.CreateEventScreen
@@ -34,14 +37,18 @@ import dev.convocados.ui.screen.history.HistoryDetailViewModel
 import dev.convocados.ui.screen.invite.InviteScreen
 import dev.convocados.ui.screen.invite.InviteViewModel
 import dev.convocados.ui.screen.log.EventLogScreen
+import dev.convocados.ui.screen.map.MapPickerScreen
+import dev.convocados.ui.screen.map.MapPickerViewModel
 import dev.convocados.ui.screen.log.EventLogViewModel
 import dev.convocados.ui.screen.login.LoginContent
 import dev.convocados.ui.screen.login.LoginUiState
 import dev.convocados.ui.screen.notifications.NotificationPrefsScreen
 import dev.convocados.ui.screen.notifications.NotificationPrefsViewModel
+import dev.convocados.ui.screen.payments.PayerCardViewModel
 import dev.convocados.ui.screen.payments.PaymentsScreen
 import dev.convocados.ui.screen.payments.PaymentsViewModel
 import dev.convocados.ui.screen.profile.CredentialsUiState
+import dev.convocados.ui.screen.profile.ProfilePhotoCropScreen
 import dev.convocados.ui.screen.profile.ProfileScreen
 import dev.convocados.ui.screen.profile.ProfileViewModel
 import dev.convocados.ui.screen.publicgames.PublicGamesScreen
@@ -63,18 +70,21 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
-import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.io.FileOutputStream
 
 /**
- * Opt-in review images of production destinations with deterministic data.
- * CONVOCADOS_ANDROID_REVIEW_DIR is an output directory outside the tracked goldens.
+ * Renders every production destination with deterministic data across the review windows.
+ * An anchor must be visible for every screen and theme; set CONVOCADOS_ANDROID_REVIEW_DIR
+ * to also write review images outside the tracked goldens.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -100,9 +110,22 @@ class ProductionRouteReviewTest {
     @Test @Config(qualifiers = "en-rGB-w1280dp-h800dp")
     fun desktopWindow() = captureRoutes("desktop-window")
 
+    @Test
+    fun catalogMatchesProductionScreens() {
+        val screens = reviewDestinations()
+        assertEquals(DesignSystemCatalog.androidScreens.map { it.name }, screens.map { it.name })
+        val actual = File("src/main/java/dev/convocados/ui/screen").walkTopDown()
+            .filter { it.isFile && it.name.endsWith("Screen.kt") }
+            .map { it.path.replace('\\', '/') }
+            .toSet()
+        val registered = DesignSystemCatalog.androidScreens
+            .map { it.source.removePrefix("android-app/app/") }
+            .toSet()
+        assertEquals(actual, registered)
+    }
+
     private fun captureRoutes(window: String) {
-        val output = System.getenv("CONVOCADOS_ANDROID_REVIEW_DIR")
-        assumeTrue("Set CONVOCADOS_ANDROID_REVIEW_DIR to generate review images", !output.isNullOrBlank())
+        val output = System.getenv("CONVOCADOS_ANDROID_REVIEW_DIR")?.takeIf { it.isNotBlank() }
         val screens = reviewDestinations()
         val destination = mutableStateOf(screens.first())
         val theme = mutableStateOf(ThemeMode.Light)
@@ -118,8 +141,6 @@ class ProductionRouteReviewTest {
         for (screen in screens) {
             for (mode in listOf(ThemeMode.Light, ThemeMode.Dark)) {
                 composeRule.runOnIdle { destination.value = screen; theme.value = mode }
-                val path = File(checkNotNull(output), "$window/" + mode.name.lowercase() + "/" + screen.name + ".png")
-                path.parentFile.mkdirs()
                 val isReady = runCatching {
                     composeRule.waitUntil(timeoutMillis = 3_000) {
                         composeRule.onAllNodesWithText(screen.anchor, substring = true, ignoreCase = true)
@@ -127,7 +148,11 @@ class ProductionRouteReviewTest {
                     }
                 }
                 if (isReady.isSuccess) {
-                    composeRule.onRoot().captureRoboImage(path.absolutePath)
+                    if (output != null) {
+                        val path = File(output, "$window/" + mode.name.lowercase() + "/" + screen.name + ".png")
+                        path.parentFile?.mkdirs()
+                        composeRule.onRoot().captureRoboImage(path.absolutePath)
+                    }
                 } else {
                     missing += listOf(window, mode.name, screen.name, screen.anchor).joinToString("/")
                 }
@@ -180,6 +205,13 @@ private fun reviewDestinations(): List<ReviewDestination> {
     every { detail.hasSession } returns MutableStateFlow(true)
     every { detail.notificationPermissionRequested } returns MutableStateFlow(false)
     every { detail.eventPushDismissedAt } returns MutableStateFlow(0L)
+    every { detail.seenRecaps } returns MutableStateFlow<Set<String>?>(null)
+    every { detail.dismissedRankReveals } returns MutableStateFlow(emptySet<String>())
+    val payer = mockk<PayerCardViewModel>(relaxed = true)
+    every { payer.state } returns MutableStateFlow(null)
+    every { payer.busy } returns MutableStateFlow(false)
+    every { payer.error } returns MutableStateFlow(null)
+    every { payer.announcement } returns MutableStateFlow(null)
 
     val publicGames = PublicGamesViewModel(api)
     val profile = mockk<ProfileViewModel>(relaxed = true)
@@ -225,7 +257,7 @@ private fun reviewDestinations(): List<ReviewDestination> {
                 AnimatedVisibility(true) {
                     EventDetailScreen(eventId, onBack = {}, onSignIn = {}, onSettings = {}, onRankings = {},
                         onPayments = {}, onLog = {}, onAttendance = {}, onNotificationPrefs = {}, onUserClick = {},
-                        viewModel = detail, sharedTransitionScope = transition, animatedVisibilityScope = this)
+                        viewModel = detail, payerViewModel = payer, sharedTransitionScope = transition, animatedVisibilityScope = this)
                 }
             }
         },
@@ -245,5 +277,24 @@ private fun reviewDestinations(): List<ReviewDestination> {
         ReviewDestination("seasons", data.season.name) { SeasonsListScreen(eventId, {}, {}, seasons) },
         ReviewDestination("season-detail", data.season.name) { SeasonDetailScreen(eventId, data.season.id, {}, season) },
         ReviewDestination("user-profile", user.name) { UserProfileScreen(user.id, {}, {}, userProfile) },
+        ReviewDestination("profile-photo-crop", "Profile photo") {
+            val context = RuntimeEnvironment.getApplication()
+            val image = File(context.cacheDir, "production-review-picked.png")
+            FileOutputStream(image).use { out ->
+                Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+                    .compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            ProfilePhotoCropScreen(imageUri = Uri.fromFile(image), onCancel = {}, onConfirm = {})
+        },
+        ReviewDestination("map-picker", "Pick Location") {
+            MapPickerScreen(
+                initialLat = 38.7223,
+                initialLng = -9.1393,
+                centerOnUserStart = false,
+                onLocationPicked = { _, _, _ -> },
+                onBack = {},
+                viewModel = mockk<MapPickerViewModel>(relaxed = true),
+            )
+        },
     )
 }

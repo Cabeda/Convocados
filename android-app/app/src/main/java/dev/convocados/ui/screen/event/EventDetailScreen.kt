@@ -125,6 +125,7 @@ import dev.convocados.ui.screen.event.story.weekdayOf
 import dev.convocados.ui.screen.event.story.ManageLineupSheet
 import dev.convocados.ui.screen.event.story.TeamsSection
 import dev.convocados.ui.screen.event.story.WhoCollects
+import dev.convocados.ui.screen.payments.PayerCardViewModel
 import dev.convocados.ui.screen.event.story.paymentDetailsUrl
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.screen.event.story.benchWithoutDrawn
@@ -1520,6 +1521,7 @@ fun EventDetailScreen(
     onBackToGames: () -> Unit = {},
     onPlanAnother: () -> Unit = {},
     viewModel: EventDetailViewModel = hiltViewModel(key = "event-detail-$eventId"),
+    payerViewModel: PayerCardViewModel = hiltViewModel(),
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
 ) {
@@ -1952,6 +1954,7 @@ fun EventDetailScreen(
                                         recapVisible = recapVisible,
                                         onChoose = onPayments,
                                         onAddDetails = { path -> context.openInCustomTab(paymentDetailsUrl(viewModel.serverUrl(), path)) },
+                                        viewModel = payerViewModel,
                                     )
                                 }
                             }

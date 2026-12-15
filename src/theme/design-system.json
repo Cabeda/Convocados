@@ -1,0 +1,576 @@
+{
+  "web": {
+    "pages": [
+      {
+        "route": "/admin",
+        "source": "src/pages/admin.astro"
+      },
+      {
+        "route": "/auth/signin",
+        "source": "src/pages/auth/signin.astro"
+      },
+      {
+        "route": "/auth/signup",
+        "source": "src/pages/auth/signup.astro"
+      },
+      {
+        "route": "/auth/verify-email",
+        "source": "src/pages/auth/verify-email.astro"
+      },
+      {
+        "route": "/dashboard",
+        "source": "src/pages/dashboard.astro"
+      },
+      {
+        "route": "/docs/accounts",
+        "source": "src/pages/docs/accounts.astro"
+      },
+      {
+        "route": "/docs/api-reference",
+        "source": "src/pages/docs/api-reference.astro"
+      },
+      {
+        "route": "/docs/api/events",
+        "source": "src/pages/docs/api/events.astro"
+      },
+      {
+        "route": "/docs/api/history",
+        "source": "src/pages/docs/api/history.astro"
+      },
+      {
+        "route": "/docs/api",
+        "source": "src/pages/docs/api/index.astro"
+      },
+      {
+        "route": "/docs/api/players",
+        "source": "src/pages/docs/api/players.astro"
+      },
+      {
+        "route": "/docs/api/push",
+        "source": "src/pages/docs/api/push.astro"
+      },
+      {
+        "route": "/docs/api/teams",
+        "source": "src/pages/docs/api/teams.astro"
+      },
+      {
+        "route": "/docs/api/webhooks",
+        "source": "src/pages/docs/api/webhooks.astro"
+      },
+      {
+        "route": "/docs/delete-account",
+        "source": "src/pages/docs/delete-account.astro"
+      },
+      {
+        "route": "/docs/features/events",
+        "source": "src/pages/docs/features/events.astro"
+      },
+      {
+        "route": "/docs/features/history",
+        "source": "src/pages/docs/features/history.astro"
+      },
+      {
+        "route": "/docs/features/notifications",
+        "source": "src/pages/docs/features/notifications.astro"
+      },
+      {
+        "route": "/docs/features/players",
+        "source": "src/pages/docs/features/players.astro"
+      },
+      {
+        "route": "/docs/features/recurrence",
+        "source": "src/pages/docs/features/recurrence.astro"
+      },
+      {
+        "route": "/docs/features/teams",
+        "source": "src/pages/docs/features/teams.astro"
+      },
+      {
+        "route": "/docs/guides/contributing",
+        "source": "src/pages/docs/guides/contributing.astro"
+      },
+      {
+        "route": "/docs/guides/self-hosting",
+        "source": "src/pages/docs/guides/self-hosting.astro"
+      },
+      {
+        "route": "/docs/guides/webhook-openclaw",
+        "source": "src/pages/docs/guides/webhook-openclaw.astro"
+      },
+      {
+        "route": "/docs",
+        "source": "src/pages/docs/index.astro"
+      },
+      {
+        "route": "/docs/mcp",
+        "source": "src/pages/docs/mcp.astro"
+      },
+      {
+        "route": "/docs/mobile",
+        "source": "src/pages/docs/mobile.astro"
+      },
+      {
+        "route": "/docs/privacy",
+        "source": "src/pages/docs/privacy.astro"
+      },
+      {
+        "route": "/docs/quickstart",
+        "source": "src/pages/docs/quickstart.astro"
+      },
+      {
+        "route": "/docs/rank/elo",
+        "source": "src/pages/docs/rank/elo.astro"
+      },
+      {
+        "route": "/docs/rank/glossary",
+        "source": "src/pages/docs/rank/glossary.astro"
+      },
+      {
+        "route": "/docs/rank",
+        "source": "src/pages/docs/rank/index.astro"
+      },
+      {
+        "route": "/docs/rank/redesign",
+        "source": "src/pages/docs/rank/redesign.astro"
+      },
+      {
+        "route": "/docs/rank/uncertainty",
+        "source": "src/pages/docs/rank/uncertainty.astro"
+      },
+      {
+        "route": "/docs/tutorial",
+        "source": "src/pages/docs/tutorial.astro"
+      },
+      {
+        "route": "/events/[id]",
+        "source": "src/pages/events/[id].astro"
+      },
+      {
+        "route": "/events/[id]/attendance",
+        "source": "src/pages/events/[id]/attendance.astro"
+      },
+      {
+        "route": "/events/[id]/games/[historyId]",
+        "source": "src/pages/events/[id]/games/[historyId].astro"
+      },
+      {
+        "route": "/events/[id]/history",
+        "source": "src/pages/events/[id]/history.astro"
+      },
+      {
+        "route": "/events/[id]/lineup",
+        "source": "src/pages/events/[id]/lineup.astro"
+      },
+      {
+        "route": "/events/[id]/log",
+        "source": "src/pages/events/[id]/log.astro"
+      },
+      {
+        "route": "/events/[id]/payments",
+        "source": "src/pages/events/[id]/payments.astro"
+      },
+      {
+        "route": "/events/[id]/rank-explainer",
+        "source": "src/pages/events/[id]/rank-explainer.astro"
+      },
+      {
+        "route": "/events/[id]/rankings",
+        "source": "src/pages/events/[id]/rankings.astro"
+      },
+      {
+        "route": "/events/[id]/seasons/[seasonId]",
+        "source": "src/pages/events/[id]/seasons/[seasonId].astro"
+      },
+      {
+        "route": "/events/[id]/seasons",
+        "source": "src/pages/events/[id]/seasons/index.astro"
+      },
+      {
+        "route": "/events/[id]/settings",
+        "source": "src/pages/events/[id]/settings.astro"
+      },
+      {
+        "route": "/events/[id]/settle",
+        "source": "src/pages/events/[id]/settle.astro"
+      },
+      {
+        "route": "/",
+        "source": "src/pages/index.astro"
+      },
+      {
+        "route": "/invite/[token]",
+        "source": "src/pages/invite/[token].astro"
+      },
+      {
+        "route": "/notifications",
+        "source": "src/pages/notifications.astro"
+      },
+      {
+        "route": "/oauth/consent",
+        "source": "src/pages/oauth/consent.astro"
+      },
+      {
+        "route": "/privacy",
+        "source": "src/pages/privacy.astro"
+      },
+      {
+        "route": "/public",
+        "source": "src/pages/public.astro"
+      },
+      {
+        "route": "/settings/notifications",
+        "source": "src/pages/settings/notifications.astro"
+      },
+      {
+        "route": "/terms",
+        "source": "src/pages/terms.astro"
+      },
+      {
+        "route": "/users/[id]",
+        "source": "src/pages/users/[id].astro"
+      }
+    ],
+    "states": [
+      {
+        "name": "public-table",
+        "route": "/public?view=table",
+        "source": "src/pages/public.astro"
+      },
+      {
+        "name": "public-map",
+        "route": "/public?view=map",
+        "source": "src/pages/public.astro"
+      },
+      {
+        "name": "invite-invalid",
+        "route": "/invite/invalid-review-invite",
+        "source": "src/pages/invite/[token].astro"
+      },
+      {
+        "name": "notifications-archived",
+        "route": "/notifications?archived=true",
+        "source": "src/pages/notifications.astro"
+      },
+      {
+        "name": "signin-password",
+        "route": "/auth/signin",
+        "source": "src/pages/auth/signin.astro",
+        "prepare": "signin-password"
+      },
+      {
+        "name": "dashboard-create",
+        "route": "/dashboard",
+        "source": "src/pages/dashboard.astro",
+        "prepare": "dashboard-create"
+      },
+      {
+        "name": "settle-your-activity",
+        "route": "/events/[id]/settle",
+        "source": "src/pages/events/[id]/settle.astro",
+        "prepare": "settle-tab:Your activity"
+      },
+      {
+        "name": "settle-extras",
+        "route": "/events/[id]/settle",
+        "source": "src/pages/events/[id]/settle.astro",
+        "prepare": "settle-tab:Extras"
+      }
+    ],
+    "redirects": [
+      {
+        "route": "/court-watches",
+        "source": "src/pages/court-watches.astro"
+      },
+      {
+        "route": "/events/[id]/priority",
+        "source": "src/pages/events/[id]/priority.astro"
+      },
+      {
+        "route": "/stats",
+        "source": "src/pages/stats.astro"
+      }
+    ],
+    "components": [
+      "src/components/AddGamesPrompt.tsx",
+      "src/components/AdminDashboardPage.tsx",
+      "src/components/AppsSection.tsx",
+      "src/components/AttendanceStatsPage.tsx",
+      "src/components/CostSection.tsx",
+      "src/components/CreateEventForm.tsx",
+      "src/components/CrewProposalPanel.tsx",
+      "src/components/DevicePushSection.tsx",
+      "src/components/DiscoverGameCard.tsx",
+      "src/components/EmptyState.tsx",
+      "src/components/EventLogPage.tsx",
+      "src/components/EventPage.tsx",
+      "src/components/EventSettingsPage.tsx",
+      "src/components/GameCard.tsx",
+      "src/components/GameDetailPage.tsx",
+      "src/components/HistoryCardFull.tsx",
+      "src/components/HistoryPage.tsx",
+      "src/components/HomePage.tsx",
+      "src/components/InvitationsSection.tsx",
+      "src/components/InvitePage.tsx",
+      "src/components/KnowPlayerCard.tsx",
+      "src/components/LandingPage.tsx",
+      "src/components/LeaderboardTables.tsx",
+      "src/components/LeafletMap.tsx",
+      "src/components/LineupPage.tsx",
+      "src/components/LinkedCredentialsSection.tsx",
+      "src/components/LocationAutocomplete.tsx",
+      "src/components/MatchEventsTimeline.tsx",
+      "src/components/MergeDiscoveryPrompt.tsx",
+      "src/components/MvpVotingCard.tsx",
+      "src/components/NotificationSettingsSection.tsx",
+      "src/components/NotificationsBell.tsx",
+      "src/components/NotificationsPage.tsx",
+      "src/components/OAuthConsentPage.tsx",
+      "src/components/PayerCard.tsx",
+      "src/components/PaymentConfigDialog.tsx",
+      "src/components/PaymentDetailsSection.tsx",
+      "src/components/PaymentMethodsList.tsx",
+      "src/components/PaymentsPage.tsx",
+      "src/components/PlayerProgressCard.tsx",
+      "src/components/PlayerStatsPage.tsx",
+      "src/components/ProfilePhotoDialog.tsx",
+      "src/components/PublicGamesPage.tsx",
+      "src/components/PushPromptBanner.tsx",
+      "src/components/RankExplainerPage.tsx",
+      "src/components/RankingsPage.tsx",
+      "src/components/ResponsiveLayout.tsx",
+      "src/components/SeasonListPage.tsx",
+      "src/components/SeasonPage.tsx",
+      "src/components/SeasonRankTable.tsx",
+      "src/components/SettleUpPage.tsx",
+      "src/components/SignInButton.tsx",
+      "src/components/SignInForm.tsx",
+      "src/components/SignInModal.tsx",
+      "src/components/SignInPage.tsx",
+      "src/components/SignUpPage.tsx",
+      "src/components/StakesPreview.tsx",
+      "src/components/SupportLinks.tsx",
+      "src/components/TeamField.tsx",
+      "src/components/ThemeModeProvider.tsx",
+      "src/components/TierTransitionDialog.tsx",
+      "src/components/UserProfilePage.tsx",
+      "src/components/VerifyEmailPage.tsx",
+      "src/components/event/AttendanceCta.tsx",
+      "src/components/event/ConfirmLeaveDialog.tsx",
+      "src/components/event/CreatedShareNudge.tsx",
+      "src/components/event/EventDialogs.tsx",
+      "src/components/event/EventHeader.tsx",
+      "src/components/event/EventReminderTimings.tsx",
+      "src/components/event/InlineEdit.tsx",
+      "src/components/event/InviteBanner.tsx",
+      "src/components/event/InviteShareDialog.tsx",
+      "src/components/event/MyNotificationsDialog.tsx",
+      "src/components/event/NotificationDefaultsEditor.tsx",
+      "src/components/event/PasswordPrompt.tsx",
+      "src/components/event/PaymentNudgeDialog.tsx",
+      "src/components/event/PlayerAutocomplete.tsx",
+      "src/components/event/PlayerIdentity.tsx",
+      "src/components/event/ScoreRoller.tsx",
+      "src/components/event/WebhookSettings.tsx",
+      "src/components/event/story/AddCapsule.tsx",
+      "src/components/event/story/AddFriendPanel.tsx",
+      "src/components/event/story/AddScoreSteppers.tsx",
+      "src/components/event/story/CancelledBanner.tsx",
+      "src/components/event/story/DrawDialog.tsx",
+      "src/components/event/story/EventEditForm.tsx",
+      "src/components/event/story/EventInfoLines.tsx",
+      "src/components/event/story/EventMenuSheet.tsx",
+      "src/components/event/story/EventRecap.tsx",
+      "src/components/event/story/FollowToggle.tsx",
+      "src/components/event/story/GameMeta.tsx",
+      "src/components/event/story/HeaderSkeleton.tsx",
+      "src/components/event/story/HeaderToast.tsx",
+      "src/components/event/story/LastGameRecap.tsx",
+      "src/components/event/story/Lineup.tsx",
+      "src/components/event/story/LiveScore.tsx",
+      "src/components/event/story/ManageLineup.tsx",
+      "src/components/event/story/MvpPicker.tsx",
+      "src/components/event/story/NextGame.tsx",
+      "src/components/event/story/NextGameHeader.tsx",
+      "src/components/event/story/NextGameSkeleton.tsx",
+      "src/components/event/story/OfflineNotice.tsx",
+      "src/components/event/story/PageSection.tsx",
+      "src/components/event/story/PayVia.tsx",
+      "src/components/event/story/PlayAgain.tsx",
+      "src/components/event/story/PlayerOptions.tsx",
+      "src/components/event/story/RecapLinks.tsx",
+      "src/components/event/story/RecapReminder.tsx",
+      "src/components/event/story/RecapScoreReminder.tsx",
+      "src/components/event/story/RecapSkeleton.tsx",
+      "src/components/event/story/RecapTaskRow.tsx",
+      "src/components/event/story/RsvpRow.tsx",
+      "src/components/event/story/Scoreboard.tsx",
+      "src/components/event/story/ShareButton.tsx",
+      "src/components/event/story/StakesSheet.tsx",
+      "src/components/event/story/TeamColumns.tsx",
+      "src/components/event/story/TeamsBlock.tsx",
+      "src/components/event/story/UndoToast.tsx",
+      "src/components/event/story/WaitingRow.tsx",
+      "src/components/event/story/WhoCollects.tsx",
+      "src/components/payments/ShareRow.tsx",
+      "src/components/payments/UnsettledGameCard.tsx",
+      "src/components/rank/UncertaintyDemo.tsx",
+      "src/components/team/useTeamDrag.tsx"
+    ]
+  },
+  "android": {
+    "screens": [
+      {
+        "name": "login",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/login/LoginScreen.kt"
+      },
+      {
+        "name": "home",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/games/GamesScreen.kt"
+      },
+      {
+        "name": "public-games",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/publicgames/PublicGamesScreen.kt"
+      },
+      {
+        "name": "event-detail",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/event/EventDetailScreen.kt"
+      },
+      {
+        "name": "stats",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/stats/StatsScreen.kt"
+      },
+      {
+        "name": "profile",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/profile/ProfileScreen.kt"
+      },
+      {
+        "name": "create-event",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/create/CreateEventScreen.kt"
+      },
+      {
+        "name": "quick-create",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/create/CreateEventScreen.kt"
+      },
+      {
+        "name": "event-settings",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/settings/EventSettingsScreen.kt"
+      },
+      {
+        "name": "notification-preferences",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/notifications/NotificationPrefsScreen.kt"
+      },
+      {
+        "name": "attendance",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/attendance/AttendanceScreen.kt"
+      },
+      {
+        "name": "event-log",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/log/EventLogScreen.kt"
+      },
+      {
+        "name": "event-history",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/history/EventHistoryScreen.kt"
+      },
+      {
+        "name": "history-detail",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/history/HistoryDetailScreen.kt"
+      },
+      {
+        "name": "invite",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/invite/InviteScreen.kt"
+      },
+      {
+        "name": "payments",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/payments/PaymentsScreen.kt"
+      },
+      {
+        "name": "rankings",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/rankings/RankingsScreen.kt"
+      },
+      {
+        "name": "seasons",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/seasons/SeasonsListScreen.kt"
+      },
+      {
+        "name": "season-detail",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/seasons/SeasonDetailScreen.kt"
+      },
+      {
+        "name": "user-profile",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/user/UserProfileScreen.kt"
+      },
+      {
+        "name": "profile-photo-crop",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/profile/ProfilePhotoCropScreen.kt"
+      },
+      {
+        "name": "map-picker",
+        "source": "android-app/app/src/main/java/dev/convocados/ui/screen/map/MapPickerScreen.kt"
+      }
+    ],
+    "components": [
+      "android-app/app/src/main/java/dev/convocados/ui/components/ComponentPreviews.kt",
+      "android-app/app/src/main/java/dev/convocados/ui/components/Components.kt",
+      "android-app/app/src/main/java/dev/convocados/ui/components/InitialAvatar.kt",
+      "android-app/app/src/main/java/dev/convocados/ui/components/MatchEventsSection.kt",
+      "android-app/app/src/main/java/dev/convocados/ui/components/Shimmer.kt"
+    ]
+  },
+  "wear": {
+    "screens": [
+      {
+        "name": "auth",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/auth/AuthScreen.kt"
+      },
+      {
+        "name": "games",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/games/GamesScreen.kt"
+      },
+      {
+        "name": "history",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/history/HistoryScreen.kt"
+      },
+      {
+        "name": "mvp-voting",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/mvp/MvpVotingScreen.kt"
+      },
+      {
+        "name": "quick-score",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/quick/QuickScoreScreen.kt"
+      },
+      {
+        "name": "quick-setup",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/quick/QuickSetupScreen.kt"
+      },
+      {
+        "name": "save-quick-game",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/quick/SaveQuickGameScreen.kt"
+      },
+      {
+        "name": "score",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/score/ScoreScreen.kt"
+      },
+      {
+        "name": "add-player",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/teams/AddPlayerScreen.kt"
+      },
+      {
+        "name": "teams",
+        "source": "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/teams/TeamsScreen.kt"
+      }
+    ],
+    "components": [
+      "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/score/ScoreComponents.kt",
+      "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/teams/StakesLogic.kt",
+      "android-app/wear/src/main/java/dev/convocados/wear/ui/screen/teams/StakesSection.kt"
+    ]
+  },
+  "designSystem": {
+    "components": [
+      "android-app/design-system/src/main/java/dev/convocados/designsystem/DesignSystemCatalog.kt",
+      "android-app/design-system/src/main/java/dev/convocados/designsystem/ExpressiveSemanticContract.kt",
+      "android-app/design-system/src/main/java/dev/convocados/designsystem/MatchDayTokens.kt",
+      "android-app/design-system/src/main/java/dev/convocados/designsystem/StoryTypeScale.kt"
+    ]
+  }
+}
