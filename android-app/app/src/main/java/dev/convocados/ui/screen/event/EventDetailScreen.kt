@@ -1555,6 +1555,8 @@ fun EventDetailScreen(
     var resendTarget by remember { mutableStateOf<RosterPlayer?>(null) }
     var retractTarget by remember { mutableStateOf<RosterPlayer?>(null) }
     var declinedOpen by remember { mutableStateOf(false) }
+    // Hoisted above the snackbars: the error effect below leaves a failed change to the sheet while it is open.
+    var manageOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Same rule as the snackbars below: a resource read has to happen at
     // composition time or it stops tracking a Configuration change. It lands in
@@ -1634,8 +1636,11 @@ fun EventDetailScreen(
         snackbarHostState.showSnackbar(message = rosterAddErrorMessage, duration = SnackbarDuration.Short)
         viewModel.dismissRosterAddError()
     }
-    LaunchedEffect(state.error) {
+    LaunchedEffect(state.error, manageOpen) {
         val err = state.error ?: return@LaunchedEffect
+        // While Manage lineup is open the sheet shows the error itself, where the failed change happened; this
+        // effect takes it back up (and clears it) only once the sheet closes with it undismissed.
+        if (manageOpen) return@LaunchedEffect
         // Only surface transient mutation errors here; the empty/not-found and
         // locked screens render state.error as inline text instead.
         if (state.event != null) {
@@ -1787,7 +1792,6 @@ fun EventDetailScreen(
                 var recapVisible by remember { mutableStateOf(false) }
                 var leaveOpen by remember { mutableStateOf(false) }
                 var adding by remember { mutableStateOf(false) }
-                var manageOpen by remember { mutableStateOf(false) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
                 var claiming by remember { mutableStateOf(false) }
                 var playAgainBusy by remember { mutableStateOf(false) }
@@ -2309,6 +2313,8 @@ fun EventDetailScreen(
                         onMoveTo = { p, index -> viewModel.movePlayerTo(eventId, p.id, index) },
                         removedName = state.undoData?.name,
                         onUndoRemove = { viewModel.undoRemove(eventId) },
+                        error = state.error,
+                        onDismissError = { viewModel.dismissError() },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -2911,7 +2917,7 @@ private fun ConnectivityManager.hasValidatedNetwork(): Boolean =
             IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
         dragHandle?.invoke()
-        if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+        if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp).testTag("player-remove-${player.id}")) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }
 }, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp).alpha(if (dimmed) 0.4f else 1f)) }
 

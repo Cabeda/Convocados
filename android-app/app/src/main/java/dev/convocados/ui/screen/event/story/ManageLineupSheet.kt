@@ -74,6 +74,9 @@ fun ManageLineupSheet(
     /** The player just removed here, while the server still takes the undo; null when there is nothing to take back. */
     removedName: String? = null,
     onUndoRemove: () -> Unit = {},
+    /** A failed change made here (a refusal of a removal, a reorder, a position): said here, where it happened. */
+    error: String? = null,
+    onDismissError: () -> Unit = {},
 ) {
     val split = splitRoster(players, maxPlayers)
     var asking by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +90,19 @@ fun ManageLineupSheet(
                 style = StoryTextRole.Section.style(),
                 modifier = Modifier.padding(bottom = 8.dp).semantics { heading() },
             )
+            if (error != null) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("manage-error"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        error,
+                        style = StoryTextRole.Caption.style(),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismissError, modifier = Modifier.heightIn(min = 48.dp).testTag("manage-error-dismiss")) {
+                        Text(stringResource(R.string.dismiss), style = StoryTextRole.Label.style())
+                    }
+                }
+            }
             if (removedName != null) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("remove-undo"), verticalAlignment = Alignment.CenterVertically) {
                     Text(

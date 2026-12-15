@@ -8,6 +8,7 @@ import dev.convocados.data.local.dao.EventDetailDao
 import dev.convocados.data.local.dao.RecentlyViewedDao
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.ui.UiEventManager
+import dev.convocados.ui.screen.event.story.offersUndo
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.slot
@@ -864,6 +865,69 @@ class EventDetailViewModelTest {
 
         coVerify(exactly = 1) { settingsStore.rememberAddedHere(eventId, "Bob", any()) }
         coVerify(exactly = 0) { settingsStore.rememberAddedHere(eventId, "Ana", any()) }
+    }
+
+    @Test
+    fun `leaving yourself through removePlayer stores the undo the screen offers, and undoing puts you back`() = runTest {
+        // The Android self-leave dialog confirms into removePlayer with the viewer's own row (#1910):
+        // the token the server answers with is kept in undoData, and that is what offers Undo.
+        val rosterEvent = mockEvent.copy(
+            players = listOf(Player("p-me", "Me", 0, userId = "u-me"), Player("p-bob", "Bob", 1, userId = "u-bob")),
+        )
+        val undo = UndoData(name = "Me", order = 0, userId = "u-me", removedAt = 1L)
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-me") } returns Result.success(undo)
+        coEvery { api.undoRemovePlayer(eventId, undo) } returns OkResponse()
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-me")
+            runCurrent()
+            assertEquals(undo, expectMostRecentItem().undoData)
+            assertTrue(offersUndo(viewModel.state.value.undoData))
+
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            assertNull(viewModel.state.value.undoData)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 1) { api.undoRemovePlayer(eventId, undo) }
+    }
+
+    @Test
+    fun `leaving yourself when the server sends no undo token offers no undo`() = runTest {
+        val rosterEvent = mockEvent.copy(
+            players = listOf(Player("p-me", "Me", 0, userId = "u-me")),
+        )
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(rosterEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(rosterEvent.players)
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { repository.removePlayer(eventId, "p-me") } returns Result.success(null as UndoData?)
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+
+            viewModel.removePlayer(eventId, "p-me")
+            runCurrent()
+            assertNull(viewModel.state.value.undoData)
+            assertFalse(offersUndo(viewModel.state.value.undoData))
+
+            viewModel.undoRemove(eventId)
+            runCurrent()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 0) { api.undoRemovePlayer(any(), any()) }
     }
 
     @Test
