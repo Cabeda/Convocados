@@ -1,6 +1,8 @@
 package dev.convocados.ui.screen.seasons
 
 import dev.convocados.data.api.ConvocadosApi
+import dev.convocados.data.api.CoPlayer
+import dev.convocados.data.api.CoPlayersResponse
 import dev.convocados.data.api.CrewCaptain
 import dev.convocados.data.api.CrewCaptainMember
 import dev.convocados.data.api.CrewProposal
@@ -8,6 +10,10 @@ import dev.convocados.data.api.CrewProposalCandidate
 import dev.convocados.data.api.CrewProposalResponse
 import dev.convocados.data.api.CrewProposalsResponse
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.OkResponse
+import dev.convocados.data.api.RecommendCrewsResponse
+import dev.convocados.data.api.RecommendedCrew
+import dev.convocados.data.api.RecommendedCrewMember
 import dev.convocados.data.api.SeasonDetailResponse
 import dev.convocados.data.api.SeasonRankPayload
 import dev.convocados.data.api.SeasonRankPlayer
@@ -43,6 +49,7 @@ class SeasonDetailViewModelTest {
         coEvery { api.fetchEvent(any()) } returns EventDetail(id = "e1", title = "Event", dateTime = "2026-01-01T10:00:00Z", maxPlayers = 10)
         coEvery { api.fetchSeasonDetail(any(), any()) } returns SeasonDetailResponse()
         coEvery { api.fetchCrewProposals(any(), any()) } returns proposals
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse()
     }
 
     @Test
@@ -235,5 +242,126 @@ class SeasonDetailViewModelTest {
         advanceUntilIdle()
 
         assertEquals(null, vm.message.value)
+    }
+
+    private fun proposalsWithCandidates() = CrewProposalsResponse(
+        candidates = listOf(
+            CrewProposalCandidate(membershipId = "m1", userId = "u1", name = "Alice"),
+            CrewProposalCandidate(membershipId = "m2", userId = "u2", name = "Bob"),
+        ),
+        canPropose = true,
+    )
+
+    @Test
+    fun `load merges co-play counts into the proposal candidates`() = runTest {
+        stubLoad(proposalsWithCandidates())
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse(
+            players = listOf(CoPlayer(name = "Alice", userId = "u1", coPlayCount = 4)),
+        )
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(listOf(4, 0), vm.proposalCandidates.value.map { it.coPlayCount })
+    }
+
+    @Test
+    fun `a failed co-players fetch leaves the candidates and proposals untouched`() = runTest {
+        stubLoad(proposalsWithCandidates())
+        coEvery { api.fetchCoPlayers() } throws RuntimeException("offline")
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(listOf(0, 0), vm.proposalCandidates.value.map { it.coPlayCount })
+        assertEquals(null, vm.message.value)
+    }
+
+    @Test
+    fun `co-players are not fetched when the viewer cannot propose`() = runTest {
+        stubLoad(CrewProposalsResponse(canPropose = false))
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { api.fetchCoPlayers() }
+    }
+
+    private fun recommendation() = RecommendCrewsResponse(
+        crews = listOf(
+            RecommendedCrew(
+                name = "Red",
+                membershipIds = listOf("m1", "m2"),
+                keptFromPreviousSeason = 2,
+                members = listOf(
+                    RecommendedCrewMember(membershipId = "m1", rating = 1200),
+                    RecommendedCrewMember(membershipId = "m2", rating = 1200),
+                ),
+            ),
+            RecommendedCrew(
+                name = "Blue",
+                membershipIds = listOf("m3", "m4"),
+                keptFromPreviousSeason = 1,
+                members = listOf(
+                    RecommendedCrewMember(membershipId = "m3", rating = 1000),
+                    RecommendedCrewMember(membershipId = "m4", rating = 1000),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun `recommend surfaces the drafts, the balance spread and the kept total`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendation()
+
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Red", "Blue"), vm.crewDrafts.value.map { it.name })
+        assertEquals(listOf("m1", "m2"), vm.crewDrafts.value[0].membershipIds)
+        assertEquals(1200, vm.recommendationSpread.value?.strongest)
+        assertEquals(1000, vm.recommendationSpread.value?.weakest)
+        assertEquals(200, vm.recommendationSpread.value?.spread)
+        assertEquals(3, vm.recommendationKept.value)
+    }
+
+    @Test
+    fun `a failed recommendation keeps the previous one on screen`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendation()
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        coEvery { api.recommendCrews(any(), any(), any()) } throws RuntimeException("nope")
+        vm.recommendCrews("e1", "s1", 3)
+        advanceUntilIdle()
+
+        assertEquals("nope", vm.message.value)
+        assertEquals(2, vm.crewDrafts.value.size)
+        assertEquals(200, vm.recommendationSpread.value?.spread)
+        assertEquals(3, vm.recommendationKept.value)
+    }
+
+    @Test
+    fun `saving the crews clears the drafts and the recommendation readout`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendation()
+        coEvery { api.saveCrews(any(), any(), any()) } returns OkResponse()
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        vm.saveCrews("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(emptyList(), vm.crewDrafts.value)
+        assertEquals(null, vm.recommendationSpread.value)
+        assertEquals(null, vm.recommendationKept.value)
     }
 }

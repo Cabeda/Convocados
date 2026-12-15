@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import dev.convocados.data.api.LeaderboardCrew
+import dev.convocados.data.api.LeaderboardCrewScore
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,11 +38,16 @@ class SeasonStandingsSectionTest {
         LeaderboardCrew(rank = 2, crewId = "crew-2", name = "Blue", points = 8.0),
     )
 
-    private fun show(showPlayers: Boolean = true) {
+    private fun show(
+        showPlayers: Boolean = true,
+        crewsOverride: List<LeaderboardCrew>? = null,
+        ruleVersion: String? = null,
+    ) {
+        val shownCrews = crewsOverride ?: crews
         composeRule.setContent {
             var tab by remember { mutableIntStateOf(0) }
             MaterialTheme {
-                SeasonStandingsSection(table, showPlayers, crews, "Ana", tab, { tab = it })
+                SeasonStandingsSection(table, showPlayers, shownCrews, "Ana", tab, { tab = it }, ruleVersion = ruleVersion)
             }
         }
     }
@@ -80,5 +86,42 @@ class SeasonStandingsSectionTest {
         composeRule.onNodeWithTag("season-standings-player").assertDoesNotExist()
         composeRule.onNodeWithTag("season-standings-crew-crew-1").assertExists()
         composeRule.onNodeWithText("Red").assertIsDisplayed()
+    }
+
+    private fun scoredCrew() = LeaderboardCrew(
+        rank = 1,
+        crewId = "crew-1",
+        name = "Red",
+        points = 19.0,
+        roundsCounted = 6,
+        roundsRepresented = 9,
+        gameScores = listOf(
+            LeaderboardCrewScore("g1", 3.0, counted = true, credit = 1.0),
+            LeaderboardCrewScore("g2", 3.0, counted = true, credit = 1.0),
+            LeaderboardCrewScore("g3", 3.0, counted = true, credit = 1.0),
+            LeaderboardCrewScore("g4", 3.0, counted = true, credit = 1.0),
+            LeaderboardCrewScore("g5", 3.0, counted = true, credit = 1.0),
+            LeaderboardCrewScore("g6", 3.0, counted = true, credit = 1.0),
+            LeaderboardCrewScore("g7", 2.0, counted = false, credit = 0.5),
+            LeaderboardCrewScore("g8", 2.0, counted = false, credit = 0.5),
+            LeaderboardCrewScore("g9", 1.0, counted = false, credit = 0.0),
+        ),
+    )
+
+    @Test
+    fun `season-v2 labels half and not-counted rounds and uses the v2 rounds tooltip`() {
+        show(showPlayers = false, crewsOverride = listOf(scoredCrew()), ruleVersion = "season-v2")
+        composeRule.onAllNodesWithText("3 · Full").assertCountEquals(6)
+        composeRule.onAllNodesWithText("2 · Half").assertCountEquals(2)
+        composeRule.onNodeWithText("1 · Not counted").assertExists()
+        composeRule.onNodeWithTag("season-standings-crew-score-crew-1-9").assertDoesNotExist()
+        composeRule.onNodeWithTag("season-standings-crew-score-crew-1-8").assertExists()
+        composeRule.onNodeWithText("8 Rounds · The best six count fully, the next two count half").assertIsDisplayed()
+    }
+
+    @Test
+    fun `season-v1 keeps the counted over represented rounds line`() {
+        show(showPlayers = false, crewsOverride = listOf(scoredCrew()), ruleVersion = "season-v1")
+        composeRule.onNodeWithText("6/9 Rounds · Games counted / games represented").assertIsDisplayed()
     }
 }

@@ -195,4 +195,56 @@ class ModelsTest {
         assertEquals("", status.teamOneName)
         assertEquals("", status.teamTwoName)
     }
+
+    @Test
+    fun `decodes season-v2 crew credit and the rule version`() {
+        val board = json.decodeFromString<LeaderboardPayload>(
+            """
+            {"ruleVersion":"season-v2","crews":[{"rank":1,"crewId":"c1","name":"Red","points":19,
+               "roundsCounted":6,"roundsRepresented":10,"gameScores":[
+                 {"gameId":"g1","score":3,"counted":true,"credit":1},
+                 {"gameId":"g7","score":1,"counted":false,"credit":0.5},
+                 {"gameId":"g9","score":3,"counted":false,"credit":0}]}]}
+            """.trimIndent()
+        )
+        assertEquals("season-v2", board.ruleVersion)
+        val crew = board.crews.single()
+        assertEquals(listOf(1.0, 0.5, 0.0), crew.gameScores.map { it.effectiveCredit })
+    }
+
+    @Test
+    fun `an older leaderboard crew score without credit uses the counted flag`() {
+        val board = json.decodeFromString<LeaderboardPayload>(
+            """{"crews":[{"crewId":"c1","gameScores":[{"gameId":"g1","score":3,"counted":true},{"gameId":"g2","score":1,"counted":false}]}]}"""
+        )
+        assertNull(board.ruleVersion)
+        assertEquals(listOf(1.0, 0.0), board.crews.single().gameScores.map { it.effectiveCredit })
+    }
+
+    @Test
+    fun `decodes a recommended crew with its kept count and member ratings`() {
+        val response = json.decodeFromString<RecommendCrewsResponse>(
+            """
+            {"crews":[{"name":"Red","membershipIds":["m1","m2"],"keptFromPreviousSeason":2,
+               "members":[{"membershipId":"m1","name":"Ana","rating":1200}]}]}
+            """.trimIndent()
+        )
+        val crew = response.crews.single()
+        assertEquals(2, crew.keptFromPreviousSeason)
+        assertEquals(1200.0, crew.members.single().rating, 0.0)
+    }
+
+    @Test
+    fun `decodes proposal candidate co-play and rating, defaulting when absent`() {
+        val withHints = json.decodeFromString<CrewProposalCandidate>(
+            """{"membershipId":"m1","userId":"u1","name":"Ana","gamesPlayed":3,"coPlayCount":4,"rating":1200}"""
+        )
+        assertEquals(4, withHints.coPlayCount)
+        assertEquals(1200.0, withHints.rating!!, 0.0)
+        val without = json.decodeFromString<CrewProposalCandidate>(
+            """{"membershipId":"m1","name":"Ana"}"""
+        )
+        assertEquals(0, without.coPlayCount)
+        assertNull(without.rating)
+    }
 }

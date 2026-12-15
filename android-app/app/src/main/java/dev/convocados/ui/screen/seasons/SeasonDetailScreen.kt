@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,6 +56,11 @@ class SeasonDetailViewModel @Inject constructor(
     val message: StateFlow<String?> = _message
     private val _crewDrafts = MutableStateFlow<List<CrewDraftInput>>(emptyList())
     val crewDrafts: StateFlow<List<CrewDraftInput>> = _crewDrafts
+    /** Balance readout of the last recommendation, cleared with the drafts on save. */
+    private val _recommendationSpread = MutableStateFlow<CrewRatingSpread?>(null)
+    val recommendationSpread: StateFlow<CrewRatingSpread?> = _recommendationSpread
+    private val _recommendationKept = MutableStateFlow<Int?>(null)
+    val recommendationKept: StateFlow<Int?> = _recommendationKept
     private val _candidates = MutableStateFlow<List<SeasonMemberCandidate>>(emptyList())
     val candidates: StateFlow<List<SeasonMemberCandidate>> = _candidates
     private val _proposals = MutableStateFlow<List<CrewProposal>>(emptyList())
@@ -129,7 +135,13 @@ class SeasonDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _busy.value = true
             runCatching { api.recommendCrews(eventId, seasonId, crewCount) }
-                .onSuccess { _crewDrafts.value = it.crews }
+                .onSuccess {
+                    // Only the draft (id/name/memberships) is saved back; the
+                    // kept count and member ratings stay display-only hints.
+                    _crewDrafts.value = it.crews.map { crew -> CrewDraftInput(crew.id, crew.name, crew.membershipIds) }
+                    _recommendationSpread.value = recommendedCrewsSpread(it.crews)
+                    _recommendationKept.value = recommendedCrewsKept(it.crews)
+                }
                 .onFailure { _message.value = it.message }
             _busy.value = false
         }
@@ -139,7 +151,12 @@ class SeasonDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _busy.value = true
             runCatching { api.saveCrews(eventId, seasonId, _crewDrafts.value) }
-                .onSuccess { _crewDrafts.value = emptyList(); load(eventId, seasonId) }
+                .onSuccess {
+                    _crewDrafts.value = emptyList()
+                    _recommendationSpread.value = null
+                    _recommendationKept.value = null
+                    load(eventId, seasonId)
+                }
                 .onFailure { _message.value = it.message }
             _busy.value = false
         }
@@ -160,15 +177,20 @@ class SeasonDetailViewModel @Inject constructor(
         action(eventId, seasonId) { api.removeSeasonMember(eventId, seasonId, membershipId) }
 
     private suspend fun loadProposals(eventId: String, seasonId: String) {
-        runCatching { api.fetchCrewProposals(eventId, seasonId) }
-            .onSuccess {
-                _proposals.value = it.proposals
-                _proposalCandidates.value = it.candidates
-                _canPropose.value = it.canPropose
-                _canReview.value = it.canReview
-                _proposerMembershipId.value = it.proposerMembershipId
-                _captainOf.value = it.captainOf
-            }
+        val response = runCatching { api.fetchCrewProposals(eventId, seasonId) }.getOrNull() ?: return
+        _proposals.value = response.proposals
+        _canPropose.value = response.canPropose
+        _canReview.value = response.canReview
+        _proposerMembershipId.value = response.proposerMembershipId
+        _captainOf.value = response.captainOf
+        // Web merges the viewer's co-play counts into the candidates (#2259);
+        // a failed co-players fetch just leaves the hint off, never blocks the panel.
+        val coPlayers = if (response.canPropose) {
+            runCatching { api.fetchCoPlayers() }.getOrNull()?.players.orEmpty()
+        } else {
+            emptyList()
+        }
+        _proposalCandidates.value = withCoPlayCounts(response.candidates, coPlayers)
     }
 
     fun submitCrewChange(eventId: String, seasonId: String, action: String, targetCrewId: String, membershipIds: List<String>) {
@@ -219,6 +241,8 @@ fun SeasonDetailScreen(
     val seasonRank by viewModel.rank.collectAsStateWithLifecycle()
     val canManage by viewModel.canManage.collectAsStateWithLifecycle()
     val crewDrafts by viewModel.crewDrafts.collectAsStateWithLifecycle()
+    val recommendationSpread by viewModel.recommendationSpread.collectAsStateWithLifecycle()
+    val recommendationKept by viewModel.recommendationKept.collectAsStateWithLifecycle()
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     var crewCount by remember { mutableIntStateOf(2) }
@@ -269,23 +293,20 @@ fun SeasonDetailScreen(
                     LazyColumn(Modifier.heightIn(max = 240.dp)) {
                         items(proposalCandidates, key = { it.membershipId ?: it.userId ?: it.name }) { candidate ->
                             val id = candidate.membershipId
-                            val selectable = id != null
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = id != null && selectedMembers.contains(id),
-                                    onCheckedChange = { checked ->
-                                        if (id == null) return@Checkbox
-                                        if (checked) { if (selectedMembers.size < 5) selectedMembers.add(id) }
-                                        else selectedMembers.remove(id)
-                                    },
-                                    enabled = selectable,
-                                )
-                                Text(candidate.name, modifier = Modifier.weight(1f))
-                            }
+                            CrewProposalCandidateRow(
+                                candidate = candidate,
+                                checked = id != null && selectedMembers.contains(id),
+                                onCheckedChange = { checked ->
+                                    if (id == null) return@CrewProposalCandidateRow
+                                    if (checked) { if (selectedMembers.size < 5) selectedMembers.add(id) }
+                                    else selectedMembers.remove(id)
+                                },
+                            )
                         }
+                    }
+                    // The selected Crew's average, only when the server sent ratings (admins).
+                    selectedCrewAverageRating(proposalCandidates, selectedMembers)?.let { average ->
+                        AssistChip(onClick = {}, label = { Text(stringResource(R.string.season_crew_elo, average)) })
                     }
                 }
             },
@@ -416,6 +437,7 @@ fun SeasonDetailScreen(
                             youName = seasonRank?.youName,
                             selectedTab = standingsTab,
                             onTabSelected = { standingsTab = it },
+                            ruleVersion = s.leaderboard?.ruleVersion,
                         )
                     }
                 }
@@ -539,6 +561,29 @@ fun SeasonDetailScreen(
                                 Text("${draft.name} \u00B7 ${draft.membershipIds.size}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             }
                             if (crewDrafts.isNotEmpty()) {
+                                recommendationSpread?.let { spread ->
+                                    Text(
+                                        stringResource(
+                                            R.string.season_crew_balance_summary,
+                                            spread.strongest,
+                                            spread.weakest,
+                                            spread.spread,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("season-crew-balance"),
+                                    )
+                                }
+                                recommendationKept?.let { kept ->
+                                    Text(
+                                        stringResource(R.string.season_crew_recommendation_kept, kept),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("season-crew-kept"),
+                                    )
+                                }
+                            }
+                            if (crewDrafts.isNotEmpty()) {
                                 Button(onClick = { viewModel.saveCrews(eventId, seasonId) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                     Text(stringResource(R.string.season_save_crews))
                                 }
@@ -583,6 +628,34 @@ private fun statusLabel(status: String): String = when (status) {
     "approved" -> stringResource(R.string.proposal_status_approved)
     "rejected" -> stringResource(R.string.proposal_status_rejected)
     else -> stringResource(R.string.proposal_status_pending)
+}
+
+/**
+ * One selectable proposal candidate: name plus the co-play hint when the
+ * viewer has played with this person. Raw ratings are never shown here.
+ */
+@Composable
+internal fun CrewProposalCandidateRow(
+    candidate: CrewProposalCandidate,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = candidate.membershipId != null,
+        )
+        val label = if (candidate.coPlayCount > 0) {
+            "${candidate.name} · ${stringResource(R.string.season_games_together, candidate.coPlayCount)}"
+        } else {
+            candidate.name
+        }
+        Text(label, modifier = Modifier.weight(1f))
+    }
 }
 
 /**

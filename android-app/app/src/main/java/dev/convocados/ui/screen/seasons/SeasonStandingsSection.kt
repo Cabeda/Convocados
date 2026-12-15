@@ -13,7 +13,7 @@ import dev.convocados.R
 import dev.convocados.data.api.LeaderboardCrew
 
 /** Player/Crew tabs over the existing Season tables; one population renders without an empty tab. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SeasonStandingsSection(
     playerTable: SeasonTable,
@@ -22,6 +22,7 @@ internal fun SeasonStandingsSection(
     youName: String?,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
+    ruleVersion: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val showCrews = crews.isNotEmpty()
@@ -54,10 +55,43 @@ internal fun SeasonStandingsSection(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 crews.forEach { crew ->
                     Card(Modifier.fillMaxWidth().testTag("season-standings-crew-${crew.crewId}")) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${crew.rank}", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
-                            Text(crew.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                            Text(String.format("%.2f", crew.points), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${crew.rank}", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                                Text(crew.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                Text(String.format("%.2f", crew.points), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                            }
+                            // The rounds tooltip web shows on hover, spelled out: v2 counts half rounds.
+                            val roundsTitle = stringResource(
+                                if (isSeasonV2(ruleVersion)) R.string.season_crew_rounds_title_v2 else R.string.season_crew_rounds_title,
+                            )
+                            Text(
+                                "${crewRoundsLabel(crew, ruleVersion)} ${stringResource(R.string.season_crew_rounds)} · $roundsTitle",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("season-standings-crew-rounds-${crew.crewId}"),
+                            )
+                            if (crew.gameScores.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    crew.gameScores.forEachIndexed { index, entry ->
+                                        val label = stringResource(
+                                            when (crewCreditOf(entry)) {
+                                                CrewCredit.FULL -> R.string.season_crew_score_full
+                                                CrewCredit.HALF -> R.string.season_crew_score_half
+                                                CrewCredit.NOT_COUNTED -> R.string.season_crew_score_not_counted
+                                            },
+                                        )
+                                        AssistChip(
+                                            onClick = {},
+                                            label = { Text("${Math.round(entry.score)} · $label") },
+                                            modifier = Modifier.testTag("season-standings-crew-score-${crew.crewId}-$index"),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

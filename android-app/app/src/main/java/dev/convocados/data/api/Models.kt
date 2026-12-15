@@ -1269,7 +1269,15 @@ data class LeaderboardCrewScore(
     val gameId: String = "",
     val score: Double = 0.0,
     val counted: Boolean = false,
-)
+    /**
+     * Share of the score reaching the Season total: 1 (best six), 0.5 (season-v2, 7th-8th) or 0.
+     * Null from a payload that predates the field, where [counted] alone decides.
+     */
+    val credit: Double? = null,
+) {
+    /** [credit] when present, else the legacy counted flag as full-or-nothing. */
+    val effectiveCredit: Double get() = credit ?: if (counted) 1.0 else 0.0
+}
 
 @Serializable
 data class LeaderboardCrew(
@@ -1285,6 +1293,8 @@ data class LeaderboardCrew(
 
 @Serializable
 data class LeaderboardPayload(
+    /** The Season's scoring rule ("season-v1" / "season-v2"); null from an older server. */
+    val ruleVersion: String? = null,
     val scope: LeaderboardScope? = null,
     val players: List<LeaderboardPlayer> = emptyList(),
     val crews: List<LeaderboardCrew> = emptyList(),
@@ -1341,7 +1351,26 @@ data class SaveCrewsRequest(
 
 @Serializable
 data class RecommendCrewsResponse(
-    val crews: List<CrewDraftInput> = emptyList(),
+    val crews: List<RecommendedCrew> = emptyList(),
+)
+
+/** One Crew from the recommend endpoint: the draft to save, plus display-only hints. */
+@Serializable
+data class RecommendedCrew(
+    val id: String? = null,
+    val name: String = "",
+    val membershipIds: List<String> = emptyList(),
+    /** Members of this Crew kept together from the previous Season. */
+    val keptFromPreviousSeason: Int = 0,
+    val members: List<RecommendedCrewMember> = emptyList(),
+)
+
+/** A recommended Crew member. [rating] is admin-only server data, used only for the Crew average. */
+@Serializable
+data class RecommendedCrewMember(
+    val membershipId: String = "",
+    val name: String = "",
+    val rating: Double = 0.0,
 )
 
 @Serializable
@@ -1379,6 +1408,13 @@ data class CrewProposalCandidate(
     val userId: String? = null,
     val name: String = "",
     val gamesPlayed: Int = 0,
+    /** Games the viewer played with this person; merged in from `/api/me/co-players`. */
+    val coPlayCount: Int = 0,
+    /**
+     * Skill Rating; the server sends it only to admins, so its absence is the gate:
+     * players never see a raw rating, only an admin's selected-Crew average.
+     */
+    val rating: Double? = null,
 )
 
 @Serializable
