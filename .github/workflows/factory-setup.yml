@@ -28,10 +28,22 @@ jobs:
           identities: ${{ secrets.FACTORY_IDENTITIES }}
           legacy-id: ${{ vars.FACTORY_APP_ID }}
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+      # The rules API needs Administration read, which the reviewer App token
+      # intentionally lacks (docs keep Administration off the App). The manual
+      # owner-dispatched setup check uses the owner token for that read only.
+      - name: Require an owner token for branch-rule validation
+        if: matrix.role == 'reviewer'
+        env:
+          OWNER_TOKEN: ${{ secrets.FACTORY_PAT }}
+        run: |
+          if [ -z "$OWNER_TOKEN" ]; then
+            echo "::error title=Owner token required::Set the FACTORY_PAT secret with repository administration read so the setup check can validate branch rules; the reviewer App token intentionally has no Administration permission."
+            exit 1
+          fi
       - name: Validate single-bot activation
         if: matrix.role == 'reviewer'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.FACTORY_PAT }}
           REVIEWER_APP_ID: ${{ steps.app-token.outputs.app-id }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           FACTORY_REVIEW_KEY: ${{ secrets.FACTORY_REVIEW_KEY }}

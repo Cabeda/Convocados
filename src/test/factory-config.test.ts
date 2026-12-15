@@ -172,17 +172,18 @@ describe("setup validation", () => {
     expect(setupProblems(bootstrap, rules(123), 123)).toEqual([]);
   });
 
-  const runDoctor = async (env: Record<string, string>, labels: string[]) => {
+  const runDoctor = async (env: Record<string, string>, labels: string[], rules: unknown[] = []) => {
     const { spawnSync } = await import("node:child_process");
     const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const dir = mkdtempSync(join(tmpdir(), "factory-doctor-"));
     try {
-      const labelJson = JSON.stringify([[labels.map(name => ({ name }))]]);
+      const labelJson = JSON.stringify([labels.map(name => ({ name }))]);
+      const rulesJson = JSON.stringify(rules);
       writeFileSync(join(dir, "gh"), `#!/bin/sh
 case "$*" in
-  *"/rules/branches/"*) echo '[]' ;;
+  *"/rules/branches/"*) printf '%s' '${rulesJson}' ;;
   *"/labels"*) printf '%s' '${labelJson}' ;;
   *) echo '[]' ;;
 esac
@@ -240,6 +241,34 @@ esac
     }
     const implementer = await runDoctor({ FACTORY_REVIEW_KEY: "", FACTORY_DOCTOR_ROLE: "implementer" }, labels);
     expect(implementer.stderr).not.toContain("Configure a separate repository review signing key");
+  });
+
+  it("doctor main exits zero on a complete configuration", async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-doctor-config-"));
+    try {
+      const configPath = join(dir, "factory.yaml");
+      writeFileSync(configPath, readFileSync("factory.yaml", "utf8").replace("mergeTwoWayDoors: true", "mergeTwoWayDoors: false"));
+      const rules = [
+        { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+        { type: "update" },
+        { type: "required_status_checks", parameters: { required_status_checks: [
+          { context: "CI", integration_id: 15368 },
+          { context: "Factory Review", integration_id: 123 },
+        ] } },
+      ];
+      const result = await runDoctor(
+        { FACTORY_CONFIG: configPath, FACTORY_REVIEW_KEY: "k".repeat(40) },
+        ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"],
+        rules,
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("configured");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("accepts a complete bootstrap configuration", async () => {

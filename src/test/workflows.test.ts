@@ -865,7 +865,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // × the variables it reads must be bound at workflow, job, or step level.
     const required: Record<string, string[]> = {
       "admission.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
-      "decisions.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_RUNTIME_SHA"],
+      "decisions.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_RUNTIME_SHA", "FACTORY_ATTEMPTS_PER_TASK"],
       "deliver.ts": ["FACTORY_RUNTIME_SHA", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"],
       "blocked-nudge.ts": ["FACTORY_BLOCKED_LABEL"],
       "backlog-report.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
@@ -953,6 +953,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const decideSteps = decisionsDoc.jobs.wake?.steps ?? [];
     const wakeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("wake.sh"));
     expect(wakeStep?.env?.FACTORY_PAUSED, "wake step binds FACTORY_PAUSED").toBe("${{ vars.FACTORY_PAUSED }}");
+    expect(wakeStep?.run, "wake step runs wake.sh directly").toBe("bash scripts/factory/wake.sh");
     expect(wakeStep?.["continue-on-error"], "wake step must not swallow a failed dispatch").not.toBe(true);
     const completeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("decisions.ts --complete"));
     // Exact match: prepending always() would complete the handoff even when
@@ -962,12 +963,16 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // Doctor needs the branch and review signing key before the label check
     // can run: without them the setup check dies on missing context first.
     const setupDoc = parse(readFileSync(join(workflowsDir, "factory-setup.yml"), "utf8")) as unknown as {
-      jobs: { doctor: { steps: Array<{ run?: string; if?: string; env?: Record<string, unknown> }> } };
+      jobs: { doctor: { steps: Array<{ name?: string; run?: string; if?: string; env?: Record<string, unknown> }> } };
     };
     const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
     expect(doctorStep?.if, "doctor runs only for the reviewer role").toBe("matrix.role == 'reviewer'");
-    expect(doctorStep?.env?.GH_TOKEN, "doctor uses the minted App token").toBe("${{ steps.app-token.outputs.token }}");
+    expect(doctorStep?.env?.GH_TOKEN, "doctor uses the owner token for rules read").toBe("${{ secrets.FACTORY_PAT }}");
     expect(doctorStep?.env?.REVIEWER_APP_ID, "doctor uses the minted reviewer App id").toBe("${{ steps.app-token.outputs.app-id }}");
+    const gateStep = setupDoc.jobs.doctor.steps.find(step => step.name === "Require an owner token for branch-rule validation");
+    expect(gateStep?.if, "owner-token preflight runs for the reviewer role").toBe("matrix.role == 'reviewer'");
+    expect(gateStep?.env?.OWNER_TOKEN, "preflight checks FACTORY_PAT").toBe("${{ secrets.FACTORY_PAT }}");
+    expect(String(gateStep?.run ?? ""), "preflight gives the owner an actionable message").toContain("FACTORY_PAT secret with repository administration read");
     expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
     // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
     // would make the doctor's separate-review-key check permanently green.

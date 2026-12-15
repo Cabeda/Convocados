@@ -431,6 +431,20 @@ describe("owner decision controller CLI", () => {
     } finally { for (const f of cases) f.cleanup(); }
   });
 
+  it("--pending leaves a held Change carrying a stale pending label untouched", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked", "factory:resume-pending"],
+    });
+    try {
+      expect(f.run("7", "pending")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "factory:resume-pending"]);
+      expect(f.calls().some(args => args.includes("DELETE")
+        || (args[0] === "issue" && (args[1] === "comment" || args[1] === "edit"))
+        || (args[0] === "label" && args[1] === "create"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
   it("ignores a stranger-authored blocker marker and unblocked ack for auto-resume", () => {
     const strangerMarker = fixture("stranger", "Not a resume", {
       notified: false, presetLabels: ["factory:blocked"], blockerIssueState: "closed",
