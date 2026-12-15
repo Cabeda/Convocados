@@ -1,5 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../../lib/db.server";
+import { getSession } from "../../../../../lib/auth.helpers.server";
+import { resolveEventReadAccess } from "../../../../../lib/eventReadAccess.server";
 import { authorizeEventMutation, eventMutationDenied } from "../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import {
@@ -7,29 +9,37 @@ import {
   getEnrollments,
   updatePrioritySettings,
 } from "../../../../../lib/priority.server";
-import {} from "../../../../../lib/attendance";
 import { calculateEligibility, rankAndCap } from "../../../../../lib/priority";
-import { withRosterNames } from "../../../../../lib/gameRoster.server";
+import { playedGameOccurrences } from "../../../../../lib/gameOccurrences.server";
 
 /** GET — list priority settings, enrollments, and eligibility preview */
-export const GET: APIRoute = async ({ params }) => {
+export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({
     where: { id: params.id },
     select: {
-      id: true, ownerId: true, maxPlayers: true,
+      id: true, ownerId: true, maxPlayers: true, accessPassword: true,
       priorityEnabled: true, priorityThreshold: true, priorityWindow: true,
       priorityMaxPercent: true, priorityDeadlineHours: true, priorityMinGames: true,
     },
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
 
+  const session = await getSession(request).catch(() => null);
+  const access = await resolveEventReadAccess(request, event, session);
+  if (!access.granted) {
+    return Response.json({ error: "Access denied.", locked: true, reason: access.reason }, { status: 403 });
+  }
+
+  // Account ids reach privileged callers and the caller herself (she must be
+  // able to find her own enrollment); every other player's id stays withheld.
+  const callerUserId = session?.user?.id ?? null;
+  const visibleUserId = (userId: string) =>
+    access.privileged || userId === callerUserId ? userId : null;
+
   const enrollments = await getEnrollments(event.id);
 
   // Calculate eligibility preview
-  const history = await prisma.gameHistory.findMany({
-    where: { eventId: event.id },
-    orderBy: { dateTime: "asc" },
-  });
+  const history = await playedGameOccurrences(event.id);
 
   const players = enrollments.map((e) => ({
     userId: e.userId,
@@ -47,11 +57,7 @@ export const GET: APIRoute = async ({ params }) => {
     maxPercent: event.priorityMaxPercent,
   };
 
-  const eligibility = calculateEligibility(
-    await withRosterNames(event.id, history),
-    players,
-    settings,
-  );
+  const eligibility = calculateEligibility(history, players, settings);
   const ranked = rankAndCap(eligibility.eligible, event.maxPlayers, event.priorityMaxPercent);
 
   return Response.json({
@@ -64,7 +70,7 @@ export const GET: APIRoute = async ({ params }) => {
       priorityMinGames: event.priorityMinGames,
     },
     enrollments: enrollments.map((e) => ({
-      userId: e.userId,
+      userId: visibleUserId(e.userId),
       name: e.user.name,
       source: e.source,
       optedIn: e.optedIn,
@@ -72,13 +78,16 @@ export const GET: APIRoute = async ({ params }) => {
       noShowStreak: e.noShowStreak,
     })),
     eligible: ranked.map((c) => ({
-      userId: c.userId,
+      userId: visibleUserId(c.userId),
       name: c.name,
       attendanceRate: c.attendanceRate,
       gamesInWindow: c.gamesInWindow,
       currentStreak: c.currentStreak,
     })),
-    ineligible: eligibility.ineligible,
+    ineligible: eligibility.ineligible.map((p) => ({
+      ...p,
+      userId: visibleUserId(p.userId),
+    })),
     maxSlots: Math.floor((event.maxPlayers * event.priorityMaxPercent) / 100),
   });
 };
