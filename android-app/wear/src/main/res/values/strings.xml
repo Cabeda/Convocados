@@ -65,6 +65,9 @@
     <string name="games">Games</string>
     <string name="next_set">Next set</string>
     <string name="undo_last_point">Undo</string>
+    <!-- Content description of the labelled node carrying the score screens'
+         swipe-only actions as TalkBack custom actions. -->
+    <string name="game_actions">Game actions</string>
     <!-- Short forms for a large font scale: a label that does not fit the
          button is cut, not scaled. -->
     <string name="next_short">Next</string>

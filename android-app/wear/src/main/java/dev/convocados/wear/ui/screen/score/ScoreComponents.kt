@@ -35,7 +35,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontVariation
@@ -151,6 +153,25 @@ internal const val LARGE_FONT_SCALE = 1.5f
 internal const val MIN_DISPLAY_DP_FOR_SET_HISTORY = 320
 
 /**
+ * Exposes swipe-only game actions to TalkBack as custom actions on a labelled
+ * semantics anchor.
+ *
+ * The anchor carries a content description — the property that makes a node a
+ * TalkBack stop — plus the custom actions its menu offers, and deliberately
+ * does not merge descendants: the score tiles and any visible buttons stay
+ * separate, individually reachable stops. Without the label a plain layout
+ * node's custom actions exist only in the unmerged tree, which no screen
+ * reader traverses.
+ */
+internal fun Modifier.gameActionSemantics(
+    description: String,
+    actions: List<CustomAccessibilityAction>,
+): Modifier = semantics(mergeDescendants = false) {
+    this.contentDescription = description
+    customActions = actions
+}
+
+/**
  * An action label that stays on one line.
  *
  * A label that wraps is not scaled down, it is *cut*: the second line falls
@@ -175,10 +196,13 @@ internal fun TennisActionLabel(text: String, short: String = text) {
             // an ambiguous label out of context. On a small round display
             // the half-row button's content width is ~47dp and even "Next"
             // at labelSmall/2x ellipsises inside it, so the tight label
-            // steps down a further fraction there (320dp+ keeps labelSmall).
+            // steps down a further fraction there — at a large font scale
+            // only: at 1x the short form is complete at labelSmall (the
+            // WearFontScaleTest sweep renders it whole), and shrinking
+            // below labelSmall there bought nothing but legibility loss.
             val smallRound = LocalConfiguration.current.screenWidthDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
             val baseStyle = MaterialTheme.typography.labelSmall
-            val effectiveStyle = if (smallRound) {
+            val effectiveStyle = if (smallRound && largeFont) {
                 baseStyle.copy(
                     fontSize = baseStyle.fontSize * 0.8f,
                     lineHeight = baseStyle.lineHeight * 0.8f,

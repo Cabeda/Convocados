@@ -3,6 +3,7 @@ package dev.convocados.wear.ui.fixture
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,11 +17,16 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.MaterialTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.wear.ui.screen.quick.QuickScoreContent
 import dev.convocados.wear.ui.screen.score.ScoreFixtureContent
 import dev.convocados.wear.ui.screen.score.ScoreUiState
+import dev.convocados.wear.ui.screen.score.TennisActionLabel
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -147,19 +153,150 @@ class WearLargeFontTest {
                 onDecrementTwo = { calls += "dec2" },
                 onNextSet = { calls += "next" },
                 onToggleTiebreak = { calls += "tiebreak" },
+                onEnd = { calls += "end" },
+                onSave = { calls += "save" },
             )
         }
         // The compact layout the swipes supplement: the Next/Tie buttons stay
-        // visible (short labels at this size), the End/Save hint pill is
-        // visible above the tiles, and all four actions also exist as
-        // semantics custom actions for TalkBack (End/Save have no buttons).
+        // visible (short labels at this size) and the End/Save hint pill is
+        // visible above the tiles. All four actions also exist as TalkBack
+        // custom actions (End/Save have no buttons) — proven below by
+        // performing them from the merged tree, the tree TalkBack traverses.
         assertText("Next")
         assertText("Tie")
         assertText("↑ End · ↓ Save")
-        assertCustomActions("Next set", "Tiebreak", "End game", "Save game")
         composeRule.onRoot().performTouchInput { swipeLeft() }
         composeRule.onRoot().performTouchInput { swipeRight() }
         assertEquals(listOf("next", "tiebreak"), calls)
+        performMergedCustomActions("Next set", "Tiebreak", "End game", "Save game")
+        assertEquals(listOf("next", "tiebreak", "next", "tiebreak", "end", "save"), calls)
+    }
+
+    /**
+     * The live tennis editor at 227dp/2x drops both action rows: Next/Tie/
+     * Teams/Undo are swipes for a sighted player and must be performable
+     * TalkBack custom actions from the merged tree for everyone else.
+     */
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun tennisSmallRoundCustomActions() {
+        val calls = mutableListOf<String>()
+        render2x {
+            tennis(
+                onNextSet = { calls += "next" },
+                onToggleTiebreak = { calls += "tiebreak" },
+                onTeams = { calls += "teams" },
+                onUndo = { calls += "undo" },
+            )
+        }
+        performMergedCustomActions("Next set", "Tiebreak", "Teams", "Undo")
+        assertEquals(listOf("next", "tiebreak", "teams", "undo"), calls)
+    }
+
+    /**
+     * Outside compact the quick tennis editor draws Next/Tie buttons, but
+     * End/Save have no buttons at any size or font scale — only swipes when
+     * a TalkBack player cannot swipe. Their custom actions are unconditional.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun quickTennisCustomActionsOutsideCompact() {
+        val calls = mutableListOf<String>()
+        render1x {
+            QuickScoreContent(
+                state = WearFixtures.quickTennis,
+                nowOverride = WearFixtures.now,
+                onIncrementOne = {},
+                onIncrementTwo = {},
+                onDecrementOne = {},
+                onDecrementTwo = {},
+                onNextSet = { calls += "next" },
+                onToggleTiebreak = { calls += "tiebreak" },
+                onEnd = { calls += "end" },
+                onSave = { calls += "save" },
+            )
+        }
+        performMergedCustomActions("End game", "Save game")
+        assertEquals(listOf("end", "save"), calls)
+    }
+
+    /**
+     * The non-structured quick editor is the other End/Save path: two plain
+     * score tiles and the same parent-box swipes, with no editor Column to
+     * carry custom actions. It exposes End/Save the same way.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun quickStandardCustomActions() {
+        val calls = mutableListOf<String>()
+        render1x {
+            QuickScoreContent(
+                state = WearFixtures.quickScore,
+                nowOverride = WearFixtures.now,
+                onIncrementOne = {},
+                onIncrementTwo = {},
+                onDecrementOne = {},
+                onDecrementTwo = {},
+                onNextSet = { calls += "next" },
+                onToggleTiebreak = { calls += "tiebreak" },
+                onEnd = { calls += "end" },
+                onSave = { calls += "save" },
+            )
+        }
+        performMergedCustomActions("End game", "Save game")
+        assertEquals(listOf("end", "save"), calls)
+    }
+
+    /**
+     * The live football editor: Teams (swipe up) and Undo (swipe down) are
+     * swipe-only at every size, with only the Finish button on screen. Both
+     * are TalkBack custom actions from the merged tree.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun liveFootballCustomActions() {
+        val calls = mutableListOf<String>()
+        render1x {
+            liveScore(
+                onTeams = { calls += "teams" },
+                onUndo = { calls += "undo" },
+            )
+        }
+        performMergedCustomActions("Teams", "Undo")
+        assertEquals(listOf("teams", "undo"), calls)
+    }
+
+    /**
+     * A small round display's tight tennis label takes its short form at any
+     * font scale, but the step below labelSmall is only forced at a large
+     * font scale (~47dp of half-row width at 2x). At 1x the short form is
+     * complete at labelSmall, so it stays there.
+     */
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun tennisActionLabelAtLabelSmallAtDefaultFont() {
+        var labelSmallFontSize: TextUnit? = null
+        render1x {
+            labelSmallFontSize = MaterialTheme.typography.labelSmall.fontSize
+            Button(onClick = {}) {
+                TennisActionLabel(text = "Next set", short = "Next")
+            }
+        }
+        assertEquals(labelSmallFontSize, renderedTextFontSize("Next"))
+    }
+
+    /** The same label at 2x keeps the step down below labelSmall. */
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun tennisActionLabelStepsDownAtLargeFont() {
+        var labelSmallFontSize: TextUnit? = null
+        render2x {
+            labelSmallFontSize = MaterialTheme.typography.labelSmall.fontSize
+            Button(onClick = {}) {
+                TennisActionLabel(text = "Next set", short = "Next")
+            }
+        }
+        assertEquals(labelSmallFontSize!! * 0.8f, renderedTextFontSize("Next"))
     }
 
     /** The smallest display the app ships on keeps the full screen at 2x. */
@@ -263,6 +400,15 @@ class WearLargeFontTest {
         onToggleTiebreak = onToggleTiebreak,
     )
 
+    private fun render1x(content: @Composable () -> Unit) {
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
+                ConvocadosWearTheme(content = content)
+            }
+        }
+    }
+
     private fun render2x(content: @Composable () -> Unit) {
         composeRule.setContent {
             val density = LocalDensity.current
@@ -286,24 +432,45 @@ class WearLargeFontTest {
         )
     }
 
-    /** Some node must expose every label as a TalkBack custom action. */
-    private fun assertCustomActions(vararg labels: String) {
-        val exposed = composeRule.onAllNodes(
+    /**
+     * Performs each labelled custom action from the *merged* tree — the tree
+     * TalkBack traverses — and proves its callback fired. Scanning the
+     * unmerged tree for labels (the old assertion) passed for nodes no
+     * screen reader can land on; a label missing from the merged tree, or
+     * an action reporting failure, fails here.
+     */
+    private fun performMergedCustomActions(vararg labels: String) {
+        val actions = composeRule.onAllNodes(
             SemanticsMatcher("any node") { true },
-            useUnmergedTree = true,
         ).fetchSemanticsNodes()
             .flatMap { node ->
                 node.config.mapNotNull { it.value as? List<*> }
                     .flatten()
                     .filterIsInstance<CustomAccessibilityAction>()
-                    .map { it.label }
             }
         for (label in labels) {
+            val action = actions.firstOrNull { it.label == label }
+            assertNotNull(
+                "custom action \"$label\" not exposed in the merged tree " +
+                    "(found ${actions.map { it.label }})",
+                action,
+            )
             assertTrue(
-                "custom action \"$label\" not exposed (found $exposed)",
-                label in exposed,
+                "custom action \"$label\" reported failure",
+                action!!.action(),
             )
         }
+    }
+
+    /** The font size the rendered [text] node was laid out with. */
+    private fun renderedTextFontSize(text: String): TextUnit {
+        val node = composeRule.onAllNodes(hasText(text), useUnmergedTree = true)
+            .fetchSemanticsNodes().firstOrNull()
+        assertNotNull("\"$text\" not rendered", node)
+        val results = mutableListOf<TextLayoutResult>()
+        node!!.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        assertTrue("\"$text\" has no text layout result", results.isNotEmpty())
+        return results.first().layoutInput.style.fontSize
     }
 
     private fun assertNoText(label: String) {
@@ -376,7 +543,11 @@ class WearLargeFontTest {
         WearHistoryFixtureContent(WearFixtures.history, now = WearFixtures.now)
 
     @Composable
-    private fun liveScore(state: ScoreUiState = WearFixtures.liveScore) =
+    private fun liveScore(
+        state: ScoreUiState = WearFixtures.liveScore,
+        onTeams: () -> Unit = {},
+        onUndo: () -> Unit = {},
+    ) =
         ScoreFixtureContent(
             state = state,
             now = WearFixtures.now,
@@ -384,7 +555,8 @@ class WearLargeFontTest {
             onIncrementTwo = {},
             onDecrementOne = {},
             onDecrementTwo = {},
-            onUndo = {},
+            onTeams = onTeams,
+            onUndo = onUndo,
         )
 
     @Composable

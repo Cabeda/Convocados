@@ -17,8 +17,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +48,7 @@ import dev.convocados.wear.ui.screen.score.LARGE_FONT_SCALE
 import dev.convocados.wear.ui.screen.score.MIN_DISPLAY_DP_FOR_SET_HISTORY
 import dev.convocados.wear.ui.screen.score.SCORE_HINT_TOP_INSET
 import dev.convocados.wear.ui.screen.score.TeamScoreButton
+import dev.convocados.wear.ui.screen.score.gameActionSemantics
 import dev.convocados.wear.ui.screen.score.tennisNameStyle
 import dev.convocados.wear.ui.screen.score.TennisActionLabel
 import kotlinx.coroutines.delay
@@ -187,7 +186,20 @@ internal fun QuickScoreContent(
                     // over it, so nothing is reserved for them. On square both
                     // halves fill the display, so every point in a half taps.
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        // End/Save are swipe-only in this layout too (the
+                        // parent box owns the swipes): expose them as
+                        // TalkBack custom actions at every size and font
+                        // scale, on the labelled anchor the structured
+                        // editor uses. The tiles keep their own stops.
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .gameActionSemantics(
+                                description = stringResource(R.string.game_actions),
+                                actions = listOf(
+                                    CustomAccessibilityAction(stringResource(R.string.quick_end_action)) { onEnd(); true },
+                                    CustomAccessibilityAction(stringResource(R.string.quick_save_action)) { onSave(); true },
+                                ),
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         TeamScoreButton(
@@ -301,25 +313,30 @@ private fun QuickSetScoreEditor(
     Column(
         modifier = modifier
             // Compact keeps Next/Tie visible as buttons, but End/Save have
-            // no buttons in any layout — only swipes. All four actions are
-            // exposed as TalkBack custom actions in compact so no terminal
-            // action is gesture-only for non-sighted players (WCAG 2.5.7 /
-            // 4.1.2); the visible pill above teaches sighted players the
-            // same swipes.
-            .semantics {
-                if (compact) {
-                    customActions = listOfNotNull(
-                        if (state.scoreSets.size < 5) {
-                            CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
-                        } else {
-                            null
-                        },
-                        CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true },
-                        CustomAccessibilityAction(endGameLabel) { onEnd(); true },
-                        CustomAccessibilityAction(saveGameLabel) { onSave(); true },
-                    )
-                }
-            }
+            // no buttons in any layout — only swipes. End/Save are therefore
+            // TalkBack custom actions unconditionally, not only in compact:
+            // at the default font (or on a ≥320dp display) a TalkBack player
+            // otherwise has no reachable way to end or save (WCAG 2.5.7 /
+            // 4.1.2). Next/Tie join them in compact, where their swipes
+            // carry the load; outside compact their buttons are the stops.
+            // The visible pill above teaches sighted players the same swipes.
+            .gameActionSemantics(
+                description = stringResource(R.string.game_actions),
+                actions = listOfNotNull(
+                    if (compact && state.scoreSets.size < 5) {
+                        CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
+                    } else {
+                        null
+                    },
+                    if (compact) {
+                        CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true }
+                    } else {
+                        null
+                    },
+                    CustomAccessibilityAction(endGameLabel) { onEnd(); true },
+                    CustomAccessibilityAction(saveGameLabel) { onSave(); true },
+                ),
+            )
             .pointerInput(compact) {
                 if (compact) {
                     val threshold = 64.dp.toPx()
