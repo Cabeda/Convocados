@@ -110,7 +110,9 @@ jobs:
 
   decide:
     needs: pick
-    if: needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'
+    # Re-check paused here too: pick passing does not stop a pause flipped in
+    # afterwards from posting acks and stripping holds while paused.
+    if: vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:

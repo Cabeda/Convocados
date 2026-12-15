@@ -111,7 +111,7 @@ describe("repair publication follows validated work", () => {
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
-    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean; initialLagLists?: number; emptyCreate?: boolean;
+    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number; failFirstRelistAfterCreate?: boolean; initialLagLists?: number; emptyCreate?: boolean; createOutput?: string;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -195,7 +195,7 @@ if (args[0] === "issue" && args[1] === "list") {
     process.stderr.write("create timed out after landing\\n");
     process.exit(1);
   }
-  console.log(fixture.emptyCreate ? "" : "https://github.invalid/owner/repo/issues/77");
+  console.log(fixture.emptyCreate ? "" : fixture.createOutput ?? "https://github.invalid/owner/repo/issues/77");
 } else if (args[0] === "issue" && args[1] === "view") {
   if (fixture.hangView) setTimeout(() => {}, 5000);
   else {
@@ -313,6 +313,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               failFirstRelistAfterCreate: options.failFirstRelistAfterCreate ?? false,
               initialLagLists: options.initialLagLists ?? 0,
               emptyCreate: options.emptyCreate ?? false,
+              createOutput: options.createOutput ?? null,
               hangComment: options.hangComment ?? false,
               hangCreate: options.hangCreate ?? false,
               existingBlocker: options.existingBlocker ?? null,
@@ -515,6 +516,16 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(emptyCreate.comments).toEqual([]);
     expect(emptyCreate.edits).toBe(0);
     expect(emptyCreate.output).toContain("created blocker number could not be read");
+
+    // The number extraction anchors at end-of-output: a digit run earlier in
+    // the URL must not win, and trailing garbage must refuse the park.
+    const digitOwner = parkCase({ labels: ["ready-for-agent"], createOutput: "https://github.com/owner2/repo/issues/77" });
+    expect(digitOwner.comment).toContain("factory:blocked-by:#77");
+    const trailingGarbage = parkCase({ labels: ["ready-for-agent"], createOutput: "https://github.com/owner/repo/issues/77 trailing", expectFailure: true });
+    expect(trailingGarbage.failed).toBe(true);
+    expect(trailingGarbage.comments).toEqual([]);
+    expect(trailingGarbage.edits).toBe(0);
+    expect(trailingGarbage.output).toContain("created blocker number could not be read");
 
     const commentHang = parkCase({ labels: [], hangComment: true, expectFailure: true });
     expect(commentHang.failed).toBe(true);
