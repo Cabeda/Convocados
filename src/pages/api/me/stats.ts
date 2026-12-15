@@ -196,7 +196,14 @@ export const GET: APIRoute = async ({ request }) => {
           // Isolated to this event, like the served read below: its form
           // blanks (served null) rather than resurrecting the frozen teams,
           // and later events keep their own ballot/chooser/served maps.
+          // The ballot blanks too (present-but-empty), so the enrichment
+          // below takes its ballot branch with no names instead of
+          // re-running this failing read — a persistent failure would
+          // abort the whole response, and a chooser-only failure would
+          // succeed there via dateTime pairing and credit attendance from
+          // the frozen snapshot while the form blanks.
           blankServed();
+          for (const h of rowsForEvent) ballotByHistory.set(h.id, []);
           continue;
         }
         try {
@@ -434,11 +441,19 @@ export const GET: APIRoute = async ({ request }) => {
         if (rows.every((h) => ballotByHistory.has(h.id))) {
           return [eid, collapse(rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] })))] as const;
         }
-        const namesByKey = await occurrenceRosterNamesMap(
-          eid,
-          rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-        );
-        return [eid, collapse(rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] })))] as const;
+        try {
+          const namesByKey = await occurrenceRosterNamesMap(
+            eid,
+            rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+          );
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] })))] as const;
+        } catch {
+          // Per-event guard: a failed fallback read (e.g. the ballot block
+          // above never loaded this event) blanks only this event's
+          // attendance instead of rejecting the whole Promise.all and
+          // losing every later event's stats.
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
+        }
       }),
     ),
   );

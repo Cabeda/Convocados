@@ -204,23 +204,31 @@ async function getHistory(args: Record<string, unknown>, ctx: AuthContext) {
   // served lineup the history list shows, with the response shape unchanged.
   const servedTeamsByHistory = new Map<string, string | null>();
   if (rows.length > 0) {
-    const gameIdByHistoryId = await settledGameIdsByOccurrence(
-      rows.map((r) => ({
-        key: r.id,
-        event,
-        latestHistory: { id: r.id, teamsSnapshot: r.teamsSnapshot, dateTime: r.dateTime, createdAt: r.createdAt },
-      })),
-    );
-    const served = await servedTeamsSnapshots(
-      eventId,
-      rows.map((r) => ({
-        key: r.id,
-        gameId: gameIdByHistoryId.get(r.id) ?? null,
-        dateTime: r.dateTime,
-        teamsSnapshot: r.teamsSnapshot,
-      })),
-    );
-    for (const [historyId, servedSnapshot] of served) servedTeamsByHistory.set(historyId, servedSnapshot);
+    try {
+      const gameIdByHistoryId = await settledGameIdsByOccurrence(
+        rows.map((r) => ({
+          key: r.id,
+          event,
+          latestHistory: { id: r.id, teamsSnapshot: r.teamsSnapshot, dateTime: r.dateTime, createdAt: r.createdAt },
+        })),
+      );
+      const served = await servedTeamsSnapshots(
+        eventId,
+        rows.map((r) => ({
+          key: r.id,
+          gameId: gameIdByHistoryId.get(r.id) ?? null,
+          dateTime: r.dateTime,
+          teamsSnapshot: r.teamsSnapshot,
+        })),
+      );
+      for (const [historyId, servedSnapshot] of served) servedTeamsByHistory.set(historyId, servedSnapshot);
+    } catch {
+      // The lineup is an enhancement over the already-loaded score rows:
+      // blank it (served null, never the frozen teams) rather than losing
+      // the whole history to a lineup-read failure — the same degradation
+      // /api/me/stats applies per event.
+      for (const r of rows) servedTeamsByHistory.set(r.id, null);
+    }
   }
   return {
     history: rows.map((r) => ({

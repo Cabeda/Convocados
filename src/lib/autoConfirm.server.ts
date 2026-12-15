@@ -20,6 +20,7 @@ import { prisma } from "./db.server";
 import { createLogger } from "./logger.server";
 import { playedGameOccurrences } from "./gameOccurrences.server";
 import { normalizeName } from "./snapshotParticipants";
+import { activeParticipantsInGamesWhere } from "./activeParticipants.server";
 
 const log = createLogger("auto-confirm");
 
@@ -57,7 +58,9 @@ export async function getAutoConfirmedUserIds(eventId: string): Promise<Set<stri
   // resolves to exactly one row in the whole event — a linked Sam beside a
   // guest SAM never inherits SAM's streak. No-show participants never
   // count as attended, on either record: the streak counts players who
-  // showed up.
+  // showed up. Pending invite rows are not participants anywhere in this
+  // calculation (the shared active-participants predicate), on the
+  // unpaired-Game path exactly as through the history-backed seam.
   const occurrences = await playedGameOccurrences(eventId);
   const pairedGameIds = new Set(
     occurrences.map((o) => o.gameId).filter((id): id is string => !!id),
@@ -73,7 +76,10 @@ export async function getAutoConfirmedUserIds(eventId: string): Promise<Set<stri
   );
   const orphanRows = orphanGames.length
     ? await prisma.gameParticipant.findMany({
-        where: { gameId: { in: orphanGames.map((g) => g.id) }, archivedAt: null, noShow: false },
+        // The shared active-participants predicate: pending invite rows are
+        // never roster math, on this unpaired-Game path either — the same
+        // answer the history-backed seam gives for the same attendance.
+        where: { ...activeParticipantsInGamesWhere(orphanGames.map((g) => g.id)), noShow: false },
         select: { gameId: true, eventPlayer: { select: { userId: true } } },
       })
     : [];
@@ -129,7 +135,7 @@ export async function getAutoConfirmedUserIds(eventId: string): Promise<Set<stri
     )];
     const noShowRows = streakGameIds.length
       ? await prisma.gameParticipant.findMany({
-          where: { gameId: { in: streakGameIds }, archivedAt: null, noShow: true },
+          where: { ...activeParticipantsInGamesWhere(streakGameIds), noShow: true },
           select: { gameId: true, eventPlayer: { select: { name: true, userId: true } } },
         })
       : [];
