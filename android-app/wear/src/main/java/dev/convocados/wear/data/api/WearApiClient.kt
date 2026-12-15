@@ -13,9 +13,14 @@ import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
+import io.ktor.http.content.TextContent
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import javax.inject.Inject
@@ -242,6 +247,36 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
         )
 
     /**
+     * Fetch WebAuthn authentication options (+ the single-use challenge cookie)
+     * for passkey sign-in (#2314): the first step of the same two-step bridge
+     * the phone uses (#2311 PR-2). Returns null only when a successful response
+     * cannot be parsed (missing options/cookie) — the "unavailable" fallback.
+     * HTTP failures throw [ApiException] so the shared sign-in copy mapping can
+     * tell a server error or rate limit from a rejected assertion.
+     */
+    suspend fun fetchPasskeySignInOptions(): PasskeySignInOptions? {
+        val body = postMobileNativeResponse(
+            mapOf("action" to "passkey-signin-options"),
+            "Passkey sign-in failed",
+        ).bodyAsText()
+        return parsePasskeySignInOptions(body)
+    }
+
+    /**
+     * Exchange a Credential Manager passkey assertion for app tokens (#2314):
+     * the second bridge step, echoing the challenge cookie from
+     * [fetchPasskeySignInOptions] verbatim. A rejected assertion surfaces as
+     * [ApiException]; the caller maps it to wearer copy, never raw server text.
+     */
+    suspend fun exchangePasskeyAssertion(
+        assertionJson: String,
+        challengeCookie: String,
+    ): OAuthTokenResponse = postMobileNativeText(
+        buildPasskeySignInBody(assertionJson, challengeCookie),
+        "Passkey sign-in failed",
+    )
+
+    /**
      * Native auth exchange — returns OAuth tokens directly, no session cookie
      * and no second round trip. Every failure is logged here, because the UI
      * only ever shows `Throwable.toSignInMessage()`.
@@ -249,7 +284,19 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
     private suspend fun postMobileNative(
         body: Map<String, String>,
         fallback: String,
-    ): OAuthTokenResponse = try {
+    ): OAuthTokenResponse = postMobileNativeResponse(body, fallback).body()
+
+    /** Raw-JSON variant for bodies whose values are not plain strings (the passkey assertion object). */
+    private suspend fun postMobileNativeText(
+        body: String,
+        fallback: String,
+    ): OAuthTokenResponse =
+        postMobileNativeResponse(TextContent(body, ContentType.Application.Json), fallback).body()
+
+    private suspend fun postMobileNativeResponse(
+        body: Any,
+        fallback: String,
+    ): HttpResponse = try {
         val response = client.post("$baseUrl/api/auth/mobile-native") {
             contentType(ContentType.Application.Json)
             setBody(body)
@@ -261,7 +308,7 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
                 error?.error ?: error?.message ?: "$fallback (${response.status.value})",
             )
         }
-        response.body()
+        response
     } catch (e: Exception) {
         Log.e(TAG, "Auth exchange failed: $fallback", e)
         throw e
@@ -275,6 +322,30 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
 /** Error body from /api/auth/mobile-native; either field may carry the reason. */
 @Serializable
 private data class MobileAuthError(val error: String? = null, val message: String? = null)
+
+/** Server passkey ceremony options + the challenge cookie to echo back (#2314, same bridge as phone #2311). */
+data class PasskeySignInOptions(val requestJson: String, val challengeCookie: String)
+
+/** Parse the mobile-native `passkey-signin-options` bridge response. */
+fun parsePasskeySignInOptions(body: String): PasskeySignInOptions? {
+    val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+    val options = root["options"] ?: return null
+    val cookie = (root["challengeCookie"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        ?: return null
+    return PasskeySignInOptions(Json.encodeToString(options), cookie)
+}
+
+/** Body for the `passkey-signin` bridge action: assertion + echoed challenge cookie. */
+fun buildPasskeySignInBody(assertionJson: String, challengeCookie: String): String {
+    val assertion = Json.parseToJsonElement(assertionJson)
+    return Json.encodeToString(
+        buildJsonObject {
+            put("action", "passkey-signin")
+            put("assertion", assertion)
+            put("challengeCookie", challengeCookie)
+        },
+    )
+}
 
 class ApiException(val code: Int, message: String) : Exception(message)
 

@@ -8,6 +8,8 @@ import dev.convocados.wear.data.api.WearApiClient
 import dev.convocados.wear.data.auth.OAuthTokens
 import dev.convocados.wear.data.auth.WearGoogleSignIn
 import dev.convocados.wear.data.auth.WearGoogleSignInResult
+import dev.convocados.wear.data.auth.WearPasskeySignIn
+import dev.convocados.wear.data.auth.WearPasskeySignInResult
 import dev.convocados.wear.data.auth.WearRestoreCredentialCoordinator
 import dev.convocados.wear.data.auth.WearTokenStore
 import dev.convocados.wear.data.auth.toSignInMessage
@@ -30,6 +32,7 @@ data class AuthUiState(
 class AuthViewModel @Inject constructor(
     private val tokenStore: WearTokenStore,
     private val googleSignIn: WearGoogleSignIn,
+    private val passkeySignIn: WearPasskeySignIn,
     private val apiClient: WearApiClient,
     private val restoreCredentialCoordinator: WearRestoreCredentialCoordinator,
 ) : ViewModel() {
@@ -102,6 +105,35 @@ class AuthViewModel @Inject constructor(
                         is WearGoogleSignInResult.NoCredential ->
                             "No Google account on this watch. Use email sign-in."
                         is WearGoogleSignInResult.Error -> result.message ?: "Sign-in failed. Try again."
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Interactive Sign in with a passkey (#2314, sign-in only). Same shape as
+     * [signInWithGoogle]: Credential Manager needs an Activity, success arms
+     * the restore credential like every other sign-in path, and cancellation
+     * stays silent. There is no silent passkey attempt — see WearPasskeySignIn.
+     */
+    fun signInWithPasskey(activity: Activity) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSigningIn = true, error = null) }
+            val result = passkeySignIn.signIn(activity)
+            if (result is WearPasskeySignInResult.Success) {
+                restoreCredentialCoordinator.ensureCreated()
+            }
+            _uiState.update {
+                it.copy(
+                    isSigningIn = false,
+                    error = when (result) {
+                        is WearPasskeySignInResult.Success -> null
+                        // Dismissing the sheet is not a failure; stay quiet.
+                        is WearPasskeySignInResult.Cancelled -> null
+                        is WearPasskeySignInResult.NoCredential ->
+                            "No passkey on this watch. Use Google or email sign-in."
+                        is WearPasskeySignInResult.Error -> result.message ?: "Sign-in failed. Try again."
                     },
                 )
             }

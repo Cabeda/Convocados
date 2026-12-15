@@ -358,6 +358,62 @@ class RoundListContentPaddingTest {
     }
 
     /**
+     * The passkey button (#2314) sits directly under the Google button in the
+     * same scaffold list, so it carries the same fillMaxWidth + roundListInset
+     * band: at least the width the flat inset would leave (the position-aware
+     * inset only ever widens a row the circle has room for), which is what
+     * [assertSpansInsetBand] pins without assuming a fixed inset for this row.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun authPasskeyRowSpansTheRoundListBand() {
+        val viewModel = mockk<AuthViewModel>(relaxed = true)
+        every { viewModel.isAuthenticated } returns MutableStateFlow(false)
+        every { viewModel.uiState } returns MutableStateFlow(AuthUiState())
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Sign in with a passkey").and(hasClickAction()))
+            .fetchSemanticsNode("auth passkey row")
+            .boundsInRoot
+
+        assertSpansInsetBand("auth passkey row", row)
+    }
+
+    /**
+     * Square counterpart (#2314): [roundListInset] is a no-op on square
+     * displays, so the passkey row must fill the display there — the round
+     * inset must not shrink the square layout.
+     */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun authPasskeyRowFillsSquareDisplay() {
+        val viewModel = mockk<AuthViewModel>(relaxed = true)
+        every { viewModel.isAuthenticated } returns MutableStateFlow(false)
+        every { viewModel.uiState } returns MutableStateFlow(AuthUiState())
+
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule
+            .onNode(hasText("Sign in with a passkey").and(hasClickAction()))
+            .fetchSemanticsNode("square auth passkey row")
+            .boundsInRoot
+
+        assertFillsDisplay("square auth passkey row", row, displayWidth(composeRule))
+    }
+
+    /**
      * Auth is the one migrated screen that already had its own square-era side
      * padding: the email/password `Column` and the error `Text` carried
      * `padding(horizontal = 10.dp)`. [roundListInset] is a no-op on square

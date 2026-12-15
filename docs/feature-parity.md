@@ -36,7 +36,7 @@
 | Email Magic Link | ✅ | ✅ | ❌ |
 | Google Sso | ✅ | ✅ | ✅ |
 | Oauth2 Pkce | ✅ | ✅ | ✅ |
-| Passkey | ✅ | ✅ | ❌ |
+| Passkey | ✅ | ✅ | ✅ |
 
 ### My Games
 

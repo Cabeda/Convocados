@@ -11,9 +11,9 @@ auth:
     google-sso: { web: true, android: true, wearos: true }
     oauth2-pkce: { web: true, android: true, wearos: true }
     # Passkey sign-in (#2311): web (add/manage on web) + Android Credential
-    # Manager sign-in sharing the web RP ID. Wear is sign-in-only candidate —
-    # passkeys can't be created on Wear OS: https://github.com/Cabeda/Convocados/issues/2314
-    passkey: { web: true, android: true, wearos: false }
+    # Manager sign-in sharing the web RP ID. Wear (#2314) is sign-in only —
+    # passkeys can't be created on Wear OS, creation/management stays on web.
+    passkey: { web: true, android: true, wearos: true }
 
 my-games:
   web: true

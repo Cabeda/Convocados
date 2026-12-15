@@ -221,6 +221,23 @@ fun AuthScreen(
                         }
                     }
 
+                    // Passkey sign-in (#2314): secondary to Google, like the
+                    // phone's outlined button under its Google button. Hidden
+                    // while any sign-in is in flight (the spinner above owns
+                    // that state); sign-in only — passkeys are created on web.
+                    if (!uiState.isSigningIn) {
+                        item {
+                            Button(
+                                onClick = { activity?.let { viewModel.signInWithPasskey(it) } },
+                                modifier = Modifier.fillMaxWidth().roundListInset(),
+                                enabled = activity != null,
+                                colors = ButtonDefaults.filledTonalButtonColors(),
+                            ) {
+                                Text(stringResource(R.string.sign_in_passkey))
+                            }
+                        }
+                    }
+
                     item {
                         TextButton(
                             onClick = { viewModel.toggleEmailLogin() },

@@ -87,6 +87,91 @@ class WearApiAuthTest {
         assertTrue(request.jsonBody(), request.jsonBody().contains("\"email\":\"player@example.com\""))
     }
 
+    // ── Passkey sign-in bridge (#2314, same actions as the phone #2311) ──────
+
+    @Test
+    fun `passkey options fetch posts the options action and parses requestJson plus challenge cookie`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val body = """{"options":{"challenge":"abc","rpId":"convocados.cabeda.dev"},""" +
+            """"challengeCookie":"__Secure-better-auth-passkey=tok.sig"}"""
+
+        val options = client(requests, body = body).fetchPasskeySignInOptions()
+
+        assertNotNull(options)
+        assertEquals("__Secure-better-auth-passkey=tok.sig", options!!.challengeCookie)
+        assertTrue(options.requestJson, options.requestJson.contains("\"rpId\":\"convocados.cabeda.dev\""))
+        assertTrue(options.requestJson, options.requestJson.contains("\"challenge\":\"abc\""))
+        val request = requests.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("https://convocados.test/api/auth/mobile-native", request.url.toString())
+        assertTrue(request.jsonBody(), request.jsonBody().contains("\"action\":\"passkey-signin-options\""))
+    }
+
+    @Test
+    fun `passkey options fetch returns null when a 200 body has no challenge cookie`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val body = """{"options":{"challenge":"abc","rpId":"convocados.cabeda.dev"}}"""
+
+        val options = client(requests, body = body).fetchPasskeySignInOptions()
+
+        // The ceremony cannot continue without the cookie to echo back; the
+        // caller maps this to "unavailable" rather than a rejected assertion.
+        assertEquals(null, options)
+    }
+
+    @Test
+    fun `passkey options fetch surfaces a server failure instead of returning null`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val api = client(
+            requests,
+            HttpStatusCode.InternalServerError,
+            """{"error":"boom"}""",
+        )
+
+        val failure = runCatching { api.fetchPasskeySignInOptions() }.exceptionOrNull()
+
+        val exception = failure as? ApiException
+        assertNotNull("expected ApiException, got $failure", exception)
+        assertEquals(500, exception!!.code)
+    }
+
+    @Test
+    fun `passkey sign-in posts assertion and challenge cookie to mobile-native and returns tokens`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+
+        val tokens = client(requests).exchangePasskeyAssertion(
+            assertionJson = """{"id":"cred-1","response":{"clientDataJSON":"e30"}}""",
+            challengeCookie = "__Secure-better-auth-passkey=tok.sig",
+        )
+
+        assertEquals("access-123", tokens.accessToken)
+        val request = requests.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("https://convocados.test/api/auth/mobile-native", request.url.toString())
+        assertTrue(request.jsonBody(), request.jsonBody().contains("\"action\":\"passkey-signin\""))
+        assertTrue(request.jsonBody(), request.jsonBody().contains("\"id\":\"cred-1\""))
+        assertTrue(request.jsonBody(), request.jsonBody().contains("better-auth-passkey=tok.sig"))
+    }
+
+    @Test
+    fun `passkey sign-in surfaces a rejected assertion as ApiException`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val api = client(
+            requests,
+            HttpStatusCode.Unauthorized,
+            """{"error":"Invalid passkey assertion"}""",
+        )
+
+        val failure = runCatching {
+            api.exchangePasskeyAssertion("""{"id":"cred-1"}""", "cookie")
+        }.exceptionOrNull()
+
+        val exception = failure as? ApiException
+        assertNotNull("expected ApiException, got $failure", exception)
+        assertEquals(401, exception!!.code)
+        assertEquals("Invalid passkey assertion", exception.message)
+    }
+
     private companion object {
         const val TOKENS =
             """{"access_token":"access-123","refresh_token":"refresh-456",""" +

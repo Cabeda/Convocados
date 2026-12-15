@@ -5,6 +5,7 @@
     <!-- Auth screen -->
     <string name="signing_in">Signing in…</string>
     <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in_passkey">Sign in with a passkey</string>
     <string name="sign_in_email">Sign In</string>
     <string name="sign_in_failed_retry">Sign-in failed. Try again.</string>
     <string name="no_google_account">No Google account found</string>

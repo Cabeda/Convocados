@@ -5,6 +5,8 @@ import dev.convocados.wear.data.api.WearApiClient
 import dev.convocados.wear.data.auth.OAuthTokens
 import dev.convocados.wear.data.auth.WearGoogleSignIn
 import dev.convocados.wear.data.auth.WearGoogleSignInResult
+import dev.convocados.wear.data.auth.WearPasskeySignIn
+import dev.convocados.wear.data.auth.WearPasskeySignInResult
 import dev.convocados.wear.data.auth.WearRestoreCredentialCoordinator
 import dev.convocados.wear.data.auth.WearTokenStore
 import io.mockk.*
@@ -22,6 +24,7 @@ class AuthViewModelTest {
 
     private val tokenStore = mockk<WearTokenStore>(relaxed = true)
     private val googleSignIn = mockk<WearGoogleSignIn>(relaxed = true)
+    private val passkeySignIn = mockk<WearPasskeySignIn>(relaxed = true)
     private val apiClient = mockk<WearApiClient>(relaxed = true)
     private val restoreCredentialCoordinator = mockk<WearRestoreCredentialCoordinator>(relaxed = true)
     private val testDispatcher = StandardTestDispatcher()
@@ -35,7 +38,7 @@ class AuthViewModelTest {
         Dispatchers.setMain(testDispatcher)
         every { tokenStore.isAuthenticated } returns isAuthenticatedFlow
         every { tokenStore.getServerUrl() } returns "https://convocados.cabeda.dev"
-        viewModel = AuthViewModel(tokenStore, googleSignIn, apiClient, restoreCredentialCoordinator)
+        viewModel = AuthViewModel(tokenStore, googleSignIn, passkeySignIn, apiClient, restoreCredentialCoordinator)
     }
 
     @After
@@ -248,6 +251,73 @@ class AuthViewModelTest {
             viewModel.uiState.value.error,
         )
         assertFalse(viewModel.uiState.value.isSigningIn)
+    }
+
+    // ── Sign in with a passkey via Credential Manager (#2314, sign-in only) ──
+
+    @Test
+    fun `signInWithPasskey success clears the error, stops the spinner and arms restore`() = runTest {
+        coEvery { passkeySignIn.signIn(activity) } returns WearPasskeySignInResult.Success
+
+        viewModel.signInWithPasskey(activity)
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.error)
+        assertFalse(viewModel.uiState.value.isSigningIn)
+        coVerify { restoreCredentialCoordinator.ensureCreated() }
+    }
+
+    // Dismissing the Credential Manager sheet must not read as a failure.
+    @Test
+    fun `signInWithPasskey cancellation stays silent`() = runTest {
+        coEvery { passkeySignIn.signIn(activity) } returns WearPasskeySignInResult.Cancelled
+
+        viewModel.signInWithPasskey(activity)
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.error)
+        assertFalse(viewModel.uiState.value.isSigningIn)
+    }
+
+    @Test
+    fun `signInWithPasskey without a passkey points at Google or email`() = runTest {
+        coEvery { passkeySignIn.signIn(activity) } returns WearPasskeySignInResult.NoCredential
+
+        viewModel.signInWithPasskey(activity)
+        advanceUntilIdle()
+
+        assertEquals(
+            "No passkey on this watch. Use Google or email sign-in.",
+            viewModel.uiState.value.error,
+        )
+        assertFalse(viewModel.uiState.value.isSigningIn)
+    }
+
+    @Test
+    fun `signInWithPasskey failure without a reason stays generic`() = runTest {
+        coEvery { passkeySignIn.signIn(activity) } returns WearPasskeySignInResult.Error(null)
+
+        viewModel.signInWithPasskey(activity)
+        advanceUntilIdle()
+
+        assertEquals("Sign-in failed. Try again.", viewModel.uiState.value.error)
+    }
+
+    // The mapped reason comes from WearPasskeySignIn, never raw server text.
+    @Test
+    fun `signInWithPasskey surfaces the mapped reason`() = runTest {
+        coEvery { passkeySignIn.signIn(activity) } returns
+            WearPasskeySignInResult.Error("Passkey rejected the sign-in. Try again.")
+
+        viewModel.signInWithPasskey(activity)
+        advanceUntilIdle()
+
+        assertEquals(
+            "Passkey rejected the sign-in. Try again.",
+            viewModel.uiState.value.error,
+        )
+        assertFalse(viewModel.uiState.value.isSigningIn)
+        coVerify(exactly = 0) { restoreCredentialCoordinator.ensureCreated() }
     }
 
     @Test
