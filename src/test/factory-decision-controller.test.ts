@@ -951,6 +951,7 @@ describe("owner decision controller CLI", () => {
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
         .toEqual(["needs-human"]);
       expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:decision:505"))).toBe(true);
     } finally { f.cleanup(); }
   });
 

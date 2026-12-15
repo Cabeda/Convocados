@@ -1074,6 +1074,10 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(pushCheckout?.with?.["fetch-depth"], "push checkout keeps full history for the bundle").toBe(0);
     const download = push.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/download-artifact"));
     expect(download?.["continue-on-error"], "missing round artifact still lets the retry/park notice post").toBe(true);
+    expect(upload?.with?.name).toBe("factory-round");
+    expect(download?.with?.name).toBe("factory-round");
+    expect(upload?.with?.path).toBe(".factory-handoff/");
+    expect(download?.with?.path).toBe(".factory-handoff");
   });
 
   it("sets recheck only for a body-only validated round", () => {
@@ -1083,6 +1087,14 @@ if (args[0] === "pr" && args[1] === "view") {
     const start = run.indexOf('if [ "$pushed" = "0" ]');
     const end = run.indexOf("\nfi", start);
     const snippet = run.slice(start, end + "\nfi".length);
+    expect(run).toContain("pushed=0");
+    expect(start, "recheck gating follows the bundle/push block").toBeGreaterThan(run.indexOf('git push origin "$BRANCH"'));
+    expect(start).toBeGreaterThan(run.indexOf('if [ "$pushed" = "1" ]'));
+    expect(start).toBeLessThan(run.indexOf('gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/reply.md"'));
+    const recheckJob = workflow.jobs.recheck;
+    expect(recheckJob.steps[0].env?.PR).toBe("${{ needs.ledger.outputs.pr }}");
+    expect(recheckJob.steps[0].run)
+      .toBe('gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"');
     const caseDir = mkdtempSync(path.join(tmpdir(), "factory-recheck-"));
     try {
       const output = path.join(caseDir, "output");

@@ -38,6 +38,10 @@ describe("housekeeping rules", () => {
     expect(closableSweeperIssues(issues, pulls)).toEqual([
       { number: 11, title: "[Sweeper] PR #90 stuck: red for 2 days", pr: 90 },
     ]);
+    expect(closableSweeperIssues(
+      [{ number: 14, title: "[Sweeper] PR #92 stuck: closed" }],
+      [{ number: 92, state: "CLOSED" }],
+    )).toEqual([{ number: 14, title: "[Sweeper] PR #92 stuck: closed", pr: 92 }]);
   });
 
   it("leaves an Issue open when the pull request lookup failed", () => {
@@ -81,6 +85,10 @@ describe("housekeeping rules", () => {
     expect(deletableFactoryBranches(branch, [])).toEqual([]);
     expect(deletableFactoryBranches([...branch, "human/branch"], [{ headRefName: "factory/10-thing", state: "MERGED" }]))
       .toEqual(["factory/10-thing"]);
+    expect(deletableFactoryBranches(branch, [{ headRefName: "factory/10-thing", state: "CLOSED" }]))
+      .toEqual(["factory/10-thing"]);
+    expect(deletableFactoryBranches(["human/branch"], [{ headRefName: "human/branch", state: "MERGED" }]))
+      .toEqual([]);
   });
 
   it("reconcile CLI honours the configured attempt budget", () => {
@@ -95,13 +103,18 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 const all = args.join(" ");
 if (args[0] === "issue" && args[1] === "list") { console.log("[]"); process.exit(0); }
-if (args[0] === "api") { console.log("[[]]"); process.exit(0); }
+if (args[0] === "api" && args.includes("--method")) process.exit(0);
+if (args[0] === "api") {
+  if (!(args.includes("--paginate") && args.includes("--slurp"))) { process.stderr.write("missing flags\\n"); process.exit(1); }
+  console.log(all.includes("matching-refs") ? (process.env.REFS_JSON || "[[]]") : "[[]]");
+  process.exit(0);
+}
 if (args[0] === "pr" && args[1] === "list") {
   const open = args.includes("open");
-  console.log(JSON.stringify(open ? [{
+  console.log(open ? JSON.stringify([{
     number: 10, reviewDecision: process.env.REVIEW_DECISION || "CHANGES_REQUESTED", labels: [],
     mergeStateStatus: process.env.MERGE_STATE || "DIRTY", headRefName: "factory/10-thing",
-  }] : []));
+  }]) : (process.env.ALL_PRS || "[]"));
   process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "view") {
@@ -132,6 +145,19 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       const spent = run(5);
       expect(spent).toContain("--add-label");
       expect(spent).toContain("needs-human");
+      expect(run(5, { MERGE_STATE: "DIRTY", REVIEW_DECISION: "REVIEW_REQUIRED" })).toContain("--add-label");
+
+      const refs = JSON.stringify([[{ ref: "refs/heads/factory/10-thing" }]]);
+      const merged = JSON.stringify([{ headRefName: "factory/10-thing", state: "MERGED", isCrossRepository: false }]);
+      const orphan = run(0, { REFS_JSON: refs, ALL_PRS: merged });
+      expect(orphan).toContain("DELETE");
+      expect(orphan).toContain("git/refs/heads/factory/10-thing");
+      expect(orphan).toContain("--paginate");
+      const live = run(0, {
+        REFS_JSON: refs,
+        ALL_PRS: JSON.stringify([{ headRefName: "factory/10-thing", state: "OPEN", isCrossRepository: false }]),
+      });
+      expect(live).not.toContain("DELETE");
 
       const key = "test-key";
       const head = "a".repeat(40);

@@ -204,6 +204,10 @@ describe("delivery runs after the work, with a fresh token", () => {
     const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
     expect(reserve?.run).toContain("node scripts/factory/issue-attempt.ts");
     expect(String(deferral?.run ?? "")).toContain("--body");
+    expect(deferral?.env?.REASON, "deferral reads the reserve step's reason output")
+      .toBe("${{ steps.reserve.outputs.reason }}");
+    expect(deferral?.env?.ISSUE, "deferral targets the event or workflow_dispatch issue")
+      .toBe("${{ github.event.issue.number || inputs.issue }}");
     const dir = mkdtempSync(path.join(tmpdir(), "factory-reserve-reason-"));
     try {
       const bin = path.join(dir, "bin");
@@ -221,12 +225,13 @@ describe("delivery runs after the work, with a fresh token", () => {
         });
         expect(reserveResult.status, reserveResult.stderr).toBe(0);
         expect(reserveResult.stdout).toContain(reason);
-        expect(readFileSync(output, "utf8")).toContain(`reason=${reason}`);
+        const reasonLine = readFileSync(output, "utf8").match(/^reason=(.*)$/m)?.[1] ?? "";
+        expect(reasonLine).toBe(reason);
         const deferralResult = spawnSync("bash", ["-e", "-c", String(deferral?.run ?? "")], {
           encoding: "utf8",
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: calls,
-            ISSUE: "2271", BLOCKED_LABEL: "factory:blocked", REASON: reason,
+            ISSUE: "2271", BLOCKED_LABEL: "factory:blocked", REASON: reasonLine,
           },
         });
         expect(deferralResult.status, deferralResult.stderr).toBe(0);
