@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET, resetHealthCache, resetHealthProvenanceLog } from "~/pages/api/health";
-import { drainNotificationQueue } from "~/lib/notificationQueue.server";
+import { drainNotificationQueue, notificationRetryBackoffMs } from "~/lib/notificationQueue.server";
 import { getAdminStats } from "~/lib/admin.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
@@ -707,8 +707,18 @@ describe("notification dead-letter visibility (#1775)", () => {
     await seedEvent(true);
     for (const retryCount of retries) await seedJob(retryCount);
     // A retry must write a row it never wrote, and not duplicate one it did (#1775).
-    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
-    await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
+    // The second attempt is paced by the retry backoff (#2281), so move the
+    // clock past the longest backoff in the batch before draining again.
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    try {
+      await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+      vi.setSystemTime(now + notificationRetryBackoffMs(2) + 1000);
+      await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
     const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
     expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
   });
