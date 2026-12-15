@@ -13,7 +13,7 @@ describe("pickLenses (factory PR expert selection)", () => {
       "android-app/app/src/main/java/dev/convocados/ui/screen/stats/StatsScreen.kt",
       "android-app/app/src/main/res/values/strings.xml",
     ]);
-    expect(picked).toEqual(["ux", "qa"]);
+    expect(picked).toEqual(["ux", "qa", "architecture"]);
   });
 
   it("picks security for auth/server-only changes", () => {
@@ -26,18 +26,18 @@ describe("pickLenses (factory PR expert selection)", () => {
     expect(pickLenses([
       "src/test/factory-pick-lenses.test.ts",
       ".github/workflows/factory-reviewer.yml",
-    ])).toEqual(["qa", "architecture"]);
+    ])).toEqual(["qa", "tester", "devops"]);
   });
 
   it("picks product for docs-only changes", () => {
     expect(pickLenses(["docs/some-guide.md"])).toEqual(["product"]);
   });
 
-  it("picks architecture and sre for workflow changes", () => {
-    expect(pickLenses([".github/workflows/factory-reviewer.yml"])).toEqual(["architecture", "sre"]);
+  it("picks devops, architecture and sre for workflow changes", () => {
+    expect(pickLenses([".github/workflows/factory-reviewer.yml"])).toEqual(["devops", "architecture", "sre"]);
   });
 
-  it("caps at two lenses by priority however much matches", () => {
+  it("caps at three lenses by priority however much matches", () => {
     const picked = pickLenses([
       "src/components/X.tsx",
       "src/lib/auth.server.ts",
@@ -45,8 +45,7 @@ describe("pickLenses (factory PR expert selection)", () => {
       "prisma/schema.prisma",
       "docs/x.md",
     ]);
-    expect(picked).toHaveLength(2);
-    expect(picked[0]).toBe("ux");
+    expect(picked).toEqual(["ux", "security", "qa"]);
   });
 
   it("returns nothing for paths no lens claims", () => {
