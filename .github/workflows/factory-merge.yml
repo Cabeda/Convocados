@@ -42,16 +42,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
           role: merger
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -64,5 +64,6 @@ jobs:
           # Verifies the Reviewer's signature. The Fixer's job never has it, so
           # a prompt-injected Fixer cannot forge an approval.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
         run: node scripts/factory/factory-merge-run.ts

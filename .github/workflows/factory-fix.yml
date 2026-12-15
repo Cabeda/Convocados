@@ -47,9 +47,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -61,6 +61,7 @@ jobs:
           DISPATCH_ISSUE: ${{ inputs.issue }}
           FACTORY_LANE: ${{ inputs.lane || 0 }}
           FACTORY_LANES: "3"
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: |
           if [ -n "${DISPATCH_ISSUE:-}" ]; then
             echo "issue=${DISPATCH_ISSUE}" >> "$GITHUB_OUTPUT"
@@ -99,9 +100,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -282,9 +283,9 @@ jobs:
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -299,7 +300,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
           role: implementer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -314,4 +315,8 @@ jobs:
           ISSUE: ${{ needs.queue.outputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: node scripts/factory/deliver.ts

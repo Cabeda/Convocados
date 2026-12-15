@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { cleanGenerated, repairBody } from "../../scripts/factory/round-publication.ts";
+import { waitingOnHumanLabels } from "../../scripts/factory/admission.ts";
 
 const root = process.cwd();
 const env = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
@@ -106,28 +108,642 @@ describe("repair publication follows validated work", () => {
     const run2 = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
     expect(() => repairBody(dir, target, run2, true)).toThrow();
   });
-  it("parks an unrelated blocker before it can spend the round budget or ask the owner", () => {
+  const parkCase = (options: {
+    labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
+    failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
+    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number;
+    existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
+    blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
+  }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
-    const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
-    const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("kind="));
-    expect(failure).toContain("blocker.md");
-    expect(failure).toContain("factory:blocked-by:#");
-    expect(failure).toContain("--add-label factory:blocked");
-    expect(failure).not.toContain("--add-label needs-human");
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    expect(step.env.FACTORY_READY_LABEL).toBe("${{ vars.FACTORY_READY_LABEL }}");
+    expect(step.env.FACTORY_BLOCKED_LABEL).toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
+    expect(step.env.FACTORY_OWNER).toBeUndefined();
+    // The inline node snippets keep their exact imports and argument order:
+    // the fakes below dispatch on behaviour, these pins catch swapped
+    // blockKind arguments or a broken import path the fakes would hide.
+    expect(step.run).toContain('import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)');
+    expect(step.run).toContain('import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"');
+    expect(step.run).toContain('blockKind(read("status"), read("agent-outcome"), read("owner-question.json"))');
+    expect(step.run).toContain('blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question, process.env.BLOCK_FACTS)');
+    const start = step.run.indexOf('if [ "$ROUND_RESULT" != "success" ]; then');
+    const end = step.run.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
+    expect(start).not.toBe(-1);
+    expect(end).toBeGreaterThan(start);
+    const park = step.run.slice(start, end);
+
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-park-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      mkdirSync(path.join(caseDir, ".factory-handoff"));
+      if (options.blockerContent !== null) {
+        writeFileSync(path.join(caseDir, ".factory-handoff/blocker.md"), options.blockerContent ?? `${options.title ?? "Fix the E2E test"}\nDetails\n`);
+      }
+      writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
+      const calls = path.join(caseDir, "calls.jsonl");
+      const viewCount = path.join(caseDir, "views.count");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const fixture = JSON.parse(process.env.PARK_FIXTURE);
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify(args) + "\\n");
+if (args[0] === "issue" && args[1] === "list") {
+  if (fixture.failList) { process.stderr.write("list lookup failed\\n"); process.exit(1); }
+  let failedLists = 0;
+  try { failedLists = Number(fs.readFileSync(process.env.PARK_LISTS, "utf8")); } catch {}
+  if (failedLists < fixture.listFailures) {
+    fs.writeFileSync(process.env.PARK_LISTS, String(failedLists + 1));
+    process.stderr.write("list lookup failed\\n");
+    process.exit(1);
+  }
+  const landed = fs.existsSync(process.env.PARK_CREATED);
+  if (landed) {
+    let lists = 0;
+    try { lists = Number(fs.readFileSync(process.env.PARK_LISTS_AFTER, "utf8")); } catch {}
+    lists += 1;
+    fs.writeFileSync(process.env.PARK_LISTS_AFTER, String(lists));
+    console.log(lists > fixture.listLagAfterCreate ? "77" : "");
+  } else {
+    console.log(fixture.existingBlocker ? "77" : "");
+  }
+} else if (args[0] === "issue" && args[1] === "create") {
+  if (fixture.hangCreate) setTimeout(() => {}, 5000);
+  else if (fixture.failCreateAlways) { process.stderr.write("create failed\\n"); process.exit(1); }
+  const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+  fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ created: body }) + "\\n");
+  if (fixture.failCreateOnceLanded && !fs.existsSync(process.env.PARK_CREATED)) {
+    fs.writeFileSync(process.env.PARK_CREATED, "landed");
+    process.stderr.write("create timed out after landing\\n");
+    process.exit(1);
+  }
+  console.log("https://github.invalid/owner/repo/issues/77");
+} else if (args[0] === "issue" && args[1] === "view") {
+  if (fixture.hangView) setTimeout(() => {}, 5000);
+  else {
+    let failed = 0;
+    try { failed = Number(fs.readFileSync(process.env.PARK_VIEWS, "utf8")); } catch {}
+    if (failed < fixture.viewFailures) {
+      fs.writeFileSync(process.env.PARK_VIEWS, String(failed + 1));
+      process.stderr.write("label lookup failed\\n");
+      process.exit(1);
+    }
+    for (const name of fixture.labels) console.log(name);
+  }
+} else if (args[0] === "pr" && args[1] === "view") {
+  const expected = ["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable'];
+  if (process.env.RETRY_FAIL_VIEW || process.env.PARK_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
+  console.log("head abc1234, mergeable=true");
+} else if (args[0] === "pr" && args[1] === "comment") {
+  if (fixture.hangComment) setTimeout(() => {}, 5000);
+  else if (fixture.failComment) { process.stderr.write("comment failed\\n"); process.exit(1); }
+  else {
+    const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+    fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ comment: body }) + "\\n");
+  }
+} else if (args[0] === "pr" && args[1] === "edit") {
+  if (fixture.failEditAlways) { process.stderr.write("edit failed\\n"); process.exit(1); }
+  if (fixture.failEditOnce) {
+    let tried = 0;
+    try { tried = Number(fs.readFileSync(process.env.PARK_EDITS, "utf8")); } catch {}
+    fs.writeFileSync(process.env.PARK_EDITS, String(tried + 1));
+    if (tried === 0) { process.stderr.write("edit failed\\n"); process.exit(1); }
+  }
+} else {
+  throw new Error("Unexpected gh call: " + args.join(" "));
+}
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+(async () => {
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ node: args }) + "\\n");
+const code = args.join(" ");
+if (code.includes("waitingOnHumanLabels")) {
+  if (process.env.PARK_WAITING_HANG) setTimeout(() => {}, 5000);
+  else if (process.env.PARK_WAITING_FAIL) { process.stderr.write("waiting import failed\\n"); process.exit(1); }
+  else {
+    const { waitingOnHumanLabels } = await import(process.env.PARK_ADMISSION);
+    for (const label of waitingOnHumanLabels()) console.log(label);
+  }
+} else if (args.some(arg => arg.endsWith("attempt.ts"))) process.exit(process.env.PARK_ATTEMPT_FAILS ? 1 : 0);
+if (code.includes("writeFileSync") && code.includes("blockKind")) {
+  fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + (process.env.PARK_GENERIC_KIND || "technical") + " -->\\nblocked " + (process.env.BLOCK_FACTS || "") + "\\n");
+} else if (code.includes("blockKind")) {
+  process.stdout.write(process.env.PARK_GENERIC_KIND || "technical");
+} else if (code.includes("loadConfig().owner")) {
+  if (process.env.PARK_OWNER_HANG) setTimeout(() => {}, 5000);
+  else if (process.env.PARK_OWNER_FAIL) process.exit(1);
+  else if (process.env.PARK_OWNER_EMPTY) process.stdout.write("");
+  else process.stdout.write("Cabeda");
+} else {
+  process.stdout.write("Cabeda");
+}
+})();
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "sleep"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ sleep: process.argv.slice(2) }) + "\\n");
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "timeout"), `#!${process.execPath}
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ timeout: args }) + "\\n");
+const [duration, command, ...rest] = args;
+const parsed = duration.endsWith("s") ? Number(duration.slice(0, -1)) * 1000 : Number(duration) * 1000;
+const match = process.env.PARK_TIMEOUT_MATCH ?? "";
+const ms = process.env.PARK_TIMEOUT_FORCE_MS && (!match || args.join(" ").includes(match)) ? Number(process.env.PARK_TIMEOUT_FORCE_MS) : parsed;
+const child = spawn(command, rest, { stdio: "inherit" });
+const timer = setTimeout(() => child.kill("SIGKILL"), ms);
+child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (signal ? 124 : 1)); });
+`, { mode: 0o755 });
+      let output = "";
+      let execError: unknown;
+      try {
+        output = execFileSync("bash", ["-euc", `set -o pipefail\n${park}`], {
+          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
+          env: {
+            ...env(),
+            PATH: `${bin}:${env().PATH}`,
+            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
+            HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+            ROUND_RESULT: "failure",
+            PARK_CALLS: calls, PARK_VIEWS: viewCount, PARK_EDITS: path.join(caseDir, "edits.count"),
+            PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"), PARK_LISTS_AFTER: path.join(caseDir, "lists-after.count"),
+            PARK_GENERIC_KIND: options.genericKind ?? "technical",
+            ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
+            ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
+            ...(options.hangOwner ? { PARK_TIMEOUT_MATCH: "loadConfig().owner" }
+              : options.hangWaiting ? { PARK_TIMEOUT_MATCH: "waitingOnHumanLabels" }
+              : options.hangView ? { PARK_TIMEOUT_MATCH: "issue view" }
+              : options.hangComment ? { PARK_TIMEOUT_MATCH: "pr comment" }
+              : options.hangCreate ? { PARK_TIMEOUT_MATCH: "issue create" } : {}),
+            PARK_FIXTURE: JSON.stringify({
+              labels: options.labels ?? [],
+              viewFailures: options.viewFailures ?? (options.failView ? 3 : 0),
+              hangView: options.hangView ?? false,
+              failList: options.failList ?? false,
+              failComment: options.failComment ?? false,
+              failCreateAlways: options.failCreateAlways ?? false,
+              failEditAlways: options.failEditAlways ?? false,
+              failEditOnce: options.failEditOnce ?? false,
+              listFailures: options.listFailures ?? 0,
+              failCreateOnceLanded: options.failCreateOnceLanded ?? false,
+              listLagAfterCreate: options.listLagAfterCreate ?? 0,
+              hangComment: options.hangComment ?? false,
+              hangCreate: options.hangCreate ?? false,
+              existingBlocker: options.existingBlocker ?? null,
+            }),
+            FACTORY_READY_LABEL: options.readyLabel ?? "",
+            FACTORY_BLOCKED_LABEL: options.blockedLabel ?? "",
+            PARK_ADMISSION: path.join(root, "scripts/factory/admission.ts"),
+            ...(options.failWaiting ? { PARK_WAITING_FAIL: "1" } : {}),
+            ...(options.hangWaiting ? { PARK_WAITING_HANG: "1" } : {}),
+            ...(options.failOwner ? { PARK_OWNER_FAIL: "1" } : {}),
+            ...(options.hangOwner ? { PARK_OWNER_HANG: "1" } : {}),
+            ...(options.emptyOwner ? { PARK_OWNER_EMPTY: "1" } : {}),
+          },
+        });
+      } catch (error) {
+        execError = error;
+        const failed = error as { stdout?: unknown; stderr?: unknown };
+        output = `${typeof failed.stdout === "string" ? failed.stdout : ""}\n${typeof failed.stderr === "string" ? failed.stderr : ""}`;
+      }
+      const text = readFileSync(calls, "utf8");
+      const entries = (text.trim() ? text.trim().split("\n") : []).map(line => JSON.parse(line) as string[] | { comment?: string; created?: string; sleep?: string[]; timeout?: string[]; node?: string[] });
+      const comments = entries.filter((entry): entry is { comment: string } => !Array.isArray(entry) && entry.comment !== undefined);
+      const edits = entries.filter((entry): entry is string[] => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
+      const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
+      const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
+      const edit = entries[editAt] as string[] | undefined;
+      if (execError && !options.failList && !options.expectFailure) throw execError;
+      if (!execError) {
+        // The park branch must exit before the generic failure handler: exactly
+        // one park comment and one label edit, never a second hold notice.
+        expect(comments).toHaveLength(1);
+        if (options.blockerContent === undefined || (options.blockerContent !== null && /\S/.test(options.blockerContent))) expect(edits, output).toHaveLength(options.failEditOnce ? 2 : 1);
+      }
+      return {
+        failed: Boolean(execError),
+        comment: comments[0]?.comment ?? "",
+        comments: comments.map(entry => entry.comment),
+        edits: edits.length,
+        labels: edit ? edit.flatMap((arg, index) => edit[index - 1] === "--add-label" ? [arg] : []) : [],
+        order: [commentAt, editAt],
+        created: entries.find(entry => !Array.isArray(entry) && entry.created !== undefined),
+        calls: entries.filter(Array.isArray) as string[][],
+        nodeCalls: entries.flatMap(entry => !Array.isArray(entry) && entry.node !== undefined ? [entry.node] : []),
+        sleeps: entries.flatMap(entry => !Array.isArray(entry) && entry.sleep !== undefined ? [entry.sleep] : []),
+        timeouts: entries.flatMap(entry => !Array.isArray(entry) && entry.timeout !== undefined ? [entry.timeout] : []),
+        output,
+      };
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  };
+
+  it("parks a pickable blocker with the park hold only and no owner escalation", () => {
+    const slug = createHash("sha256").update("Fix the E2E test").digest("hex").slice(0, 12);
+    const result = parkCase({ labels: ["ready-for-agent"] });
+    expect(result.comment).toContain("<!-- factory:blocked-by:#77 -->");
+    expect(result.comment).toContain("**Queued for the factory.**");
+    expect(result.comment).toContain("already carries `ready-for-agent`");
+    expect(result.comment).not.toContain("@Cabeda");
+    expect(result.comment).not.toContain("no owner action needed");
+    expect(result.labels).toEqual(["factory:blocked"]);
+    expect(result.order[0]).toBeGreaterThanOrEqual(0);
+    expect(result.order[0]).toBeLessThan(result.order[1]);
+    expect((result.created as { created: string }).created).toBe(`Fix the E2E test\nDetails\n\n<!-- factory:blocker:${slug} -->\n`);
+    expect(result.comment.split("ROUND-REPLY-SENTINEL")).toHaveLength(2);
+    expect(result.comments).toHaveLength(1);
+    expect(result.edits).toBe(1);
+    const list = result.calls.find(call => call[0] === "issue" && call[1] === "list");
+    expect(list).toEqual(["issue", "list", "--repo", "owner/repo", "--state", "open", "--search", `factory:blocker:${slug}`, "--json", "number", "--jq", ".[0].number // \"\""]);
+    expect(result.calls.find(call => call[0] === "issue" && call[1] === "create")).toContain("Fix the E2E test");
+    const view = result.calls.find(call => call[0] === "issue" && call[1] === "view");
+    expect(view).toEqual(["issue", "view", "77", "--repo", "owner/repo", "--json", "labels", "--jq", ".labels[].name"]);
+    expect(result.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(1);
+    expect(result.sleeps).toEqual([]);
+    expect(result.timeouts.length).toBeGreaterThan(0);
+    expect(result.timeouts.every(timeout => timeout[0] === "30s")).toBe(true);
+    for (const verb of [["issue", "list"], ["issue", "create"], ["issue", "view"], ["pr", "comment"], ["pr", "edit"]]) {
+      expect(result.timeouts.some(timeout => timeout[2] === verb[0] && timeout[3] === verb[1]), `timeout wraps ${verb.join(" ")}`).toBe(true);
+    }
   });
+
+  it("escalates an unlabelled blocker to the owner and adds needs-human", () => {
+    const result = parkCase({ labels: [] });
+    expect(result.comment).toContain("@Cabeda #77 is not in the ready queue");
+    expect(result.comment).toContain("only you can label it `ready-for-agent`");
+    expect(result.labels).toEqual(["factory:blocked", "needs-human"]);
+    expect(result.order[0]).toBeLessThan(result.order[1]);
+  });
+
+  // Hard-coded expectation: removing a label from production must fail here,
+  // not shrink the case population derived from the production export.
+  const EXPECTED_WAITING = ["needs-human", "ready-for-human", "wayfinder:grilling", "factory:blocked"];
+  it("production waiting set equals the expected set", () => {
+    expect(waitingOnHumanLabels()).toEqual(EXPECTED_WAITING);
+  });
+  it.each(EXPECTED_WAITING)(
+    "escalates a blocker offered with the waiting label %s (admission skips it)", held => {
+      const result = parkCase({ labels: ["ready-for-agent", held] });
+      expect(result.comment).toContain(`@Cabeda #77 is waiting on a human (${held})`);
+      expect(result.comment).not.toContain("Queued for the factory");
+      expect(result.labels).toEqual(["factory:blocked", "needs-human"]);
+    },
+  );
+
+  it("escalates when the blocker labels cannot be read, a custom label applies, or owner lookup fails", () => {
+    const unreadable = parkCase({ failView: true });
+    expect(unreadable.comment).toContain("@Cabeda #77's labels could not be read after 3 attempts");
+    expect(unreadable.comment).not.toContain("is not in the ready queue");
+    expect(unreadable.comment).not.toContain("Queued for the factory");
+    expect(unreadable.output).toContain("::warning title=Blocker labels unreadable::");
+    expect(unreadable.labels).toEqual(["factory:blocked", "needs-human"]);
+    expect(unreadable.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(3);
+    expect(unreadable.sleeps).toEqual([["2"], ["4"]]);
+
+    expect(unreadable.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "view")).toHaveLength(3);
+    expect(unreadable.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "view").every(timeout => timeout[0] === "30s")).toBe(true);
+
+    const recovered = parkCase({ labels: ["ready-for-agent"], viewFailures: 1 });
+    expect(recovered.comment).toContain("**Queued for the factory.**");
+    expect(recovered.output).not.toContain("::warning");
+    expect(recovered.labels).toEqual(["factory:blocked"]);
+    expect(recovered.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(2);
+    expect(recovered.sleeps).toEqual([["2"]]);
+
+    const hung = parkCase({ labels: ["ready-for-agent"], hangView: true });
+    expect(hung.comment).toContain("labels could not be read after 3 attempts");
+    expect(hung.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "view")).toHaveLength(3);
+    expect(hung.labels).toEqual(["factory:blocked", "needs-human"]);
+
+    const customReady = parkCase({ labels: ["custom-ready"], readyLabel: "custom-ready" });
+    expect(customReady.comment).toContain("already carries `custom-ready`");
+    expect(customReady.labels).toEqual(["factory:blocked"]);
+    const wrongReady = parkCase({ labels: ["ready-for-agent"], readyLabel: "custom-ready" });
+    expect(wrongReady.comment).toContain("only you can label it `custom-ready`");
+    expect(wrongReady.labels).toEqual(["factory:blocked", "needs-human"]);
+
+    const customBlocked = parkCase({ labels: ["ready-for-agent", "custom:blocked"], blockedLabel: "custom:blocked" });
+    expect(customBlocked.comment).toContain("waiting on a human (custom:blocked)");
+    expect(customBlocked.labels).toEqual(["custom:blocked", "needs-human"]);
+
+    const noOwner = parkCase({ labels: [], failOwner: true });
+    expect(noOwner.comment).toContain("@Cabeda #77 is not in the ready queue");
+    expect(noOwner.output).toContain("::warning title=Owner lookup failed::");
+    expect(noOwner.labels).toEqual(["factory:blocked", "needs-human"]);
+
+    const waitingDown = parkCase({ labels: ["ready-for-agent"], failWaiting: true });
+    expect(waitingDown.comment).toContain("waiting labels could not be derived");
+    expect(waitingDown.comment).not.toContain("Queued for the factory");
+    expect(waitingDown.output).toContain("::warning title=Waiting labels unavailable::");
+    expect(waitingDown.labels).toEqual(["factory:blocked", "needs-human"]);
+  });
+
+  it("aborts visibly on comment, create, and edit failures without a false park", () => {
+    const commentDown = parkCase({ labels: [], failComment: true, expectFailure: true });
+    expect(commentDown.failed).toBe(true);
+    expect(commentDown.comments).toEqual([]);
+    expect(commentDown.edits).toBe(0);
+    expect(commentDown.calls.filter(call => call[0] === "pr" && call[1] === "comment")).toHaveLength(1);
+
+    const createDown = parkCase({ labels: ["ready-for-agent"], failCreateAlways: true, expectFailure: true });
+    expect(createDown.failed).toBe(true);
+    expect(createDown.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(2);
+    expect(createDown.comments).toEqual([]);
+    expect(createDown.edits).toBe(0);
+    expect(createDown.output).toContain("::error title=Blocker create failed::");
+
+    const editDown = parkCase({ labels: [], failEditAlways: true, expectFailure: true });
+    expect(editDown.failed).toBe(true);
+    expect(editDown.comments).toHaveLength(1);
+    expect(editDown.edits).toBe(2);
+
+    const queuedRetry = parkCase({ labels: ["ready-for-agent"], failEditOnce: true });
+    expect(queuedRetry.failed).toBe(false);
+    expect(queuedRetry.edits).toBe(2);
+    expect(queuedRetry.labels).toEqual(["factory:blocked"]);
+
+    const commentHang = parkCase({ labels: [], hangComment: true, expectFailure: true });
+    expect(commentHang.failed).toBe(true);
+    expect(commentHang.comments).toEqual([]);
+    expect(commentHang.edits).toBe(0);
+    expect(commentHang.timeouts.filter(timeout => timeout[2] === "pr" && timeout[3] === "comment")).toHaveLength(1);
+
+    const createHang = parkCase({ labels: ["ready-for-agent"], hangCreate: true, expectFailure: true });
+    expect(createHang.failed).toBe(true);
+    expect(createHang.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "create")).toHaveLength(2);
+    expect(createHang.comments).toEqual([]);
+    expect(createHang.output).toContain("::error title=Blocker create failed::");
+
+    const listRecovered = parkCase({ labels: ["ready-for-agent"], listFailures: 1 });
+    expect(listRecovered.failed).toBe(false);
+    expect(listRecovered.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(2);
+    expect(listRecovered.sleeps).toEqual([["2"]]);
+    expect(listRecovered.labels).toEqual(["factory:blocked"]);
+
+    const createLagged = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true, listLagAfterCreate: 1 });
+    expect(createLagged.failed).toBe(false);
+    expect(createLagged.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
+    expect(createLagged.comment).toContain("factory:blocked-by:#77");
+
+    const paddedBlocked = parkCase({ labels: ["ready-for-agent", "custom:blocked"], blockedLabel: " custom:blocked " });
+    expect(paddedBlocked.comment).toContain("waiting on a human (custom:blocked)");
+    expect(paddedBlocked.labels).toEqual(["custom:blocked", "needs-human"]);
+
+    const createLanded = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true });
+    expect(createLanded.failed).toBe(false);
+    expect(createLanded.comment).toContain("factory:blocked-by:#77");
+    expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
+    expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "list").length).toBeGreaterThanOrEqual(2);
+
+    const ownerHang = parkCase({ labels: [], hangOwner: true });
+    expect(ownerHang.failed).toBe(false);
+    expect(ownerHang.comment).toContain("@Cabeda #77 is not in the ready queue");
+    expect(ownerHang.output).toContain("::warning title=Owner lookup failed::");
+    expect(ownerHang.timeouts.some(timeout => timeout[1] === "node")).toBe(true);
+
+    const ownerEmpty = parkCase({ labels: [], emptyOwner: true });
+    expect(ownerEmpty.comment).toContain("@Cabeda #77 is not in the ready queue");
+    expect(ownerEmpty.output).toContain("::warning title=Owner lookup empty::");
+
+    const waitingHang = parkCase({ labels: ["ready-for-agent"], hangWaiting: true });
+    expect(waitingHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[1] === "node" && timeout.some(arg => arg.includes("waitingOnHumanLabels")))).toBe(true);
+    expect(waitingHang.comment).toContain("waiting labels could not be derived");
+    expect(waitingHang.labels).toEqual(["factory:blocked", "needs-human"]);
+
+    const superstringReady = parkCase({ labels: ["ready-for-agent-2"] });
+    expect(superstringReady.comment).toContain("is not in the ready queue");
+    expect(superstringReady.labels).toEqual(["factory:blocked", "needs-human"]);
+    const superstringHeld = parkCase({ labels: ["ready-for-agent", "needs-human-2"] });
+    expect(superstringHeld.comment).toContain("Queued for the factory");
+    expect(superstringHeld.labels).toEqual(["factory:blocked"]);
+  });
+
+  it("reuses an open blocker Issue without filing a duplicate", () => {
+    const slug = createHash("sha256").update("Fix the E2E test").digest("hex").slice(0, 12);
+    const result = parkCase({ labels: ["ready-for-agent"], existingBlocker: 77 });
+    expect(result.calls.some(call => call[0] === "issue" && call[1] === "create")).toBe(false);
+    const list = result.calls.find(call => call[0] === "issue" && call[1] === "list");
+    expect(list).toEqual(["issue", "list", "--repo", "owner/repo", "--state", "open", "--search", `factory:blocker:${slug}`, "--json", "number", "--jq", ".[0].number // \"\""]);
+    expect(result.comment).toContain("#77");
+    expect(result.labels).toEqual(["factory:blocked"]);
+  });
+
+  it("refuses to file a blocker when the lookup itself fails", () => {
+    const result = parkCase({ labels: ["ready-for-agent"], failList: true });
+    expect(result.failed).toBe(true);
+    expect(result.comments).toEqual([]);
+    expect(result.edits).toBe(0);
+    expect(result.calls.some(call => call[0] === "issue" && call[1] === "create")).toBe(false);
+    expect(result.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(2);
+    expect(result.sleeps).toEqual([["2"]]);
+    expect(result.output).toContain("::error title=Blocker lookup failed::");
+    expect(result.output).toContain("list lookup failed");
+  });
+
+  it("falls through to generic handling when blocker.md is missing or empty", () => {
+    for (const blockerContent of [null, ""] as const) {
+      const result = parkCase({ blockerContent, genericKind: "technical" });
+      expect(result.failed).toBe(false);
+      expect(result.comment).toContain("<!-- factory:retry -->");
+      expect(result.comment.split("ROUND-REPLY-SENTINEL")).toHaveLength(2);
+      expect(result.labels).toEqual([]);
+      expect(result.edits).toBe(0);
+      expect(result.created).toBeUndefined();
+      expect(result.nodeCalls).toContainEqual(["scripts/factory/attempt.ts", "11", "review"]);
+    }
+    const blankFirstLine = parkCase({ blockerContent: "\nDetails\n", labels: ["ready-for-agent"] });
+    expect(blankFirstLine.created).toBeDefined();
+    expect(blankFirstLine.calls.find(call => call[0] === "issue" && call[1] === "create")).toContain("Details");
+    const whitespaceOnly = parkCase({ blockerContent: "  \n\n", genericKind: "technical" });
+    expect(whitespaceOnly.comment).toContain("<!-- factory:retry -->");
+    expect(whitespaceOnly.created).toBeUndefined();
+    const decision = parkCase({ blockerContent: null, genericKind: "decision" });
+    expect(decision.comment).toContain("<!-- factory:block:decision -->");
+    expect(decision.comment).toContain("head abc1234");
+    expect(decision.labels).toEqual(["needs-human"]);
+    expect(decision.nodeCalls.some(call => call.some(arg => arg.endsWith("attempt.ts")))).toBe(false);
+  });
+  it("slugifies the blocker title truncated at 200 chars", () => {
+    const base = "A".repeat(150);
+    const slugOf = (title: string) => createHash("sha256").update(title.slice(0, 200)).digest("hex").slice(0, 12);
+    const searchOf = (result: ReturnType<typeof parkCase>) =>
+      result.calls.find(call => call[0] === "issue" && call[1] === "list")?.[result.calls.find(call => call[0] === "issue" && call[1] === "list")!.indexOf("--search") + 1];
+    const first = parkCase({ labels: ["ready-for-agent"], title: `${base}${"B".repeat(100)}` });
+    expect(searchOf(first)).toBe(`factory:blocker:${slugOf(`${base}${"B".repeat(100)}`)}`);
+    const beyondCut = parkCase({ labels: ["ready-for-agent"], title: `${"A".repeat(200)}B` });
+    const sameCut = parkCase({ labels: ["ready-for-agent"], title: `${"A".repeat(200)}C` });
+    expect(searchOf(beyondCut)).toBe(`factory:blocker:${slugOf("A".repeat(200))}`);
+    expect(searchOf(sameCut)).toBe(searchOf(beyondCut));
+  });
+
   it("accepts the section headings in the casing the Change already uses", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
     const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  it("retries a mechanical round on its remaining budget instead of holding it for the owner", () => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
-    const failure = publish.slice(publish.indexOf('if [ "$ROUND_RESULT" != "success" ]'), publish.indexOf("if [ ! -f \"$HANDOFF_DIR/reply.md\" ]"));
-    expect(failure).toContain("attempt.ts \"$PR\" review");
-    expect(failure).toContain("factory:retry");
-    expect(failure.indexOf("attempt.ts \"$PR\" review")).toBeLessThan(failure.indexOf("--add-label needs-human"));
+    const start = publish.indexOf("# What failed decides who answers it");
+    const end = publish.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
+    expect(start).not.toBe(-1);
+    expect(end).toBeGreaterThan(start);
+    const block = publish.slice(start, end);
+
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-retry-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      mkdirSync(path.join(caseDir, ".factory-handoff"));
+      writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
+      const calls = path.join(caseDir, "calls.jsonl");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify(args) + "\\n");
+if (args[0] === "pr" && args[1] === "view") {
+  const expected = ["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable'];
+  if (process.env.RETRY_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
+  console.log("head abc1234, mergeable=true");
+} else if (args[0] === "pr" && args[1] === "comment") {
+  if (process.env.RETRY_HANG_COMMENT) setTimeout(() => {}, 5000);
+  else if (process.env.RETRY_FAIL_COMMENT) { process.stderr.write("comment failed\\n"); process.exit(1); }
+  else {
+    const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+    fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ comment: body }) + "\\n");
+  }
+} else if (args[0] === "pr" && args[1] === "edit") {
+  if (process.env.RETRY_FAIL_EDIT) { process.stderr.write("edit failed\\n"); process.exit(1); }
+} else {
+  throw new Error("Unexpected gh call: " + args.join(" "));
+}
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ node: args }) + "\\n");
+const code = args.join(" ");
+if (args.some(arg => arg.endsWith("attempt.ts"))) process.exit(process.env.RETRY_ATTEMPT_FAILS ? 1 : 0);
+if (code.includes("writeFileSync") && code.includes("blockKind")) {
+  fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + process.env.RETRY_KIND + " -->\\nblocked " + (process.env.BLOCK_FACTS || "") + "\\n");
+} else if (code.includes("blockKind")) {
+  process.stdout.write(process.env.RETRY_KIND || "technical");
+} else {
+  process.stdout.write("Cabeda");
+}
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "timeout"), `#!${process.execPath}
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ timeout: args }) + "\\n");
+const [duration, command, ...rest] = args;
+const parsed = duration.endsWith("s") ? Number(duration.slice(0, -1)) * 1000 : Number(duration) * 1000;
+const match = process.env.RETRY_TIMEOUT_MATCH ?? "";
+const ms = process.env.RETRY_TIMEOUT_FORCE_MS && (!match || args.join(" ").includes(match)) ? Number(process.env.RETRY_TIMEOUT_FORCE_MS) : parsed;
+const child = spawn(command, rest, { stdio: "inherit" });
+const timer = setTimeout(() => child.kill("SIGKILL"), ms);
+child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (signal ? 124 : 1)); });
+`, { mode: 0o755 });
+      let failed = false;
+      try {
+        execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
+          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
+          env: {
+            ...env(),
+            PATH: `${bin}:${env().PATH}`,
+            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
+            HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+            RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
+            ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
+            ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
+            ...(options.failComment ? { RETRY_FAIL_COMMENT: "1" } : {}),
+            ...(options.failEdit ? { RETRY_FAIL_EDIT: "1" } : {}),
+            ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "100", RETRY_TIMEOUT_MATCH: "pr comment" } : {}),
+          },
+        });
+      } catch {
+        failed = true;
+      }
+      const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string; node?: string[] });
+      const comments = entries.filter((entry): entry is { comment: string } => !Array.isArray(entry) && entry.comment !== undefined).map(entry => entry.comment);
+      const edits = (entries.filter(Array.isArray) as string[][]).filter(args => args[0] === "pr" && args[1] === "edit");
+      const labels = edits.flatMap(args => args.filter((_arg, index) => args[index - 1] === "--add-label"));
+      const nodeCalls = entries.flatMap(entry => !Array.isArray(entry) && entry.node !== undefined ? [entry.node] : []);
+      const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
+      const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
+      const editBeforeComment = editAt >= 0 && commentAt >= 0 ? editAt < commentAt : null;
+      return { failed, comment: comments.at(-1) ?? "", comments, edits: edits.length, labels, nodeCalls, calls: entries.filter(Array.isArray) as string[][], editBeforeComment };
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  };
+
+  it("retries a mechanical round on its remaining budget instead of holding it for the owner", () => {
+    const retried = retryCase({});
+    expect(retried.comment).toContain("<!-- factory:retry -->");
+    expect(retried.comment).not.toContain("<!-- factory:block:");
+    expect(retried.comment.split("ROUND-REPLY-SENTINEL")).toHaveLength(2);
+    expect(retried.comments).toHaveLength(1);
+    expect(retried.edits).toBe(0);
+    expect(retried.labels).toEqual([]);
+    expect(retried.nodeCalls).toContainEqual(["scripts/factory/attempt.ts", "11", "review"]);
+
+    const exhausted = retryCase({ attemptFails: true });
+    expect(exhausted.comment).toContain("<!-- factory:block:technical -->");
+    expect(exhausted.comment).toContain("head abc1234");
+    expect(exhausted.calls).toContainEqual(["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable']);
+    expect(exhausted.editBeforeComment).toBe(true);
+    expect(exhausted.comment).not.toContain("factory:retry");
+    expect(exhausted.comments).toHaveLength(1);
+    expect(exhausted.edits).toBe(1);
+    expect(exhausted.labels).toEqual(["needs-human"]);
+    expect(exhausted.nodeCalls).toContainEqual(["scripts/factory/attempt.ts", "11", "review"]);
+
+    const decision = retryCase({ kind: "decision" });
+    expect(decision.comment).toContain("<!-- factory:block:decision -->");
+    expect(decision.comment).toContain("head abc1234");
+    expect(decision.comment).not.toContain("factory:retry");
+    expect(decision.labels).toEqual(["needs-human"]);
+    expect(decision.nodeCalls.some(call => call.some(arg => arg.endsWith("attempt.ts")))).toBe(false);
+
+    const unknown = retryCase({ kind: "unknown" });
+    expect(unknown.comment).toContain("<!-- factory:block:unknown -->");
+    expect(unknown.comment).not.toContain("factory:retry");
+    expect(unknown.labels).toEqual(["needs-human"]);
+    expect(unknown.editBeforeComment).toBe(true);
+    expect(unknown.nodeCalls.some(call => call.some(arg => arg.endsWith("attempt.ts")))).toBe(false);
+
+    const viewDown = retryCase({ kind: "decision", failView: true });
+    expect(viewDown.comment).toContain("<!-- factory:block:decision -->");
+    expect(viewDown.comment).not.toContain("head abc1234");
+    expect(viewDown.labels).toEqual(["needs-human"]);
+    expect(viewDown.editBeforeComment).toBe(true);
+
+    const editDown = retryCase({ kind: "decision", failEdit: true });
+    expect(editDown.failed).toBe(true);
+    expect(editDown.comments).toEqual([]);
+    expect(editDown.edits).toBe(1);
+
+    const commentDown = retryCase({ kind: "decision", failComment: true });
+    expect(commentDown.failed).toBe(true);
+    expect(commentDown.comments).toEqual([]);
+    expect(commentDown.edits).toBe(1);
+    expect(commentDown.labels).toEqual(["needs-human"]);
+
+    const commentHang = retryCase({ kind: "decision", hangComment: true });
+    expect(commentHang.failed).toBe(true);
+    expect(commentHang.comments).toEqual([]);
+    expect(commentHang.edits).toBe(1);
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

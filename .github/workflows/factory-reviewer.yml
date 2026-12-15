@@ -59,9 +59,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -120,7 +120,7 @@ jobs:
         run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f pr="$PR"
 
   # Expert lenses, isolated by construction. The picker (trusted main only)
-  # chooses at most two daily/* lenses from the diff's changed paths; each
+  # chooses at most three daily/* lenses from the diff's changed paths; each
   # runs here, on this job's own runner, and writes findings JSON under
   # .factory-lenses/. That filesystem is discarded when the job ends — the
   # only thing carried into the reviewer job is the findings artifact. A lens
@@ -146,15 +146,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -287,9 +287,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       - name: Set the committer identity
         # The action commits whatever the agent leaves in the tree — now
         # including the Reviewer's verdict file — so every agent workflow needs
@@ -314,7 +314,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -414,7 +414,7 @@ jobs:
 
             Expert lens findings, when present, are JSON files at `.factory-lenses/<lens>.json`,
             produced before this step by isolated lens runs the workflow picked from the diff's
-            changed paths (`scripts/factory/pick-lenses.mjs`, at most two). Read each present
+            changed paths (`scripts/factory/pick-lenses.mjs`, at most three). Read each present
             file, re-judge every claim yourself against the files, and attribute what survives
             by lens (`[ux] …`), per `.opencode/agents/reviewer.md` → Expert lenses. A missing
             file means that lens was not picked, produced nothing, or failed — name the lenses
@@ -480,9 +480,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
-          ref: v1.15.0
+          ref: v1.19.0
       # continue-on-error mirrors the lenses download: a dead reviewer leaves
       # no artifact, and publishing must still mint and synthesize the refuse.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -492,7 +492,7 @@ jobs:
           path: .factory-review
       - name: Mint review publishing token
         id: publisher
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@d35eacad14eabad214a1697c985ce09fdf133856 # v1.19.0
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
