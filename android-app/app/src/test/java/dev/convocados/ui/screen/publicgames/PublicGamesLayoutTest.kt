@@ -5,6 +5,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,8 +19,11 @@ import dev.convocados.designsystem.MatchDayTokens
 import dev.convocados.ui.screen.games.gameSummaryColumns
 import dev.convocados.ui.theme.ConvocadosTheme
 import dev.convocados.ui.theme.ThemeMode
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,12 +80,37 @@ class PublicGamesLayoutTest {
         assertWholeText(longVenue)
     }
 
-    private fun render(mode: ThemeMode, onOpen: (String) -> Unit = {}) {
+    @Test
+    @Config(qualifiers = "en-rGB-w840dp-h900dp")
+    fun `last row keeps the grid cell width and first column alignment`() {
+        render(ThemeMode.Light, events = games + fourthGame)
+
+        assertEquals(264f, widthDpOf("fourth"), 1f)
+        assertEquals(leftDpOf("excuses"), leftDpOf("fourth"), 1f)
+        assertTrue(topDpOf("fourth") > topDpOf("excuses"))
+    }
+
+    @Test
+    @Config(qualifiers = "en-rGB-w840dp-h900dp")
+    fun `load more button requests the next page`() {
+        val viewModel = render(ThemeMode.Light, hasMore = true)
+
+        composeRule.onNodeWithText("Load more").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { verify { viewModel.loadMore() } }
+    }
+
+    private fun render(
+        mode: ThemeMode,
+        onOpen: (String) -> Unit = {},
+        events: List<PublicEvent> = games,
+        hasMore: Boolean = false,
+    ): PublicGamesViewModel {
         val viewModel = mockk<PublicGamesViewModel>()
-        every { viewModel.events } returns MutableStateFlow(games)
+        every { viewModel.events } returns MutableStateFlow(events)
         every { viewModel.loading } returns MutableStateFlow(false)
-        every { viewModel.hasMore } returns MutableStateFlow(false)
+        every { viewModel.hasMore } returns MutableStateFlow(hasMore)
         every { viewModel.sportFilter } returns MutableStateFlow("all")
+        every { viewModel.loadMore() } just Runs
         composeRule.setContent {
             ConvocadosTheme(themeMode = mode) {
                 SharedTransitionLayout {
@@ -92,6 +121,7 @@ class PublicGamesLayoutTest {
                 }
             }
         }
+        return viewModel
     }
 
     private fun assertWholeText(text: String) {
@@ -106,9 +136,22 @@ class PublicGamesLayoutTest {
     private fun topOf(text: String) =
         composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
 
+    private fun nodeOf(id: String) =
+        composeRule.onNodeWithTag("game_summary_card_$id", useUnmergedTree = true).fetchSemanticsNode()
+
     private fun widthDpOf(id: String): Float {
-        val node = composeRule.onNodeWithTag("game_summary_card_$id", useUnmergedTree = true).fetchSemanticsNode()
+        val node = nodeOf(id)
         return node.boundsInRoot.width / node.layoutInfo.density.density
+    }
+
+    private fun leftDpOf(id: String): Float {
+        val node = nodeOf(id)
+        return node.boundsInRoot.left / node.layoutInfo.density.density
+    }
+
+    private fun topDpOf(id: String): Float {
+        val node = nodeOf(id)
+        return node.boundsInRoot.top / node.layoutInfo.density.density
     }
 
     private fun capture(name: String) {
@@ -118,6 +161,10 @@ class PublicGamesLayoutTest {
 
     private val longTitle = "The Rematch Nobody Asked For at the End of the Season"
     private val longVenue = "Campo Municipal da Constituição, entrada principal pela Rua de Faria Guimarães"
+    private val fourthGame = PublicEvent(
+        "fourth", "Night Game", "Court 2", sport = "football-5v5",
+        dateTime = "2026-12-17T19:00:00Z", maxPlayers = 10, playerCount = 4, spotsLeft = 6,
+    )
     private val games = listOf(
         PublicEvent("excuses", "Excuses & Exercise", "CA 20", sport = "football-5v5", dateTime = "2026-12-15T20:06:00Z", maxPlayers = 10, playerCount = 9, spotsLeft = 1),
         PublicEvent("rematch", longTitle, longVenue, sport = "football-7v7", dateTime = "2026-12-15T09:42:00Z", maxPlayers = 14, playerCount = 14, spotsLeft = 0),

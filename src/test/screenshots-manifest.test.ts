@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captureSucceeded, type ScreenshotManifestEntry } from "../../scripts/screenshots-manifest.ts";
+import { captureExitCode, captureSucceeded, type ScreenshotManifestEntry } from "../../scripts/screenshots-manifest.ts";
 
 const base = new URL("http://localhost:4321");
 const okEntry: ScreenshotManifestEntry = {
@@ -33,5 +33,10 @@ describe("screenshot manifest success", () => {
     expect(captureSucceeded({ ...okEntry, name: "public-map" }, base)).toBe(false);
     expect(captureSucceeded({ ...okEntry, name: "public-map", mapMarkers: 1 }, base)).toBe(true);
     expect(captureSucceeded({ ...okEntry, rendered: "http://localhost:4321/auth/signin" }, base)).toBe(false);
+  });
+
+  it("maps a failed capture to a non-zero exit code", () => {
+    expect(captureExitCode([true, true])).toBe(0);
+    expect(captureExitCode([true, false])).toBe(1);
   });
 });

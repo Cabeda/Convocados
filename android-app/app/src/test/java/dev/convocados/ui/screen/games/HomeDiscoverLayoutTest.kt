@@ -32,7 +32,7 @@ class HomeDiscoverLayoutTest {
     @Config(qualifiers = "en-rGB-w320dp-h760dp")
     fun `compact discover cards stack in one column and open the game`() {
         var opened: String? = null
-        render(ThemeMode.Dark) { opened = it }
+        render(ThemeMode.Dark, onOpen = { opened = it })
 
         assertEquals(288f, widthDpOf("rematch"), 1f)
         assertTrue(topDpOf("sweat") > topDpOf("rematch"))
@@ -52,7 +52,21 @@ class HomeDiscoverLayoutTest {
         }
     }
 
-    private fun render(mode: ThemeMode, onOpen: (String) -> Unit = {}) {
+    @Test
+    @Config(qualifiers = "en-rGB-w840dp-h900dp")
+    fun `last discover row keeps the grid cell width and first column alignment`() {
+        render(ThemeMode.Light, events = games + fourthGame)
+
+        assertEquals(264f, widthDpOf("fourth"), 1f)
+        assertEquals(leftDpOf("excuses"), leftDpOf("fourth"), 1f)
+        assertTrue(topDpOf("fourth") > topDpOf("excuses"))
+    }
+
+    private fun render(
+        mode: ThemeMode,
+        events: List<PublicEvent> = games,
+        onOpen: (String) -> Unit = {},
+    ) {
         val viewModel = mockk<GamesViewModel>(relaxed = true)
         every { viewModel.ownedGames } returns MutableStateFlow(emptyList())
         every { viewModel.adminGames } returns MutableStateFlow(emptyList())
@@ -62,7 +76,7 @@ class HomeDiscoverLayoutTest {
         every { viewModel.suggestionsPanel } returns MutableStateFlow(emptyList())
         every { viewModel.recentlyViewed } returns MutableStateFlow(emptyList())
         every { viewModel.participatedEvents } returns MutableStateFlow(emptyList())
-        every { viewModel.home } returns MutableStateFlow(HomeResponse(discover = games))
+        every { viewModel.home } returns MutableStateFlow(HomeResponse(discover = events))
         every { viewModel.invitations } returns MutableStateFlow(emptyList())
         every { viewModel.rosterAdds } returns MutableStateFlow(emptyList())
         every { viewModel.showAddGamesPrompt } returns MutableStateFlow(false)
@@ -95,6 +109,11 @@ class HomeDiscoverLayoutTest {
         return node.boundsInRoot.width / node.layoutInfo.density.density
     }
 
+    private fun leftDpOf(id: String): Float {
+        val node = nodeOf(id)
+        return node.boundsInRoot.left / node.layoutInfo.density.density
+    }
+
     private fun topDpOf(id: String): Float {
         val node = nodeOf(id)
         return node.boundsInRoot.top / node.layoutInfo.density.density
@@ -102,6 +121,10 @@ class HomeDiscoverLayoutTest {
 
     private val longTitle = "The Rematch Nobody Asked For at the End of the Season"
     private val longVenue = "Campo Municipal da Constituição, entrada principal pela Rua de Faria Guimarães"
+    private val fourthGame = PublicEvent(
+        "fourth", "Night Game", "Court 2", sport = "football-5v5",
+        dateTime = "2026-12-17T19:00:00Z", maxPlayers = 10, playerCount = 4, spotsLeft = 6,
+    )
     private val games = listOf(
         PublicEvent("excuses", "Excuses & Exercise", "CA 20", sport = "football-5v5", dateTime = "2026-12-15T20:06:00Z", maxPlayers = 10, playerCount = 9, spotsLeft = 1),
         PublicEvent("rematch", longTitle, longVenue, sport = "football-7v7", dateTime = "2026-12-15T09:42:00Z", maxPlayers = 14, playerCount = 14, spotsLeft = 0),

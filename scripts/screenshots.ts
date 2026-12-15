@@ -7,7 +7,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "@playwri
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { captureSucceeded } from "./screenshots-manifest.ts";
+import { captureExitCode, captureSucceeded } from "./screenshots-manifest.ts";
 
 const base = new URL(process.env.UI_REVIEW_URL ?? "http://localhost:4321");
 if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) {
@@ -186,7 +186,7 @@ async function run() {
     for (let index = 0; index < matrix.length; index += 3) {
       results.push(...await Promise.all(matrix.slice(index, index + 3).map(({ device, theme }) => capture(browser, device, theme))));
     }
-    if (!results.every(Boolean)) process.exitCode = 1;
+    process.exitCode = captureExitCode(results);
   } finally {
     await browser.close();
   }

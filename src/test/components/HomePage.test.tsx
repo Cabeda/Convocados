@@ -6,6 +6,8 @@ import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import HomePage, { FeaturedGameCard } from "~/components/HomePage";
 import { nextOccurrence } from "~/lib/recurrence";
+import { formatDateInTz } from "~/lib/timezones";
+import { detectLocale } from "~/lib/i18n";
 
 // Mock __APP_VERSION__
 (globalThis as any).__APP_VERSION__ = "0.0.0-test";
@@ -242,9 +244,15 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     });
     renderWithTheme(<HomePage />);
 
+    const locale = detectLocale();
+    const kickoff = formatDateInTz(expected, locale, "UTC", {
+      weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    });
     const card = await screen.findByRole("article", { name: "Weekly Padel" });
-    expect(within(card).getByText(/^Next game: /)).toBeVisible();
-    expect(card.querySelector("time")?.getAttribute("dateTime")).toBe(expected.toISOString());
+    const time = within(card).getByText(/^Next game: /);
+    expect(time).toBeVisible();
+    expect(time).toHaveAttribute("dateTime", expected.toISOString());
+    expect(time.textContent).toBe(`Next game: ${kickoff}`);
   });
 
   it("loads the home feed through the API client", async () => {

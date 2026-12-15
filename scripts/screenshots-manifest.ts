@@ -1,3 +1,7 @@
+export function captureExitCode(results: boolean[]): 0 | 1 {
+  return results.every(Boolean) ? 0 : 1;
+}
+
 export interface ScreenshotManifestEntry {
   name: string;
   url: string;
