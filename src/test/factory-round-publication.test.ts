@@ -1070,6 +1070,10 @@ if (args[0] === "pr" && args[1] === "view") {
     const upload = workflow.jobs.round.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/upload-artifact"));
     expect(upload?.if).toBe("always()");
     expect(upload?.with?.["include-hidden-files"]).toBe(true);
+    const pushCheckout = push.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/checkout"));
+    expect(pushCheckout?.with?.["fetch-depth"], "push checkout keeps full history for the bundle").toBe(0);
+    const download = push.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/download-artifact"));
+    expect(download?.["continue-on-error"], "missing round artifact still lets the retry/park notice post").toBe(true);
   });
 
   it("sets recheck only for a body-only validated round", () => {

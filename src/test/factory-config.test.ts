@@ -191,7 +191,10 @@ if (all.includes("/rules/branches/")) {
   // Labels only come back when the caller paginates, like real multi-page repos.
   process.stdout.write(args.includes("--paginate") && args.includes("--slurp") ? ${JSON.stringify(labelJson)} : "[]");
 } else if (all.includes("installation")) process.stdout.write(process.env.FAIL_INSTALLATION ? (process.exit(1), "") : process.env.INSTALLATION_JSON ?? "[]");
-else if (all.includes("graphql")) process.stdout.write(process.env.FAIL_GRAPHQL ? (process.exit(1), "") : process.env.GRAPHQL_JSON ?? "[]");
+else if (all.includes("graphql")) {
+  if (process.env.CHECK_GRAPHQL_ARGS && !(args.includes("o=Cabeda") && args.includes("n=Convocados"))) process.exit(1);
+  process.stdout.write(process.env.FAIL_GRAPHQL ? (process.exit(1), "") : process.env.GRAPHQL_JSON ?? "[]");
+}
 else process.stdout.write("[]");
 `, { mode: 0o755 });
       chmodSync(join(dir, "gh"), 0o755);
@@ -404,13 +407,13 @@ else process.stdout.write("[]");
       ];
       const graphql = JSON.stringify({ data: { repository: { hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Factory feedback" }] } } } });
       const bad = await runDoctor({
-        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer",
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer", CHECK_GRAPHQL_ARGS: "1",
         INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "read" } }), GRAPHQL_JSON: graphql,
       }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
       expect(bad.status).toBe(1);
       expect(bad.stderr).toContain("Grant the App installation discussions: write");
       const good = await runDoctor({
-        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer",
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer", CHECK_GRAPHQL_ARGS: "1",
         INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "write" } }), GRAPHQL_JSON: graphql,
       }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
       expect(good.status, good.stderr).toBe(0);

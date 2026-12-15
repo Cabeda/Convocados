@@ -7,7 +7,7 @@
  * scope, and a separate job mints a fresh token afterwards.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -193,6 +193,45 @@ describe("delivery runs after the work, with a fresh token", () => {
       expect(run(" custom:blocked ").split("\n")).toContain("issue edit 2271 --add-label custom:blocked");
       expect(run("   ").split("\n").filter(line => line.startsWith("issue edit")))
         .toEqual(["issue edit 2271 --add-label factory:blocked"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("forwards the reservation refusal reason from the reserve step into the deferral comment", () => {
+    const steps = jobs().admit?.steps ?? [];
+    const reserve = steps.find((s) => s.id === "reserve");
+    const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
+    expect(reserve?.run).toContain("node scripts/factory/issue-attempt.ts");
+    expect(String(deferral?.run ?? "")).toContain("--body");
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-reserve-reason-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s' \"$FAKE_RESERVE_OUTPUT\"\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n", { mode: 0o755 });
+      for (const reason of ["Issue attempt budget exhausted", "Daily issue budget exhausted", "Attempt already reserved"]) {
+        const output = path.join(dir, "output");
+        const calls = path.join(dir, "calls");
+        writeFileSync(output, "");
+        writeFileSync(calls, "");
+        const reserveResult = spawnSync("bash", ["-e", "-c", String(reserve?.run ?? "")], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output, FAKE_RESERVE_OUTPUT: reason },
+        });
+        expect(reserveResult.status, reserveResult.stderr).toBe(0);
+        expect(reserveResult.stdout).toContain(reason);
+        expect(readFileSync(output, "utf8")).toContain(`reason=${reason}`);
+        const deferralResult = spawnSync("bash", ["-e", "-c", String(deferral?.run ?? "")], {
+          encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: calls,
+            ISSUE: "2271", BLOCKED_LABEL: "factory:blocked", REASON: reason,
+          },
+        });
+        expect(deferralResult.status, deferralResult.stderr).toBe(0);
+        expect(readFileSync(calls, "utf8")).toContain(reason);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

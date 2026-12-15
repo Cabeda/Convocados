@@ -454,6 +454,26 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("encodes custom labels containing slashes in sweep queries and DELETEs", () => {
+    const f = fixture(loadConfig().owner, "/factory resume", {
+      notified: false, presetLabels: ["custom/blocked"], envBlockedLabel: " custom/blocked ",
+    });
+    try {
+      f.run("");
+      expect(f.calls().some(args => args.some(arg => arg.includes("labels=custom%2Fblocked")))).toBe(true);
+      expect(f.calls().some(args => args.includes("DELETE") && args.some(arg => arg.includes("custom%2Fblocked")))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("deduplicates an Issue carrying both held labels during a multi-label sweep", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked", "needs-human"],
+    });
+    try {
+      expect(f.run("", true)).toContain("targets=[7,8]");
+    } finally { f.cleanup(); }
+  });
+
   it("refuses a pending-mode resume while a hold remains despite a publisher ack", () => {
     const f = fixture("stranger", "Not a resume", {
       notified: false, presetLabels: ["factory:blocked", "needs-human", "factory:resume-pending"],
@@ -1728,6 +1748,14 @@ describe("attempt budget after an automatic unblock", () => {
   it("does not let a stranger forge a budget renewal with the same words", () => {
     const comments = [{ body: "<!-- factory:unblocked:44 -->", author: { login: "anyone" } }, attempt];
     expect(activeAttempts(comments, owner)).toHaveLength(2);
+  });
+  it("renews from the latest reset only across multiple acknowledgements and owner resumes", () => {
+    const ack = { body: "<!-- factory:unblocked:44 -->", author: { login: roleLogin("janitor") } };
+    const resume = { body: "/factory resume", author: { login: owner } };
+    const comments = [attempt, ack, attempt, resume, attempt];
+    expect(activeAttempts(comments, owner)).toEqual([attempt]);
+    expect(activeAttempts([attempt, resume, attempt, resume, attempt], owner)).toEqual([attempt]);
+    expect(netAttempts(comments, owner, "factory: attempt")).toBe(1);
   });
   it("counts the historical convocarados-factory[bot] identity in attempt and refund totals", () => {
     const historical = { login: "convocarados-factory[bot]" };

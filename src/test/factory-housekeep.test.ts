@@ -1,11 +1,14 @@
 import { spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { roleLogin } from "../../scripts/factory/config.mjs";
 import {
   behindBase,
   closableSweeperIssues,
+  deletableFactoryBranches,
   roundsSpent,
   sweeperPr,
   type Change,
@@ -67,6 +70,19 @@ describe("housekeeping rules", () => {
     expect(behindBase(change({ mergeStateStatus: "DIRTY" }))).toBe(false);
   });
 
+  it("keeps live, fork-colliding and evidence-only factory branches", () => {
+    const branch = ["factory/10-thing"];
+    expect(deletableFactoryBranches(branch, [{ headRefName: "factory/10-thing", state: "CLOSED", isCrossRepository: true }])).toEqual([]);
+    expect(deletableFactoryBranches(branch, [
+      { headRefName: "factory/10-thing", state: "CLOSED" },
+      { headRefName: "factory/10-thing", state: "OPEN" },
+    ])).toEqual([]);
+    expect(deletableFactoryBranches(branch, [{ headRefName: "factory/10-thing", state: "OPEN" }])).toEqual([]);
+    expect(deletableFactoryBranches(branch, [])).toEqual([]);
+    expect(deletableFactoryBranches([...branch, "human/branch"], [{ headRefName: "factory/10-thing", state: "MERGED" }]))
+      .toEqual(["factory/10-thing"]);
+  });
+
   it("reconcile CLI honours the configured attempt budget", () => {
     const dir = mkdtempSync(join(tmpdir(), "factory-housekeep-cli-"));
     try {
@@ -82,7 +98,10 @@ if (args[0] === "issue" && args[1] === "list") { console.log("[]"); process.exit
 if (args[0] === "api") { console.log("[[]]"); process.exit(0); }
 if (args[0] === "pr" && args[1] === "list") {
   const open = args.includes("open");
-  console.log(JSON.stringify(open ? [{ number: 10, reviewDecision: "CHANGES_REQUESTED", labels: [], mergeStateStatus: "DIRTY", headRefName: "factory/10-thing" }] : []));
+  console.log(JSON.stringify(open ? [{
+    number: 10, reviewDecision: process.env.REVIEW_DECISION || "CHANGES_REQUESTED", labels: [],
+    mergeStateStatus: process.env.MERGE_STATE || "DIRTY", headRefName: "factory/10-thing",
+  }] : []));
   process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "view") {
@@ -90,20 +109,20 @@ if (args[0] === "pr" && args[1] === "view") {
   console.log(JSON.stringify({
     headRefOid: "a".repeat(40),
     comments: Array.from({ length: attempts }, () => ({ body: "factory: attempt <review> (1/5)", author: { login: "github-actions[bot]" } })),
-    reviews: [],
+    reviews: process.env.REVIEWS ? JSON.parse(process.env.REVIEWS) : [],
   }));
   process.exit(0);
 }
 if ((args[0] === "pr" && /edit|comment|update-branch/.test(args[1])) || args[0] === "issue") process.exit(0);
 process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
 `, { mode: 0o755 });
-      const run = (attempts: number) => {
+      const run = (attempts: number, extraEnv: Record<string, string> = {}) => {
         writeFileSync(log, "");
         const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
           cwd: process.cwd(), encoding: "utf8",
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: String(attempts),
-            GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+            GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5", ...extraEnv,
           },
         });
         expect(result.status, result.stderr).toBe(0);
@@ -113,6 +132,18 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       const spent = run(5);
       expect(spent).toContain("--add-label");
       expect(spent).toContain("needs-human");
+
+      const key = "test-key";
+      const head = "a".repeat(40);
+      const sign = (sha: string, verdict: string) => createHmac("sha256", key).update(`${sha}|${verdict}`).digest("hex");
+      const verdict = (sha: string, kind: string) => ({
+        body: `<!-- factory:verdict:${kind} -->\n<!-- factory:reviewed:${sha}:${sign(sha, kind)} -->`,
+        submittedAt: "2026-12-05T10:00:00Z", author: { login: roleLogin("reviewer") },
+      });
+      const clean = { MERGE_STATE: "CLEAN", REVIEW_DECISION: "REVIEW_REQUIRED", FACTORY_APP_KEY: key };
+      expect(run(5, { ...clean, REVIEWS: JSON.stringify([verdict(head, "refuse")]) })).toContain("--add-label");
+      expect(run(5, { ...clean, REVIEWS: JSON.stringify([verdict("b".repeat(40), "refuse")]) })).not.toContain("--add-label");
+      expect(run(5, { ...clean, REVIEWS: JSON.stringify([verdict(head, "approve")]) })).not.toContain("--add-label");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
