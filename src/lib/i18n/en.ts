@@ -1678,13 +1678,12 @@ statsGoals: "Goals",
   betaBannerBody: "Install Convocados straight from the Play Store — free, and on your home screen in one tap.",
   getTheApp: "Get the app",
 
-  // iOS funding campaign (#746)
+  // Landing apps section and general project support (#2201)
   appsForEveryTeamTitle: "Apps for every team",
-  iosFundHeading: "Help bring Convocados to iPhone",
-  iosFundBody: "Your contribution covers the Apple Developer Program membership so Convocados remains free and open source.",
-  iosFundCta: "Help fund the iOS app",
-  iosFundMonthly: "Prefer monthly support? GitHub Sponsors",
-  iosFundProgress: "${raised} of ${target} raised",
+  supportProjectHeading: "Support the project",
+  supportProjectBody: "Your contribution helps cover hosting and Google Play costs so Convocados remains free and open source.",
+  supportProjectCta: "Support on Ko-fi",
+  supportProjectMonthly: "Prefer monthly support? GitHub Sponsors",
   appsLearnMore: "Learn more about the mobile apps",
 
   // MVP voting (#200)
