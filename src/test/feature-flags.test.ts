@@ -25,4 +25,11 @@ describe("feature flags", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     await expect(response.json()).resolves.toEqual({ flags: { playerHome: true } });
   });
+
+  it("serves disabled when unset or explicitly false for rollback", async () => {
+    delete process.env.FEATURE_PLAYER_HOME;
+    await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
+    process.env.FEATURE_PLAYER_HOME = "false";
+    await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
+  });
 });

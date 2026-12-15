@@ -480,26 +480,43 @@ export default function HomePage() {
   const allArchived = [...(games?.archivedOwned ?? []), ...(games?.archivedAdmin ?? [])];
   const hasActive = !!games && (games.owned.length > 0 || games.admin.length > 0 || games.followed.length > 0);
   const groupItems = (() => {
-    const byId = new Map<string, { id: string; title: string; location: string; dateTime: string; timezone?: string; sport: string; maxPlayers: number; playerCount: number }>();
-    for (const game of [...upNext, ...(games?.owned ?? []), ...(games?.admin ?? []), ...(games?.followed ?? [])]) {
-      if (!byId.has(game.id)) {
-        byId.set(game.id, {
-          id: game.id,
-          title: game.title,
-          location: game.location,
-          dateTime: game.dateTime,
-          timezone: game.timezone,
-          sport: game.sport,
-          maxPlayers: game.maxPlayers,
-          playerCount: game.playerCount,
-        });
-      }
+    type Relation = "player" | "organizer" | "admin";
+    const ownedIds = new Set((games?.owned ?? []).map((game) => game.id));
+    const adminIds = new Set((games?.admin ?? []).map((game) => game.id));
+    const byId = new Map<string, {
+      id: string; title: string; location: string; dateTime: string; timezone?: string;
+      sport: string; maxPlayers: number; playerCount: number; relation: Relation;
+    }>();
+    const add = (game: GameSummary | UpNextGame, relation: Relation) => {
+      if (byId.has(game.id)) return;
+      byId.set(game.id, {
+        id: game.id,
+        title: game.title,
+        location: game.location,
+        dateTime: game.dateTime,
+        timezone: game.timezone,
+        sport: game.sport,
+        maxPlayers: game.maxPlayers,
+        playerCount: game.playerCount,
+        relation,
+      });
+    };
+    for (const game of upNext) {
+      add(game, ownedIds.has(game.id) ? "organizer" : adminIds.has(game.id) ? "admin" : "player");
     }
+    const addUpcoming = (items: GameSummary[], relation: Relation) => {
+      for (const game of items) {
+        if (new Date(game.dateTime).getTime() < now) continue;
+        add(game, relation);
+      }
+    };
+    addUpcoming(games?.owned ?? [], "organizer");
+    addUpcoming(games?.admin ?? [], "admin");
     return [...byId.values()].sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
   })();
-  const anotherGroupPrefill: CreateEventPrefill = groupItems[0]
+  const anotherGroupPrefill: CreateEventPrefill | undefined = groupItems[0]
     ? { sport: groupItems[0].sport, maxPlayers: groupItems[0].maxPlayers, location: groupItems[0].location }
-    : {};
+    : undefined;
   const nothingToShow = !homeLoading && !flags.playerHome && upNext.length === 0 && discover.length === 0
     && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0;
 
@@ -531,14 +548,19 @@ export default function HomePage() {
             <InvitationsSection invitations={invitations} rosterAdds={rosterAdds} locale={locale} />
 
             {flags.playerHome && (
-              <Box>
+              <Box data-testid="groups-shelf">
                 <Typography variant="h6" fontWeight={600} gutterBottom>{t("yourGroups")}</Typography>
                 <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.5 }}>
                   {groupItems.map((game) => (
-                    <Paper key={game.id} variant="outlined" sx={{ p: 2, borderRadius: 2, display: "flex", flexDirection: "column", gap: 1 }}>
+                    <Paper key={game.id} data-testid={`group-card-${game.id}`} variant="outlined" sx={{ p: 2, borderRadius: 2, display: "flex", flexDirection: "column", gap: 1 }}>
                       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
                         <Typography variant="subtitle2" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>{game.title}</Typography>
-                        <Chip label={t("groupYoureIn")} size="small" color="primary" variant="outlined" />
+                        <Chip
+                          label={game.relation === "player" ? t("groupYoureIn") : game.relation === "organizer" ? t("ownedGames") : t("adminGames")}
+                          size="small"
+                          color="primary"
+                          variant="outlined"
+                        />
                       </Box>
                       <Typography variant="body2" color="text.secondary">
                         {formatKickoff(new Date(game.dateTime), locale, game.timezone ?? "UTC")}
@@ -588,20 +610,22 @@ export default function HomePage() {
               </Paper>
             ) : (
               <>
-                {/* Up next — games the user plays or organizes */}
-                <Box>
-                  <Typography variant="h6" fontWeight={600} gutterBottom>
-                    {t("upNext")}
-                  </Typography>
-                  {upNext.length > 0 ? (
-                    <Stack spacing={1.5}>
-                      <FeaturedGameCard game={upNext[0]} locale={locale} t={t} />
-                      {upNext.slice(1).map((game) => <UpNextCard key={game.id} game={game} locale={locale} t={t} />)}
-                    </Stack>
-                  ) : (
-                    <Alert severity="info">{t("noUpcomingGames")}</Alert>
-                  )}
-                </Box>
+                {/* Up next — replaced by the player groups shelf when playerHome is on */}
+                {!flags.playerHome && (
+                  <Box>
+                    <Typography variant="h6" fontWeight={600} gutterBottom>
+                      {t("upNext")}
+                    </Typography>
+                    {upNext.length > 0 ? (
+                      <Stack spacing={1.5}>
+                        <FeaturedGameCard game={upNext[0]} locale={locale} t={t} />
+                        {upNext.slice(1).map((game) => <UpNextCard key={game.id} game={game} locale={locale} t={t} />)}
+                      </Stack>
+                    ) : (
+                      <Alert severity="info">{t("noUpcomingGames")}</Alert>
+                    )}
+                  </Box>
+                )}
 
                 {/* Needs you — the viewer's own actionable items */}
                 {actions.length > 0 && (
