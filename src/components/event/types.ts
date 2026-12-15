@@ -11,6 +11,8 @@ export interface Player {
   position?: string | null;
   /** Games played, when the payload carries counts (organizer affordances gate on it). */
   gamesPlayed?: number;
+  /** ADR 0018: the current-game RSVP is an auto-confirmation (a "yes" with no responder). */
+  autoConfirmed?: boolean;
 }
 
 export interface TeamMember {

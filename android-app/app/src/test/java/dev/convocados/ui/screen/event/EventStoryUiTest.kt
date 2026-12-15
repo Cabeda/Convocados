@@ -71,7 +71,8 @@ class EventStoryUiTest {
         ConvocadosTheme(themeMode = if (dark) ThemeMode.Dark else ThemeMode.Light) { Surface { Column(Modifier.padding(16.dp)) { content() } } }
     }
 
-    private fun player(id: String, name: String, userId: String? = null) = Player(id = id, name = name, order = 0, userId = userId)
+    private fun player(id: String, name: String, userId: String? = null, autoConfirmed: Boolean = false) =
+        Player(id = id, name = name, order = 0, userId = userId, autoConfirmed = autoConfirmed)
 
     // ── header ─────────────────────────────────────────────────────────
 
@@ -270,6 +271,19 @@ class EventStoryUiTest {
         // Ana (an account, not the viewer's) cannot be removed by this viewer; Rui (a guest) and the viewer's own row can.
         assertEquals(2, composeRule.onAllNodesWithContentDescriptionCount("Remove"))
         composeRule.onRoot().captureRoboImage("src/test/screenshots/story_roster_light.png")
+    }
+
+    @Test fun `an auto-confirmed player is marked confirmed (auto) and an explicit yes is not`() {
+        themed {
+            RosterRows(
+                players = listOf(player("a", "Ana", autoConfirmed = true), player("b", "Rui")),
+                viewerId = null,
+                removeRuleOf = { RemoveRule.None },
+                onRemove = {}, onProfile = {},
+            )
+        }
+        composeRule.onNodeWithText("confirmed (auto)").assertIsDisplayed()
+        assertEquals(1, composeRule.onAllNodesWithText("confirmed (auto)").fetchSemanticsNodes().size)
     }
 
     @Test fun `a full game says its next friend goes on the bench`() {

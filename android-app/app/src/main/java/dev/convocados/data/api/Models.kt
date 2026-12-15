@@ -40,6 +40,8 @@ data class Player(
     val createdAt: String = "",
     /** GK / DEF / MID / FWD, or null when the event has not asked for positions. */
     val position: String? = null,
+    /** ADR 0018: the current-game RSVP is an auto-confirmation (a "yes" with no responder). */
+    val autoConfirmed: Boolean = false,
 )
 
 @Serializable

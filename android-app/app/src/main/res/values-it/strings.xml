@@ -754,6 +754,7 @@
     <string name="story_lineup_heading">Convocati</string>
     <string name="story_ng_lineup_aria">%1$s su %2$s ci sono</string>
     <string name="story_ng_you_tag">tu</string>
+    <string name="story_ng_confirmed_auto">confermato (auto)</string>
     <string name="story_ng_bench_heading">Panchina (%1$s)</string>
     <string name="story_ng_lineup_empty">Non c\'è ancora nessuno.</string>
     <string name="story_ng_spots_left">%1$s posti liberi</string>

@@ -754,6 +754,7 @@
     <string name="story_lineup_heading">Inscrits</string>
     <string name="story_ng_lineup_aria">%1$s sur %2$s sont inscrits</string>
     <string name="story_ng_you_tag">vous</string>
+    <string name="story_ng_confirmed_auto">confirmé (auto)</string>
     <string name="story_ng_bench_heading">Banc (%1$s)</string>
     <string name="story_ng_lineup_empty">Personne n\'est encore inscrit.</string>
     <string name="story_ng_spots_left">%1$s places libres</string>

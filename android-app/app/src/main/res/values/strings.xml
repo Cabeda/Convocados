@@ -773,6 +773,7 @@
     <string name="story_lineup_heading">Line-up</string>
     <string name="story_ng_lineup_aria">%1$s of %2$s are in</string>
     <string name="story_ng_you_tag">you</string>
+    <string name="story_ng_confirmed_auto">confirmed (auto)</string>
     <string name="story_ng_bench_heading">Bench (%1$s)</string>
     <string name="story_ng_lineup_empty">Nobody is in yet.</string>
     <string name="story_ng_spots_left">%1$s spots left</string>

@@ -180,7 +180,31 @@ export const openApiSpec = {
           { name: "inviteToken", in: "query", required: false, schema: { type: "string" } },
         ],
         responses: {
-          "200": { description: "Event details with players and teams" },
+          "200": {
+            description: "Event details with players and teams",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    players: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          id: { type: "string" },
+                          name: { type: "string" },
+                          // ADR 0018: true when the current-game RSVP is an auto-confirmation (yes, no responder).
+                          autoConfirmed: { type: "boolean" },
+                        },
+                        required: ["id", "name", "autoConfirmed"],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
           "404": { description: "Event not found" },
         },
       },

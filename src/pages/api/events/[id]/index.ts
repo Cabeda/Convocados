@@ -129,6 +129,22 @@ export const GET: APIRoute = async ({ params, request }) => {
       : [];
     imageByUserId = new Map(linkedUsers.map((u) => [u.id, u.image]));
 
+    // ADR 0018: an auto-confirmation is a "yes" nobody answered — applyAutoConfirm
+    // writes status "yes" with respondedAt/respondedByUserId null. Mark exactly
+    // those current-game rows so the roster can show "confirmed (auto)".
+    const autoConfirmedRows = activeParticipants.length
+      ? await prisma.rsvp.findMany({
+          where: {
+            gameId: event.currentGameId,
+            status: "yes",
+            respondedAt: null,
+            eventPlayerId: { in: activeParticipants.map((gp) => gp.eventPlayer.id) },
+          },
+          select: { eventPlayerId: true },
+        })
+      : [];
+    const autoConfirmedIds = new Set(autoConfirmedRows.map((r) => r.eventPlayerId));
+
     playersPayload = activeParticipants.map((gp) => {
       const userId = gp.eventPlayer.userId ?? playersByName.get(gp.eventPlayer.name) ?? null;
       return {
@@ -141,15 +157,18 @@ export const GET: APIRoute = async ({ params, request }) => {
         image: userId ? (imageByUserId.get(userId) ?? null) : null,
         createdAt: gp.createdAt.toISOString(),
         invitationOptOutAt: gp.eventPlayer.invitationOptOutAt?.toISOString() ?? null,
+        autoConfirmed: autoConfirmedIds.has(gp.eventPlayer.id),
       };
     });
   } else {
+    // No current game, so no current-game RSVP can be an auto-confirmation.
     playersPayload = event.players.map(({ user, ...p }) => ({
       ...p,
       userId: p.userId ?? null,
       image: user?.image ?? null,
       createdAt: p.createdAt.toISOString(),
       invitationOptOutAt: null,
+      autoConfirmed: false,
     }));
   }
 

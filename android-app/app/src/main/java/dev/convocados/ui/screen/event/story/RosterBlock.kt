@@ -127,6 +127,14 @@ fun RosterRows(
                     color = tint,
                     modifier = Modifier.weight(1f).semantics { if (me) contentDescription = "${player.name} ($youTag)" },
                 )
+                if (player.autoConfirmed) {
+                    Text(
+                        stringResource(R.string.story_ng_confirmed_auto),
+                        style = StoryTextRole.Fine.style(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
                 positionText(player.position)?.let {
                     Text(it, style = StoryTextRole.Fine.style(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
                 }

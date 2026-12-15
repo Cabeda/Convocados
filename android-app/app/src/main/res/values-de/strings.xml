@@ -754,6 +754,7 @@
     <string name="story_lineup_heading">Aufstellung</string>
     <string name="story_ng_lineup_aria">%1$s von %2$s sind dabei</string>
     <string name="story_ng_you_tag">du</string>
+    <string name="story_ng_confirmed_auto">automatisch bestätigt</string>
     <string name="story_ng_bench_heading">Bank (%1$s)</string>
     <string name="story_ng_lineup_empty">Noch niemand dabei.</string>
     <string name="story_ng_spots_left">noch %1$s Plätze frei</string>

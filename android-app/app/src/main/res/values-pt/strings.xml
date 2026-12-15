@@ -754,6 +754,7 @@
     <string name="story_lineup_heading">Convocados</string>
     <string name="story_ng_lineup_aria">%1$s de %2$s confirmados</string>
     <string name="story_ng_you_tag">tu</string>
+    <string name="story_ng_confirmed_auto">confirmado (auto)</string>
     <string name="story_ng_bench_heading">Banco (%1$s)</string>
     <string name="story_ng_lineup_empty">Ainda ninguém confirmou.</string>
     <string name="story_ng_spots_left">faltam %1$s lugares</string>

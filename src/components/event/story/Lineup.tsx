@@ -67,7 +67,11 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
         const me = !!viewerId && player.userId === viewerId;
         const pressable = !!onPress && !!canPress?.(player);
         const selected = selectedId === player.id;
-        const label = me ? `${player.name} (${t("ngYouTag")})` : player.name;
+        const label = [
+          player.name,
+          me ? `(${t("ngYouTag")})` : null,
+          player.autoConfirmed ? t("ngConfirmedAuto") : null,
+        ].filter(Boolean).join(" ");
         const body = (
           <>
             {numbered && (
@@ -79,6 +83,9 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
               {player.name}
               {me && !pressable && <Box component="span" sx={srOnly}> ({t("ngYouTag")})</Box>}
             </Box>
+            {player.autoConfirmed && (
+              <Chip size="small" label={t("ngConfirmedAuto")} sx={{ flex: "none", bgcolor: tonal, fontWeight: 700 }} />
+            )}
             {positionsEnabled && player.position && POSITION_KEYS[player.position] && (
               <Chip size="small" label={t(POSITION_KEYS[player.position])} sx={{ flex: "none", bgcolor: tonal, fontWeight: 700 }} />
             )}
