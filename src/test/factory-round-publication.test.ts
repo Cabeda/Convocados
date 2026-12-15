@@ -549,8 +549,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
     const landedLists = createLanded.calls.filter(call => call[0] === "issue" && call[1] === "list");
     expect(landedLists).toHaveLength(4);
+    const landedSlug = createHash("sha256").update("Fix the E2E test").digest("hex").slice(0, 12);
     for (const list of landedLists) {
-      expect(list).toEqual(["issue", "list", "--repo", "owner/repo", "--state", "open", "--search", list[7], "--json", "number", "--jq", ".[0].number // \"\""]);
+      expect(list).toEqual(["issue", "list", "--repo", "owner/repo", "--state", "open", "--search", `factory:blocker:${landedSlug}`, "--json", "number", "--jq", ".[0].number // \"\""]);
     }
 
     const initialLag = parkCase({ labels: ["ready-for-agent"], existingBlocker: 77, initialLagLists: 2 });

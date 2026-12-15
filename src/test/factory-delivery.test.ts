@@ -6,7 +6,8 @@
  * while `continue-on-error` reported success. So the work job holds no push
  * scope, and a separate job mints a fresh token afterwards.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -163,6 +164,33 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(script).toContain("--add-label");
     const reserve = steps.find((s) => s.id === "reserve");
     expect(String(reserve?.run ?? "")).toContain("reason=");
+    // Execute the step with a fake gh: the trim-then-default for the blocked
+    // label must survive whitespace-only and padded config. Without this,
+    // reverting to the raw env value stays green while production comments
+    // "Blocked", applies no hold, and the picker re-offers the Issue forever.
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-refused-"));
+    const calls = path.join(dir, "calls.log");
+    try {
+      writeFileSync(path.join(dir, "gh"), `#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n`, { mode: 0o755 });
+      chmodSync(path.join(dir, "gh"), 0o755);
+      const run = (blockedLabel: string) => {
+        writeFileSync(calls, "");
+        const result = spawnSync("bash", ["-e", "-c", script], {
+          encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${dir}:${process.env.PATH}`, CALLS: calls,
+            ISSUE: "2271", BLOCKED_LABEL: blockedLabel, REASON: "budget exhausted",
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return readFileSync(calls, "utf8");
+      };
+      expect(run("   ")).toContain("issue edit 2271 --add-label factory:blocked");
+      expect(run(" custom:blocked ")).toContain("issue edit 2271 --add-label custom:blocked");
+      expect(run("   ")).not.toContain("--add-label    ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

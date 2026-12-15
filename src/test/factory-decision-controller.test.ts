@@ -363,6 +363,34 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("honours padded and whitespace-only blocked labels in the sweep", () => {
+    const padded = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, parkLabel: "custom:blocked",
+      blockerLabels: ["ready-for-agent", "custom:blocked"], envBlockedLabel: " custom:blocked ",
+    });
+    try {
+      padded.run("7");
+      const bodies = padded.state().comments["7"].map(c => c.body);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:7a9aeb7a3ff8e7b9");
+      expect(bodies.at(-1)).toContain("`custom:blocked`");
+      expect((padded.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["custom:blocked", "needs-human"]);
+    } finally { padded.cleanup(); }
+
+    const whitespace = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false,
+      blockerLabels: ["ready-for-agent", "factory:blocked"], envBlockedLabel: "   ",
+    });
+    try {
+      whitespace.run("7");
+      const bodies = whitespace.state().comments["7"].map(c => c.body);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:94e378a5e9979597");
+      expect(bodies.at(-1)).toContain("`factory:blocked`");
+      expect((whitespace.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { whitespace.cleanup(); }
+  });
+
   it("escalates a queued park whose blocker lost its ready label", () => {
     const f = fixture("convocarados-factory[bot]", "parked", {
       parked: "open", notified: false, blockerLabels: [],
