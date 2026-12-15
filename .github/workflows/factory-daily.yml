@@ -24,9 +24,9 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 100
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         with:
-          ref: v1.20.0
+          ref: v1.21.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -74,9 +74,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         with:
-          ref: v1.20.0
+          ref: v1.21.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -84,7 +84,7 @@ jobs:
         with:
           name: factory-daily
           path: .factory-daily
-      - uses: Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         id: app-token
         with:
           role: orchestrator

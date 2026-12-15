@@ -78,14 +78,24 @@ describe("owner decisions run outside advisory housekeeping", () => {
     expect(doc.jobs.wake.steps.find(step => step.run?.includes("decisions.ts --complete"))?.run)
       .toBe("node scripts/factory/decisions.ts --complete");
     // Mutating jobs run under their minted App token, not github.token, and
-    // must request the write permissions those mutations need.
+    // must request the write permissions those mutations need. Read-only
+    // steps use github.token.
     const triageOffer = doc.jobs.triage.steps.find(step => step.run === "node scripts/factory/triage.ts");
     expect(triageOffer?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
     expect(decideStep?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
+    expect(doc.jobs.pick.steps.find(step => step.id === "pick")?.env?.GH_TOKEN).toBe("${{ github.token }}");
+    expect(wakeStep?.env?.GH_TOKEN).toBe("${{ github.token }}");
+    expect(doc.jobs.wake.steps.find(step => step.run?.includes("decisions.ts --complete"))?.env?.GH_TOKEN).toBe("${{ github.token }}");
     const tokenPermissions = (job: Job) => job.steps
       .find(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"))
       ?.with?.permissions;
     expect(tokenPermissions(doc.jobs.triage)).toBe('{"issues":"write"}');
     expect(tokenPermissions(doc.jobs.decide)).toBe('{"issues":"write","pull_requests":"write"}');
+    // Exact job permission maps: no write scope leaks into read-only jobs,
+    // and the wake/complete handoff keeps the scopes it needs.
+    expect(doc.jobs.pick.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
+    expect(doc.jobs.triage.permissions).toEqual({ contents: "read" });
+    expect(doc.jobs.decide.permissions).toEqual({ contents: "read" });
+    expect(doc.jobs.wake.permissions).toEqual({ actions: "write", contents: "read", issues: "write", "pull-requests": "read" });
   });
 });

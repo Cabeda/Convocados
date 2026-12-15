@@ -172,7 +172,36 @@ describe("setup validation", () => {
     expect(setupProblems(bootstrap, rules(123), 123)).toEqual([]);
   });
 
-  it("resolves doctor delivery labels through the configured blocked label", async () => {
+  const runDoctor = async (env: Record<string, string>, labels: string[]) => {
+    const { spawnSync } = await import("node:child_process");
+    const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-doctor-"));
+    try {
+      const labelJson = JSON.stringify([[labels.map(name => ({ name }))]]);
+      writeFileSync(join(dir, "gh"), `#!/bin/sh
+case "$*" in
+  *"/rules/branches/"*) echo '[]' ;;
+  *"/labels"*) printf '%s' '${labelJson}' ;;
+  *) echo '[]' ;;
+esac
+`, { mode: 0o755 });
+      chmodSync(join(dir, "gh"), 0o755);
+      return spawnSync(process.execPath, [join(process.cwd(), "scripts/factory/doctor.mjs")], {
+        cwd: process.cwd(), encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: "Cabeda/Convocados", DEFAULT_BRANCH: "main", REVIEWER_APP_ID: "123",
+          ...env,
+        },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("resolves doctor delivery labels through the configured ready and blocked labels", async () => {
     const { spawnSync } = await import("node:child_process");
     const labels = (env: Record<string, string>) => {
       const result = spawnSync(process.execPath, [
@@ -182,42 +211,35 @@ describe("setup validation", () => {
       expect(result.status, result.stderr).toBe(0);
       return result.stdout.trim();
     };
-    // DELIVERY_LABELS is evaluated at import time; a reverted literal
-    // "factory:blocked" or an untrimmed padded value both fail this exact pin.
-    expect(labels({ FACTORY_BLOCKED_LABEL: " custom:blocked " }))
-      .toBe("ready-for-agent,factory:review,custom:blocked,needs-human");
-    expect(labels({ FACTORY_BLOCKED_LABEL: "   " }))
+    // DELIVERY_LABELS is evaluated at import time; reverted literals or
+    // untrimmed padded values both fail this exact pin.
+    expect(labels({ FACTORY_READY_LABEL: " custom-ready ", FACTORY_BLOCKED_LABEL: " custom:blocked " }))
+      .toBe("custom-ready,factory:review,custom:blocked,needs-human");
+    expect(labels({ FACTORY_READY_LABEL: "   ", FACTORY_BLOCKED_LABEL: "   " }))
       .toBe("ready-for-agent,factory:review,factory:blocked,needs-human");
   });
 
-  it("doctor main reports the configured custom blocked label as missing", async () => {
-    const { spawnSync } = await import("node:child_process");
-    const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const dir = mkdtempSync(join(tmpdir(), "factory-doctor-"));
-    try {
-      writeFileSync(join(dir, "gh"), `#!/bin/sh
-case "$*" in
-  *"/rules/branches/"*) echo '[]' ;;
-  *"/labels"*) echo '[[{"name":"ready-for-agent"},{"name":"factory:review"},{"name":"factory:blocked"},{"name":"needs-human"}]]' ;;
-  *) echo '[]' ;;
-esac
-`, { mode: 0o755 });
-      chmodSync(join(dir, "gh"), 0o755);
-      const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/factory/doctor.mjs")], {
-        cwd: process.cwd(), encoding: "utf8",
-        env: {
-          ...process.env, PATH: `${dir}:${process.env.PATH}`,
-          GITHUB_REPOSITORY: "Cabeda/Convocados", DEFAULT_BRANCH: "main", REVIEWER_APP_ID: "123",
-          FACTORY_REVIEW_KEY: "k".repeat(40), FACTORY_BLOCKED_LABEL: " custom:blocked ",
-        },
-      });
-      expect(result.stderr).toContain("Create the custom:blocked label");
-      expect(result.stderr).not.toContain("Create the factory:blocked label");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+  it("doctor main reports configured missing labels and exits non-zero", async () => {
+    const result = await runDoctor(
+      { FACTORY_REVIEW_KEY: "k".repeat(40), FACTORY_READY_LABEL: " custom-ready ", FACTORY_BLOCKED_LABEL: " custom:blocked " },
+      ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"],
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Create the custom-ready label");
+    expect(result.stderr).toContain("Create the custom:blocked label");
+    expect(result.stderr).not.toContain("Create the ready-for-agent label");
+    expect(result.stderr).not.toContain("Create the factory:blocked label");
+  });
+
+  it("doctor main requires a separate review signing key only for the reviewer role", async () => {
+    const labels = ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"];
+    for (const key of ["", "k".repeat(31)]) {
+      const bad = await runDoctor({ FACTORY_REVIEW_KEY: key }, labels);
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("Configure a separate repository review signing key");
     }
+    const implementer = await runDoctor({ FACTORY_REVIEW_KEY: "", FACTORY_DOCTOR_ROLE: "implementer" }, labels);
+    expect(implementer.stderr).not.toContain("Configure a separate repository review signing key");
   });
 
   it("accepts a complete bootstrap configuration", async () => {

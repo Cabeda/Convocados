@@ -773,8 +773,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "257a58d3152c4356f24475fae082c12e3222a7e5";
-    const PIN_TAG = "v1.20.0";
+    const PIN_SHA = "052881302a939e1a541263ca281474e2922e6847";
+    const PIN_TAG = "v1.21.0";
     const ACTIONS = ["factory-runtime", "factory-token"];
     let pinCount = 0;
     for (const file of workflowFiles) {
@@ -840,8 +840,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("materialized runtime HEAD equals the pinned SHA (tags are mutable)", () => {
-    const PIN_SHA = "257a58d3152c4356f24475fae082c12e3222a7e5";
-    const PIN_TAG = "v1.20.0";
+    const PIN_SHA = "052881302a939e1a541263ca281474e2922e6847";
+    const PIN_TAG = "v1.21.0";
     const runtime = join(repoRoot, ".factory-runtime");
     // Read .git/HEAD directly: `git -C` would discover the parent repo if the
     // runtime clone were momentarily absent, masking a missing materialization.
@@ -876,7 +876,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "next-issue.ts": ["FACTORY_BLOCKED_LABEL"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
-      "doctor.mjs": ["FACTORY_BLOCKED_LABEL"],
+      "doctor.mjs": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
     };
     let checked = 0;
@@ -965,11 +965,15 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs: { doctor: { steps: Array<{ run?: string; env?: Record<string, unknown> }> } };
     };
     const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
+    expect(doctorStep?.if, "doctor runs only for the reviewer role").toBe("matrix.role == 'reviewer'");
+    expect(doctorStep?.env?.GH_TOKEN, "doctor uses the minted App token").toBe("${{ steps.app-token.outputs.token }}");
+    expect(doctorStep?.env?.REVIEWER_APP_ID, "doctor uses the minted reviewer App id").toBe("${{ steps.app-token.outputs.app-id }}");
     expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
     // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
     // would make the doctor's separate-review-key check permanently green.
     expect(doctorStep?.env?.FACTORY_REVIEW_KEY, "doctor step binds only the separate review signing key")
       .toBe("${{ secrets.FACTORY_REVIEW_KEY }}");
+    expect(doctorStep?.env?.FACTORY_READY_LABEL, "doctor step binds the ready label").toBe("${{ vars.FACTORY_READY_LABEL }}");
     expect(doctorStep?.env?.FACTORY_BLOCKED_LABEL, "doctor step binds the blocked label").toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
     for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
       for (const step of job.steps ?? []) {
@@ -1023,11 +1027,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.20.0"]);
+    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.21.0"]);
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.20.0"]);
+    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.21.0"]);
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1101,23 +1105,23 @@ if (args[0] === "clone") {
       }
     };
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
-      const matching = run(script, "v1.20.0");
+      const matching = run(script, "v1.21.0");
       expect(matching.clones, `${script} matching ref`).toEqual([]);
-      expect(matching.marker, `${script} matching marker`).toBe("v1.20.0");
+      expect(matching.marker, `${script} matching marker`).toBe("v1.21.0");
       expect(matching.sentinel, `${script} matching tree kept`).toBe(true);
       const stale = run(script, "v1.15.0");
       expect(stale.clones, `${script} stale clone`).toHaveLength(1);
-      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.20.0"]));
-      expect(stale.marker, `${script} stale marker`).toBe("v1.20.0");
+      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.21.0"]));
+      expect(stale.marker, `${script} stale marker`).toBe("v1.21.0");
       expect(stale.sentinel, `${script} stale tree removed before clone`).toBe(false);
       const missing = run(script, null);
       expect(missing.clones, `${script} missing clone`).toHaveLength(1);
-      expect(missing.marker, `${script} missing marker`).toBe("v1.20.0");
+      expect(missing.marker, `${script} missing marker`).toBe("v1.21.0");
       expect(missing.sentinel, `${script} missing sentinel`).toBe(false);
       const failed = run(script, "v1.15.0", { failClone: true });
       expect(failed.status, `${script} failing clone exits nonzero`).not.toBe(0);
       expect(failed.clones, `${script} failing clone attempted`).toHaveLength(1);
-      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.20.0");
+      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.21.0");
       expect(failed.sentinel, `${script} stale sentinel after failed clone`).toBe(false);
     }
   });

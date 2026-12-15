@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; blockerIssueState?: "closed" | "open"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string; id?: number }>; runtimeSha?: string; attemptsPerTask?: number; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; blockerIssueState?: "closed" | "open" | "deleted"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string; id?: number }>; runtimeSha?: string; attemptsPerTask?: number; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean; resumes?: Array<{ createdAt: string }> } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -29,7 +29,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
             ? [{ name: options.parkLabel ?? "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
             : [{ name: "needs-human" }],
       })),
-      ...(options.parked || options.blockerIssueState
+      ...((options.parked || options.blockerIssueState) && options.blockerIssueState !== "deleted"
         ? [{
             number: 44,
             state: options.blockerIssueState ?? (options.parked === "open" ? "open" : "closed"),
@@ -40,7 +40,18 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
     comments: Object.fromEntries([7, 8].map(number => [number, [
       ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:01:00Z" : "2026-12-05T09:59:58Z" }] : []),
       ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: options.decisionAuthor ?? "github-actions[bot]" }, created_at: "2026-12-05T10:01:00Z" }]),
-      ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
+      ...(options.ownerMerge?.resumes ?? []).map(resume => ({
+        body: "/factory resume", user: { login: loadConfig().owner }, created_at: resume.createdAt,
+      })),
+      ...(options.ownerMerge ? [{
+        body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(
+          options.ownerMerge.head ?? "a".repeat(40),
+          (options.ownerMerge.resumes ?? []).map(resume => ({ author: loadConfig().owner, body: "/factory resume", createdAt: resume.createdAt })),
+          loadConfig().owner,
+          { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" },
+        )}\nOwner merge required`,
+        user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z",
+      }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
       ...(number === 7 ? (options.extraComments ?? []).map(comment => ({ body: comment.body, user: { login: comment.login }, created_at: comment.created_at, ...(comment.id !== undefined ? { id: comment.id } : {}) })) : []),
     ]])),
@@ -82,7 +93,10 @@ if (args.includes('DELETE')) {
     result = state.issues.filter(issue => issue.labels.some(item => item.name === label));
   } else if (endpoint.includes('/comments?')) result = state.comments[number];
   else if (endpoint.includes('/events?')) result = ${JSON.stringify(events)};
-  else result = state.issues.find(issue => issue.number === number);
+  else {
+    result = state.issues.find(issue => issue.number === number);
+    if (result === undefined) { process.stderr.write('HTTP 404\\n'); process.exit(1); }
+  }
 } else if (args[0] === 'issue' && args[1] === 'comment') {
   if (state.failAck) {
     state.failAck = false;
@@ -869,6 +883,110 @@ describe("owner decision controller CLI", () => {
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
         .toEqual(["needs-human"]);
       expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("keeps sweeping when a parked Change's blocker Issue was deleted", () => {
+    const noDecision = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked"], blockerIssueState: "deleted",
+      extraComments: [{
+        body: "<!-- factory:blocked-by:#44 -->\nParked on a deleted blocker.",
+        login: "convocarados-factory[bot]", created_at: "2026-12-05T09:59:58Z",
+      }],
+    });
+    try {
+      expect(noDecision.run("7")).toContain("resumed=false");
+      expect((noDecision.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual(["factory:blocked"]);
+      expect(noDecision.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
+    } finally { noDecision.cleanup(); }
+
+    const ownerResume = fixture(loadConfig().owner, "/factory resume", {
+      notified: false, presetLabels: ["factory:blocked"], blockerIssueState: "deleted",
+      extraComments: [{
+        body: "<!-- factory:blocked-by:#44 -->\nParked on a deleted blocker.",
+        login: "convocarados-factory[bot]", created_at: "2026-12-05T09:59:58Z",
+      }],
+    });
+    try {
+      expect(ownerResume.run("7")).toContain("resumed=true");
+      expect((ownerResume.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending"]);
+    } finally { ownerResume.cleanup(); }
+  });
+
+  it("posts a fresh unblocked ack after an earlier park cycle for the same blocker", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "closed", notified: false,
+      extraComments: [{
+        body: "<!-- factory:unblocked:44 -->\nEarlier cycle.",
+        login: "github-actions[bot]", created_at: "2026-12-05T09:00:00Z",
+      }],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(2);
+      expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("counts prior technical retries toward the budget when no issue-attempt ledger exists", () => {
+    const retries = [900, 901, 902].map((id, index) => ({
+      body: `<!-- factory:technical-retry:${400 + index}:unknown:${String(index + 1).padStart(16, "0")} -->\nRetrying technical failure on runtime unknown. 1/3 attempts used.`,
+      login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id,
+    }));
+    const exhausted = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: retries, attemptsPerTask: 3,
+    });
+    try {
+      expect(exhausted.run("7")).toContain("resumed=false");
+      const bodies = exhausted.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes("factory:technical-retry:501:"))).toBe(false);
+      expect(bodies.some(body => body.includes("factory:technical-escalation:501:unknown"))).toBe(true);
+    } finally { exhausted.cleanup(); }
+
+    const oldPin = "b".repeat(40);
+    const pin = "c".repeat(40);
+    const renewed = fixture(roleLogin("repairer"), technicalBlockNotice(loadConfig().owner, "Delivery failed.", oldPin), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: retries, attemptsPerTask: 3, runtimeSha: pin,
+    });
+    try {
+      expect(renewed.run("7")).toContain("resumed=true");
+      const bodies = renewed.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes(`factory:budget-build:${pin}`))).toBe(true);
+    } finally { renewed.cleanup(); }
+  });
+
+  it("strips the run URL and delivery prose before fingerprinting a legacy block", () => {
+    const legacy = "<!-- factory:block:technical -->\n**Blocked.** No Change was opened.\nRun: https://github.com/Cabeda/Convocados/actions/runs/12345";
+    const stable = failureFingerprint(legacy.split("**Blocked.**").at(-1)!.split("\nRun:")[0]!);
+    const f = fixture(roleLogin("repairer"), legacy, {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [{
+        body: `<!-- factory:technical-retry:400:unknown:${stable} -->\nRetrying technical failure ${stable} on runtime unknown. 1/10 attempts used.`,
+        login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id: 900,
+      }],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=false");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes("same failure recurred"))).toBe(true);
+      expect(bodies.some(body => body.includes("factory:technical-escalation:501:unknown"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("keeps the resume timestamp when verifying an owner-merge notice", () => {
+    const f = fixture("stranger", "No decision yet", {
+      notified: false, ownerMerge: { resumes: [{ createdAt: "2026-12-05T09:00:00Z" }] },
+    });
+    try {
+      expect(f.run("7", true)).toContain("targets=[]");
+      f.run("7");
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:decision:"))).toBe(false);
+      expect(f.state().issues[0].labels).toEqual([{ name: "needs-human" }]);
     } finally { f.cleanup(); }
   });
 
