@@ -31,6 +31,8 @@ import dev.convocados.wear.ui.screen.mvp.MvpVotingViewModel
 import dev.convocados.wear.ui.screen.quick.QuickScoreContent
 import dev.convocados.wear.ui.screen.quick.QuickSetupScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameContent
+import dev.convocados.wear.ui.screen.recap.RecapContent
+import dev.convocados.wear.ui.screen.recap.RecapUiState
 import dev.convocados.wear.ui.screen.score.ScoreFixtureContent
 import dev.convocados.wear.ui.screen.settings.GameSettingsUiState
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
@@ -160,6 +162,13 @@ class WearFontScaleTest {
     @Config(qualifiers = "w227dp-h227dp-round")
     fun mvpSmallRound() = sweep("mvp", scrollable = true, golden = "small_round_mvp_font", sentinel = "Vote for MVP", scrollTo = "Almeida") { mvp() }
 
+    // No goldens yet for the recap (recordRoborazziDebug was not runnable in
+    // the change that introduced the screen): golden = null still asserts
+    // every invariant at both font scales, only the pixel pins are missing.
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun recapSmallRound() = sweep("recap", scrollable = true, golden = null, sentinel = "Northside 3\u20132 Riverside", scrollTo = "Share result") { recap() }
+
     // ── Square display ───────────────────────────────────────────────────
 
     @Test
@@ -209,6 +218,10 @@ class WearFontScaleTest {
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
     fun mvpSquare() = sweep("mvp", scrollable = true, golden = "square_mvp_font", sentinel = "Vote for MVP", scrollTo = "Almeida") { mvp() }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun recapSquare() = sweep("recap", scrollable = true, golden = null, sentinel = "Northside 3\u20132 Riverside", scrollTo = "Share result") { recap() }
 
     // ── Sweep ────────────────────────────────────────────────────────────
 
@@ -541,6 +554,24 @@ class WearFontScaleTest {
         every { viewModel.isAuthenticated } returns MutableStateFlow(false)
         AuthScreen(onAuthenticated = {}, viewModel = viewModel)
     }
+
+    @Composable
+    private fun recap() = RecapContent(
+        state = RecapUiState(
+            eventId = "fixture-recap",
+            isLoading = false,
+            teamOneName = "Northside",
+            teamTwoName = "Riverside",
+            scoreLine = "Northside 3\u20132 Riverside",
+            scoreOne = 3,
+            scoreTwo = 2,
+            hasFinalScore = true,
+            seasonLine = "Spring: +3 RP \u00b7 Gold \u00b7 #2",
+            shareText = "Northside 3\u20132 Riverside\nSpring: +3 RP \u00b7 Gold \u00b7 #2\nhttps://x.dev/events/fixture-recap",
+        ),
+        onDone = {},
+        onShare = {},
+    )
 
     @Composable
     private fun mvp() {

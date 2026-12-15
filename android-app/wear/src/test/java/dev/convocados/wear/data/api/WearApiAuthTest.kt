@@ -1,5 +1,6 @@
 package dev.convocados.wear.data.api
 
+import dev.convocados.wear.data.auth.OAuthTokens
 import dev.convocados.wear.data.auth.WearTokenStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -27,6 +28,7 @@ class WearApiAuthTest {
 
     private val tokenStore = mockk<WearTokenStore>(relaxed = true) {
         every { getServerUrl() } returns "https://convocados.test"
+        every { getTokens() } returns OAuthTokens("access-123", "refresh-456", Long.MAX_VALUE)
     }
 
     private fun client(
@@ -85,6 +87,18 @@ class WearApiAuthTest {
         assertEquals("https://convocados.test/api/auth/mobile-native", request.url.toString())
         assertTrue(request.jsonBody(), request.jsonBody().contains("\"action\":\"email-signin\""))
         assertTrue(request.jsonBody(), request.jsonBody().contains("\"email\":\"player@example.com\""))
+    }
+
+    @Test
+    fun `recording a result share posts to the share endpoint`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+
+        client(requests).recordResultShare("e1")
+
+        assertEquals("expected exactly one request", 1, requests.size)
+        val request = requests.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("https://convocados.test/api/events/e1/share", request.url.toString())
     }
 
     private companion object {

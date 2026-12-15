@@ -29,6 +29,8 @@ import dev.convocados.wear.ui.screen.quick.QuickScoreViewModel
 import dev.convocados.wear.ui.screen.quick.QuickSetupScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameViewModel
+import dev.convocados.wear.ui.screen.recap.RecapScreen
+import dev.convocados.wear.ui.screen.recap.RecapViewModel
 import dev.convocados.wear.ui.screen.score.ScoreScreen
 import dev.convocados.wear.ui.screen.score.ScoreViewModel
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
@@ -140,9 +142,25 @@ fun WearNavigation(
                     onTeams = {
                         navController.navigate(WearRoutes.teams(eventId))
                     },
+                    // Finish lands on the post-game recap (score + share), not
+                    // straight back to Games. Swipe-dismissing the recap
+                    // returns here, so scoring can still be corrected; the
+                    // ongoing activity stays live until the recap's Done.
                     onFinish = {
+                        navController.navigate(WearRoutes.recap(eventId))
+                    },
+                )
+            }
+
+            composable(WearRoutes.RECAP) { backStackEntry ->
+                val eventId = backStackEntry.arguments?.getString("eventId") ?: return@composable
+                val viewModel: RecapViewModel = hiltViewModel()
+                RecapScreen(
+                    viewModel = viewModel,
+                    eventId = eventId,
+                    onDone = {
                         WearOngoingActivity.stop(context)
-                        navController.popBackStack()
+                        finishRecap(navController)
                     },
                 )
             }
@@ -272,7 +290,17 @@ internal fun startDestinationFor(isAuthenticated: Boolean, launch: OngoingLaunch
     }
 
 /** Return to Games after a successful quick-game save, removing the quick-game flow. */
-internal fun finishQuickGame(navController: androidx.navigation.NavController) {
+internal fun finishQuickGame(navController: androidx.navigation.NavController) = popToGames(navController)
+
+/**
+ * Leave the recap for Games, removing the score and recap entries above it —
+ * the game is closed, so there is nothing to swipe back to. A launch that
+ * deep-linked straight into the score screen has no Games entry to pop to, so
+ * it is created instead (the quick-game save's fallback, shared).
+ */
+internal fun finishRecap(navController: androidx.navigation.NavController) = popToGames(navController)
+
+private fun popToGames(navController: androidx.navigation.NavController) {
     if (navController.popBackStack(WearRoutes.GAMES, false)) return
 
     navController.navigate(

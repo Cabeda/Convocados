@@ -53,6 +53,14 @@
     <string name="open_teams">Open teams</string>
     <string name="view_game">View game</string>
 
+    <!-- Post-game recap (the score screen's Finish lands here) -->
+    <string name="recap_title">Final result</string>
+    <string name="recap_no_score">No score yet</string>
+    <string name="recap_match_unfinished">Match not finished</string>
+    <string name="share_result">Share result</string>
+    <string name="share_result_chooser">Share result via</string>
+    <string name="share_unavailable">No app available to share this result</string>
+
     <!-- Quick Game -->
     <string name="quick_game">Quick Game</string>
     <string name="quick_setup_title">Setup</string>

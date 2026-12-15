@@ -179,12 +179,21 @@ data class MvpVoteResponse(
 @Serializable
 data class PostGameStatus(
     val seasonRank: SeasonRankMovement? = null,
+    /** The game the status (and any season movement) describes, so the recap can refuse a stale line. */
+    val latestHistoryId: String? = null,
+    val scoreOne: Int? = null,
+    val scoreTwo: Int? = null,
 )
 
 @Serializable
 data class SeasonRankMovement(
     val seasonId: String = "",
+    val seasonName: String = "",
     val counted: Boolean = false,
+    /** RP this game paid the viewer (3/1/0); only meaningful when [counted]. */
+    val delta: Double = 0.0,
     val tierBefore: Int = 0,
     val tierAfter: Int = 0,
+    /** The viewer's shared Place in the Season after this game; 0 when unplaced. */
+    val place: Int = 0,
 )

@@ -192,7 +192,7 @@
 | Capability | Web | Android | Wear OS |
 |------------|:---:|:-------:|:-------:|
 | Share Link | ✅ | ✅ | ❌ |
-| Share Result | ✅ | ✅ | ❌ |
+| Share Result | ✅ | ✅ | ✅ |
 | Calendar Ics | ✅ | ✅ | ❌ |
 
 ### User Profile

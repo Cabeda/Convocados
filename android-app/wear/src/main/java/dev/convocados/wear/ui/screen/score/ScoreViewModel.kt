@@ -381,7 +381,7 @@ class ScoreViewModel @Inject constructor(
 
 private fun isTennisSport(sport: String?): Boolean = sport?.lowercase() in setOf("tennis", "tennis-singles", "tennis-doubles", "padel")
 
-private fun isStructuredTennisScore(sport: String?): Boolean = isTennisSport(sport)
+internal fun isStructuredTennisScore(sport: String?): Boolean = isTennisSport(sport)
 
 internal fun hasCompletedMatch(sets: List<SetScore>): Boolean =
     sets.isNotEmpty() && sets.all(::isCompletedSet)
