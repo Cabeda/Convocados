@@ -966,8 +966,10 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     };
     const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
     expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
-    expect(doctorStep?.env?.FACTORY_REVIEW_KEY, "doctor step binds the review signing key")
-      .toBe("${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}");
+    // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
+    // would make the doctor's separate-review-key check permanently green.
+    expect(doctorStep?.env?.FACTORY_REVIEW_KEY, "doctor step binds only the separate review signing key")
+      .toBe("${{ secrets.FACTORY_REVIEW_KEY }}");
     expect(doctorStep?.env?.FACTORY_BLOCKED_LABEL, "doctor step binds the blocked label").toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
     for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
       for (const step of job.steps ?? []) {
