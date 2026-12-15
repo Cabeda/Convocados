@@ -41,6 +41,7 @@ interface Group {
   faces: string[];
   record: string;
   balance: string;
+  inviteUrl: string;
 }
 
 interface Charge {
@@ -50,7 +51,8 @@ interface Charge {
   amount: number;
   group: string;
   note: string;
-  handle: string;
+  handleLabel: string;
+  handleValue: string;
   settled: boolean;
 }
 
@@ -117,6 +119,7 @@ const FIRST_GROUP: Group = {
   faces: ["Marta", "João", "Sam", "Alex", "Rui", "Inês", "Sofia"],
   record: "W2 · D1",
   balance: `You owe ${money(5)}`,
+  inviteUrl: inviteUrlFor("Tuesday 5-a-side"),
 };
 
 const THURSDAY_TEMPLATE: SheetTemplate = {
@@ -151,7 +154,8 @@ const FIRST_CHARGES: Charge[] = [
     amount: 5,
     group: "Tuesday 5-a-side",
     note: "Pitch split · Tue 16 Dec",
-    handle: "MB WAY · 912 345 678",
+    handleLabel: "MB WAY",
+    handleValue: "912 345 678",
     settled: false,
   },
   {
@@ -161,7 +165,8 @@ const FIRST_CHARGES: Charge[] = [
     amount: 5,
     group: "Tuesday 5-a-side",
     note: "Pitch split · Tue 9 Dec",
-    handle: "MB WAY · 933 456 789",
+    handleLabel: "MB WAY",
+    handleValue: "933 456 789",
     settled: false,
   },
 ];
@@ -185,11 +190,20 @@ function slugify(value: string): string {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "new-group";
 }
 
-function copyText(value: string): Promise<void> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    return navigator.clipboard.writeText(value).catch(() => undefined);
+function inviteUrlFor(name: string): string {
+  return `https://convocados.app/invite/${slugify(name)}`;
+}
+
+const MATCH_SUMMARY = "Reds 3–1 Blues · Tuesday 5-a-side · Player of the match: Marta Silva · https://convocados.app/events/tuesday-5s";
+
+async function copyText(value: string): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    return false;
   }
-  return Promise.resolve();
 }
 
 function groupFromTemplate(template: SheetTemplate, index: number): Group {
@@ -209,6 +223,7 @@ function groupFromTemplate(template: SheetTemplate, index: number): Group {
     faces: ["Sofia"],
     record: "New sheet",
     balance: template.cost ? `${money(Number.parseFloat(template.cost) || 0)} each` : "",
+    inviteUrl: inviteUrlFor(template.name),
   };
 }
 
@@ -623,15 +638,14 @@ function MatchPoster() {
 }
 
 function MatchScene({
-  groups, onOpenCreator, onOpenHome, onCopySummary,
+  groups, onOpenCreator, onOpenHome,
 }: {
   groups: Group[];
   onOpenCreator: (template: SheetTemplate) => void;
   onOpenHome: () => void;
-  onCopySummary: () => void;
 }) {
   const [shareOpen, setShareOpen] = useState(false);
-  const [summaryCopied, setSummaryCopied] = useState(false);
+  const [summaryCopy, setSummaryCopy] = useState<"idle" | "copied" | "failed">("idle");
   const hasThursday = groups.some((group) => group.name === THURSDAY_TEMPLATE.name);
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1.55fr) minmax(280px, 1fr)" }, gap: 3, alignItems: "start" }}>
@@ -661,7 +675,7 @@ function MatchScene({
                 <Typography sx={typo.label}>Marta Silva · player of the match</Typography>
                 <Typography sx={typo.fine} color="text.secondary">2 goals · +3 points this season</Typography>
               </Box>
-              <Button variant="contained" startIcon={<ShareIcon />} onClick={() => { setSummaryCopied(false); setShareOpen(true); }}>Share match card</Button>
+              <Button variant="contained" startIcon={<ShareIcon />} onClick={() => { setSummaryCopy("idle"); setShareOpen(true); }}>Share match card</Button>
             </Box>
           </Box>
         </Sheet>
@@ -689,20 +703,25 @@ function MatchScene({
         <NoteItem>Copy the card summary or open WhatsApp share from the dialog.</NoteItem>
         <NoteItem>Press <strong>Start Thursday padel&apos;s sheet</strong> at the peak moment to see the same pre-filled flow from Home.</NoteItem>
       </PrototypeNote>
-      <Dialog open={shareOpen} onClose={() => setShareOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+      <Dialog open={shareOpen} onClose={() => setShareOpen(false)} maxWidth="xs" fullWidth aria-labelledby="match-card-title">
+        <DialogTitle id="match-card-title" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
           <span>Match card</span>
           <IconButton aria-label="Close match card" onClick={() => setShareOpen(false)}><CloseIcon /></IconButton>
         </DialogTitle>
         <DialogContent sx={{ pb: 1 }}>
           <MatchPoster />
-          {summaryCopied && <Typography role="status" sx={{ ...typo.fine, color: "primary.main", textAlign: "center", mt: 1.5 }}>Card summary copied.</Typography>}
+          {summaryCopy === "copied" && <Typography role="status" sx={{ ...typo.fine, color: "primary.main", textAlign: "center", mt: 1.5 }}>Card summary copied.</Typography>}
+          {summaryCopy === "failed" && (
+            <Typography role="status" sx={{ ...typo.fine, color: "error.main", mt: 1.5, textAlign: "center", overflowWrap: "anywhere" }}>
+              Clipboard blocked — copy this summary manually: {MATCH_SUMMARY}
+            </Typography>
+          )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5, flexWrap: "wrap", gap: 1 }}>
           <Button
             variant="contained"
             startIcon={<ContentCopyIcon />}
-            onClick={() => { onCopySummary(); setSummaryCopied(true); }}
+            onClick={() => { void copyText(MATCH_SUMMARY).then((ok) => setSummaryCopy(ok ? "copied" : "failed")); }}
           >
             Copy summary
           </Button>
@@ -722,12 +741,11 @@ function MatchScene({
 }
 
 function MoneyScene({
-  charges, onToggleSettled, onCopyHandle, onCopyNotice,
+  charges, onToggleSettled, onCopyHandle,
 }: {
   charges: Charge[];
   onToggleSettled: (id: string) => void;
-  onCopyHandle: (handle: string) => void;
-  onCopyNotice: (message: string) => void;
+  onCopyHandle: (charge: Charge) => void;
 }) {
   const pendingOwe = charges.filter((charge) => !charge.settled && charge.kind === "owe").reduce((sum, charge) => sum + charge.amount, 0);
   const pendingOwed = charges.filter((charge) => !charge.settled && charge.kind === "owed").reduce((sum, charge) => sum + charge.amount, 0);
@@ -768,7 +786,7 @@ function MoneyScene({
                         {charge.kind === "owe" ? `You owe ${charge.name} ${money(charge.amount)}` : `${charge.name} owes you ${money(charge.amount)}`}
                       </Typography>
                       <Typography sx={typo.fine} color="text.secondary">{charge.note} · {charge.group}</Typography>
-                      <Typography sx={typo.fine} color="text.secondary">{charge.handle}</Typography>
+                      <Typography sx={typo.fine} color="text.secondary">{charge.handleLabel} · {charge.handleValue}</Typography>
                     </Box>
                     <Stamp tone={charge.settled ? "green" : charge.kind === "owe" ? "clay" : "green"}>
                       {charge.settled ? "Settled" : charge.kind === "owe" ? "To pay" : "To receive"}
@@ -780,8 +798,8 @@ function MoneyScene({
                         <Button variant="contained" size="small" startIcon={<CheckIcon />} onClick={() => onToggleSettled(charge.id)}>
                           {charge.kind === "owe" ? "Mark as paid" : "Mark as received"}
                         </Button>
-                        <Button variant="outlined" size="small" startIcon={<ContentCopyIcon />} onClick={() => { onCopyHandle(charge.handle); onCopyNotice(`${charge.handle.split("·")[0].trim()} details copied`); }}>
-                          Copy {charge.handle.split("·")[0].trim()}
+                        <Button variant="outlined" size="small" startIcon={<ContentCopyIcon />} onClick={() => onCopyHandle(charge)}>
+                          Copy {charge.handleLabel}
                         </Button>
                       </>
                     ) : (
@@ -823,8 +841,8 @@ function CreateGroupDialog({
   const [fields, setFields] = useState<SheetTemplate>({ ...template });
   const [step, setStep] = useState<"form" | "created">("form");
   const [createdName, setCreatedName] = useState("");
-  const [copied, setCopied] = useState(false);
-  const inviteUrl = `https://convocados.app/invite/${slugify(createdName || fields.name)}`;
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const inviteUrl = inviteUrlFor(createdName || fields.name);
   const update = (key: keyof SheetTemplate, value: string) => setFields((previous) => ({ ...previous, [key]: value }));
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -834,9 +852,9 @@ function CreateGroupDialog({
     setStep("created");
   };
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs" aria-labelledby="create-sheet-title">
       <form onSubmit={submit}>
-        <DialogTitle sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1 }}>
+        <DialogTitle id="create-sheet-title" sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1 }}>
           <Box>
             {step === "form" ? (
               <>
@@ -880,15 +898,20 @@ function CreateGroupDialog({
               <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1.5, p: 1.5, bgcolor: "action.hover", wordBreak: "break-all" }}>
                 <Typography sx={{ ...typo.fine, fontFamily: "monospace" }}>{inviteUrl}</Typography>
               </Box>
-              {copied && <Typography role="status" sx={typo.fine} color="primary.main">Invite link copied.</Typography>}
+              {copyState === "copied" && <Typography role="status" sx={typo.fine} color="primary.main">Invite link copied.</Typography>}
+              {copyState === "failed" && (
+                <Typography role="status" sx={typo.fine} color="error.main">
+                  Clipboard blocked — select the link above and copy it manually.
+                </Typography>
+              )}
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 2.5, flexWrap: "wrap", gap: 1 }}>
               <Button
                 variant="outlined"
                 startIcon={<ContentCopyIcon />}
-                onClick={() => { void copyText(inviteUrl); setCopied(true); }}
+                onClick={() => { void copyText(inviteUrl).then((ok) => setCopyState(ok ? "copied" : "failed")); }}
               >
-                {copied ? "Copied" : "Copy invite link"}
+                {copyState === "copied" ? "Copied" : "Copy invite link"}
               </Button>
               <Button variant="contained" onClick={onOpenWeek}>
                 {source === "match" ? "See your week" : "See it on your week"}
@@ -934,12 +957,15 @@ function PrototypeExperience() {
   };
 
   const copyInvite = (group: Group) => {
-    void copyText(`https://convocados.app/invite/${group.id}`);
-    setNotice(`Invite link for ${group.name} copied`);
+    void copyText(group.inviteUrl).then((ok) => {
+      setNotice(ok ? `Invite link for ${group.name} copied` : `Clipboard blocked — copy this link manually: ${group.inviteUrl}`);
+    });
   };
 
-  const copyMatchSummary = () => {
-    void copyText("Reds 3–1 Blues · Tuesday 5-a-side · Player of the match: Marta Silva · https://convocados.app/events/tuesday-5s");
+  const copyHandle = (charge: Charge) => {
+    void copyText(charge.handleValue).then((ok) => {
+      setNotice(ok ? `${charge.handleLabel} details copied` : `Clipboard blocked — copy this ${charge.handleLabel} number manually: ${charge.handleValue}`);
+    });
   };
 
   const toggleSettled = (id: string) => {
@@ -974,8 +1000,10 @@ function PrototypeExperience() {
           {SCENES.map((item) => (
             <Button
               key={item.id}
+              id={`story-tab-${item.id}`}
               role="tab"
               aria-selected={scene === item.id}
+              aria-controls="story-panel"
               variant={scene === item.id ? "contained" : "text"}
               size="small"
               onClick={() => { setScene(item.id); setNotice(""); }}
@@ -997,12 +1025,12 @@ function PrototypeExperience() {
           </Typography>
         </Box>
         {notice && (
-          <Box role="status" aria-live="polite" sx={{ mb: 2, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, border: 1, borderColor: "divider", borderRadius: 1.5, px: 1.5, py: 1, bgcolor: alpha(theme.palette.primary.main, mode === "dark" ? 0.16 : 0.07) }}>
+          <Box role="status" aria-live="polite" sx={{ mb: 2, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, border: 1, borderColor: "divider", borderRadius: 1.5, px: 1.5, py: 1, bgcolor: alpha(theme.palette.primary.main, mode === "dark" ? 0.16 : 0.07), overflowWrap: "anywhere" }}>
             <Typography sx={typo.fine}>{notice}</Typography>
             <IconButton size="small" aria-label="Dismiss notice" onClick={() => setNotice("")}><CloseIcon fontSize="small" /></IconButton>
           </Box>
         )}
-        <Box role="tabpanel" aria-label={currentScene.shortLabel}>
+        <Box id="story-panel" role="tabpanel" aria-labelledby={`story-tab-${scene}`} aria-label={currentScene.shortLabel}>
           {scene === "invite" && (
             <InviteScene
               status={inviteStatus}
@@ -1027,15 +1055,13 @@ function PrototypeExperience() {
               groups={groups}
               onOpenCreator={(template) => openCreator(template, "match")}
               onOpenHome={() => setScene("home")}
-              onCopySummary={copyMatchSummary}
             />
           )}
           {scene === "money" && (
             <MoneyScene
               charges={charges}
               onToggleSettled={toggleSettled}
-              onCopyHandle={(handle) => void copyText(handle)}
-              onCopyNotice={setNotice}
+              onCopyHandle={copyHandle}
             />
           )}
         </Box>
