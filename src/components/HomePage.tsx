@@ -43,6 +43,7 @@ const HIGH_INTENT_HOURS = 48;
 /** GET /api/me/home — the signed-in Home feed (ADR 0041). */
 interface UpNextGame {
   id: string;
+  currentGameId: string | null;
   title: string;
   location: string;
   dateTime: string;

@@ -359,6 +359,7 @@ data class UpNextGame(
     val isRecurring: Boolean = false,
     val recurrenceRule: String? = null,
     val status: String = "upcoming",
+    val currentGameId: String? = null,
 )
 
 /** ADR 0041: a "Needs you" item the viewer should act on. */

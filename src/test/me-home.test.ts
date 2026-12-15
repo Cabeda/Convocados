@@ -113,6 +113,38 @@ describe("GET /api/me/home", () => {
     expect(Array.isArray(body.actions)).toBe(true);
   });
 
+  it("exposes currentGameId per upNext item, null when the event has no current game", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const withGame = await seedEvent({ title: "With Game", ownerId: user.id, dateTime: new Date(Date.now() + DAY), status: "upcoming" });
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: withGame.id } });
+    await seedEvent({ title: "No Game", ownerId: user.id, dateTime: new Date(Date.now() + 2 * DAY) });
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.upNext.map((g: { title: string }) => g.title)).toEqual(["With Game", "No Game"]);
+    expect(body.upNext[0]).toHaveProperty("currentGameId");
+    expect(body.upNext[0].currentGameId).toBe(game.id);
+    expect(body.upNext[0].status).toBe("upcoming");
+    expect(body.upNext[0].playerCount).toBe(0);
+    expect(body.upNext[1]).toHaveProperty("currentGameId");
+    expect(body.upNext[1].currentGameId).toBeNull();
+  });
+
+  it("dedupes an event the user owns, plays and admins into one upNext item carrying currentGameId", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({ title: "Every Hat", ownerId: user.id, dateTime: new Date(Date.now() + DAY), status: "upcoming" });
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    await prisma.eventAdmin.create({ data: { eventId: event.id, userId: user.id } });
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext).toHaveLength(1);
+    expect(body.upNext[0].title).toBe("Every Hat");
+    expect(body.upNext[0].currentGameId).toBe(game.id);
+  });
+
   it("includes events the user plays (EventPlayer.userId) and admins", async () => {
     const user = await seedUser();
     authAs(user.id);
@@ -142,7 +174,7 @@ describe("GET /api/me/home", () => {
     authAs(user.id);
     await seedEvent({ title: "Later", ownerId: user.id, dateTime: new Date(Date.now() + 3 * DAY) });
     await seedEvent({ title: "Sooner", ownerId: user.id, dateTime: new Date(Date.now() + DAY) });
-    await seedEvent({
+    const live = await seedEvent({
       title: "Live",
       ownerId: user.id,
       dateTime: new Date(Date.now() - 10 * 60 * 1000),
@@ -150,10 +182,12 @@ describe("GET /api/me/home", () => {
       // kickoff + duration, not from a seeded "in_progress".
       status: "upcoming",
     });
+    const liveGame = await prisma.game.findFirstOrThrow({ where: { eventId: live.id } });
     const res = await GET(ctx());
     const body = await res.json();
     expect(body.upNext.map((g: { title: string }) => g.title)).toEqual(["Live", "Sooner", "Later"]);
     expect(body.upNext[0].status).toBe("in_progress");
+    expect(body.upNext[0].currentGameId).toBe(liveGame.id);
   });
 
   it("records a game as played after kickoff + duration, even with no score", async () => {

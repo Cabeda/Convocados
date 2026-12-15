@@ -36,6 +36,7 @@ const upNextSelect = {
 
 interface UpNextEvent {
   id: string;
+  currentGameId: string | null;
   title: string;
   location: string;
   dateTime: string;
@@ -128,6 +129,7 @@ export const GET: APIRoute = async ({ request }) => {
   const upNext: UpNextEvent[] = await Promise.all(
     merged.map(async ({ row, phase }) => ({
       id: row.id,
+      currentGameId: row.currentGameId,
       title: row.title,
       location: row.location,
       dateTime: row.dateTime.toISOString(),

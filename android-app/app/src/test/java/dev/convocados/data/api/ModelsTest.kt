@@ -186,6 +186,22 @@ class ModelsTest {
     }
 
     @Test
+    fun `decodes currentGameId on an upNext game`() {
+        val game = json.decodeFromString<UpNextGame>(
+            """{"id":"ev1","title":"Sunday","dateTime":"2026-08-01T19:00:00Z","maxPlayers":10,"playerCount":6,"currentGameId":"game-1","status":"upcoming"}"""
+        )
+        assertEquals("game-1", game.currentGameId)
+    }
+
+    @Test
+    fun `defaults currentGameId to null on an upNext game from an older server`() {
+        val game = json.decodeFromString<UpNextGame>(
+            """{"id":"ev1","title":"Sunday","dateTime":"2026-08-01T19:00:00Z","maxPlayers":10,"playerCount":6}"""
+        )
+        assertNull(game.currentGameId)
+    }
+
+    @Test
     fun `defaults rankStanding viewerPaymentSettled and score fields when absent`() {
         val status = json.decodeFromString<PostGameStatus>("""{"gameEnded":true}""")
         assertNull(status.rankStanding)

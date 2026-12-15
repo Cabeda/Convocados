@@ -24,6 +24,7 @@ const now = Date.now();
 const upNext = [
   {
     id: "evt-play-1",
+    currentGameId: "game-play-1",
     title: "Sunday Football",
     location: "Central Park",
     dateTime: new Date(now + 1 * DAY).toISOString(),
@@ -36,6 +37,7 @@ const upNext = [
   },
   {
     id: "evt-play-2",
+    currentGameId: null,
     title: "Midweek Football",
     location: "Riverside",
     dateTime: new Date(now + 2 * DAY).toISOString(),
@@ -164,7 +166,7 @@ afterEach(() => cleanup());
 describe("FeaturedGameCard live date", () => {
   const t = (key: string) => key;
   const base = {
-    id: "evt-live-1", title: "Weekly Run", location: "Park", timezone: "UTC",
+    id: "evt-live-1", currentGameId: "game-live-1", title: "Weekly Run", location: "Park", timezone: "UTC",
     sport: "football-5v5", maxPlayers: 10, playerCount: 5, isRecurring: true,
     recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1 }),
   };
