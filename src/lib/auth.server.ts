@@ -1,5 +1,6 @@
 
-import { betterAuth } from "better-auth";
+import { betterAuth, APIError } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { jwt } from "better-auth/plugins";
@@ -80,6 +81,65 @@ export async function ensureTrustedClientInDB() {
   });
 }
 
+/**
+ * Native-token revocation (#2324). The Android apps sign in through
+ * mobile-native / mobile-callback and hold OauthRefreshToken /
+ * OauthAccessToken rows under the mobile client — no Session row of
+ * their own — so Better Auth's session revocation deletes nothing of
+ * theirs: a lost phone kept exchanging its refresh token after the
+ * user tapped "sign out of other devices". Deleting the rows is the
+ * one revocation both refresh paths honour (mobile-native refresh
+ * finds no row; the oauth-provider token endpoint the watch refreshes
+ * through rejects it), and it also ends the 1-hour access tokens at
+ * once instead of at expiry. Scoped to the mobile client so other
+ * OAuth clients (MCP connectors) are untouched.
+ *
+ * `preserveSessionId` keeps tokens issued under the acting session
+ * where a link exists. Tokens minted today carry no sessionId, so on
+ * the web-initiated paths the acting device is the browser and every
+ * native token is an "other device" token. The keep/drop split is
+ * done in JS, not a Prisma `not` filter: on a nullable column SQL
+ * `!=` silently drops the NULL rows that are exactly the lost-phone
+ * tokens this exists to revoke.
+ */
+const MOBILE_CLIENT_ID = "convocados-mobile-app";
+
+async function revokeNativeTokensForUser(
+  userId: string,
+  preserveSessionId: string | null,
+): Promise<void> {
+  const isPreserved = (sessionId: string | null) =>
+    preserveSessionId !== null && sessionId === preserveSessionId;
+
+  const refreshTokens = await prisma.oauthRefreshToken.findMany({
+    where: { userId, clientId: MOBILE_CLIENT_ID },
+    select: { id: true, sessionId: true },
+  });
+  const preservedRefreshIds = refreshTokens
+    .filter((t) => isPreserved(t.sessionId))
+    .map((t) => t.id);
+  const doomedRefreshIds = refreshTokens
+    .filter((t) => !isPreserved(t.sessionId))
+    .map((t) => t.id);
+
+  const accessTokens = await prisma.oauthAccessToken.findMany({
+    where: { userId, clientId: MOBILE_CLIENT_ID },
+    select: { id: true, sessionId: true, refreshId: true },
+  });
+  const doomedAccessIds = accessTokens
+    .filter(
+      (a) =>
+        !isPreserved(a.sessionId) &&
+        !(a.refreshId !== null && preservedRefreshIds.includes(a.refreshId)),
+    )
+    .map((a) => a.id);
+
+  await prisma.$transaction([
+    prisma.oauthAccessToken.deleteMany({ where: { id: { in: doomedAccessIds } } }),
+    prisma.oauthRefreshToken.deleteMany({ where: { id: { in: doomedRefreshIds } } }),
+  ]);
+}
+
 export const auth = betterAuth({
   baseURL: baseUrl,
   database: prismaAdapter(prisma, { provider: "sqlite" }),
@@ -146,6 +206,46 @@ export const auth = betterAuth({
         },
       },
     },
+  },
+  // After a successful web revocation, revoke the native tokens Better
+  // Auth's Session-row deletions cannot reach (#2324). `hooks.after` is
+  // the one seam HTTP (auth.handler) and auth.api.* both dispatch
+  // through, so every caller of these endpoints is covered once.
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      try {
+        const path = ctx.path;
+        const body = (ctx.body ?? {}) as { revokeOtherSessions?: unknown };
+        const isRevokeOtherSessions = path === "/revoke-other-sessions";
+        const isPasswordChangeRevoke =
+          path === "/change-password" && body.revokeOtherSessions === true;
+        const isRevokeSessions = path === "/revoke-sessions";
+        if (!isRevokeOtherSessions && !isPasswordChangeRevoke && !isRevokeSessions) return;
+
+        const actx = ctx.context as unknown as {
+          returned?: unknown;
+          session?: { session?: { id?: string }; user?: { id?: string } } | null;
+        };
+        // After hooks also run when the endpoint threw (wrong current
+        // password, no session): only a successful dispatch may revoke.
+        if (actx.returned instanceof APIError) return;
+        const userId = actx.session?.user?.id;
+        if (!userId) return;
+
+        // revoke-other-sessions keeps the acting session, so tokens
+        // linked to it stay. Password change rotates the acting session
+        // out and revoke-sessions deletes it, so no pre-existing native
+        // token is preserved on those paths.
+        const preserveSessionId = isRevokeOtherSessions
+          ? (actx.session?.session?.id ?? null)
+          : null;
+        await revokeNativeTokensForUser(userId, preserveSessionId);
+      } catch (err) {
+        // Never turn a successful password change / revocation into a
+        // 500 because the native sweep failed; log it loudly instead.
+        console.error("[native token revocation]", err);
+      }
+    }),
   },
   // Better Auth keys rate limits (and session IP tracking) on the client IP.
   // Behind Fly's edge proxy the verified address arrives in `Fly-Client-IP`,

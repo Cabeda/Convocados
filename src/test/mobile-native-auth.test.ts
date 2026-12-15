@@ -473,6 +473,51 @@ describe("POST /api/auth/mobile-native — refresh", () => {
     const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
     expect(res.status).toBe(401);
   });
+
+  // #2324: a token the oauth-provider revoked by stamping `revoked`
+  // (instead of deleting the row) must not rotate into a fresh token.
+  it("rejects a refresh token stamped revoked", async () => {
+    const user = await prisma.user.create({
+      data: { id: "u-refresh-revoked", email: "revoked@example.com", name: "Revoked User", emailVerified: true, createdAt: new Date(), updatedAt: new Date() },
+    });
+    const refreshToken = randomBytes(32).toString("hex");
+    await prisma.oauthRefreshToken.create({
+      data: {
+        id: randomUUID(),
+        token: refreshToken,
+        userId: user.id,
+        clientId: "convocados-mobile-app",
+        scopes: "openid",
+        expiresAt: new Date(Date.now() + 30 * 86400_000),
+        revoked: new Date(),
+      },
+    });
+
+    const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
+    expect(res.status).toBe(401);
+    // No rotation happened: the revoked row was not exchanged for a live one.
+    expect(await prisma.oauthRefreshToken.count({ where: { userId: user.id, revoked: null } })).toBe(0);
+  });
+
+  it("rejects an expired refresh token", async () => {
+    const user = await prisma.user.create({
+      data: { id: "u-refresh-expired", email: "expired@example.com", name: "Expired User", emailVerified: true, createdAt: new Date(), updatedAt: new Date() },
+    });
+    const refreshToken = randomBytes(32).toString("hex");
+    await prisma.oauthRefreshToken.create({
+      data: {
+        id: randomUUID(),
+        token: refreshToken,
+        userId: user.id,
+        clientId: "convocados-mobile-app",
+        scopes: "openid",
+        expiresAt: new Date(Date.now() - 1000),
+      },
+    });
+
+    const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
+    expect(res.status).toBe(401);
+  });
 });
 
 describe("POST /api/auth/mobile-native — google-link (ADR 0040)", () => {

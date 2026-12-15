@@ -13,8 +13,13 @@ import crypto from "node:crypto";
 
 const MOBILE_CLIENT_ID = "convocados-mobile-app";
 
-/** Issue OAuth tokens for a user. Shared by all auth methods. */
-async function issueTokens(userId: string) {
+/**
+ * Issue OAuth tokens for a user. Shared by all auth methods.
+ * `sessionId` carries a pre-existing session link across refresh
+ * rotation (#2324) so the revocation sweep can still tell the acting
+ * device's tokens from other devices'; fresh sign-ins mint none.
+ */
+async function issueTokens(userId: string, sessionId: string | null = null) {
   const accessToken = crypto.randomBytes(32).toString("hex");
   const refreshToken = crypto.randomBytes(32).toString("hex");
   const expiresIn = 3600; // 1 hour
@@ -25,6 +30,7 @@ async function issueTokens(userId: string) {
       token: refreshToken,
       userId,
       clientId: MOBILE_CLIENT_ID,
+      sessionId,
       scopes: "openid profile email offline_access read:events write:events manage:players read:ratings read:history manage:teams manage:push",
       expiresAt: new Date(Date.now() + 30 * 86400_000), // 30 days
     },
@@ -37,6 +43,7 @@ async function issueTokens(userId: string) {
       expiresAt: new Date(Date.now() + expiresIn * 1000),
       userId,
       clientId: MOBILE_CLIENT_ID,
+      sessionId,
       refreshId: refreshRecord.id,
       scopes: "openid profile email offline_access read:events write:events manage:players read:ratings read:history manage:teams manage:push",
     },
@@ -400,7 +407,17 @@ async function handleRefresh(body: Record<string, unknown>) {
     where: { token: refreshToken, clientId: MOBILE_CLIENT_ID },
   });
 
-  if (!record || !record.userId || (record.expiresAt && record.expiresAt <= new Date())) {
+  // `revoked` is honoured here (#2324): the oauth-provider stamps it
+  // instead of deleting, and a revoked token must not rotate into a
+  // fresh 30-day token. Tokens revoked from the web are deleted
+  // outright by revokeNativeTokensForUser, so they arrive here as
+  // not-found and take the same 401.
+  if (
+    !record ||
+    !record.userId ||
+    record.revoked ||
+    (record.expiresAt && record.expiresAt <= new Date())
+  ) {
     return Response.json(
       { error: "Invalid or expired refresh token" },
       { status: 401 },
@@ -410,7 +427,7 @@ async function handleRefresh(body: Record<string, unknown>) {
   // Rotate: invalidate the used refresh token so it can't be replayed.
   await prisma.oauthRefreshToken.delete({ where: { id: record.id } });
 
-  return issueTokens(record.userId);
+  return issueTokens(record.userId, record.sessionId);
 }
 
 export const POST: APIRoute = async ({ request }) => {
