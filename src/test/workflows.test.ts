@@ -856,7 +856,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     if (existsSync(marker)) expect(readFileSync(marker, "utf8")).toBe(PIN_TAG);
   });
 
-  it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", () => {
+  it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", async () => {
     // The runtime reads deployment configuration from env with code defaults,
     // so an unbound variable silently falls back instead of failing — the
     // deliver steps ran for releases with FACTORY_RUNTIME_SHA bound nowhere,
@@ -869,10 +869,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "deliver.ts": ["FACTORY_RUNTIME_SHA", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"],
       "blocked-nudge.ts": ["FACTORY_BLOCKED_LABEL"],
       "backlog-report.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
-      "attempt.ts": ["FACTORY_BLOCKED_LABEL"],
+      "attempt.ts": ["FACTORY_BLOCKED_LABEL", "FACTORY_ATTEMPTS_PER_TASK"],
+      "issue-attempt.ts": ["FACTORY_ATTEMPTS_PER_TASK", "FACTORY_ISSUES_PER_DAY"],
       "factory-merge-run.ts": ["FACTORY_BLOCKED_LABEL"],
       "automerge-run.ts": ["FACTORY_BLOCKED_LABEL"],
-      "next-fix.ts": ["FACTORY_BLOCKED_LABEL"],
+      "next-fix.ts": ["FACTORY_BLOCKED_LABEL", "FACTORY_ATTEMPTS_PER_TASK"],
       "next-issue.ts": ["FACTORY_BLOCKED_LABEL"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
@@ -916,7 +917,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(22);
+    expect(checked, "the parity scan matched the expected step population").toBe(23);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
@@ -975,6 +976,16 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(String(gateStep?.run ?? ""), "preflight gives the owner an actionable message").toContain("FACTORY_PAT secret with repository administration read");
     expect(setupDoc.jobs.doctor.steps.indexOf(gateStep!), "owner-token preflight runs before doctor")
       .toBeLessThan(setupDoc.jobs.doctor.steps.indexOf(doctorStep!));
+    const { spawnSync } = await import("node:child_process");
+    const runGate = (token: string) => spawnSync("bash", ["-e", "-c", String(gateStep?.run ?? "")], {
+      encoding: "utf8", env: { ...process.env, OWNER_TOKEN: token },
+    });
+    const missingToken = runGate("");
+    expect(missingToken.status, "empty OWNER_TOKEN fails the preflight").not.toBe(0);
+    expect(missingToken.stdout + missingToken.stderr).toContain("FACTORY_PAT secret with repository administration read");
+    const withToken = runGate("x");
+    expect(withToken.status, "a present OWNER_TOKEN passes the preflight").toBe(0);
+    expect(withToken.stdout.trim()).toBe("");
     expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
     // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
     // would make the doctor's separate-review-key check permanently green.

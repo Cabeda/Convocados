@@ -184,8 +184,10 @@ describe("setup validation", () => {
       writeFileSync(join(dir, "gh"), `#!${process.execPath}
 const args = process.argv.slice(2);
 const all = args.join(" ");
-if (all.includes("/rules/branches/")) process.stdout.write(${JSON.stringify(rulesJson)});
-else if (all.includes("/labels")) {
+if (all.includes("/rules/branches/")) {
+  const expected = process.env.EXPECTED_BRANCH;
+  process.stdout.write(expected && !all.includes("/rules/branches/" + expected) ? "[]" : ${JSON.stringify(rulesJson)});
+} else if (all.includes("/labels")) {
   // Labels only come back when the caller paginates, like real multi-page repos.
   process.stdout.write(args.includes("--paginate") && args.includes("--slurp") ? ${JSON.stringify(labelJson)} : "[]");
 } else process.stdout.write("[]");
@@ -262,7 +264,10 @@ else if (all.includes("/labels")) {
         ] } },
       ];
       const result = await runDoctor(
-        { FACTORY_CONFIG: configPath, FACTORY_REVIEW_KEY: "k".repeat(40) },
+        {
+          FACTORY_CONFIG: configPath, FACTORY_REVIEW_KEY: "k".repeat(40),
+          DEFAULT_BRANCH: "release/next", EXPECTED_BRANCH: "release%2Fnext",
+        },
         ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"],
         rules,
       );

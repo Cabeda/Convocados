@@ -185,6 +185,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
+          FACTORY_ISSUES_PER_DAY: ${{ vars.FACTORY_ISSUES_PER_DAY }}
         run: |
           output="$(node scripts/factory/issue-attempt.ts)"
           if [ -n "$output" ]; then

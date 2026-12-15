@@ -1195,6 +1195,24 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("does not treat an old writer unblocked ack as a resume for a newer hold", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:resume-pending"],
+      presetEvents: [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }],
+      extraComments: [{
+        body: "<!-- factory:unblocked:44 -->\nOld ack.", login: "github-actions[bot]", created_at: "2026-12-05T09:00:00Z",
+      }],
+    });
+    try {
+      expect(f.run("7", "pending")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual(["factory:resume-pending"]);
+      expect(f.run("7")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual([]);
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {

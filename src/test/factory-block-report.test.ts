@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedByMarker, blockKind, blockNotice, latestBlockedBy, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
+import { blockedByMarker, blockKind, blockNotice, failureFingerprint, latestBlockedBy, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
 
 const question = JSON.stringify({ question: "Keep the opt-in default off?", recommendation: "Yes, preserve existing behavior." });
 
@@ -53,6 +53,12 @@ describe("blocked work does not imply a missing owner decision", () => {
     expect(blockNotice("technical", "Cabeda", undefined, "head abc1234")).toContain("head abc1234");
     expect(blockNotice("technical", "Cabeda")).not.toContain("State when this hold was posted");
   });
+  it("normalises run URLs and delivery suffixes before fingerprinting failures", () => {
+    expect(failureFingerprint("x https://a/runs/1")).toBe(failureFingerprint("x https://b/runs/2"));
+    expect(failureFingerprint("branch factory/59-x-delivery-111 failed")).toBe(failureFingerprint("branch factory/59-x-delivery-222 failed"));
+    expect(failureFingerprint("same message")).not.toBe(failureFingerprint("different message"));
+  });
+
   it("parks a Change on a named blocker Issue and reads the latest one back", () => {
     expect(blockedByMarker(2244)).toBe("<!-- factory:blocked-by:#2244 -->");
     expect(latestBlockedBy(["nothing here", blockedByMarker(9), `again ${blockedByMarker(12)}`])).toBe(12);

@@ -119,6 +119,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: node scripts/factory/next-fix.ts
 
   # Event -> round. Turns the three events that carry a reason for a round into a
@@ -231,6 +232,7 @@ jobs:
           # The picker verifies the Reviewer's signature.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_PR: ${{ inputs.pr }}
           KICKED: ${{ inputs.kick }}
@@ -278,6 +280,7 @@ jobs:
           PR: ${{ steps.resolve.outputs.pr }}
           FACTORY_ATTEMPT_REASON: ${{ steps.resolve.outputs.reason }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: |
           set -euo pipefail
           if ! node scripts/factory/attempt.ts "$PR" review; then
@@ -553,6 +556,7 @@ jobs:
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: |
           set -euo pipefail
           set +e
