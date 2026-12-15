@@ -15,12 +15,17 @@ describe("owner decisions run outside advisory housekeeping", () => {
     strategy?: { "fail-fast"?: boolean; "max-parallel"?: number; matrix?: { issue?: string } };
     steps: Array<{ id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> }>;
   };
-  const workflow = () => parse(readFileSync(path.join(root, ".github/workflows/factory-decisions.yml"), "utf8")) as { on: Record<string, { types?: string[] }>; jobs: Record<string, Job> };
+  const workflow = () => parse(readFileSync(path.join(root, ".github/workflows/factory-decisions.yml"), "utf8")) as {
+    on: { issue_comment: { types?: string[] }; pull_request_target: { types?: string[] }; issues: { types?: string[] }; schedule?: Array<{ cron: string }> };
+    jobs: Record<string, Job>;
+  };
 
   it("uses the resolved target lock for both event and sweep paths, without an agent", () => {
     const doc = workflow();
     expect(doc.on.issue_comment.types).toEqual(["created"]);
     expect(doc.on.pull_request_target.types).toEqual(["labeled"]);
+    expect(doc.on.issues.types).toEqual(["labeled"]);
+    expect(doc.on.schedule?.[0]?.cron).toBe("2,17,32,47 * * * *");
     expect(doc.jobs.decide.needs).toBe("pick");
     expect(doc.jobs.decide.concurrency?.group).toContain("matrix.issue");
     expect(JSON.stringify(doc.jobs)).not.toMatch(/opencode|prisma|pnpm/);

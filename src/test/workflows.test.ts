@@ -965,8 +965,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // Doctor needs the branch and review signing key before the label check
     // can run: without them the setup check dies on missing context first.
     const setupDoc = parse(readFileSync(join(workflowsDir, "factory-setup.yml"), "utf8")) as unknown as {
-      jobs: { doctor: { steps: Array<{ name?: string; run?: string; if?: string; uses?: string; with?: Record<string, string>; env?: Record<string, unknown> }> } };
+      jobs: { doctor: { strategy?: { matrix?: { role?: string[] } }; steps: Array<{ name?: string; run?: string; if?: string; uses?: string; with?: Record<string, string>; env?: Record<string, unknown> }> } };
     };
+    const factoryRoles = Object.keys((parse(readFileSync(join(repoRoot, "factory.yaml"), "utf8")) as { roles?: Record<string, unknown> }).roles ?? {});
+    expect(setupDoc.jobs.doctor.strategy?.matrix?.role?.slice().sort(), "doctor matrix covers every configured role")
+      .toEqual(factoryRoles.slice().sort());
     const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
     expect(doctorStep?.if, "doctor runs only for the reviewer role").toBe("matrix.role == 'reviewer'");
     expect(doctorStep?.env?.GH_TOKEN, "doctor uses the owner token for rules read").toBe("${{ secrets.FACTORY_PAT }}");

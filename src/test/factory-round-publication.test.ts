@@ -1021,6 +1021,9 @@ if (args[0] === "pr" && args[1] === "view") {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stderr).toContain("The round did not finish; its bundle stays an artifact.");
       expect(readFileSync(log, "utf8")).toBe("");
+      expect(start, "guard precedes body publication and push").toBeLessThan(run.indexOf("round-publication.ts publish-body"));
+      expect(start).toBeLessThan(run.indexOf('git fetch "$HANDOFF_DIR/round.bundle"'));
+      expect(start).toBeLessThan(run.indexOf('git push origin "$BRANCH"'));
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
@@ -1038,6 +1041,37 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(calls).toHaveLength(2);
     expect(calls[1]).toEqual(["gh", "pr", "edit", "11", "--repo", target.repository, "--body-file", path.join(dir, "pr-body.md")]);
     expect(calls.some(call => call.includes("--add-label"))).toBe(false);
+  });
+  it("pins push job wiring, package expressions, recheck wiring and step env", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const squeeze = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
+    const push = workflow.jobs.push;
+    expect(squeeze(push.if)).toBe("always() && needs.ledger.outputs.run == 'true'");
+    expect(push.outputs?.recheck).toBe("${{ steps.publish.outputs.recheck }}");
+    expect(workflow.jobs.recheck.if).toBe("needs.push.outputs.recheck == 'true'");
+    const publish = push.steps.find((step: { id?: string }) => step.id === "publish");
+    expect(publish.env).toEqual({
+      GH_TOKEN: "${{ steps.push-token.outputs.token }}",
+      PR: "${{ needs.ledger.outputs.pr }}",
+      BRANCH: "${{ needs.ledger.outputs.branch }}",
+      HANDOFF_DIR: ".factory-handoff",
+      ROUND_RESULT: "${{ needs.round.result }}",
+      REPAIR_STATE: "${{ needs.ledger.outputs.state }}",
+      FACTORY_READY_LABEL: "${{ vars.FACTORY_READY_LABEL }}",
+      FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",
+      FACTORY_ATTEMPTS_PER_TASK: "${{ vars.FACTORY_ATTEMPTS_PER_TASK }}",
+    });
+    const packageStep = workflow.jobs.round.steps.find((step: { name?: string }) => step.name === "Package the round");
+    expect(packageStep.env?.AGENT_OUTCOME).toBe("${{ steps.agent.outcome }}");
+    expect(packageStep.run).toContain('branch="${{ needs.ledger.outputs.branch }}"');
+    expect(packageStep.run).toContain("needs.ledger.outputs.pr");
+  });
+  it("rejects bodies missing any required section", () => {
+    for (const section of ["Summary", "Evidence", "Merge Danger"]) {
+      writeFileSync(path.join(dir, "pr-body.md"), body().replace(`## ${section}`, "## Other"));
+      const run = vi.fn(() => JSON.stringify({ body: body(), headRefOid: target.head }));
+      expect(() => repairBody(dir, target, run, false), section).toThrow();
+    }
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

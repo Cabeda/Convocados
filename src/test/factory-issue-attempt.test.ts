@@ -68,6 +68,9 @@ describe("issue attempt ledger", () => {
       "<!-- factory:issue-attempt:59:0:1 -->",
       "<!-- factory:issue-attempt:59:01:1 -->",
       "<!-- factory:issue-attempt:59:1:0 -->",
+      "<!-- factory:issue-attempt:0:1:1 -->",
+      "<!-- factory:issue-attempt:059:1:1 -->",
+      "<!-- factory:issue-attempt:59:1:01 -->",
     ]) expect(parseAttempt(body, actor)).toBeNull();
     const record = "<!-- factory:issue-attempt:59:2:1 -->";
     const quoted = { id: 1, body: `See ${record} for details`, user: actor };
@@ -89,7 +92,10 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 const endpoint = args.find(arg => arg.startsWith("repos/")) ?? "";
-if (args.includes("--method")) process.exit(0);
+if (args.includes("--method")) {
+  if (!endpoint.endsWith("/issues/59/comments")) { process.stderr.write("unexpected POST " + endpoint + "\\n"); process.exit(1); }
+  process.exit(0);
+}
 if (!(args.includes("--paginate") && args.includes("--slurp"))) { process.stderr.write("missing pagination flags\\n"); process.exit(1); }
 const data = JSON.parse(fs.readFileSync(process.env.STATE, "utf8"));
 if (endpoint.includes("/issues/59/comments?")) process.stdout.write(JSON.stringify([data.history]));
@@ -104,7 +110,7 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
           cwd: process.cwd(), encoding: "utf8",
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: callsPath, GITHUB_OUTPUT: output,
-            STATE: state, GITHUB_REPOSITORY: "owner/repo", ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2",
+            STATE: state, TZ: "America/New_York", GITHUB_REPOSITORY: "owner/repo", ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2",
           },
         });
         const calls = readFileSync(callsPath, "utf8").trim().split("\n").filter(Boolean)
@@ -116,6 +122,7 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
       expect(accepted.result.status, accepted.result.stderr).toBe(0);
       expect(accepted.output).toBe("run=true\n");
       expect(accepted.calls.some(args => args.includes("--method") && args.includes("POST") &&
+        args.includes("repos/owner/repo/issues/59/comments") &&
         args.includes("body=<!-- factory:issue-attempt:59:77:2 -->"))).toBe(true);
       const todayCall = accepted.calls.find(args => args.some(arg => arg.includes("/issues/comments?")));
       expect(todayCall?.some(arg => arg.includes(`since=${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`))).toBe(true);

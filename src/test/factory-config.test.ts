@@ -190,7 +190,9 @@ if (all.includes("/rules/branches/")) {
 } else if (all.includes("/labels")) {
   // Labels only come back when the caller paginates, like real multi-page repos.
   process.stdout.write(args.includes("--paginate") && args.includes("--slurp") ? ${JSON.stringify(labelJson)} : "[]");
-} else process.stdout.write("[]");
+} else if (all.includes("installation")) process.stdout.write(process.env.INSTALLATION_JSON ?? "[]");
+else if (all.includes("graphql")) process.stdout.write(process.env.GRAPHQL_JSON ?? "[]");
+else process.stdout.write("[]");
 `, { mode: 0o755 });
       chmodSync(join(dir, "gh"), 0o755);
       return spawnSync(process.execPath, [join(process.cwd(), "scripts/factory/doctor.mjs")], {
@@ -366,6 +368,55 @@ if (all.includes("/rules/branches/")) {
       ? { ...rule, parameters: { required_approving_review_count: 1, require_last_push_approval: false } }
       : rule);
     expect(setupProblems(split, splitApprovals, 123)).toEqual([]);
+    const brokenRole = { ...bootstrap, roles: { ...bootstrap.roles, janitor: { identity: "missing" } } };
+    expect(() => setupProblems(brokenRole, valid, 123)).toThrow("Unknown identity");
+    const ciOnly = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [{ context: "CI", integration_id: 15368 }] } }
+      : rule);
+    expect(setupProblems(bootstrap, ciOnly, 123, "implementer")).toEqual([]);
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "admin" }, {
+      hasDiscussionsEnabled: true,
+      discussionCategories: { nodes: [{ name: "Other" }, { name: "Factory feedback" }] },
+    })).toEqual({ problems: [], warnings: [] });
+  });
+
+  it("doctor main exercises the implementer feedback validation", async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-feedback-doctor-"));
+    try {
+      const configPath = join(dir, "factory.yaml");
+      const configText = readFileSync("factory.yaml", "utf8")
+        .replace("mergeTwoWayDoors: true", "mergeTwoWayDoors: false")
+        .replace(
+          "  implementer:\n    permissions:\n      contents: write\n      pull_requests: write\n      issues: write",
+          "  implementer:\n    permissions:\n      contents: write\n      pull_requests: write\n      issues: write\n      discussions: write",
+        ) + "\nfeedback:\n  reportFactoryDefects: true\n";
+      writeFileSync(configPath, configText);
+      const rules = [
+        { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+        { type: "update" },
+        { type: "required_status_checks", parameters: { required_status_checks: [
+          { context: "CI", integration_id: 15368 },
+          { context: "Factory Review", integration_id: 123 },
+        ] } },
+      ];
+      const graphql = JSON.stringify({ data: { repository: { hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Factory feedback" }] } } } });
+      const bad = await runDoctor({
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer",
+        INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "read" } }), GRAPHQL_JSON: graphql,
+      }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("Grant the App installation discussions: write");
+      const good = await runDoctor({
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer",
+        INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "write" } }), GRAPHQL_JSON: graphql,
+      }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
+      expect(good.status, good.stderr).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("doctor main fails fast when the setup context is missing", async () => {

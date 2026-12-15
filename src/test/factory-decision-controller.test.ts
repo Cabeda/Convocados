@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
 import { blockNotice, failureFingerprint, technicalBlockNotice } from "../../scripts/factory/block-report.ts";
-import { activeAttempts } from "../../scripts/factory/decisions.ts";
+import { activeAttempts, netAttempts, refundCount } from "../../scripts/factory/decisions.ts";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
@@ -451,6 +451,29 @@ describe("owner decision controller CLI", () => {
       expect(f.calls().some(args => args.includes("DELETE")
         || (args[0] === "issue" && (args[1] === "comment" || args[1] === "edit"))
         || (args[0] === "label" && args[1] === "create"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("refuses a pending-mode resume while a hold remains despite a publisher ack", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked", "needs-human", "factory:resume-pending"],
+      extraComments: [{
+        body: "<!-- factory:unblocked:44 -->\nBlocker closed.", login: "github-actions[bot]", created_at: "2026-12-05T10:01:00Z",
+      }],
+    });
+    try {
+      expect(f.run("7", "pending")).toContain("resumed=false");
+    } finally { f.cleanup(); }
+  });
+
+  it("does not fetch pulls for an already-notified needs-human PR", () => {
+    const f = fixture("stranger", "No decision yet", {
+      failPulls: true, pullRequest: true, presetLabels: ["needs-human"],
+    });
+    try {
+      expect(f.run("7", true)).toContain("targets=[]");
+      f.run("7");
+      expect(f.calls().some(args => args.some(arg => arg.includes("/pulls/")))).toBe(false);
     } finally { f.cleanup(); }
   });
 
@@ -1705,6 +1728,15 @@ describe("attempt budget after an automatic unblock", () => {
   it("does not let a stranger forge a budget renewal with the same words", () => {
     const comments = [{ body: "<!-- factory:unblocked:44 -->", author: { login: "anyone" } }, attempt];
     expect(activeAttempts(comments, owner)).toHaveLength(2);
+  });
+  it("counts the historical convocarados-factory[bot] identity in attempt and refund totals", () => {
+    const historical = { login: "convocarados-factory[bot]" };
+    const comments = [
+      { body: "factory: attempt <review> (1/10)", author: historical },
+      { body: "<!-- factory:attempt-refund -->", author: historical },
+    ];
+    expect(netAttempts(comments, owner, "factory: attempt")).toBe(0);
+    expect(refundCount(comments, owner)).toBe(1);
   });
 });
 
