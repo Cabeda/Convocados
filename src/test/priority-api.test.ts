@@ -209,6 +209,81 @@ describe("GET /api/events/:id/priority", () => {
     expect(ownerBody.enrollments[0]).toMatchObject({ name: "Alice", userId: player.id });
     expect(ownerBody.ineligible[0]).toMatchObject({ name: "Alice", userId: player.id });
   });
+
+  it("nulls populated eligible userIds for anonymous callers and returns them to the owner", async () => {
+    const owner = await seedUser();
+    const alice = await seedUser({ name: "Alice" });
+    const bob = await seedUser({ name: "Bob" });
+    const event = await seedEvent(owner.id, {
+      priorityEnabled: true,
+      priorityThreshold: 1,
+      priorityWindow: 1,
+      priorityMinGames: 1,
+    });
+    await seedPlayedGame(event.id, ["Alice"], new Date(Date.now() - 86400_000));
+    await testPrisma.priorityEnrollment.create({
+      data: { eventId: event.id, userId: alice.id, source: "auto", optedIn: true },
+    });
+    await testPrisma.priorityEnrollment.create({
+      data: { eventId: event.id, userId: bob.id, source: "auto", optedIn: true },
+    });
+
+    mockNoAuth();
+    const anonymousBody = await (await getPriority(ctx({ id: event.id }))).json();
+    expect(anonymousBody.eligible).toHaveLength(1);
+    expect(anonymousBody.eligible[0]).toMatchObject({ name: "Alice", userId: null });
+    expect(anonymousBody.enrollments.find((e: any) => e.name === "Alice").userId).toBeNull();
+    expect(anonymousBody.ineligible.find((e: any) => e.name === "Bob").userId).toBeNull();
+
+    mockAuth(owner.id);
+    const ownerBody = await (await getPriority(ctx({ id: event.id }))).json();
+    expect(ownerBody.eligible[0]).toMatchObject({ name: "Alice", userId: alice.id });
+    expect(ownerBody.enrollments.find((e: any) => e.name === "Alice").userId).toBe(alice.id);
+    expect(ownerBody.ineligible.find((e: any) => e.name === "Bob").userId).toBe(bob.id);
+  });
+
+  it("returns only the caller's own userId to an authenticated enrolled non-privileged caller", async () => {
+    const alice = await seedUser({ name: "Alice" });
+    const bob = await seedUser({ name: "Bob" });
+    const carol = await seedUser({ name: "Carol" });
+    // Ownerless events are open to every enrolled player (settings self-service).
+    const event = await testPrisma.event.create({
+      data: {
+        title: "Ownerless",
+        location: "Pitch A",
+        dateTime: new Date(Date.now() + 7 * 86400_000),
+        ownerId: null,
+        priorityEnabled: true,
+        priorityThreshold: 1,
+        priorityWindow: 1,
+        priorityMinGames: 1,
+      },
+    });
+    await seedPlayedGame(event.id, ["Alice"], new Date(Date.now() - 86400_000));
+    for (const user of [alice, bob, carol]) {
+      await testPrisma.priorityEnrollment.create({
+        data: { eventId: event.id, userId: user.id, source: "auto", optedIn: true },
+      });
+    }
+    const byName = (rows: any[], name: string) => rows.find((r) => r.name === name);
+
+    mockAuth(alice.id);
+    const aliceBody = await (await getPriority(ctx({ id: event.id }))).json();
+    expect(byName(aliceBody.enrollments, "Alice").userId).toBe(alice.id);
+    expect(byName(aliceBody.enrollments, "Bob").userId).toBeNull();
+    expect(byName(aliceBody.enrollments, "Carol").userId).toBeNull();
+    expect(byName(aliceBody.eligible, "Alice").userId).toBe(alice.id);
+    expect(byName(aliceBody.ineligible, "Bob").userId).toBeNull();
+    expect(byName(aliceBody.ineligible, "Carol").userId).toBeNull();
+
+    mockAuth(bob.id);
+    const bobBody = await (await getPriority(ctx({ id: event.id }))).json();
+    expect(byName(bobBody.enrollments, "Bob").userId).toBe(bob.id);
+    expect(byName(bobBody.enrollments, "Alice").userId).toBeNull();
+    expect(byName(bobBody.ineligible, "Bob").userId).toBe(bob.id);
+    expect(byName(bobBody.ineligible, "Carol").userId).toBeNull();
+    expect(byName(bobBody.eligible, "Alice").userId).toBeNull();
+  });
 });
 
 // ─── PUT /api/events/:id/priority ────────────────────────────────────────────

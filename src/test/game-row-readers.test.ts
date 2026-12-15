@@ -222,6 +222,41 @@ describe("Game-row readers", () => {
     expect(priority.eligible.map((e: { name: string }) => e.name)).toEqual(["Legacy Lena"]);
   });
 
+  it("autoPriorityEnroll excludes bench players from a never-drawn roll", async () => {
+    const event = await seedEvent(prioritySettings);
+    const at = new Date(Date.now() - 86_400_000);
+    const game = await seedGame(event.id, at);
+    await seedHistory(event.id, at, snapshot(["Ana", "Bruno"]));
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await addParticipant(game.id, event.id, "Bench Ben", 2);
+    const ana = await enroll(event.id, "Ana");
+    const bruno = await enroll(event.id, "Bruno");
+    const bench = await enroll(event.id, "Bench Ben");
+
+    await autoPriorityEnroll(event.id);
+
+    const confirmations = await prisma.priorityConfirmation.findMany({
+      where: { eventId: event.id },
+    });
+    expect(confirmations.map((c) => c.userId).sort()).toEqual([ana.id, bruno.id].sort());
+    expect(confirmations.map((c) => c.userId)).not.toContain(bench.id);
+  });
+
+  it("autoPriorityEnroll confirms a pre-backfill GameHistory-only player", async () => {
+    const event = await seedEvent(prioritySettings);
+    const at = new Date(Date.now() - 86_400_000);
+    await seedHistory(event.id, at, snapshot(["Legacy Lena"]));
+    const lena = await enroll(event.id, "Legacy Lena");
+
+    await autoPriorityEnroll(event.id);
+
+    const confirmations = await prisma.priorityConfirmation.findMany({
+      where: { eventId: event.id },
+    });
+    expect(confirmations.map((c) => c.userId)).toEqual([lena.id]);
+  });
+
   it("ignores an unscored ended Game that has no recorded occurrence", async () => {
     const event = await seedEvent(prioritySettings);
     const at = new Date(Date.now() - 86_400_000);

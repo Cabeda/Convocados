@@ -30,6 +30,12 @@ export const GET: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Access denied.", locked: true, reason: access.reason }, { status: 403 });
   }
 
+  // Account ids reach privileged callers and the caller herself (she must be
+  // able to find her own enrollment); every other player's id stays withheld.
+  const callerUserId = session?.user?.id ?? null;
+  const visibleUserId = (userId: string) =>
+    access.privileged || userId === callerUserId ? userId : null;
+
   const enrollments = await getEnrollments(event.id);
 
   // Calculate eligibility preview
@@ -64,7 +70,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       priorityMinGames: event.priorityMinGames,
     },
     enrollments: enrollments.map((e) => ({
-      userId: access.privileged ? e.userId : null,
+      userId: visibleUserId(e.userId),
       name: e.user.name,
       source: e.source,
       optedIn: e.optedIn,
@@ -72,7 +78,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       noShowStreak: e.noShowStreak,
     })),
     eligible: ranked.map((c) => ({
-      userId: access.privileged ? c.userId : null,
+      userId: visibleUserId(c.userId),
       name: c.name,
       attendanceRate: c.attendanceRate,
       gamesInWindow: c.gamesInWindow,
@@ -80,7 +86,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     })),
     ineligible: eligibility.ineligible.map((p) => ({
       ...p,
-      userId: access.privileged ? p.userId : null,
+      userId: visibleUserId(p.userId),
     })),
     maxSlots: Math.floor((event.maxPlayers * event.priorityMaxPercent) / 100),
   });
