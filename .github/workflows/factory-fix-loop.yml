@@ -550,8 +550,6 @@ jobs:
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
-          FACTORY_OWNER: ${{ vars.FACTORY_OWNER }}
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
         run: |
           set -euo pipefail
           set +e
@@ -585,13 +583,31 @@ jobs:
               fi
               if [ -z "$blocker" ]; then
                 { head -c 10000 "$HANDOFF_DIR/blocker.md"; echo; echo "<!-- factory:blocker:$slug -->"; } > "$HANDOFF_DIR/blocker-issue.md"
-                url="$(timeout 30s gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
-                blocker="$(printf '%s' "$url" | grep -o '[0-9]*$')"
+                url=""
+                for attempt in 1 2; do
+                  if url="$(timeout 30s gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"; then
+                    break
+                  fi
+                  url=""
+                  # Ambiguous failure: the Issue may exist server-side. Re-list
+                  # by slug before retrying so a retry never duplicates it.
+                  if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
+                    if [ -n "$blocker" ]; then break; fi
+                  else
+                    blocker=""
+                  fi
+                  [ "$attempt" = 2 ] || sleep 2
+                done
+                if [ -z "$blocker" ]; then blocker="$(printf '%s' "$url" | grep -o '[0-9]*$' || true)"; fi
+                if [ -z "$blocker" ]; then
+                  echo "::error title=Blocker create failed::gh issue create failed after 2 attempts and slug re-list found nothing"
+                  exit 1
+                fi
               fi
               owner=""
-              if ! owner="$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)' 2>"$HANDOFF_DIR/owner.err")"; then
-                owner=""
-                echo "::warning title=Owner lookup failed::config owner missing; escalating without a mention"
+              if ! owner="$(timeout 30s node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)' 2>"$HANDOFF_DIR/owner.err")"; then
+                owner="${GITHUB_REPOSITORY_OWNER:-}"
+                echo "::warning title=Owner lookup failed::config owner missing; falling back to the repository owner"
                 cat "$HANDOFF_DIR/owner.err" >&2 || true
               fi
               mention="${owner:+@$owner }"
@@ -602,10 +618,7 @@ jobs:
               # even when that Issue is offered (ready), so the park would stall.
               # A failed read is retried with linear backoff, then escalated as
               # unknown rather than described as unlabelled (#2406: the park
-              # used to promise the owner need not act). The hold labels on the
-              # PR stay factory:blocked/needs-human because decisions.ts and
-              # next-fix.ts hardcode them, even when the blocker picker uses a
-              # configured FACTORY_BLOCKED_LABEL.
+              # used to promise the owner need not act).
               blocker_labels=""
               labels_known=0
               for attempt in 1 2 3; do
@@ -617,10 +630,11 @@ jobs:
                 [ "$attempt" = 3 ] || sleep "$((attempt * 2))"
               done
               waiting_labels="$(timeout 30s node --input-type=module -e 'import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"; for (const label of waitingOnHumanLabels()) console.log(label);' 2>"$HANDOFF_DIR/waiting.err")" || waiting_labels=""
+              waiting_unknown=0
               if [ -z "$waiting_labels" ]; then
-                echo "::warning title=Waiting labels unavailable::using the built-in waiting list"
+                echo "::warning title=Waiting labels unavailable::cannot derive the wait set; parking with the blocker state unknown"
                 cat "$HANDOFF_DIR/waiting.err" >&2 || true
-                waiting_labels="$(printf '%s\n' needs-human ready-for-human wayfinder:grilling "$blocked_label")"
+                waiting_unknown=1
               fi
               blocker_held=""
               while IFS= read -r label; do
@@ -629,7 +643,7 @@ jobs:
                   blocker_held="${blocker_held:+$blocker_held, }$label"
                 fi
               done <<< "$waiting_labels"
-              if [ "$labels_known" = 0 ]; then
+              if [ "$labels_known" = 0 ] || [ "$waiting_unknown" = 1 ]; then
                 echo "::warning title=Blocker labels unreadable::gh issue view #$blocker failed after 3 attempts; parking with the blocker state unknown"
                 cat "$HANDOFF_DIR/labels.err" >&2 || true
                 pickup="${mention}#$blocker's labels could not be read after 3 attempts, so the factory cannot tell whether it is pickable. Fix or close #$blocker so this Change can resume; until then this Change cannot move."
@@ -653,14 +667,13 @@ jobs:
                 echo "Blocked by #$blocker. Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               } > "$HANDOFF_DIR/decision.md"
               if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
-              timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md" \
-                || timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
               if [ -n "$escalate" ]; then
-                timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human \
-                  || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human
+                timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label "$blocked_label" --add-label needs-human \
+                  || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label "$blocked_label" --add-label needs-human
               else
-                timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked \
-                  || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked
+                timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label "$blocked_label" \
+                  || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label "$blocked_label"
               fi
               exit 0
             fi

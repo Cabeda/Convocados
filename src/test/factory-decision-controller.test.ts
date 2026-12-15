@@ -5,13 +5,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
-import { blockNotice } from "../../scripts/factory/block-report.ts";
+import { blockNotice, failureFingerprint } from "../../scripts/factory/block-report.ts";
 import { activeAttempts } from "../../scripts/factory/decisions.ts";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; blockerLabels?: string[]; envBlockedLabel?: string; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; parkLabel?: string; blockerLabels?: string[]; envBlockedLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string }>; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -19,11 +19,12 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
   const output = path.join(dir, "output");
   writeFileSync(data, JSON.stringify({
     failAck: options.failAck,
+    labelRegistry: ["factory:blocked", "needs-human", "scope:keep", "no-issue", "ready-for-agent"],
     issues: [
       ...[7, 8].map(number => ({
         number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined,
         labels: options.parked && number === 7
-          ? [{ name: "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
+          ? [{ name: options.parkLabel ?? "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
           : [{ name: "needs-human" }],
       })),
       ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: (options.blockerLabels ?? []).map(name => ({ name })) }] : []),
@@ -33,6 +34,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
       ...(options.notified === false ? [] : [{ body: "<!-- factory:decision:501 -->", user: { login: options.decisionAuthor ?? "github-actions[bot]" }, created_at: "2026-12-05T10:01:00Z" }]),
       ...(options.ownerMerge ? [{ body: `${options.ownerMerge.unsigned ? `<!-- factory:owner-merge:${"a".repeat(40)} -->` : signOwnerMergeNotice(options.ownerMerge.head ?? "a".repeat(40), [], loadConfig().owner, { repo: process.env.GITHUB_REPOSITORY ?? "Cabeda/Convocados", number, key: options.ownerMerge.key ?? "notice-fixture" })}\nOwner merge required`, user: { login: options.ownerMerge.author ?? roleLogin("merger") }, created_at: "2026-12-05T09:58:00Z" }] : []),
       { body, user: { login: author }, created_at: options.createdAt ?? "2026-12-05T10:02:00Z" },
+      ...(number === 7 ? (options.extraComments ?? []).map(comment => ({ body: comment.body, user: { login: comment.login }, created_at: comment.created_at })) : []),
     ]])),
   }));
   // Production order for a park: marker comment first, factory:blocked label
@@ -46,7 +48,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
       ]
     : options.parked
       ? [
-          { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:00Z" },
+          { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: options.escalated ? "2026-12-05T09:00:00Z" : "2026-12-05T10:00:00Z" },
           ...(options.escalated ? [{ id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }] : []),
         ]
       : [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }];
@@ -77,8 +79,11 @@ if (args.includes('DELETE')) {
   }
   state.comments[Number(args[2])].push({ body: args[args.indexOf('--body') + 1], user: { login: '${roleLogin("janitor")}' }, created_at: '2026-12-05T10:03:00Z' });
 } else if (args[0] === 'label' && args[1] === 'create') {
+  if (!state.labelRegistry.includes(args[2])) state.labelRegistry.push(args[2]);
 } else if (args[0] === 'issue' && args[1] === 'edit') {
-  state.issues.find(issue => issue.number === Number(args[2])).labels.push({ name: args[args.indexOf('--add-label') + 1] });
+  const label = args[args.indexOf('--add-label') + 1];
+  if (!state.labelRegistry.includes(label)) throw new Error('Unknown label: ' + label);
+  state.issues.find(issue => issue.number === Number(args[2])).labels.push({ name: label });
 } else throw new Error('Unexpected gh call: ' + args.join(' '));
 fs.writeFileSync(process.env.STATE, JSON.stringify(state));
 if (result !== undefined) console.log(JSON.stringify([result]));
@@ -271,14 +276,31 @@ describe("owner decision controller CLI", () => {
   it("honours an owner resume on an escalated park whose blocker is still open", () => {
     const f = fixture(loadConfig().owner, "/factory resume", { parked: "open", escalated: true, notified: false });
     try {
+      const before = f.state().comments["7"].map(c => c.body);
       expect(f.run("7", true)).toContain("targets=[7]");
       f.run("7");
       const issue = f.state().issues.find(i => i.number === 7);
       expect(issue).toBeDefined();
-      expect((issue?.labels.map(label => label.name) ?? []).sort()).toContain("factory:resume-pending");
-      expect((issue?.labels.map(label => label.name) ?? [])).not.toContain("factory:blocked");
-      expect((issue?.labels.map(label => label.name) ?? [])).not.toContain("needs-human");
-      expect(f.state().comments["7"].some(c => c.body.includes("factory:resuming:"))).toBe(true);
+      expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:resume-pending", "scope:keep"]);
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies).toHaveLength(before.length + 1);
+      expect(bodies.at(-1)).toContain("factory:resuming:503");
+      expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
+      expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("rejects an owner resume recorded between park and escalation", () => {
+    const f = fixture(loadConfig().owner, "/factory resume", {
+      parked: "open", escalated: true, notified: false, createdAt: "2026-12-05T09:30:00Z",
+    });
+    try {
+      const before = f.state().comments["7"].map(c => c.body);
+      expect(f.run("7", true)).toContain("targets=[]");
+      expect(f.run("7")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human", "scope:keep"]);
+      expect(f.state().comments["7"].map(c => c.body)).toEqual(before);
     } finally { f.cleanup(); }
   });
 
@@ -296,7 +318,7 @@ describe("owner decision controller CLI", () => {
       expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:blocked", "needs-human"]);
       const bodies = f.state().comments["7"].map(c => c.body);
       expect(bodies).toHaveLength(before.length + 1);
-      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:");
+      expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${failureFingerprint("needs-human")}`);
       expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
       expect(bodies.some(body => body.includes("factory:unblocked"))).toBe(false);
     } finally { f.cleanup(); }
@@ -304,13 +326,31 @@ describe("owner decision controller CLI", () => {
 
   it("escalates a queued park whose blocker carries the configured blocked label", () => {
     const f = fixture("convocarados-factory[bot]", "parked", {
-      parked: "open", notified: false, blockerLabels: ["ready-for-agent", "custom:blocked"], envBlockedLabel: "custom:blocked",
+      parked: "open", notified: false, parkLabel: "custom:blocked",
+      blockerLabels: ["ready-for-agent", "custom:blocked"], envBlockedLabel: "custom:blocked",
     });
     try {
+      const before = f.state().comments["7"].map(c => c.body);
       f.run("7");
       const bodies = f.state().comments["7"].map(c => c.body);
-      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:");
+      expect(bodies).toHaveLength(before.length + 1);
+      expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${failureFingerprint("custom:blocked")}`);
       expect(bodies.at(-1)).toContain("`custom:blocked`");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["custom:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("re-applies needs-human without duplicating the notice when the marker already exists", () => {
+    const marker = `<!-- factory:blocker-waiting:44:${failureFingerprint("needs-human")} -->`;
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent", "needs-human"],
+      extraComments: [{ body: `${marker}\nAlready told.`, login: roleLogin("janitor"), created_at: "2026-12-05T09:59:00Z" }],
+    });
+    try {
+      const before = f.state().comments["7"].map(c => c.body);
+      f.run("7");
+      expect(f.state().comments["7"].map(c => c.body)).toEqual(before);
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "needs-human"]);
     } finally { f.cleanup(); }

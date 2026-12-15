@@ -12,7 +12,7 @@
  * the whole argument for this test: validity must not depend on some unrelated
  * commit happening to re-validate the file.
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -784,7 +784,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       // comment cannot satisfy itself. GitHub resolves owner/repo case-
       // insensitively, so the global scan is too: a re-cased pin must fail
       // the exact-format assertion instead of matching nothing.
-      for (const match of raw.matchAll(/^[ \t]*(?:- )?uses:\s*(Cabeda\/mordecai\/\S+)(?:\s+#.*)?\s*$/gm)) {
+      for (const match of raw.matchAll(/^[ \t]*(?:- )?uses:\s*(Cabeda\/mordecai\/\S+)(?:\s+#.*)?\s*$/gim)) {
         expect(match[1], `${file} mordecai uses pin`).toMatch(
           new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${PIN_SHA}$`),
         );
@@ -794,6 +794,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         expect(match[0], `${file} mordecai pin format`).toMatch(
           new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${PIN_SHA} # ${PIN_TAG.replaceAll(".", "\\.")}$`),
         );
+        const rest = raw.slice(match.index + match[0].length).split("\n")[0];
+        expect(rest.trim(), `${file} pin line ends after the tag`).toBe("");
       }
       const doc = parse(raw) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
@@ -804,7 +806,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           expect(jobUses, `${file} ${jobName} job pin`).toBe(`Cabeda/mordecai/.github/actions/${action}@${PIN_SHA}`);
         }
         for (const step of job.steps ?? []) {
-          if (!step.uses?.startsWith("Cabeda/mordecai/")) continue;
+          if (!step.uses?.toLowerCase().startsWith("cabeda/mordecai/")) continue;
           const action = step.uses.split("/").pop()?.split("@")[0];
           expect(ACTIONS, `${file} ${jobName} action name`).toContain(action);
           expect(step.uses, `${file} ${jobName} pin`).toBe(
@@ -821,11 +823,20 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(pinCount, "the pin scans matched the expected population of pins").toBeGreaterThan(60);
+    expect(pinCount, "the pin scans matched the expected population of pins").toBe(68);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
       expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([PIN_TAG]);
     }
+  });
+
+  it("materialized runtime HEAD equals the pinned SHA (tags are mutable)", () => {
+    const PIN_SHA = "398f7a66c34cd102a83a4a6171ed2d1012258e5d";
+    const PIN_TAG = "v1.17.0";
+    const runtime = join(repoRoot, ".factory-runtime");
+    const head = execFileSync("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    expect(head).toBe(PIN_SHA);
+    expect(readFileSync(join(runtime, ".mordecai-ref"), "utf8")).toBe(PIN_TAG);
   });
 
   it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", () => {
@@ -838,7 +849,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const required: Record<string, string[]> = {
       "admission.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
       "decisions.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_RUNTIME_SHA"],
-      "deliver.ts": ["FACTORY_RUNTIME_SHA"],
+      "deliver.ts": ["FACTORY_RUNTIME_SHA", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
@@ -849,31 +860,38 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         env?: Record<string, unknown>;
         jobs?: Record<string, { env?: Record<string, unknown>; steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
       };
-      const workflowEnv = Object.keys(doc.env ?? {});
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
-        const jobEnv = Object.keys(job.env ?? {});
         for (const step of job.steps ?? []) {
           if (typeof step.run !== "string") continue;
-          const bound = new Set([...workflowEnv, ...jobEnv, ...Object.keys(step.env ?? {})]);
+          // Nearest-scope effective values: a job/step binding shadows the
+          // workflow one, and a swapped or hard-coded value must fail here,
+          // not silently default in the runtime.
+          const bound = new Map<string, unknown>([
+            ...Object.entries(doc.env ?? {}),
+            ...Object.entries(job.env ?? {}),
+            ...Object.entries(step.env ?? {}),
+          ]);
           for (const [script, vars] of Object.entries(required)) {
-            const invoked = script === "admission.ts"
-              ? /node\s+scripts\/factory\/admission\.ts/.test(step.run)
-              : step.run.includes(`scripts/factory/${script}`);
-            if (!invoked) continue;
+            const invocations = script === "admission.ts"
+              ? step.run.split("\n").filter(line => /node\s+scripts\/factory\/admission\.ts/.test(line))
+              : step.run.includes(`scripts/factory/${script}`) ? [script] : [];
+            if (invocations.length === 0) continue;
             checked++;
             // Claim/release/verify read only the queue + lease inputs; the
-            // admission decision itself consumes the full limits set.
-            const effective = script === "admission.ts" && /admission\.ts\s+(--claim|--release|--verify)/.test(step.run)
+            // admission decision itself consumes the full limits set. The
+            // reduced set applies only when every invocation in the step is
+            // a claim/release/verify.
+            const effective = script === "admission.ts" && invocations.every(line => /--(claim|release|verify)\b/.test(line))
               ? ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"]
               : vars;
             for (const variable of effective) {
-              expect(bound.has(variable), `${file} ${jobName} ${script} binds ${variable}`).toBe(true);
+              expect(bound.get(variable), `${file} ${jobName} ${script} binds ${variable} from vars`).toBe(`\${{ vars.${variable} }}`);
             }
           }
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBeGreaterThan(10);
+    expect(checked, "the parity scan matched the expected step population").toBe(12);
   });
 
   it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
@@ -938,7 +956,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       expect(start, `${path} guard start`).not.toBe(-1);
       expect(end, `${path} guard end`).toBeGreaterThan(start);
       const flags = source.match(/^set .+$/m)?.[0];
-      return `${flags ? `${flags}\n` : ""}${source.slice(start, end + endMarker.length)}`;
+      expect(flags, `${path} must fail closed`).toMatch(/^set -[a-z]*e/);
+      expect(source.indexOf(flags as string), `${path} set line precedes the guard`).toBeLessThan(start);
+      return `${flags}\n${source.slice(start, end + endMarker.length)}`;
     };
     const run = (path: string, current: string | null, options: { failClone?: boolean } = {}) => {
       const dir = mkdtempSync(join(tmpdir(), "mordecai-guard-"));
@@ -965,8 +985,8 @@ if (args[0] === "clone") {
           writeFileSync(join(dir, ".factory-runtime/.mordecai-ref"), current);
           writeFileSync(join(dir, ".factory-runtime/STALE-SENTINEL"), "stale\n");
         }
-        const result = spawnSync("bash", ["-uc", guard(path)], {
-          cwd: dir, encoding: "utf8",
+        const result = spawnSync("sh", ["-uc", guard(path)], {
+          cwd: dir, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL",
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CALLS: calls,
             ...(options.failClone ? { GIT_FAIL_CLONE: "1" } : {}),

@@ -110,6 +110,7 @@ describe("repair publication follows validated work", () => {
   });
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean;
+    failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -117,7 +118,14 @@ describe("repair publication follows validated work", () => {
     const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
     expect(step.env.FACTORY_READY_LABEL).toBe("${{ vars.FACTORY_READY_LABEL }}");
     expect(step.env.FACTORY_BLOCKED_LABEL).toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
-    expect(step.env.FACTORY_OWNER).toBe("${{ vars.FACTORY_OWNER }}");
+    expect(step.env.FACTORY_OWNER).toBeUndefined();
+    // The inline node snippets keep their exact imports and argument order:
+    // the fakes below dispatch on behaviour, these pins catch swapped
+    // blockKind arguments or a broken import path the fakes would hide.
+    expect(step.run).toContain('import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)');
+    expect(step.run).toContain('import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"');
+    expect(step.run).toContain('blockKind(read("status"), read("agent-outcome"), read("owner-question.json"))');
+    expect(step.run).toContain('blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question, process.env.BLOCK_FACTS)');
     const start = step.run.indexOf('if [ "$ROUND_RESULT" != "success" ]; then');
     const end = step.run.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
     expect(start).not.toBe(-1);
@@ -144,6 +152,7 @@ if (args[0] === "issue" && args[1] === "list") {
   if (fixture.failList) { process.stderr.write("list lookup failed\\n"); process.exit(1); }
   console.log(fixture.existingBlocker ? String(fixture.existingBlocker) : "");
 } else if (args[0] === "issue" && args[1] === "create") {
+  if (fixture.failCreateAlways) { process.stderr.write("create failed\\n"); process.exit(1); }
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
   fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ created: body }) + "\\n");
   console.log("https://github.invalid/owner/repo/issues/77");
@@ -160,26 +169,30 @@ if (args[0] === "issue" && args[1] === "list") {
     for (const name of fixture.labels) console.log(name);
   }
 } else if (args[0] === "pr" && args[1] === "view") {
-  const json = args[args.indexOf("--json") + 1] ?? "";
-  const jq = args[args.indexOf("--jq") + 1] ?? "";
-  if (!json.includes("headRefOid") || !json.includes("mergeable") || !jq.includes("headRefOid")) process.exit(1);
+  const expected = ["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable'];
+  if (process.env.RETRY_FAIL_VIEW || process.env.PARK_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
   console.log("head abc1234, mergeable=true");
 } else if (args[0] === "pr" && args[1] === "comment") {
+  if (fixture.failComment) { process.stderr.write("comment failed\\n"); process.exit(1); }
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
   fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ comment: body }) + "\\n");
 } else if (args[0] === "pr" && args[1] === "edit") {
+  if (fixture.failEditAlways) { process.stderr.write("edit failed\\n"); process.exit(1); }
 } else {
   throw new Error("Unexpected gh call: " + args.join(" "));
 }
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+(async () => {
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ node: args }) + "\\n");
 const code = args.join(" ");
 if (code.includes("waitingOnHumanLabels")) {
-  for (const label of ["needs-human", "ready-for-human", "wayfinder:grilling", process.env.FACTORY_BLOCKED_LABEL || "factory:blocked"]) console.log(label);
+  if (process.env.PARK_WAITING_FAIL) { process.stderr.write("waiting import failed\\n"); process.exit(1); }
+  const { waitingOnHumanLabels } = await import(process.env.PARK_ADMISSION);
+  for (const label of waitingOnHumanLabels()) console.log(label);
 } else if (args.some(arg => arg.endsWith("attempt.ts"))) process.exit(process.env.PARK_ATTEMPT_FAILS ? 1 : 0);
 if (code.includes("writeFileSync") && code.includes("blockKind")) {
   fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + (process.env.PARK_GENERIC_KIND || "technical") + " -->\\nblocked " + (process.env.BLOCK_FACTS || "") + "\\n");
@@ -191,6 +204,7 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
 } else {
   process.stdout.write("Cabeda");
 }
+})();
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "sleep"), `#!${process.execPath}
 const fs = require("node:fs");
@@ -212,11 +226,11 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       let execError: unknown;
       try {
         output = execFileSync("bash", ["-euc", `set -o pipefail\n${park}`], {
-          cwd: caseDir, encoding: "utf8", stdio: "pipe",
+          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
           env: {
             ...env(),
             PATH: `${bin}:${env().PATH}`,
-            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", PR: "11",
+            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
             HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
             ROUND_RESULT: "failure",
             PARK_CALLS: calls, PARK_VIEWS: viewCount,
@@ -228,10 +242,15 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               viewFailures: options.viewFailures ?? (options.failView ? 3 : 0),
               hangView: options.hangView ?? false,
               failList: options.failList ?? false,
+              failComment: options.failComment ?? false,
+              failCreateAlways: options.failCreateAlways ?? false,
+              failEditAlways: options.failEditAlways ?? false,
               existingBlocker: options.existingBlocker ?? null,
             }),
             FACTORY_READY_LABEL: options.readyLabel ?? "",
             FACTORY_BLOCKED_LABEL: options.blockedLabel ?? "",
+            PARK_ADMISSION: path.join(root, "scripts/factory/admission.ts"),
+            ...(options.failWaiting ? { PARK_WAITING_FAIL: "1" } : {}),
             ...(options.failOwner ? { PARK_OWNER_FAIL: "1" } : {}),
           },
         });
@@ -247,7 +266,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
       const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
       const edit = entries[editAt] as string[] | undefined;
-      if (execError && !options.failList) throw execError;
+      if (execError && !options.failList && !options.expectFailure) throw execError;
       if (!execError) {
         // The park branch must exit before the generic failure handler: exactly
         // one park comment and one label edit, never a second hold notice.
@@ -307,7 +326,13 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.order[0]).toBeLessThan(result.order[1]);
   });
 
-  it.each(waitingOnHumanLabels())(
+  // Hard-coded expectation: removing a label from production must fail here,
+  // not shrink the case population derived from the production export.
+  const EXPECTED_WAITING = ["needs-human", "ready-for-human", "wayfinder:grilling", "factory:blocked"];
+  it("production waiting set equals the expected set", () => {
+    expect(waitingOnHumanLabels()).toEqual(EXPECTED_WAITING);
+  });
+  it.each(EXPECTED_WAITING)(
     "escalates a blocker offered with the waiting label %s (admission skips it)", held => {
       const result = parkCase({ labels: ["ready-for-agent", held] });
       expect(result.comment).toContain(`@Cabeda #77 is waiting on a human (${held})`);
@@ -350,13 +375,38 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
 
     const customBlocked = parkCase({ labels: ["ready-for-agent", "custom:blocked"], blockedLabel: "custom:blocked" });
     expect(customBlocked.comment).toContain("waiting on a human (custom:blocked)");
-    expect(customBlocked.labels).toEqual(["factory:blocked", "needs-human"]);
+    expect(customBlocked.labels).toEqual(["custom:blocked", "needs-human"]);
 
     const noOwner = parkCase({ labels: [], failOwner: true });
-    expect(noOwner.comment).toContain("#77 is not in the ready queue");
-    expect(noOwner.comment).not.toContain("@Cabeda");
+    expect(noOwner.comment).toContain("@Cabeda #77 is not in the ready queue");
     expect(noOwner.output).toContain("::warning title=Owner lookup failed::");
     expect(noOwner.labels).toEqual(["factory:blocked", "needs-human"]);
+
+    const waitingDown = parkCase({ labels: ["ready-for-agent"], failWaiting: true });
+    expect(waitingDown.comment).toContain("labels could not be read after 3 attempts");
+    expect(waitingDown.comment).not.toContain("Queued for the factory");
+    expect(waitingDown.output).toContain("::warning title=Waiting labels unavailable::");
+    expect(waitingDown.labels).toEqual(["factory:blocked", "needs-human"]);
+  });
+
+  it("aborts visibly on comment, create, and edit failures without a false park", () => {
+    const commentDown = parkCase({ labels: [], failComment: true, expectFailure: true });
+    expect(commentDown.failed).toBe(true);
+    expect(commentDown.comments).toEqual([]);
+    expect(commentDown.edits).toBe(0);
+    expect(commentDown.calls.filter(call => call[0] === "pr" && call[1] === "comment")).toHaveLength(1);
+
+    const createDown = parkCase({ labels: ["ready-for-agent"], failCreateAlways: true, expectFailure: true });
+    expect(createDown.failed).toBe(true);
+    expect(createDown.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(2);
+    expect(createDown.comments).toEqual([]);
+    expect(createDown.edits).toBe(0);
+    expect(createDown.output).toContain("::error title=Blocker create failed::");
+
+    const editDown = parkCase({ labels: [], failEditAlways: true, expectFailure: true });
+    expect(editDown.failed).toBe(true);
+    expect(editDown.comments).toHaveLength(1);
+    expect(editDown.edits).toBe(2);
   });
 
   it("reuses an open blocker Issue without filing a duplicate", () => {
@@ -404,7 +454,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  const retryCase = (options: { kind?: string; attemptFails?: boolean }) => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
     const start = publish.indexOf("# What failed decides who answers it");
@@ -425,9 +475,8 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify(args) + "\\n");
 if (args[0] === "pr" && args[1] === "view") {
-  const json = args[args.indexOf("--json") + 1] ?? "";
-  const jq = args[args.indexOf("--jq") + 1] ?? "";
-  if (!json.includes("headRefOid") || !json.includes("mergeable") || !jq.includes("headRefOid")) process.exit(1);
+  const expected = ["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable'];
+  if (process.env.RETRY_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
   console.log("head abc1234, mergeable=true");
 } else if (args[0] === "pr" && args[1] === "comment") {
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
@@ -453,14 +502,15 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
 }
 `, { mode: 0o755 });
       execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
-        cwd: caseDir, encoding: "utf8", stdio: "pipe",
+        cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
         env: {
           ...env(),
           PATH: `${bin}:${env().PATH}`,
-          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", PR: "11",
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
           HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
           RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
           ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
+          ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
         },
       });
       const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string; node?: string[] });
@@ -468,7 +518,10 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
       const edits = (entries.filter(Array.isArray) as string[][]).filter(args => args[0] === "pr" && args[1] === "edit");
       const labels = edits.flatMap(args => args.filter((_arg, index) => args[index - 1] === "--add-label"));
       const nodeCalls = entries.flatMap(entry => !Array.isArray(entry) && entry.node !== undefined ? [entry.node] : []);
-      return { comment: comments.at(-1) ?? "", comments, edits: edits.length, labels, nodeCalls };
+      const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
+      const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
+      const editBeforeComment = editAt >= 0 && commentAt >= 0 ? editAt < commentAt : null;
+      return { comment: comments.at(-1) ?? "", comments, edits: edits.length, labels, nodeCalls, calls: entries.filter(Array.isArray) as string[][], editBeforeComment };
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
@@ -487,6 +540,8 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
     const exhausted = retryCase({ attemptFails: true });
     expect(exhausted.comment).toContain("<!-- factory:block:technical -->");
     expect(exhausted.comment).toContain("head abc1234");
+    expect(exhausted.calls).toContainEqual(["pr", "view", "11", "--repo", "owner/repo", "--json", "headRefOid,mergeable", "--jq", '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable']);
+    expect(exhausted.editBeforeComment).toBe(true);
     expect(exhausted.comment).not.toContain("factory:retry");
     expect(exhausted.comments).toHaveLength(1);
     expect(exhausted.edits).toBe(1);
@@ -504,7 +559,14 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
     expect(unknown.comment).toContain("<!-- factory:block:unknown -->");
     expect(unknown.comment).not.toContain("factory:retry");
     expect(unknown.labels).toEqual(["needs-human"]);
+    expect(unknown.editBeforeComment).toBe(true);
     expect(unknown.nodeCalls.some(call => call.some(arg => arg.endsWith("attempt.ts")))).toBe(false);
+
+    const viewDown = retryCase({ kind: "decision", failView: true });
+    expect(viewDown.comment).toContain("<!-- factory:block:decision -->");
+    expect(viewDown.comment).not.toContain("head abc1234");
+    expect(viewDown.labels).toEqual(["needs-human"]);
+    expect(viewDown.editBeforeComment).toBe(true);
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

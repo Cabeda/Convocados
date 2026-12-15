@@ -34,7 +34,7 @@ jobs:
          contains(github.event.comment.body, '/factory agree') ||
          (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG))))) &&
       ((github.event_name != 'issues' && github.event_name != 'pull_request_target') ||
-       github.event.label.name == 'factory:blocked' || github.event.label.name == 'needs-human')
+       github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked') || github.event.label.name == 'needs-human')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
