@@ -1,65 +1,42 @@
 import { prisma } from "./db.server";
-import { activeParticipantsInGamesWhere } from "./activeParticipants.server";
+import { occurrenceRosterNamesMap } from "./gameRoster.server";
 
-/** A played Game occurrence, with who played it from its durable roster. */
+/** A played occurrence, with who played it from the durable roster. */
 export interface GameOccurrence {
   status: string;
   dateTime: Date;
   playerNames: string[];
 }
 
-interface ParticipantRow {
-  team: string | null;
-  eventPlayer: { name: string };
-}
-
 /**
- * Who played a Game's active roll: when any row is assigned to a side, only
- * the assigned rows played; a never-drawn roll counts every active row.
- * Trimmed names and order-free deduplication keep attendance stable.
- */
-function playedNames(rows: ParticipantRow[]): string[] {
-  const active = rows
-    .map((row) => ({
-      name: row.eventPlayer.name.trim(),
-      team: row.team?.trim() ?? "",
-    }))
-    .filter((row) => row.name.length > 0);
-  const assigned = active.filter((row) => row.team.length > 0);
-  return [...new Set((assigned.length > 0 ? assigned : active).map((row) => row.name))];
-}
-
-/**
- * The played occurrences of an Event, read from the durable `Game` rows and
- * their active `GameParticipant` roster in two batched queries.
- *
- * Pending invite ghosts and archived participants are excluded by the shared
- * `activeParticipantsInGamesWhere` seam. Cancelled/upcoming Games are not
- * occurrences anyone played and are omitted here.
+ * The played occurrences of an Event. A settled `GameHistory` row is the
+ * occurrence record (a recurrence snapshot, a manual history entry, or a watch
+ * row before backfill); who played it comes from the durable `Game` roster
+ * through the shared `occurrenceRosterNamesMap` seam, with the frozen snapshot
+ * only for an occurrence that still has no `Game` yet. A clock-derived
+ * `Game.status` alone is not an occurrence, and deleting the history row
+ * removes the occurrence.
  */
 export async function playedGameOccurrences(eventId: string): Promise<GameOccurrence[]> {
-  const games = await prisma.game.findMany({
+  const history = await prisma.gameHistory.findMany({
     where: { eventId, status: "played" },
-    select: { id: true, status: true, dateTime: true },
+    select: { id: true, status: true, dateTime: true, teamsSnapshot: true },
     orderBy: { dateTime: "asc" },
   });
-  if (games.length === 0) return [];
+  if (history.length === 0) return [];
 
-  const participants = await prisma.gameParticipant.findMany({
-    where: activeParticipantsInGamesWhere(games.map((game) => game.id)),
-    orderBy: [{ slot: "asc" }, { order: "asc" }],
-    select: { gameId: true, team: true, eventPlayer: { select: { name: true } } },
-  });
-  const participantsByGame = new Map<string, ParticipantRow[]>();
-  for (const row of participants) {
-    const list = participantsByGame.get(row.gameId) ?? [];
-    list.push({ team: row.team, eventPlayer: row.eventPlayer });
-    participantsByGame.set(row.gameId, list);
-  }
+  const namesById = await occurrenceRosterNamesMap(
+    eventId,
+    history.map((entry) => ({
+      key: entry.id,
+      dateTime: entry.dateTime,
+      teamsSnapshot: entry.teamsSnapshot,
+    })),
+  );
 
-  return games.map((game) => ({
-    status: game.status,
-    dateTime: game.dateTime,
-    playerNames: playedNames(participantsByGame.get(game.id) ?? []),
+  return history.map((entry) => ({
+    status: entry.status,
+    dateTime: entry.dateTime,
+    playerNames: namesById.get(entry.id) ?? [],
   }));
 }

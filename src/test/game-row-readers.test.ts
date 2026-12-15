@@ -6,6 +6,12 @@ vi.mock("~/lib/logger.server", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+vi.mock("~/lib/auth.helpers.server", () => ({
+  getSession: vi.fn().mockResolvedValue(null),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
+  checkOwnership: vi.fn(),
+}));
+
 import { GET as getAttendance } from "~/pages/api/events/[id]/attendance";
 import { GET as getPriority } from "~/pages/api/events/[id]/priority/index";
 import { autoPriorityEnroll } from "~/lib/priority.server";
@@ -56,7 +62,11 @@ async function addParticipant(
   });
 }
 
-async function seedPoisonedHistory(eventId: string, dateTime: Date, ghost: string) {
+async function seedHistory(
+  eventId: string,
+  dateTime: Date,
+  teamsSnapshot: string | null = null,
+) {
   return prisma.gameHistory.create({
     data: {
       eventId,
@@ -64,9 +74,13 @@ async function seedPoisonedHistory(eventId: string, dateTime: Date, ghost: strin
       status: "played",
       teamOneName: "A",
       teamTwoName: "B",
-      teamsSnapshot: snapshot([ghost]),
+      teamsSnapshot,
     },
   });
+}
+
+async function seedPoisonedHistory(eventId: string, dateTime: Date, ghost: string) {
+  return seedHistory(eventId, dateTime, snapshot([ghost]));
 }
 
 async function enroll(eventId: string, name: string) {
@@ -154,11 +168,12 @@ describe("Game-row readers", () => {
     const event = await seedEvent();
     const at = new Date(Date.now() - 86_400_000);
     const game = await seedGame(event.id, at);
+    await seedHistory(event.id, at);
     await addParticipant(game.id, event.id, "Drawn Dana", 0, "A");
     await addParticipant(game.id, event.id, "Bench Bea", 1, null);
     await addParticipant(game.id, event.id, "Pending Pat", 2, "B", "pending");
     await addParticipant(game.id, event.id, "Archived Ana", 3, "B", "active", new Date());
-    const cancelled = await seedGame(event.id, at, "cancelled");
+    const cancelled = await seedGame(event.id, new Date(at.getTime() + 86_400_000), "cancelled");
     await addParticipant(cancelled.id, event.id, "Cancelled Cat", 0, "A");
 
     const attendance = await (await getAttendance(ctx(event.id))).json();
@@ -170,11 +185,57 @@ describe("Game-row readers", () => {
     const event = await seedEvent();
     const at = new Date(Date.now() - 86_400_000);
     const game = await seedGame(event.id, at);
+    await seedHistory(event.id, at);
     await addParticipant(game.id, event.id, "Ana", 0);
     await addParticipant(game.id, event.id, "Bruno", 1);
 
     const attendance = await (await getAttendance(ctx(event.id))).json();
     expect(attendance.totalGames).toBe(1);
     expect(attendance.players.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bruno"]);
+  });
+
+  it("excludes bench players from a never-drawn roll using the frozen lineup", async () => {
+    const event = await seedEvent();
+    const at = new Date(Date.now() - 86_400_000);
+    const game = await seedGame(event.id, at);
+    await seedHistory(event.id, at, snapshot(["Ana", "Bruno"]));
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await addParticipant(game.id, event.id, "Bench Ben", 2);
+
+    const attendance = await (await getAttendance(ctx(event.id))).json();
+    expect(attendance.totalGames).toBe(1);
+    expect(attendance.players.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bruno"]);
+  });
+
+  it("keeps a pre-backfill GameHistory-only occurrence via its frozen snapshot", async () => {
+    const event = await seedEvent(prioritySettings);
+    const at = new Date(Date.now() - 86_400_000);
+    await seedHistory(event.id, at, snapshot(["Legacy Lena"]));
+    await enroll(event.id, "Legacy Lena");
+
+    const attendance = await (await getAttendance(ctx(event.id))).json();
+    expect(attendance.totalGames).toBe(1);
+    expect(attendance.players.map((p: { name: string }) => p.name)).toEqual(["Legacy Lena"]);
+
+    const priority = await (await getPriority(ctx(event.id))).json();
+    expect(priority.eligible.map((e: { name: string }) => e.name)).toEqual(["Legacy Lena"]);
+  });
+
+  it("ignores an unscored ended Game that has no recorded occurrence", async () => {
+    const event = await seedEvent(prioritySettings);
+    const at = new Date(Date.now() - 86_400_000);
+    const game = await seedGame(event.id, at);
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await enroll(event.id, "Ana");
+
+    const attendance = await (await getAttendance(ctx(event.id))).json();
+    expect(attendance.totalGames).toBe(0);
+    expect(attendance.players).toEqual([]);
+
+    const priority = await (await getPriority(ctx(event.id))).json();
+    expect(priority.eligible).toEqual([]);
+    expect(priority.ineligible[0].reason).toContain("needs 1 games (played 0)");
   });
 });

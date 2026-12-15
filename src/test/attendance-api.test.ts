@@ -31,13 +31,24 @@ async function seedEvent(overrides: Record<string, unknown> = {}) {
 }
 
 async function seedGame(eventId: string, dateTime: string, teamOne: string[], teamTwo: string[], status = "played") {
+  const when = new Date(dateTime);
   const game = await testPrisma.game.create({
     data: {
       eventId,
-      dateTime: new Date(dateTime),
+      dateTime: when,
       status,
       teamOneName: "Team A",
       teamTwoName: "Team B",
+    },
+  });
+  await testPrisma.gameHistory.create({
+    data: {
+      eventId,
+      dateTime: when,
+      status,
+      teamOneName: "Team A",
+      teamTwoName: "Team B",
+      teamsSnapshot: null,
     },
   });
   const players = [

@@ -7,6 +7,7 @@ const testPrisma = new PrismaClient();
 const mockGetSession = vi.fn();
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: (...args: any[]) => mockGetSession(...args),
+  checkEventAdmin: vi.fn().mockResolvedValue(false),
   checkOwnership: async (request: Request, ownerId: string | null, existingSession?: any) => {
     const session = existingSession ?? await mockGetSession(request);
     const isOwner = !!(session?.user && ownerId && session.user.id === ownerId);
@@ -101,6 +102,16 @@ async function seedPlayedGame(eventId: string, playerNames: string[], dateTime: 
       status: "played",
     },
   });
+  await testPrisma.gameHistory.create({
+    data: {
+      eventId,
+      dateTime,
+      status: "played",
+      teamOneName: "A",
+      teamTwoName: "B",
+      teamsSnapshot: null,
+    },
+  });
   const split = Math.ceil(playerNames.length / 2);
   for (const [order, name] of playerNames.entries()) {
     const eventPlayer = await testPrisma.eventPlayer.upsert({
@@ -151,6 +162,7 @@ describe("GET /api/events/:id/priority", () => {
   it("returns priority settings and empty enrollments", async () => {
     const owner = await seedUser();
     const event = await seedEvent(owner.id);
+    mockAuth(owner.id);
 
     const res = await getPriority(ctx({ id: event.id }));
     expect(res.status).toBe(200);
@@ -164,6 +176,38 @@ describe("GET /api/events/:id/priority", () => {
   it("returns 404 for non-existent event", async () => {
     const res = await getPriority(ctx({ id: "nonexistent" }));
     expect(res.status).toBe(404);
+  });
+
+  it("returns 403 locked for an anonymous caller on a password-locked event", async () => {
+    const owner = await seedUser();
+    const event = await seedEvent(owner.id, { accessPassword: "hashed-password" });
+    mockNoAuth();
+
+    const res = await getPriority(ctx({ id: event.id }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ locked: true, reason: "password_required" });
+  });
+
+  it("omits account userIds for non-privileged callers and returns them to the owner", async () => {
+    const owner = await seedUser();
+    const player = await seedUser({ name: "Alice" });
+    const event = await seedEvent(owner.id, { priorityEnabled: true });
+    await testPrisma.priorityEnrollment.create({
+      data: { eventId: event.id, userId: player.id, source: "auto", optedIn: true },
+    });
+
+    mockNoAuth();
+    const anonymousRes = await getPriority(ctx({ id: event.id }));
+    expect(anonymousRes.status).toBe(200);
+    const anonymousBody = await anonymousRes.json();
+    expect(anonymousBody.enrollments[0]).toMatchObject({ name: "Alice", userId: null });
+    expect(anonymousBody.ineligible[0]).toMatchObject({ name: "Alice", userId: null });
+
+    mockAuth(owner.id);
+    const ownerRes = await getPriority(ctx({ id: event.id }));
+    const ownerBody = await ownerRes.json();
+    expect(ownerBody.enrollments[0]).toMatchObject({ name: "Alice", userId: player.id });
+    expect(ownerBody.ineligible[0]).toMatchObject({ name: "Alice", userId: player.id });
   });
 });
 
@@ -650,6 +694,7 @@ describe("GET /api/events/:id/priority — eligibility", () => {
     await testPrisma.priorityEnrollment.create({
       data: { eventId: event.id, userId: player.id, source: "auto" },
     });
+    mockAuth(owner.id);
 
     const res = await getPriority(ctx({ id: event.id }));
     expect(res.status).toBe(200);
