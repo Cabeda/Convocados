@@ -9,6 +9,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
+import { SEASON_RANKINGS_REQUIRED_CODE } from "~/lib/seasonCadence";
 
 interface SeasonSummary {
   id: string;
@@ -20,6 +21,13 @@ interface SeasonSummary {
 }
 
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
+
+/** Both Season writes refuse with this code when rankings/balanced teams are off; match it, never the English sentence. */
+function isSeasonRankingsRefusal(error: unknown): boolean {
+  return error instanceof ApiError
+    && typeof error.payload === "object" && error.payload !== null
+    && (error.payload as { code?: unknown }).code === SEASON_RANKINGS_REQUIRED_CODE;
+}
 
 /** "manual" is the UI's word for no cadence (the API's `null`). */
 const CADENCE_CHOICES = ["manual", "quarterly", "yearly", "portuguese-league"] as const;
@@ -40,6 +48,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
   const [closesAt, setClosesAt] = useState("");
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // A refused cadence write is not a failed load: it lives beside the picker
+  // (not in `error`, which hides the manager block and both lists).
+  const [cadenceError, setCadenceError] = useState<string | null>(null);
 
   const loadSeasons = () => {
     const controller = new AbortController();
@@ -51,6 +62,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
         const data = payload as {
           locked?: boolean; seasons?: SeasonSummary[]; canManage?: boolean; seasonCadence?: Exclude<CadenceChoice, "manual"> | null;
         };
+        setCadenceError(null);
         if (data.locked) {
           setLocked(true);
           return;
@@ -77,6 +89,10 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps, @eslint-react/exhaustive-deps
   }, [eventId]);
 
+  const seasonWriteError = (error: unknown) => isSeasonRankingsRefusal(error)
+    ? t("seasonCadenceRequiresRankings")
+    : apiErrorMessage(error, t("somethingWentWrong"));
+
   const createSeason = async () => {
     setCreating(true);
     setFormError(null);
@@ -94,7 +110,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setLoading(true);
       loadSeasons();
     } catch (requestError) {
-      setFormError(apiErrorMessage(requestError, t("somethingWentWrong")));
+      setFormError(seasonWriteError(requestError));
     } finally {
       setCreating(false);
     }
@@ -102,7 +118,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
 
   const chooseCadence = async (choice: CadenceChoice) => {
     setSavingCadence(true);
-    setError(null);
+    setCadenceError(null);
     try {
       await apiRequest("PUT /api/events/{id}/season-cadence", {
         params: { id: eventId },
@@ -112,7 +128,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setShowForm(false);
       loadSeasons();
     } catch (requestError) {
-      setError(apiErrorMessage(requestError, t("somethingWentWrong")));
+      // Keep `cadence` at the saved value and the loaded lists on screen:
+      // only this write was refused.
+      setCadenceError(seasonWriteError(requestError));
     } finally {
       setSavingCadence(false);
     }
@@ -200,6 +218,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
                           <ToggleButton key={choice} value={choice}>{cadenceLabel(choice)}</ToggleButton>
                         ))}
                       </ToggleButtonGroup>
+                      {cadenceError && (
+                        <Alert severity="error" onClose={() => setCadenceError(null)}>{cadenceError}</Alert>
+                      )}
                       <Typography variant="body2" color="text.secondary">{cadenceHint(cadence)}</Typography>
                     </Stack>
                   </CardContent>

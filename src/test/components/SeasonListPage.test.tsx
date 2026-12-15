@@ -116,6 +116,86 @@ describe("SeasonListPage", () => {
     expect(screen.getByRole("button", { name: "Every quarter" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("keeps the calendar picker and the season list when the server refuses a cadence", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [{
+        id: "season-current",
+        name: "September Season",
+        status: "registration",
+        registrationOpensAt: "2026-09-01T00:00:00.000Z",
+        registrationClosesAt: "2026-09-30T00:00:00.000Z",
+        memberCount: 6,
+        currentMembership: null,
+      }], canManage: true, seasonCadence: null }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: "Season registration requires ELO and balanced teams.",
+        code: "season_requires_rankings",
+      }), { status: 409, headers: JSON_HEADERS }));
+
+    renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+    expect(await screen.findByRole("heading", { name: "Season calendar" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Every quarter" }));
+
+    expect(await screen.findByText(/Seasons need Competitive rankings and balanced teams/)).toBeInTheDocument();
+    expect(screen.queryByText("Season registration requires ELO and balanced teams.")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Season calendar" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /September Season/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start a new season" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Manual" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Every quarter" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps the picker and the season list when saving a cadence fails for another reason", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [{
+        id: "season-current",
+        name: "September Season",
+        status: "registration",
+        registrationOpensAt: "2026-09-01T00:00:00.000Z",
+        registrationClosesAt: "2026-09-30T00:00:00.000Z",
+        memberCount: 6,
+        currentMembership: null,
+      }], canManage: true, seasonCadence: null }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Boom" }), { status: 500, headers: JSON_HEADERS }));
+
+    renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+    expect(await screen.findByRole("heading", { name: "Season calendar" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Every quarter" }));
+
+    expect(await screen.findByText("Boom")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Season calendar" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /September Season/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Manual" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Every quarter" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the rankings refusal inside the create form and keeps the form open", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [], canManage: true, seasonCadence: null }), { status: 200, headers: JSON_HEADERS }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: "Season registration requires ELO and balanced teams.",
+        code: "season_requires_rankings",
+      }), { status: 409, headers: JSON_HEADERS }));
+
+    renderWithTheme(<SeasonListPage eventId="event-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Start a new season" }));
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Autumn Season" } });
+    fireEvent.change(screen.getByLabelText("Registration opens"), { target: { value: "2026-10-01" } });
+    fireEvent.change(screen.getByLabelText("Registration closes"), { target: { value: "2026-12-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create season" }));
+
+    expect(await screen.findByText(/Seasons need Competitive rankings and balanced teams/)).toBeInTheDocument();
+    expect(screen.queryByText("Season registration requires ELO and balanced teams.")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Season calendar" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Season name")).toHaveValue("Autumn Season");
+  });
+
   it("does not offer the calendar picker to non-managers", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [], canManage: false, seasonCadence: "yearly" }), { status: 200, headers: JSON_HEADERS }));

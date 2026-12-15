@@ -97,7 +97,12 @@ describe("PUT /api/events/{id}/season-cadence", () => {
 
   it("refuses a cadence on an event without Elo and balanced teams", async () => {
     const event = await seedEvent(false);
-    expect((await putCadence(put(event.id, { cadence: "yearly" }))).status).toBe(409);
+    const res = await putCadence(put(event.id, { cadence: "yearly" }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "Season registration requires ELO and balanced teams.",
+      code: "season_requires_rankings",
+    });
   });
 });
 

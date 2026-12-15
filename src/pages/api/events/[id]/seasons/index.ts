@@ -3,7 +3,7 @@ import { prisma, Prisma } from "~/lib/db.server";
 import { getSession, checkEventAdmin } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { checkAccess } from "~/lib/eventAccess";
-import { parseSeasonCadence } from "~/lib/seasonCadence";
+import { parseSeasonCadence, SEASON_RANKINGS_REQUIRED_CODE, SEASON_RANKINGS_REQUIRED_MESSAGE } from "~/lib/seasonCadence";
 import { isSeasonCurrent, seasonWindowsOverlapByDay } from "~/lib/seasonSetup.server";
 import { CURRENT_RULE_VERSION } from "~/lib/leaderboard";
 
@@ -130,7 +130,10 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "Only the owner or an event admin can create a Season." }, { status: 403 });
   }
   if (!event.eloEnabled || !event.balanced) {
-    return Response.json({ error: "Season registration requires ELO and balanced teams." }, { status: 409 });
+    return Response.json(
+      { error: SEASON_RANKINGS_REQUIRED_MESSAGE, code: SEASON_RANKINGS_REQUIRED_CODE },
+      { status: 409 },
+    );
   }
 
   let body: { name?: unknown; registrationOpensAt?: unknown; registrationClosesAt?: unknown };

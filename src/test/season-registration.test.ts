@@ -104,7 +104,9 @@ describe("Season registration shell", () => {
     }));
 
     expect(response.status).toBe(409);
-    expect((await response.json()).error).toMatch(/ELO and balanced/i);
+    const body = await response.json();
+    expect(body.error).toMatch(/ELO and balanced/i);
+    expect(body.code).toBe("season_requires_rankings");
   });
 
   it("creates registration without adding a game participant", async () => {

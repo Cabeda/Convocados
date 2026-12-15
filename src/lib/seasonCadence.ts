@@ -15,6 +15,15 @@ export const SEASON_CADENCES = ["quarterly", "yearly", "portuguese-league"] as c
 
 export type SeasonCadence = (typeof SEASON_CADENCES)[number];
 
+/**
+ * The refusal both Season writes (cadence pick, manual create) return when
+ * Competitive rankings or balanced teams are off. The stable `code` lets
+ * clients answer in the viewer's language instead of showing this English
+ * `error` sentence; changing the sentence must not change the code.
+ */
+export const SEASON_RANKINGS_REQUIRED_CODE = "season_requires_rankings";
+export const SEASON_RANKINGS_REQUIRED_MESSAGE = "Season registration requires ELO and balanced teams.";
+
 export function parseSeasonCadence(value: unknown): SeasonCadence | null {
   return typeof value === "string" && (SEASON_CADENCES as readonly string[]).includes(value)
     ? (value as SeasonCadence)

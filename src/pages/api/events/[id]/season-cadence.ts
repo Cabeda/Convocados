@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { prisma } from "~/lib/db.server";
 import { getSession, checkEventAdmin } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
-import { parseSeasonCadence } from "~/lib/seasonCadence";
+import { parseSeasonCadence, SEASON_RANKINGS_REQUIRED_CODE, SEASON_RANKINGS_REQUIRED_MESSAGE } from "~/lib/seasonCadence";
 import { ensureCadenceSeasons } from "~/lib/seasonCadence.server";
 
 /**
@@ -42,7 +42,10 @@ export const PUT: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "cadence must be quarterly, yearly, portuguese-league or null." }, { status: 400 });
   }
   if (cadence && (!event.eloEnabled || !event.balanced)) {
-    return Response.json({ error: "Season registration requires ELO and balanced teams." }, { status: 409 });
+    return Response.json(
+      { error: SEASON_RANKINGS_REQUIRED_MESSAGE, code: SEASON_RANKINGS_REQUIRED_CODE },
+      { status: 409 },
+    );
   }
 
   await prisma.event.update({ where: { id: eventId }, data: { seasonCadence: cadence } });
