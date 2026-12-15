@@ -275,7 +275,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"), PARK_LISTS_AFTER: path.join(caseDir, "lists-after.count"),
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
-            ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
+            ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "1000" } : {}),
             ...(options.hangOwner ? { PARK_TIMEOUT_MATCH: "loadConfig().owner" }
               : options.hangWaiting ? { PARK_TIMEOUT_MATCH: "waitingOnHumanLabels" }
               : options.hangView ? { PARK_TIMEOUT_MATCH: "issue view" }
@@ -683,9 +683,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
             ...(options.failComment ? { RETRY_FAIL_COMMENT: "1" } : {}),
             ...(options.failEdit ? { RETRY_FAIL_EDIT: "1" } : {}),
-            ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "100", RETRY_TIMEOUT_MATCH: "pr comment" } : {}),
-            ...(options.hangEdit ? { RETRY_HANG_EDIT: "1", RETRY_TIMEOUT_FORCE_MS: "100", RETRY_TIMEOUT_MATCH: "pr edit" } : {}),
-            ...(options.hangView ? { RETRY_HANG_VIEW: "1", RETRY_TIMEOUT_FORCE_MS: "100", RETRY_TIMEOUT_MATCH: "pr view" } : {}),
+            ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "pr comment" } : {}),
+            ...(options.hangEdit ? { RETRY_HANG_EDIT: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "pr edit" } : {}),
+            ...(options.hangView ? { RETRY_HANG_VIEW: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "pr view" } : {}),
           },
         });
       } catch {
