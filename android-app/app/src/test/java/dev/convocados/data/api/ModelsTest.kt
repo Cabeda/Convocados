@@ -1,8 +1,18 @@
 package dev.convocados.data.api
 
+import dev.convocados.data.auth.OAuthTokenStorage
+import dev.convocados.data.auth.OAuthTokens
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ModelsTest {
@@ -183,6 +193,60 @@ class ModelsTest {
         assertEquals(2, crew.placeCount)
         assertEquals(10.0, crew.points, 0.0)
         assertEquals(3.0, crew.pointsDelta!!, 0.0)
+    }
+
+    @Test
+    fun `decodes the season cadence on the seasons list`() {
+        val response = json.decodeFromString<SeasonsResponse>(
+            """{"seasons":[],"canManage":true,"seasonCadence":"portuguese-league"}"""
+        )
+        assertEquals(true, response.canManage)
+        assertEquals("portuguese-league", response.seasonCadence)
+        assertEquals(false, response.locked)
+    }
+
+    @Test
+    fun `decodes the locked seasons shell with no cadence`() {
+        val response = json.decodeFromString<SeasonsResponse>(
+            """{"locked":true,"id":"e1","hasPassword":true}"""
+        )
+        assertTrue(response.locked)
+        assertEquals(emptyList<SeasonSummary>(), response.seasons)
+        assertNull(response.seasonCadence)
+    }
+
+    @Test
+    fun `manual cadence goes out as an explicit null through the production client`() = runTest {
+        // The server distinguishes `{"cadence":null}` (turn it off) from a missing
+        // field (400), so the null must survive the real ApiClient Json config.
+        val store = object : OAuthTokenStorage {
+            var stored: OAuthTokens? = OAuthTokens("access-1", "refresh-1", System.currentTimeMillis() + 3_600_000)
+            override fun getTokens(): OAuthTokens? = stored
+            override fun setTokens(tokens: OAuthTokens) { stored = tokens }
+            override fun clearTokens() { stored = null }
+            override fun getServerUrl(): String = "https://example.test"
+        }
+        var method: String? = null
+        var path: String? = null
+        var body: String? = null
+        val engine = MockEngine { request ->
+            method = request.method.value
+            path = request.url.encodedPath
+            body = (request.body as? TextContent)?.text
+            respond(
+                """{"seasonCadence":null,"created":0}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val response = ConvocadosApi(ApiClient(store, engine)).setSeasonCadence("e1", null)
+
+        assertEquals("PUT", method)
+        assertEquals("/api/events/e1/season-cadence", path)
+        assertEquals("""{"cadence":null}""", body)
+        assertNull(response.seasonCadence)
+        assertEquals(0, response.created)
     }
 
     @Test

@@ -50,6 +50,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun fetchSeasons(id: String): SeasonsResponse =
         client.get("/api/events/$id/seasons")
 
+    /** ADR 0059: pick how the year is divided, or null for Manual. Picking one creates Seasons server-side. */
+    suspend fun setSeasonCadence(eventId: String, cadence: String?): SeasonCadenceResponse =
+        client.put("/api/events/$eventId/season-cadence", SeasonCadenceRequest(cadence))
+
     suspend fun createSeason(eventId: String, name: String, opensAt: String, closesAt: String): OkResponse =
         client.post(
             "/api/events/$eventId/seasons",

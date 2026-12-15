@@ -1140,6 +1140,22 @@ data class SeasonSummary(
 data class SeasonsResponse(
     val seasons: List<SeasonSummary> = emptyList(),
     val canManage: Boolean = false,
+    /** ADR 0059 cadence wire value (`quarterly`/`yearly`/`portuguese-league`), or null for Manual. */
+    val seasonCadence: String? = null,
+    /** Password-locked shell: the server sends no seasons, canManage or cadence (#2249 parity with web). */
+    val locked: Boolean = false,
+)
+
+@Serializable
+data class SeasonCadenceRequest(
+    /** Null is Manual — the server's "turn the cadence off", leaving existing Seasons untouched. */
+    val cadence: String?,
+)
+
+@Serializable
+data class SeasonCadenceResponse(
+    val seasonCadence: String? = null,
+    val created: Int = 0,
 )
 
 @Serializable

@@ -46,15 +46,50 @@ class SeasonsListViewModel @Inject constructor(
     val createError: StateFlow<String?> = _createError
     private val _created = MutableStateFlow(false)
     val created: StateFlow<Boolean> = _created
+    private val _seasonCadence = MutableStateFlow(SeasonCadenceChoice.Manual)
+    val seasonCadence: StateFlow<SeasonCadenceChoice> = _seasonCadence
+    private val _locked = MutableStateFlow(false)
+    val locked: StateFlow<Boolean> = _locked
+    private val _savingCadence = MutableStateFlow(false)
+    val savingCadence: StateFlow<Boolean> = _savingCadence
+    private val _cadenceError = MutableStateFlow<String?>(null)
+    val cadenceError: StateFlow<String?> = _cadenceError
 
     fun load(eventId: String) {
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
             runCatching { api.fetchSeasons(eventId) }
-                .onSuccess { _seasons.value = it.seasons; _canManage.value = it.canManage }
+                .onSuccess {
+                    _seasons.value = it.seasons
+                    _canManage.value = it.canManage
+                    _seasonCadence.value = SeasonCadenceChoice.fromWire(it.seasonCadence)
+                    _locked.value = it.locked
+                }
                 .onFailure { _error.value = it.message }
             _loading.value = false
+        }
+    }
+
+    /**
+     * Pick a Season calendar (ADR 0059, #2249). Manual is the reverse operation:
+     * PUT `null` turns the cadence off and leaves existing Seasons untouched.
+     * A failure keeps the previous choice so the organizer can retry another one.
+     */
+    fun setSeasonCadence(eventId: String, choice: SeasonCadenceChoice) {
+        if (_savingCadence.value || choice == _seasonCadence.value) return
+        viewModelScope.launch {
+            _savingCadence.value = true
+            _cadenceError.value = null
+            var succeeded = false
+            runCatching { api.setSeasonCadence(eventId, choice.wireValue()) }
+                .onSuccess {
+                    succeeded = true
+                    _seasonCadence.value = choice
+                }
+                .onFailure { _cadenceError.value = it.message }
+            _savingCadence.value = false
+            if (succeeded) load(eventId)
         }
     }
 
@@ -78,6 +113,35 @@ class SeasonsListViewModel @Inject constructor(
 
 private val TerminalStatuses = setOf("completed", "cancelled")
 
+/** The four Season-calendar choices (ADR 0059); Manual is the server's `null`. */
+internal enum class SeasonCadenceChoice {
+    Manual,
+    Quarterly,
+    Yearly,
+    PortugueseLeague,
+    ;
+
+    fun wireValue(): String? = when (this) {
+        Manual -> null
+        Quarterly -> "quarterly"
+        Yearly -> "yearly"
+        PortugueseLeague -> "portuguese-league"
+    }
+
+    companion object {
+        /** Null or an unknown wire value (an older/newer server) reads as Manual, like web's `?? "manual"`. */
+        fun fromWire(value: String?): SeasonCadenceChoice = when (value) {
+            "quarterly" -> Quarterly
+            "yearly" -> Yearly
+            "portuguese-league" -> PortugueseLeague
+            else -> Manual
+        }
+
+        val choices: List<SeasonCadenceChoice> =
+            listOf(SeasonCadenceChoice.Manual, SeasonCadenceChoice.Quarterly, SeasonCadenceChoice.Yearly, SeasonCadenceChoice.PortugueseLeague)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SeasonsListScreen(
@@ -93,10 +157,16 @@ fun SeasonsListScreen(
     val creating by viewModel.creating.collectAsStateWithLifecycle()
     val createError by viewModel.createError.collectAsStateWithLifecycle()
     val created by viewModel.created.collectAsStateWithLifecycle()
+    val seasonCadence by viewModel.seasonCadence.collectAsStateWithLifecycle()
+    val locked by viewModel.locked.collectAsStateWithLifecycle()
+    val savingCadence by viewModel.savingCadence.collectAsStateWithLifecycle()
+    val cadenceError by viewModel.cadenceError.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(false) }
 
     LaunchedEffect(eventId) { viewModel.load(eventId) }
     LaunchedEffect(created) { if (created) showCreate = false }
+    // Web parity: picking a calendar closes the manual create form.
+    LaunchedEffect(seasonCadence) { if (seasonCadence != SeasonCadenceChoice.Manual) showCreate = false }
 
     val current = seasons.filter { it.status !in TerminalStatuses }
     val past = seasons.filter { it.status in TerminalStatuses }
@@ -129,33 +199,114 @@ fun SeasonsListScreen(
             loading -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
             error != null -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { Text(error!!, color = MaterialTheme.colorScheme.error) }
             else -> Column(Modifier.fillMaxSize().padding(padding)) {
-                if (canManage) {
-                    Button(
-                        onClick = { viewModel.clearCreateError(); showCreate = true },
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).testTag("start-new-season"),
-                    ) { Text(stringResource(R.string.start_new_season)) }
-                }
-                if (seasons.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), Alignment.Center) { Text(stringResource(R.string.no_seasons), color = MaterialTheme.colorScheme.outline) }
+                if (locked) {
+                    Box(Modifier.fillMaxSize().padding(16.dp), Alignment.Center) {
+                        Text(stringResource(R.string.password_protected), color = MaterialTheme.colorScheme.outline)
+                    }
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        if (current.isNotEmpty()) {
-                            item { SectionLabel(stringResource(R.string.seasons)) }
-                            items(current, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                    if (canManage) {
+                        SeasonCadencePicker(
+                            selected = seasonCadence,
+                            saving = savingCadence,
+                            error = cadenceError,
+                            onPick = { viewModel.setSeasonCadence(eventId, it) },
+                        )
+                        if (seasonCadence == SeasonCadenceChoice.Manual) {
+                            Button(
+                                onClick = { viewModel.clearCreateError(); showCreate = true },
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).testTag("start-new-season"),
+                            ) { Text(stringResource(R.string.start_new_season)) }
                         }
-                        if (past.isNotEmpty()) {
-                            item { SectionLabel(stringResource(R.string.past_seasons)) }
-                            items(past, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                    }
+                    if (seasons.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Text(stringResource(R.string.no_seasons), color = MaterialTheme.colorScheme.outline) }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (current.isNotEmpty()) {
+                                item { SectionLabel(stringResource(R.string.seasons)) }
+                                items(current, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                            }
+                            if (past.isNotEmpty()) {
+                                item { SectionLabel(stringResource(R.string.past_seasons)) }
+                                items(past, key = { it.id }) { season -> SeasonRow(season, onSeasonClick) }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun SeasonCadencePicker(
+    selected: SeasonCadenceChoice,
+    saving: Boolean,
+    error: String?,
+    onPick: (SeasonCadenceChoice) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp).testTag("season-cadence-picker"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.season_cadence_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.season_cadence_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SeasonCadenceChoice.choices.forEach { choice ->
+                    FilterChip(
+                        selected = choice == selected,
+                        onClick = { onPick(choice) },
+                        enabled = !saving,
+                        label = { Text(stringResource(choice.labelRes())) },
+                        modifier = Modifier.testTag("season-cadence-${choice.tag()}"),
+                    )
+                }
+            }
+            if (saving) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(Modifier.size(16.dp))
+                }
+            }
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("season-cadence-error"))
+            }
+            Text(
+                stringResource(selected.hintRes()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun SeasonCadenceChoice.tag(): String = when (this) {
+    SeasonCadenceChoice.Manual -> "manual"
+    SeasonCadenceChoice.Quarterly -> "quarterly"
+    SeasonCadenceChoice.Yearly -> "yearly"
+    SeasonCadenceChoice.PortugueseLeague -> "portuguese-league"
+}
+
+private fun SeasonCadenceChoice.labelRes(): Int = when (this) {
+    SeasonCadenceChoice.Manual -> R.string.season_cadence_manual
+    SeasonCadenceChoice.Quarterly -> R.string.season_cadence_quarterly
+    SeasonCadenceChoice.Yearly -> R.string.season_cadence_yearly
+    SeasonCadenceChoice.PortugueseLeague -> R.string.season_cadence_league
+}
+
+private fun SeasonCadenceChoice.hintRes(): Int = when (this) {
+    SeasonCadenceChoice.Manual -> R.string.season_cadence_manual_hint
+    SeasonCadenceChoice.Quarterly -> R.string.season_cadence_quarterly_hint
+    SeasonCadenceChoice.Yearly -> R.string.season_cadence_yearly_hint
+    SeasonCadenceChoice.PortugueseLeague -> R.string.season_cadence_league_hint
 }
 
 /** The server reads `01/02/2026` month-first or rejects it; accept only real ISO days. */

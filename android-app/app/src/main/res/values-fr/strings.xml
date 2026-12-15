@@ -576,6 +576,16 @@
     <string name="season_status_review">En cours d\'examen</string>
     <string name="season_status_completed">Terminée</string>
     <string name="season_status_cancelled">Annulée</string>
+    <string name="season_cadence_title">Calendrier des saisons</string>
+    <string name="season_cadence_description">Choisissez comment l\'année est découpée. Les saisons sont créées pour vous, à la suite, sans trou.</string>
+    <string name="season_cadence_manual">Manuel</string>
+    <string name="season_cadence_quarterly">Chaque trimestre</string>
+    <string name="season_cadence_yearly">Chaque année</string>
+    <string name="season_cadence_league">Ligue portugaise</string>
+    <string name="season_cadence_manual_hint">Créez chaque saison vous-même, avec vos dates.</string>
+    <string name="season_cadence_quarterly_hint">Janv–Mars, Avr–Juin, Juil–Sept, Oct–Déc.</string>
+    <string name="season_cadence_yearly_hint">Une saison par année civile.</string>
+    <string name="season_cadence_league_hint">D\'août à mai, comme la ligue portugaise. Juin et juillet servent à préparer les équipes.</string>
     <string name="season_join">Rejoindre la saison</string>
     <string name="season_leave">Quitter la saison</string>
     <string name="season_manage">Gérer</string>
