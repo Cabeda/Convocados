@@ -309,7 +309,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
         // The park branch must exit before the generic failure handler: exactly
         // one park comment and one label edit, never a second hold notice.
         expect(comments).toHaveLength(1);
-        if (options.blockerContent === undefined || (options.blockerContent?.length ?? 0) > 0) expect(edits).toHaveLength(options.failEditOnce ? 2 : 1);
+        if (options.blockerContent === undefined || (options.blockerContent !== null && /\S/.test(options.blockerContent))) expect(edits, output).toHaveLength(options.failEditOnce ? 2 : 1);
       }
       return {
         failed: Boolean(execError),
@@ -533,6 +533,12 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       expect(result.created).toBeUndefined();
       expect(result.nodeCalls).toContainEqual(["scripts/factory/attempt.ts", "11", "review"]);
     }
+    const blankFirstLine = parkCase({ blockerContent: "\nDetails\n", labels: ["ready-for-agent"] });
+    expect(blankFirstLine.created).toBeDefined();
+    expect(blankFirstLine.calls.find(call => call[0] === "issue" && call[1] === "create")).toContain("Details");
+    const whitespaceOnly = parkCase({ blockerContent: "  \n\n", genericKind: "technical" });
+    expect(whitespaceOnly.comment).toContain("<!-- factory:retry -->");
+    expect(whitespaceOnly.created).toBeUndefined();
     const decision = parkCase({ blockerContent: null, genericKind: "decision" });
     expect(decision.comment).toContain("<!-- factory:block:decision -->");
     expect(decision.comment).toContain("head abc1234");
@@ -558,7 +564,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean }) => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
     const start = publish.indexOf("# What failed decides who answers it");
@@ -583,9 +589,12 @@ if (args[0] === "pr" && args[1] === "view") {
   if (process.env.RETRY_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
   console.log("head abc1234, mergeable=true");
 } else if (args[0] === "pr" && args[1] === "comment") {
-  if (process.env.RETRY_FAIL_COMMENT) { process.stderr.write("comment failed\\n"); process.exit(1); }
-  const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
-  fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ comment: body }) + "\\n");
+  if (process.env.RETRY_HANG_COMMENT) setTimeout(() => {}, 5000);
+  else if (process.env.RETRY_FAIL_COMMENT) { process.stderr.write("comment failed\\n"); process.exit(1); }
+  else {
+    const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+    fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ comment: body }) + "\\n");
+  }
 } else if (args[0] === "pr" && args[1] === "edit") {
   if (process.env.RETRY_FAIL_EDIT) { process.stderr.write("edit failed\\n"); process.exit(1); }
 } else {
@@ -607,6 +616,18 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
   process.stdout.write("Cabeda");
 }
 `, { mode: 0o755 });
+      writeFileSync(path.join(bin, "timeout"), `#!${process.execPath}
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ timeout: args }) + "\\n");
+const [duration, command, ...rest] = args;
+const parsed = duration.endsWith("s") ? Number(duration.slice(0, -1)) * 1000 : Number(duration) * 1000;
+const ms = process.env.RETRY_TIMEOUT_FORCE_MS ? Number(process.env.RETRY_TIMEOUT_FORCE_MS) : parsed;
+const child = spawn(command, rest, { stdio: "inherit" });
+const timer = setTimeout(() => child.kill("SIGKILL"), ms);
+child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (signal ? 124 : 1)); });
+`, { mode: 0o755 });
       let failed = false;
       try {
         execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
@@ -621,6 +642,7 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
             ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
             ...(options.failComment ? { RETRY_FAIL_COMMENT: "1" } : {}),
             ...(options.failEdit ? { RETRY_FAIL_EDIT: "1" } : {}),
+            ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "100" } : {}),
           },
         });
       } catch {
@@ -691,6 +713,11 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
     expect(commentDown.comments).toEqual([]);
     expect(commentDown.edits).toBe(1);
     expect(commentDown.labels).toEqual(["needs-human"]);
+
+    const commentHang = retryCase({ kind: "decision", hangComment: true });
+    expect(commentHang.failed).toBe(true);
+    expect(commentHang.comments).toEqual([]);
+    expect(commentHang.edits).toBe(1);
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

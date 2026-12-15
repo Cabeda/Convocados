@@ -566,8 +566,11 @@ jobs:
             # hold this Change under factory:blocked, and let the decisions
             # sweep resume it when the blocker closes. An unpickable blocker is
             # escalated to the owner: a wait needs an actor that can move it.
+            title=""
             if [ -s "$HANDOFF_DIR/blocker.md" ]; then
-              title="$(head -n 1 "$HANDOFF_DIR/blocker.md" | cut -c1-200)"
+              title="$(grep -m1 -v '^[[:space:]]*$' "$HANDOFF_DIR/blocker.md" | cut -c1-200 || true)"
+            fi
+            if [ -n "$title" ]; then
               slug="$(printf '%s' "$title" | sha256sum | cut -c1-12)"
               blocker=""
               list_known=0
@@ -721,11 +724,11 @@ jobs:
                 echo "Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               } > "$HANDOFF_DIR/decision.md"
               if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
-              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
               exit 0
             fi
-            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
-            BLOCK_FACTS="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,mergeable --jq '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable' 2>/dev/null || true)"
+            timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
+            BLOCK_FACTS="$(timeout 30s gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,mergeable --jq '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable' 2>/dev/null || true)"
             BLOCK_FACTS="$BLOCK_FACTS" node --input-type=module -e '
               import {readFileSync, writeFileSync} from "node:fs";
               import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";
@@ -737,7 +740,7 @@ jobs:
               writeFileSync(`${dir}/decision.md`, `${report}\n\nRun and retained artifacts: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}\n\n`);
             '
             if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+            timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
             exit 0
           fi
           if [ ! -f "$HANDOFF_DIR/reply.md" ]; then
