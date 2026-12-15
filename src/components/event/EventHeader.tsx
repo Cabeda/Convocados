@@ -137,7 +137,7 @@ export function EventHeader({
     paymentsReachable: isAuthenticated || (isOwnerless && !event.isPublic),
   });
   const googleCalendarHref = googleCalendarUrl({
-    id: eventId, title: event.title, location: event.location, dateTime: gameDate,
+    id: eventId, title: event.title, location: event.location, dateTime: gameDate, timezone: event.timezone,
     url: typeof window !== "undefined" ? window.location.href : undefined,
     recurrence: event.isRecurring && event.recurrenceRule ? JSON.parse(event.recurrenceRule) : undefined,
   });

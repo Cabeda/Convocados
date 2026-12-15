@@ -201,12 +201,16 @@ export function generateIcsFeed(
 }
 
 /**
- * Build a Google Calendar "Add Event" URL.
+ * Build a Google Calendar "Add Event" URL. A zoned event carries floating
+ * local dates with ctz — the Google analogue of an ICS TZID — so the RRULE
+ * expands on the event's civil calendar (month-end clamp, DST wall time);
+ * UTC, missing and invalid zones keep UTC dates and no ctz.
  */
 export function googleCalendarUrl(event: CalendarEvent): string {
   const timezone = zonedTimezone(event.timezone);
-  const start = formatIcsDate(event.dateTime);
-  const end = formatIcsDate(new Date(event.dateTime.getTime() + 90 * 60 * 1000));
+  const endDate = new Date(event.dateTime.getTime() + 90 * 60 * 1000);
+  const start = timezone ? formatIcsLocalDate(event.dateTime, timezone) : formatIcsDate(event.dateTime);
+  const end = timezone ? formatIcsLocalDate(endDate, timezone) : formatIcsDate(endDate);
 
   const params = new URLSearchParams({
     action: "TEMPLATE",
@@ -214,7 +218,6 @@ export function googleCalendarUrl(event: CalendarEvent): string {
     dates: `${start}/${end}`,
   });
 
-  // The dates stay UTC; ctz tells Google which calendar the RRULE expands on.
   if (timezone) params.set("ctz", timezone);
   if (event.location) params.set("location", event.location);
   if (event.url) params.set("details", `Join: ${event.url}`);

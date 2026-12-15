@@ -508,6 +508,38 @@ describe("EventHeader — the More sheet", () => {
   });
 });
 
+describe("EventHeader — the Google Calendar link", () => {
+  it("passes the event's stored timezone into the rendered Google link", async () => {
+    const user = userEvent.setup();
+    // 31 Jan 2099, 19:00 EST, stored as 1 Feb 2099, 00:00 UTC.
+    renderHeader({
+      event: {
+        timezone: "America/New_York",
+        dateTime: "2099-02-01T00:00:00.000Z",
+        isRecurring: true,
+        recurrenceRule: JSON.stringify({ freq: "monthly", interval: 1, anchorDay: 31 }),
+      },
+    });
+    const sheet = await openSheet(user);
+    const link = within(sheet).getByRole("link", { name: "Add to calendar Google" });
+    const params = new URL(link.getAttribute("href")).searchParams;
+    expect(params.get("ctz")).toBe("America/New_York");
+    expect(params.get("dates")).toBe("20990131T190000/20990131T203000");
+    expect(params.get("recur")).toBe("RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
+  });
+
+  it("keeps the UTC fallback with no ctz for a UTC event", async () => {
+    const user = userEvent.setup();
+    renderHeader();
+    const sheet = await openSheet(user);
+    const link = within(sheet).getByRole("link", { name: "Add to calendar Google" });
+    const params = new URL(link.getAttribute("href")).searchParams;
+    expect(params.get("ctz")).toBeNull();
+    expect(params.get("dates")).toContain("Z/");
+    expect(params.get("recur")).toBeNull();
+  });
+});
+
 describe("EventHeader — editing", () => {
   const openForm = async (user) => { await user.click(screen.getByRole("button", { name: "Edit details" })); };
 
