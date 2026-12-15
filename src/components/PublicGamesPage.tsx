@@ -82,11 +82,19 @@ function CardView({ events, locale, t }: {
                 "&:hover": { transform: "translateY(-2px)", boxShadow: 6 },
               }}
             >
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <Typography variant="h6" fontWeight={700} noWrap sx={{ flex: 1 }}>
+              {/* Chips below the title, not beside it: at phone/tablet widths a
+                  flexShrink:0 chip row left the noWrap title only leftover
+                  width, so two games read as the same partial words (#2242). */}
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, minWidth: 0 }}>
+                <Typography
+                  variant="h6"
+                  fontWeight={700}
+                  data-testid="public-game-title"
+                  sx={{ overflowWrap: "break-word" }}
+                >
                   {ev.title}
                 </Typography>
-                <Box sx={{ display: "flex", gap: 0.5, ml: 1, flexShrink: 0 }}>
+                <Box data-testid="public-game-chips" sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
                   <Chip
                     label={t(sportPreset.labelKey as Parameters<typeof t>[0])}
                     size="small"
@@ -107,17 +115,17 @@ function CardView({ events, locale, t }: {
 
               <Stack spacing={0.5}>
                 {ev.city && (
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
                     <LocationCityIcon fontSize="small" color="action" />
-                    <Typography variant="body2" color="text.secondary" noWrap>
+                    <Typography variant="body2" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
                       {ev.city}
                     </Typography>
                   </Box>
                 )}
                 {ev.location && (
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
                     <LocationOnIcon fontSize="small" color="action" />
-                    <Typography variant="body2" color="text.secondary" noWrap>
+                    <Typography variant="body2" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
                       {ev.location}
                     </Typography>
                   </Box>
@@ -480,15 +488,20 @@ export default function PublicGamesPage() {
             </Box>
 
             {/* Filter bar + view toggle */}
-            <Paper elevation={1} sx={{ borderRadius: 3, p: 2 }}>
+            <Paper elevation={1} data-testid="public-filters" sx={{ borderRadius: 3, p: 2, minWidth: 0, maxWidth: "100%", boxSizing: "border-box" }}>
               <Stack
                 direction={{ xs: "column", sm: "row" }}
                 spacing={2}
                 alignItems={{ sm: "center" }}
                 justifyContent="space-between"
+                sx={{ minWidth: 0, width: "100%" }}
               >
-                <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-                  <FormControl size="small" sx={{ minWidth: 160 }}>
+                {/* flexWrap alone did not wrap: this row was a flex item with
+                    auto minimum size, and the fixed 160/140px controls forced
+                    it past the Paper at phone widths. minWidth: 0 lets the row
+                    take the card's width, and each control wraps instead (#2242). */}
+                <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: "100%" }}>
+                  <FormControl size="small" sx={{ flex: "1 1 140px", minWidth: 0, maxWidth: "100%" }}>
                     <InputLabel>{t("filterSport")}</InputLabel>
                     <Select
                       value={filterSport}
@@ -501,7 +514,7 @@ export default function PublicGamesPage() {
                       ))}
                     </Select>
                   </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 160 }}>
+                  <FormControl size="small" sx={{ flex: "1 1 140px", minWidth: 0, maxWidth: "100%" }}>
                     <InputLabel>{t("filterCity")}</InputLabel>
                     <Select
                       value={filterCity}
@@ -514,7 +527,7 @@ export default function PublicGamesPage() {
                       ))}
                     </Select>
                   </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 140 }}>
+                  <FormControl size="small" sx={{ flex: "1 1 140px", minWidth: 0, maxWidth: "100%" }}>
                     <InputLabel>{t("filterType")}</InputLabel>
                     <Select
                       value={filterType}
@@ -527,6 +540,7 @@ export default function PublicGamesPage() {
                     </Select>
                   </FormControl>
                   <FormControlLabel
+                    sx={{ flex: "0 1 auto", minWidth: 0, maxWidth: "100%" }}
                     control={
                       <Switch
                         size="small"
@@ -542,6 +556,8 @@ export default function PublicGamesPage() {
                   exclusive
                   onChange={(_, v) => v && setViewMode(v)}
                   size="small"
+                  data-testid="public-view-toggle"
+                  sx={{ flexShrink: 0, alignSelf: { xs: "flex-start", sm: "center" } }}
                 >
                   <ToggleButton value="cards" aria-label={t("viewCards")}>
                     <GridViewIcon fontSize="small" />
