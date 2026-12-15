@@ -125,6 +125,10 @@ describe("repair publication follows validated work", () => {
     // blockKind arguments or a broken import path the fakes would hide.
     expect(step.run).toContain('import {loadConfig} from "./scripts/factory/config.mjs"; process.stdout.write(loadConfig().owner)');
     expect(step.run).toContain('import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"');
+    expect(step.run).toContain('import {readFileSync} from "node:fs";');
+    expect(step.run).toContain('import {blockKind} from "./scripts/factory/block-report.ts";');
+    expect(step.run).toContain('import {readFileSync, writeFileSync} from "node:fs";');
+    expect(step.run).toContain('import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";');
     expect(step.run).toContain('blockKind(read("status"), read("agent-outcome"), read("owner-question.json"))');
     expect(step.run).toContain('blockNotice(blockKind(read("status"), read("agent-outcome"), question), loadConfig().owner, question, process.env.BLOCK_FACTS)');
     const start = step.run.indexOf('if [ "$ROUND_RESULT" != "success" ]; then');
@@ -344,6 +348,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
         nodeCalls: entries.flatMap(entry => !Array.isArray(entry) && entry.node !== undefined ? [entry.node] : []),
         sleeps: entries.flatMap(entry => !Array.isArray(entry) && entry.sleep !== undefined ? [entry.sleep] : []),
         timeouts: entries.flatMap(entry => !Array.isArray(entry) && entry.timeout !== undefined ? [entry.timeout] : []),
+        sequence: entries.flatMap(entry => Array.isArray(entry) ? [[entry[0], entry[1]]] : entry.sleep !== undefined ? [["sleep", ...entry.sleep]] : []),
         output,
       };
     } finally {
@@ -371,6 +376,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.calls.find(call => call[0] === "issue" && call[1] === "create")).toContain("Fix the E2E test");
     const view = result.calls.find(call => call[0] === "issue" && call[1] === "view");
     expect(view).toEqual(["issue", "view", "77", "--repo", "owner/repo", "--json", "labels", "--jq", ".labels[].name"]);
+    expect(result.calls).toContainEqual(["pr", "comment", "11", "--repo", "owner/repo", "--body-file", ".factory-handoff/decision.md"]);
+    expect(result.calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked"]);
     expect(result.calls.filter(call => call[0] === "issue" && call[1] === "view")).toHaveLength(1);
     expect(result.sleeps).toEqual([]);
     expect(result.timeouts.length).toBeGreaterThan(0);
@@ -385,6 +392,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.comment).toContain("@Cabeda #77 is not in the ready queue");
     expect(result.comment).toContain("only you can label it `ready-for-agent`");
     expect(result.labels).toEqual(["factory:blocked", "needs-human"]);
+    expect(result.calls).toContainEqual(["pr", "comment", "11", "--repo", "owner/repo", "--body-file", ".factory-handoff/decision.md"]);
+    expect(result.calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "factory:blocked", "--add-label", "needs-human"]);
     expect(result.order[0]).toBeLessThan(result.order[1]);
   });
 
@@ -462,6 +471,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(createDown.failed).toBe(true);
     expect(createDown.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
     expect(createDown.sleeps).toEqual([["2"], ["4"], ["6"]]);
+    expect(createDown.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "list")).toHaveLength(4);
+    const afterCreate = createDown.sequence.slice(createDown.sequence.findIndex(step => step[0] === "issue" && step[1] === "create") + 1);
+    expect(afterCreate).toEqual([["sleep", "2"], ["issue", "list"], ["sleep", "4"], ["issue", "list"], ["sleep", "6"], ["issue", "list"]]);
     expect(createDown.comments).toEqual([]);
     expect(createDown.edits).toBe(0);
     expect(createDown.output).toContain("::error title=Blocker create failed::");
@@ -511,6 +523,12 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     const paddedReady = parkCase({ labels: ["custom-ready"], readyLabel: " custom-ready " });
     expect(paddedReady.comment).toContain("Queued for the factory");
     expect(paddedReady.labels).toEqual(["factory:blocked"]);
+
+    const whitespaceReady = parkCase({ labels: ["ready-for-agent"], readyLabel: "   " });
+    expect(whitespaceReady.comment).toContain("Queued for the factory");
+    expect(whitespaceReady.comment).toContain("already carries `ready-for-agent`");
+    const whitespaceBlocked = parkCase({ labels: [], blockedLabel: "   " });
+    expect(whitespaceBlocked.labels).toEqual(["factory:blocked", "needs-human"]);
 
     const createLanded = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true });
     expect(createLanded.failed).toBe(false);
@@ -605,7 +623,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean; hangEdit?: boolean; hangView?: boolean }) => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean; hangEdit?: boolean; hangView?: boolean; hangKind?: boolean; hangNotice?: boolean; hangAttempt?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
     const start = publish.indexOf("# What failed decides who answers it");
@@ -652,11 +670,18 @@ const path = require("node:path");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ node: args }) + "\\n");
 const code = args.join(" ");
-if (args.some(arg => arg.endsWith("attempt.ts"))) process.exit(process.env.RETRY_ATTEMPT_FAILS ? 1 : 0);
-if (code.includes("writeFileSync") && code.includes("blockKind")) {
-  fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + process.env.RETRY_KIND + " -->\\nblocked " + (process.env.BLOCK_FACTS || "") + "\\n");
+if (args.some(arg => arg.endsWith("attempt.ts"))) {
+  if (process.env.RETRY_HANG_ATTEMPT) setTimeout(() => {}, 5000);
+  else process.exit(process.env.RETRY_ATTEMPT_FAILS ? 1 : 0);
+}
+else if (code.includes("writeFileSync") && code.includes("blockKind")) {
+  if (process.env.RETRY_HANG_NOTICE) setTimeout(() => {}, 5000);
+  else {
+    fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + process.env.RETRY_KIND + " -->\\nblocked " + (process.env.BLOCK_FACTS || "") + "\\n");
+  }
 } else if (code.includes("blockKind")) {
-  process.stdout.write(process.env.RETRY_KIND || "technical");
+  if (process.env.RETRY_HANG_KIND) setTimeout(() => {}, 5000);
+  else process.stdout.write(process.env.RETRY_KIND || "technical");
 } else {
   process.stdout.write("Cabeda");
 }
@@ -691,6 +716,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "pr comment" } : {}),
             ...(options.hangEdit ? { RETRY_HANG_EDIT: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "pr edit" } : {}),
             ...(options.hangView ? { RETRY_HANG_VIEW: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "pr view" } : {}),
+            ...(options.hangKind ? { RETRY_HANG_KIND: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "blockKind(read" } : {}),
+            ...(options.hangNotice ? { RETRY_HANG_NOTICE: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "blockNotice(" } : {}),
+            ...(options.hangAttempt ? { RETRY_HANG_ATTEMPT: "1", RETRY_TIMEOUT_FORCE_MS: "1000", RETRY_TIMEOUT_MATCH: "attempt.ts" } : {}),
           },
         });
       } catch {
@@ -720,6 +748,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(retried.edits).toBe(0);
     expect(retried.labels).toEqual([]);
     expect(retried.nodeCalls).toContainEqual(["scripts/factory/attempt.ts", "11", "review"]);
+    expect(retried.timeouts.length).toBeGreaterThan(0);
+    expect(retried.timeouts.every(timeout => timeout[0] === "30s")).toBe(true);
 
     const exhausted = retryCase({ attemptFails: true });
     expect(exhausted.comment).toContain("<!-- factory:block:technical -->");
@@ -773,6 +803,21 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(editHang.comments).toEqual([]);
     expect(editHang.edits).toBe(1);
     expect(editHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[2] === "pr" && timeout[3] === "edit")).toBe(true);
+
+    const kindHang = retryCase({ hangKind: true });
+    expect(kindHang.failed).toBe(true);
+    expect(kindHang.comments).toEqual([]);
+    expect(kindHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[1] === "node")).toBe(true);
+
+    const noticeHang = retryCase({ kind: "decision", hangNotice: true });
+    expect(noticeHang.failed).toBe(true);
+    expect(noticeHang.comments).toEqual([]);
+    expect(noticeHang.edits).toBe(1);
+
+    const attemptHang = retryCase({ kind: "technical", hangAttempt: true });
+    expect(attemptHang.failed).toBe(false);
+    expect(attemptHang.comment).toContain("<!-- factory:block:technical -->");
+    expect(attemptHang.labels).toEqual(["needs-human"]);
 
     const viewHang = retryCase({ kind: "decision", hangView: true });
     expect(viewHang.failed).toBe(false);

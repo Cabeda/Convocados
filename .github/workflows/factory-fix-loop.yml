@@ -625,8 +625,10 @@ jobs:
                 echo "::warning title=Owner lookup empty::config owner was empty; falling back to the repository owner"
               fi
               mention="${owner:+@$owner }"
-              ready_label="$(printf '%s' "${FACTORY_READY_LABEL:-ready-for-agent}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-              blocked_label="$(printf '%s' "${FACTORY_BLOCKED_LABEL:-factory:blocked}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              ready_label="$(printf '%s' "${FACTORY_READY_LABEL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -n "$ready_label" ] || ready_label="ready-for-agent"
+              blocked_label="$(printf '%s' "${FACTORY_BLOCKED_LABEL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -n "$blocked_label" ] || blocked_label="factory:blocked"
               # A blocker the picker can already see drains on its own. Mirror
               # admission.ts: it also skips an Issue carrying a waiting label,
               # even when that Issue is offered (ready), so the park would stall.
@@ -701,14 +703,14 @@ jobs:
             # model provider's balance). With a round left, leave the Change
             # pickable so the next scheduled round retries it — the budget, not
             # this branch, is what ends the loop.
-            kind="$(HANDOFF_DIR="$HANDOFF_DIR" node --input-type=module -e '
+            kind="$(HANDOFF_DIR="$HANDOFF_DIR" timeout 30s node --input-type=module -e '
               import {readFileSync} from "node:fs";
               import {blockKind} from "./scripts/factory/block-report.ts";
               const dir = process.env.HANDOFF_DIR;
               const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
               console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")));
             ')"
-            if [ "$kind" = "technical" ] && node scripts/factory/attempt.ts "$PR" review > /dev/null; then
+            if [ "$kind" = "technical" ] && timeout 30s node scripts/factory/attempt.ts "$PR" review > /dev/null; then
               {
                 echo "<!-- factory:retry -->"
                 echo "**Round failed mechanically; retrying.** It did not finish, so nothing was published and the review is unanswered. The Attempt it spent is recorded; the next scheduled round picks the Change up again."
@@ -721,7 +723,7 @@ jobs:
             fi
             timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-human
             BLOCK_FACTS="$(timeout 30s gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,mergeable --jq '"head " + .headRefOid[0:7] + ", mergeable=" + .mergeable' 2>/dev/null || true)"
-            BLOCK_FACTS="$BLOCK_FACTS" node --input-type=module -e '
+            BLOCK_FACTS="$BLOCK_FACTS" timeout 30s node --input-type=module -e '
               import {readFileSync, writeFileSync} from "node:fs";
               import {blockKind, blockNotice} from "./scripts/factory/block-report.ts";
               import {loadConfig} from "./scripts/factory/config.mjs";

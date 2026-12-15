@@ -922,6 +922,23 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(decisions).toContain("github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked')");
     expect(decisions).toContain("github.event.label.name == 'needs-human'");
     expect(decisions).toContain("vars.FACTORY_PAUSED != 'true'");
+    const decisionsDoc = parse(readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8")) as unknown as {
+      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
+    };
+    for (const jobName of ["pick", "triage"]) {
+      expect(decisionsDoc.jobs[jobName]?.if, `${jobName} job paused guard`).toContain("vars.FACTORY_PAUSED != 'true'");
+    }
+    for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {
+          if (jobName === "pick") {
+            expect(String(step.env?.FACTORY_DECISION_TARGET ?? ""), "pick step binds the event target").toContain("github.event");
+          } else {
+            expect(step.env?.FACTORY_DECISION_TARGET, `${jobName} decisions step binds its matrix target`).toBe("${{ matrix.issue }}");
+          }
+        }
+      }
+    }
     const reviewer = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(reviewer).toContain("at most three");
     expect(reviewer).not.toContain("at most two daily/* lenses");

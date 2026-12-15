@@ -493,6 +493,43 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("honours a resume recorded before a foreign label event on the parked Change", () => {
+    const f = fixture(loadConfig().owner, "/factory resume", {
+      parked: "open", escalated: true, notified: false, createdAt: "2026-12-05T10:00:20Z",
+      presetEvents: [
+        { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T09:30:00Z" },
+        { id: 504, event: "labeled", label: { name: "scope:keep" }, created_at: "2026-12-05T10:00:30Z" },
+      ],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "scope:keep"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("complete without the pending label is a no-op", () => {
+    const f = fixture();
+    try {
+      expect(f.run("8", "complete")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 8)?.labels.map(label => label.name) ?? [])).toEqual(["needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("honours a padded custom ready label in the sweep", () => {
+    const offered = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["custom-ready"], envReadyLabel: " custom-ready ",
+    });
+    try {
+      const before = offered.state().comments["7"].map(c => c.body);
+      offered.run("7");
+      expect(offered.state().comments["7"].map(c => c.body)).toEqual(before);
+      expect((offered.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked"]);
+    } finally { offered.cleanup(); }
+  });
+
   it("targets an escalated parked Change in read-only pick when its blocker closed", () => {
     const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", escalated: true, notified: false });
     try {
