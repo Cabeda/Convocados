@@ -32,6 +32,7 @@ import { setEventCost } from "../eventCost.server";
 import { claimPlayer as claimPlayerFn } from "../claimPlayer.server";
 import { applyNoShowTransition } from "../priority.server";
 import { lineupLocked, LINEUP_LOCKED_MESSAGE } from "../lineupLock.server";
+import { loadReplayLineup } from "../gameRoster.server";
 
 /**
  * MCP write tools (V1.5). All mutations reuse the same server-side libs as
@@ -328,9 +329,20 @@ async function setScore(args: Record<string, unknown>, ctx: AuthContext) {
     data: { scoreOne, scoreTwo },
   });
 
-  if (updated.status === "played" && updated.teamsSnapshot && !updated.eloProcessed) {
+  if (updated.status === "played" && !updated.eloProcessed) {
     try {
-      await processGame(eventId, updated.id, JSON.parse(updated.teamsSnapshot), scoreOne, scoreTwo);
+      // Credit the durable Game lineup (the same replay the history PATCH and
+      // approve-elo use); the frozen snapshot is residue only for an
+      // occurrence with no Game yet. Crediting the snapshot after a
+      // purge/merge would rate the removed name.
+      const lineup = await loadReplayLineup(eventId, { id: updated.id, dateTime: updated.dateTime });
+      if (lineup) {
+        const teams = lineup.map(({ name: team, players }) => ({
+          team,
+          players: players.map((player, order) => ({ name: player, order })),
+        }));
+        await processGame(eventId, updated.id, teams, scoreOne, scoreTwo);
+      }
     } catch {
       // ELO processing is best-effort — never fail the score save for it.
     }

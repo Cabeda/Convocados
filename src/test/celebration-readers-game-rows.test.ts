@@ -376,6 +376,20 @@ describe("MVP ballot follows the drawn Game lineup", () => {
     ))).status).toBe(400);
   });
 });
+describe("history eloUpdates follow the drawn Game lineup", () => {
+  it("credits the Game lineup on the history list, not the frozen snapshot", async () => {
+    const seed = await seedDifferingGame();
+    signIn({ id: seed.ana, name: "Ana" });
+
+    const list = await (await getHistoryList(ctx({ id: seed.eventId }))).json();
+    const entry = list.data.find((e: { id: string }) => e.id === seed.historyId);
+    const names = (entry.eloUpdates ?? []).map((u: { name: string }) => u.name);
+    expect(names).toEqual(expect.arrayContaining(["Ana", "Bob", "Cara", "Dan"]));
+    expect(names).not.toContain("Ghost Gary");
+    expect(names).not.toContain("Phantom Pia");
+  });
+});
+
 describe("post-game banner follows the drawn Game lineup", () => {
   it("reports the viewer's side and the drawn player count", async () => {
     const seed = await seedDifferingGame();

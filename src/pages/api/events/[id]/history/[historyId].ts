@@ -924,6 +924,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   const served = await servedFor(updated);
   if (hadNoScore && nowScored && updated.status === "played") {
     void notifySeasonRankChanges(params.id ?? "", {
+      id: updated.id,
+      createdAt: updated.createdAt,
       dateTime: updated.dateTime,
       status: updated.status,
       isFriendly: updated.isFriendly,

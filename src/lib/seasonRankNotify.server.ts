@@ -1,17 +1,21 @@
 /**
  * Post-game Season Rank push (ADR 0031, ADR 0058).
  *
- * When a Game's score is first saved, every account-linked player who appeared
- * in that Game's teamsSnapshot gets a personalized push about their Rank Point
+ * When a Game's score is first saved, every account-linked player drawn into
+ * that Game's lineup gets a personalized push about their Rank Point
  * movement (+3 for a win, +1 for a draw), deep-linking to the per-event
  * explainer pre-filled with the exact inputs behind that Game. A loss pays 0 RP
  * and moves nothing, so it pushes nothing. Non-counting Games (friendly, no
- * score) and players without a viewer Rank produce nothing.
+ * score) and players without a viewer Rank produce nothing. Who played is
+ * resolved from the durable `GameParticipant` rows through the settled-game
+ * seam; the frozen snapshot the caller carries is only the pre-Game residue.
  *
  * The push also carries the plain fields `delta`, `rankAfter`, `place`,
  * `tierAfter` and `tierName`, so a client can render its own wording.
  */
 import { prisma } from "./db.server";
+import { occurrenceRoster } from "./gameRoster.server";
+import { settledGameId } from "./participants.server";
 import { createLogger } from "./logger.server";
 import { createT, translations, type Locale } from "./i18n";
 import { buildRankExplainerHref } from "./rankExplainer";
@@ -27,11 +31,19 @@ import { TIER_NAMES } from "./seasonRank";
 const log = createLogger("season-rank-notify");
 
 export interface RankNotifyGame {
+  /** The GameHistory id, when the caller has it: keys the settled-game resolution. */
+  id?: string | null;
+  createdAt?: Date;
   dateTime: Date;
   status: string;
   isFriendly: boolean;
   scoreOne: number | null;
   scoreTwo: number | null;
+  /**
+   * The lineup the caller already served (Game-derived on the score-save
+   * path), kept only as the fallback for an occurrence with no Game yet.
+   * The audience itself is resolved from `GameParticipant` rows.
+   */
   teamsSnapshot: string | null;
 }
 
@@ -41,21 +53,28 @@ function toLocale(value: string | null | undefined): Locale {
   return value && SUPPORTED_LOCALES.has(value) ? (value as Locale) : "en";
 }
 
-function parsePlayerNames(value: string | null): string[] {
-  if (!value) return [];
-  try {
-    const teams = JSON.parse(value) as Array<{ players?: Array<{ name?: string }> }>;
-    if (!Array.isArray(teams)) return [];
-    const names = new Set<string>();
-    for (const team of teams) {
-      for (const player of team.players ?? []) {
-        if (player?.name) names.add(player.name);
-      }
-    }
-    return [...names];
-  } catch {
-    return [];
-  }
+/**
+ * Who played this occurrence, resolved the way the post-game banner resolves
+ * it: the settled Game's durable lineup first (a kickoff edit moves the Game
+ * with the Event, so dateTime alone can pair the wrong Game), the passed
+ * snapshot only when no Game exists for the occurrence.
+ */
+async function playedNamesForGame(
+  event: { id: string; dateTime: Date; currentGameId?: string | null },
+  game: RankNotifyGame,
+): Promise<string[]> {
+  const settledId = await settledGameId(event, {
+    id: game.id ?? undefined,
+    dateTime: game.dateTime,
+    createdAt: game.createdAt,
+  });
+  const roster = await occurrenceRoster(event.id, {
+    gameId: settledId,
+    historyId: game.id ?? null,
+    dateTime: game.dateTime,
+    teamsSnapshot: game.teamsSnapshot,
+  });
+  return roster.playedNames;
 }
 
 /**
@@ -67,7 +86,16 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
     if (game.status !== "played" || game.isFriendly) return;
     if (game.scoreOne === null || game.scoreTwo === null) return;
 
-    const names = parsePlayerNames(game.teamsSnapshot);
+    const eventRow = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, dateTime: true, currentGameId: true, notificationDefaults: true },
+    });
+    const names = eventRow
+      ? await playedNamesForGame(eventRow, game)
+      : (await occurrenceRoster(eventId, {
+        dateTime: game.dateTime,
+        teamsSnapshot: game.teamsSnapshot,
+      })).playedNames;
     if (names.length === 0) return;
 
     const players = await prisma.eventPlayer.findMany({
@@ -81,8 +109,7 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
     if (byUser.size === 0) return;
     const userIds = [...byUser.keys()];
 
-    const [event, prefsRows, follows, appTokens, subs] = await Promise.all([
-      prisma.event.findUnique({ where: { id: eventId }, select: { notificationDefaults: true } }),
+    const [prefsRows, follows, appTokens, subs] = await Promise.all([
       prisma.notificationPreferences.findMany({ where: { userId: { in: userIds } } }),
       prisma.eventFollow.findMany({
         where: { eventId, userId: { in: userIds } },
@@ -98,8 +125,8 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
       prisma.pushSubscription.findMany({ where: { userId: { in: userIds } }, select: { userId: true, locale: true } }),
     ]);
 
-    const eventDefaults = event?.notificationDefaults
-      ? (JSON.parse(event.notificationDefaults) as Partial<Record<keyof EventFollowOverrides, boolean | null>>)
+    const eventDefaults = eventRow?.notificationDefaults
+      ? (JSON.parse(eventRow.notificationDefaults) as Partial<Record<keyof EventFollowOverrides, boolean | null>>)
       : null;
 
     const prefsMap = new Map(prefsRows.map((p) => [p.userId, { ...DEFAULTS, ...p }]));

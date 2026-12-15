@@ -736,6 +736,15 @@ describe("MCP write tools — set_score", () => {
     const event = await createEvent(owner.id);
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Alice", rating: 1000 } });
     await prisma.playerRating.create({ data: { eventId: event.id, name: "Bob", rating: 1000 } });
+    // The drawn Game lineup the replay credits (event.dateTime is the Game's time).
+    const aliceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice" } });
+    const bobEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    await prisma.gameParticipant.create({
+      data: { gameId: event.currentGameId!, eventPlayerId: aliceEp.id, team: "Ninjas", slot: 0, order: 0, status: "active" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: event.currentGameId!, eventPlayerId: bobEp.id, team: "Gunas", slot: 0, order: 1, status: "active" },
+    });
     const history = await prisma.gameHistory.create({
       data: {
         eventId: event.id,
@@ -758,6 +767,51 @@ describe("MCP write tools — set_score", () => {
     expect(data.scoreTwo).toBe(1);
     const updated = await prisma.gameHistory.findUnique({ where: { id: history.id } });
     expect(updated?.eloProcessed).toBe(true);
+  });
+
+  it("processes ELO from the drawn Game lineup, not the frozen snapshot", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    for (const name of ["Alice", "Bob", "Ghost"]) {
+      await prisma.playerRating.create({ data: { eventId: event.id, name, rating: 1000, gamesPlayed: 0 } });
+    }
+    // The snapshot puts Ghost on the winning side and Alice on the losing
+    // side; the Game that was actually played drew Alice (Ninjas) and Bob.
+    const aliceEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice" } });
+    const bobEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    await prisma.gameParticipant.create({
+      data: { gameId: event.currentGameId!, eventPlayerId: aliceEp.id, team: "Ninjas", slot: 0, order: 0, status: "active" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: event.currentGameId!, eventPlayerId: bobEp.id, team: "Gunas", slot: 0, order: 1, status: "active" },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: event.dateTime,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        status: "played",
+        teamsSnapshot: JSON.stringify([
+          { team: "Ninjas", players: [{ name: "Ghost", order: 0 }] },
+          { team: "Gunas", players: [{ name: "Alice", order: 0 }] },
+        ]),
+      },
+    });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_set_score", { eventId: event.id, scoreOne: 3, scoreTwo: 1 })));
+    expect(res.status).toBe(200);
+
+    const ratings = new Map(
+      (await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => [r.name, r]),
+    );
+    // Alice won the played Game; Bob lost it; Ghost never played it.
+    expect(ratings.get("Alice")!.gamesPlayed).toBe(1);
+    expect(ratings.get("Alice")!.rating).toBeGreaterThan(1000);
+    expect(ratings.get("Bob")!.gamesPlayed).toBe(1);
+    expect(ratings.get("Bob")!.rating).toBeLessThan(1000);
+    expect(ratings.get("Ghost")).toMatchObject({ rating: 1000, gamesPlayed: 0 });
+    expect((await prisma.gameHistory.findUnique({ where: { id: history.id } }))?.eloProcessed).toBe(true);
   });
 
   it("errors when there is no history yet", async () => {

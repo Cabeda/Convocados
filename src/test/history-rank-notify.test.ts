@@ -341,6 +341,62 @@ describe("notifySeasonRankChanges (direct)", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it("notifies the drawn Game lineup, not the frozen snapshot's names", async () => {
+    const seedResult = await seed({ priorGames: 0, targetScored: true });
+
+    // D was drawn into the played Game (winning side) but is absent from the
+    // frozen snapshot; Ghost is named by the snapshot but never played.
+    const userD = await prisma.user.create({ data: { id: "u-D", name: "D", email: "d@test" } });
+    const userGhost = await prisma.user.create({ data: { id: "u-Ghost", name: "Ghost", email: "ghost@test" } });
+    const epD = await prisma.eventPlayer.create({ data: { eventId: seedResult.eventId, name: "D", userId: userD.id } });
+    await prisma.eventPlayer.create({ data: { eventId: seedResult.eventId, name: "Ghost", userId: userGhost.id } });
+    const epA = await prisma.eventPlayer.findFirstOrThrow({ where: { eventId: seedResult.eventId, name: "A" } });
+    const epB = await prisma.eventPlayer.findFirstOrThrow({ where: { eventId: seedResult.eventId, name: "B" } });
+    const target = await prisma.gameHistory.findUniqueOrThrow({ where: { id: seedResult.targetId } });
+    const game = await prisma.game.create({
+      data: {
+        eventId: seedResult.eventId,
+        dateTime: seedResult.targetDateTime,
+        status: "played",
+        scoreOne: 1,
+        scoreTwo: 0,
+        teamOneName: "T1",
+        teamTwoName: "T2",
+        // Production order: the Game exists before its history materialises.
+        createdAt: new Date(target.createdAt.getTime() - 86_400_000),
+      },
+    });
+    await prisma.event.update({ where: { id: seedResult.eventId }, data: { currentGameId: game.id } });
+    for (const [ep, team, slot, order] of [
+      [epA.id, "T1", 0, 0],
+      [epD.id, "T1", 1, 1],
+      [epB.id, "T2", 0, 2],
+    ] as const) {
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: ep, team, slot, order, status: "active" },
+      });
+    }
+    const snapshotWithGhost = JSON.stringify([
+      { team: "T1", players: [{ name: "A", order: 0 }, { name: "Ghost", order: 1 }] },
+      { team: "T2", players: [{ name: "B", order: 0 }] },
+    ]);
+
+    await notifySeasonRankChanges(seedResult.eventId, {
+      ...countedGame(seedResult),
+      id: seedResult.targetId,
+      createdAt: target.createdAt,
+      teamsSnapshot: snapshotWithGhost,
+    });
+
+    // A and D both won the played Game (+3 RP); B lost (0 RP, nothing to
+    // announce) and Ghost, snapshot-only, was never in the audience.
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(pushCallFor(userD.id)?.[2]).toContain("+3 RP");
+    expect(pushCallFor(seedResult.userAId)).toBeDefined();
+    expect(pushCallFor(seedResult.userBId)).toBeUndefined();
+    expect(pushCallFor(userGhost.id)).toBeUndefined();
+  });
+
   it("no-ops when no player in the snapshot is account-linked", async () => {
     const seedResult = await seed({ priorGames: 2 });
     const snapshot = JSON.stringify([
