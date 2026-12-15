@@ -194,7 +194,7 @@
         "source": "src/pages/events/[id]/settle.astro"
       },
       {
-        "route": "/index",
+        "route": "/",
         "source": "src/pages/index.astro"
       },
       {

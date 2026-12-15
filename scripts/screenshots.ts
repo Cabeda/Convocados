@@ -5,9 +5,9 @@
  */
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isAnonymousRoute, loadDesignSystemRegistry, reviewNameForRoute } from "./design-system-registry.ts";
 import { captureExitCode, captureSucceeded } from "./screenshots-manifest.ts";
 
 const base = new URL(process.env.UI_REVIEW_URL ?? "http://localhost:4321");
@@ -38,13 +38,7 @@ const history = fixture(`SELECT id FROM GameHistory WHERE eventId = '${event}' O
 const invite = fixture("SELECT token FROM PlayerInvite WHERE status = 'pending' ORDER BY id LIMIT 1");
 const fixtures: Record<string, string> = { event, season, history, invite, user };
 
-interface RegistryPage { route: string; source: string }
-interface RegistryState { name: string; route: string; source: string; prepare?: string }
-interface DesignSystemRegistry {
-  web: { pages: RegistryPage[]; states: RegistryState[]; redirects: RegistryPage[] };
-}
-
-const registry = JSON.parse(readFileSync(new URL("../src/theme/design-system.json", import.meta.url), "utf8")) as DesignSystemRegistry;
+const registry = loadDesignSystemRegistry();
 const redirects = new Set(registry.web.redirects.map(({ route }) => route));
 interface Route {
   name: string;
@@ -78,14 +72,13 @@ function reviewRoute(pattern: string, name: string, prepare?: string): Route {
   const tokens = [...pattern.matchAll(/\[(\w+)\]/g)].map((match) => keys[match[1]]);
   const missing = tokens.find((key) => !fixtures[key]);
   const url = pattern.replace(/\[(\w+)\]/g, (_, key: string) => encodeURIComponent(fixtures[keys[key]]));
-  const anonymous = /^(\/$|\/(docs|auth|invite)(\/|$)|\/(public|privacy|terms)$)/.test(pattern);
+  const anonymous = isAnonymousRoute(pattern);
   return { name, url, anonymous, missing, prepare: prepareFor(prepare) };
 }
 
-const nameForRoute = (route: string) => route.slice(1).replaceAll("/", "--").replace(/[\[\]]/g, "") || "landing";
 const routes: Route[] = [
   ...registry.web.states.map((state) => reviewRoute(state.route, state.name, state.prepare)),
-  ...registry.web.pages.map((page) => reviewRoute(page.route, nameForRoute(page.route))),
+  ...registry.web.pages.map((page) => reviewRoute(page.route, reviewNameForRoute(page.route))),
 ];
 for (const route of routes) {
   if (route.url === "/oauth/consent") route.url += "?client_id=Review%20Client&scope=openid%20profile%20read%3Aevents";

@@ -56,7 +56,7 @@ object DesignSystemCatalog {
         Page("/events/[id]/seasons", "src/pages/events/[id]/seasons/index.astro"),
         Page("/events/[id]/settings", "src/pages/events/[id]/settings.astro"),
         Page("/events/[id]/settle", "src/pages/events/[id]/settle.astro"),
-        Page("/index", "src/pages/index.astro"),
+        Page("/", "src/pages/index.astro"),
         Page("/invite/[token]", "src/pages/invite/[token].astro"),
         Page("/notifications", "src/pages/notifications.astro"),
         Page("/oauth/consent", "src/pages/oauth/consent.astro"),

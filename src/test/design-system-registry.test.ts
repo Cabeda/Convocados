@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { isAnonymousRoute, isSupportedPrepareCommand, reviewNameForRoute, routeFromSource } from "../../scripts/design-system-registry.ts";
 import { describe, expect, it } from "vitest";
 
 interface Surface { name: string; source: string }
@@ -38,20 +39,47 @@ const sorted = (values: string[]) => [...values].sort();
 const listedSources = (entries: SurfaceFile[]) => sorted(entries.map((entry) => entry.source));
 
 describe("design-system registry", () => {
-  it("registers every tracked Astro page and redirect, and no missing source", () => {
+  it("registers every tracked Astro page and redirect as a true partition", () => {
     const actual = walk(path.join(root, "src/pages"), ".astro");
+    const pageSources = registry.web.pages.map(({ source }) => source);
+    const redirectSources = registry.web.redirects.map(({ source }) => source);
     expect(listedSources([...registry.web.pages, ...registry.web.redirects])).toEqual(actual);
-    expect(registry.web.pages.map(({ route }) => route).some((route) => registry.web.redirects.some((r) => r.route === route))).toBe(false);
-    expect(new Set(registry.web.pages.map((p) => p.source)).size).toBe(registry.web.pages.length);
+    expect(pageSources.length + redirectSources.length).toBe(actual.length);
+    expect(pageSources.some((source) => redirectSources.includes(source))).toBe(false);
+    expect(new Set(pageSources).size).toBe(pageSources.length);
+    expect(new Set(redirectSources).size).toBe(redirectSources.length);
   });
 
-  it("gives every page and state a unique review name or route and an existing source", () => {
+  it("derives each page and redirect route from its Astro source, including the landing page", () => {
+    for (const entry of [...registry.web.pages, ...registry.web.redirects]) {
+      expect(entry.route, entry.source).toBe(routeFromSource(entry.source));
+    }
+    expect(registry.web.pages.find(({ source }) => source === "src/pages/index.astro")?.route).toBe("/");
+    expect(reviewNameForRoute("/")).toBe("landing");
+    expect(new Set(registry.web.pages.map(({ route }) => route)).size).toBe(registry.web.pages.length);
+    expect(new Set(registry.web.redirects.map(({ route }) => route)).size).toBe(registry.web.redirects.length);
+  });
+
+  it("gives every page and state a unique review target, existing source and valid prepare command", () => {
     const sources = new Set(walk(path.join(root, "src/pages"), ".astro"));
     const states = registry.web.states;
     expect(new Set(states.map(({ name }) => name)).size).toBe(states.length);
+    expect(new Set(states.map(({ route, prepare }) => `${route}::${prepare ?? ""}`)).size).toBe(states.length);
     expect(states.every(({ source }) => sources.has(source))).toBe(true);
     expect(registry.web.pages.every(({ source }) => sources.has(source))).toBe(true);
     expect(registry.web.redirects.every(({ source }) => sources.has(source))).toBe(true);
+    for (const state of states) {
+      if (state.prepare !== undefined) expect(isSupportedPrepareCommand(state.prepare), state.name).toBe(true);
+    }
+  });
+
+  it("keeps query-string states in the anonymous review context", () => {
+    expect(isAnonymousRoute("/")).toBe(true);
+    expect(isAnonymousRoute("/public")).toBe(true);
+    expect(isAnonymousRoute("/public?view=table")).toBe(true);
+    expect(isAnonymousRoute("/public?view=map")).toBe(true);
+    expect(isAnonymousRoute("/dashboard?view=table")).toBe(false);
+    expect(registry.web.states.filter(({ name }) => name.startsWith("public-")).every(({ route }) => isAnonymousRoute(route))).toBe(true);
   });
 
   it("tracks every React component source", () => {
