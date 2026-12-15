@@ -156,8 +156,8 @@ describe("delivery runs after the work, with a fresh token", () => {
     const steps = jobs().admit?.steps ?? [];
     const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
     expect(deferral).toBeDefined();
-    expect(String(deferral?.if ?? "")).toContain("steps.admit.outputs.run == 'true'");
-    expect(String(deferral?.if ?? "")).toContain("steps.reserve.outputs.run != 'true'");
+    expect(String(deferral?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'");
     expect(deferral?.env?.BLOCKED_LABEL, "deferral binds the configured blocked label")
       .toBe("${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}");
     const script = String(deferral?.run ?? "");

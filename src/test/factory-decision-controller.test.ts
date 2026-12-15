@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; blockerIssueState?: "closed" | "open" | "deleted"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string; id?: number }>; runtimeSha?: string; attemptsPerTask?: number; pullRequest?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean; resumes?: Array<{ createdAt: string }> } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; blockerIssueState?: "closed" | "open" | "deleted"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string; id?: number }>; runtimeSha?: string; attemptsPerTask?: number; pullRequest?: boolean; failPulls?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean; resumes?: Array<{ createdAt: string }> } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -91,6 +91,7 @@ if (args.includes('DELETE')) {
     process.stderr.write('HTTP 400 missing --paginate --slurp\\n'); process.exit(1);
   }
   if (endpoint.includes('/pulls/')) {
+    if (process.env.FAIL_PULLS) { process.stderr.write('HTTP 500 pulls unavailable\\n'); process.exit(1); }
     const prNumber = Number(endpoint.match(/pulls\\/(\\d+)/)?.[1]);
     const prIssue = state.issues.find(issue => issue.number === prNumber);
     if (!prIssue?.pull_request) { process.stderr.write('HTTP 404 not a pull request\\n'); process.exit(1); }
@@ -130,7 +131,8 @@ if (result !== undefined) console.log(JSON.stringify([result]));
           STATE: data, CALLS: calls, FACTORY_APP_KEY: "notice-fixture", GITHUB_OUTPUT: output, FACTORY_DECISION_TARGET: target,
           FACTORY_BLOCKED_LABEL: options.envBlockedLabel ?? "", FACTORY_READY_LABEL: options.envReadyLabel ?? "",
           FACTORY_RUNTIME_SHA: options.runtimeSha ?? "",
-          FACTORY_ATTEMPTS_PER_TASK: options.attemptsPerTask === undefined ? "" : String(options.attemptsPerTask) },
+          FACTORY_ATTEMPTS_PER_TASK: options.attemptsPerTask === undefined ? "" : String(options.attemptsPerTask),
+          FAIL_PULLS: options.failPulls ? "1" : "" },
       });
       return readFileSync(output, "utf8");
     },
@@ -1242,6 +1244,26 @@ describe("owner decision controller CLI", () => {
       const notice = f.state().comments["7"].map(c => c.body).find(body => body.includes("factory:decision:501"));
       expect(notice).toContain("State when this hold was posted: head aaaaaaa into main, mergeable=MERGEABLE");
     } finally { f.cleanup(); }
+  });
+
+  it("falls back to a facts-free notice when pulls fails, and never fetches pulls for non-PRs", () => {
+    const failing = fixture("stranger", "No decision yet", {
+      notified: false, pullRequest: true, failPulls: true, presetLabels: ["factory:blocked"],
+      presetEvents: [{ id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:00Z" }],
+    });
+    try {
+      failing.run("7");
+      const notice = failing.state().comments["7"].map(c => c.body).find(body => body.includes("factory:decision:501"));
+      expect(notice).toBeDefined();
+      expect(notice).not.toContain("State when this hold was posted");
+    } finally { failing.cleanup(); }
+
+    const plain = fixture("stranger", "No decision yet", { notified: false });
+    try {
+      plain.run("7");
+      expect(plain.state().comments["7"].some(c => c.body.includes("factory:decision:501"))).toBe(true);
+      expect(plain.calls().some(args => args.some(arg => arg.includes("/pulls/")))).toBe(false);
+    } finally { plain.cleanup(); }
   });
 
   it("refuses --complete without a target before any mutation", () => {

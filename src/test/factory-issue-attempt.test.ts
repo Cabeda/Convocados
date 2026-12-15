@@ -49,6 +49,8 @@ describe("issue attempt ledger", () => {
     const limits = { attemptsPerTask: 100, issuesPerDay: 2 };
     const existing = { id: 1, body: record, user: { login: "github-actions[bot]" } };
     expect(issueBudget("59", record, owner, limits, [existing], [], janitor)).toBe("Attempt already reserved");
+    const forgedRecord = { id: 2, body: record, user: { login: "outside-contributor" } };
+    expect(issueBudget("59", record, owner, limits, [forgedRecord], [], janitor)).toBeNull();
     const marker = (runId: number, issue = 59) => ({ id: runId, body: `<!-- factory:issue-attempt:${issue}:${runId}:1 -->`, user: { login: "github-actions[bot]" } });
     expect(issueBudget("59", record, owner, limits, [], [marker(1), marker(2)], janitor)).toBe("Daily issue budget exhausted");
     expect(issueBudget("59", record, owner, limits, [], [marker(1), marker(2, 58)], janitor)).toBe("Daily issue budget exhausted");
@@ -73,6 +75,7 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 const endpoint = args.find(arg => arg.startsWith("repos/")) ?? "";
 if (args.includes("--method")) process.exit(0);
+if (!(args.includes("--paginate") && args.includes("--slurp"))) { process.stderr.write("missing pagination flags\\n"); process.exit(1); }
 const data = JSON.parse(fs.readFileSync(process.env.STATE, "utf8"));
 if (endpoint.includes("/issues/59/comments?")) process.stdout.write(JSON.stringify([data.history]));
 else if (endpoint.includes("/issues/comments?")) process.stdout.write(JSON.stringify([data.today]));

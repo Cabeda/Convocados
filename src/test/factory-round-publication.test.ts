@@ -680,8 +680,6 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
   it("publishes the repaired body through the CLI and applies no-issue for a closing-free body", () => {
     const caseDir = mkdtempSync(path.join(tmpdir(), "factory-publish-cli-"));
     try {
-      const bare = body().replace("Closes #7\n", "");
-      writeFileSync(path.join(caseDir, "pr-body.md"), bare);
       const log = path.join(caseDir, "calls.jsonl");
       const bin = path.join(caseDir, "bin");
       mkdirSync(bin);
@@ -691,25 +689,38 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 if (args[0] === "pr" && args[1] === "view") {
-  console.log(JSON.stringify({ body: ${JSON.stringify(bare)}, headRefOid: ${JSON.stringify(head)} }));
+  console.log(JSON.stringify({ body: process.env.PREV_BODY, headRefOid: ${JSON.stringify(head)} }));
 } else if (args[0] === "pr" && args[1] === "edit") {
   // accepted
 } else {
   process.stderr.write("unexpected: " + args.join(" ") + "\\n"); process.exit(1);
 }
 `, { mode: 0o755 });
-      const result = spawnSync(process.execPath, [path.join(root, "scripts/factory/round-publication.ts"), "publish-body"], {
-        cwd: root, encoding: "utf8",
-        env: {
-          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log,
-          HANDOFF_DIR: caseDir,
-          REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head }),
-        },
-      });
-      expect(result.status, result.stderr).toBe(0);
-      const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
-      expect(calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--body-file", path.join(caseDir, "pr-body.md")]);
-      expect(calls).toContainEqual(["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "no-issue"]);
+      const publish = (previous: string) => {
+        writeFileSync(path.join(caseDir, "pr-body.md"), previous);
+        writeFileSync(log, "");
+        const result = spawnSync(process.execPath, [path.join(root, "scripts/factory/round-publication.ts"), "publish-body"], {
+          cwd: root, encoding: "utf8",
+          env: {
+            ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, PREV_BODY: previous,
+            HANDOFF_DIR: caseDir,
+            REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head }),
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      };
+      const bare = publish(body().replace("Closes #7\n", ""));
+      expect(bare).toEqual([
+        ["pr", "view", "11", "--repo", "owner/repo", "--json", "body,headRefOid"],
+        ["pr", "edit", "11", "--repo", "owner/repo", "--body-file", path.join(caseDir, "pr-body.md")],
+        ["pr", "edit", "11", "--repo", "owner/repo", "--add-label", "no-issue"],
+      ]);
+      const closing = publish(body());
+      expect(closing).toEqual([
+        ["pr", "view", "11", "--repo", "owner/repo", "--json", "body,headRefOid"],
+        ["pr", "edit", "11", "--repo", "owner/repo", "--body-file", path.join(caseDir, "pr-body.md")],
+      ]);
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
@@ -946,6 +957,19 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(decision.failed).toBe(false);
     expect(decision.comment).toContain("<!-- factory:block:decision -->");
     expect(decision.labels).toEqual(["needs-human"]);
+  });
+  it("publishes a closing body without applying no-issue", () => {
+    writeFileSync(path.join(dir, "pr-body.md"), body());
+    const calls: string[][] = [];
+    const run = vi.fn((command: string, args: string[]) => {
+      calls.push([command, ...args]);
+      if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ body: body(), headRefOid: target.head });
+      return "";
+    });
+    repairBody(dir, target, run, true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(["gh", "pr", "edit", "11", "--repo", target.repository, "--body-file", path.join(dir, "pr-body.md")]);
+    expect(calls.some(call => call.includes("--add-label"))).toBe(false);
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

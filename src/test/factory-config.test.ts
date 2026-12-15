@@ -297,6 +297,8 @@ if (all.includes("/rules/branches/")) {
     expect(setupProblems(bootstrap, valid, 123)).toEqual([]);
     expect(setupProblems(bootstrap, valid.filter(rule => rule.type !== "update"), 123))
       .toContainEqual(expect.stringContaining("Require pull requests"));
+    expect(setupProblems(bootstrap, valid.filter(rule => rule.type !== "pull_request"), 123))
+      .toContainEqual(expect.stringContaining("Require pull requests"));
     const wrongCi = valid.map(rule => rule.type === "required_status_checks"
       ? { ...rule, parameters: { required_status_checks: [
         { context: "CI", integration_id: 999 },
@@ -305,12 +307,53 @@ if (all.includes("/rules/branches/")) {
       : rule);
     expect(setupProblems(bootstrap, wrongCi, 123))
       .toContainEqual(expect.stringContaining("Require CI from GitHub Actions"));
+    const wrongCiContext = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [
+        { context: "Lint", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } }
+      : rule);
+    expect(setupProblems(bootstrap, wrongCiContext, 123))
+      .toContainEqual(expect.stringContaining("Require CI from GitHub Actions"));
+    const wrongReviewContext = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Other", integration_id: 123 },
+      ] } }
+      : rule);
+    expect(setupProblems(bootstrap, wrongReviewContext, 123))
+      .toContainEqual(expect.stringContaining("Require Factory Review from the configured Reviewer App"));
+    expect(setupProblems({ ...bootstrap, autonomy: { mergeTwoWayDoors: true } }, valid, 123))
+      .toContainEqual(expect.stringContaining("Bootstrap requires manual merges"));
+    expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 0 } }, valid, 123))
+      .toContainEqual(expect.stringContaining("at least one active change"));
     const singleBot = { ...bootstrap, roles: { implementer: {}, reviewer: {} } };
     const lastPush = valid.map(rule => rule.type === "pull_request"
       ? { ...rule, parameters: { required_approving_review_count: 0, require_last_push_approval: true } }
       : rule);
     expect(setupProblems(singleBot, lastPush, 123))
       .toContainEqual(expect.stringContaining("Single-bot operation requires native approval count zero"));
+
+    const feedbackConfig = {
+      ...bootstrap,
+      roles: { implementer: { permissions: { discussions: "read" } }, reviewer: { identity: "reviewer" } },
+      feedback: { reportFactoryDefects: true },
+    };
+    expect(setupProblems(feedbackConfig, valid, 123))
+      .toContainEqual(expect.stringContaining("feedback.reportFactoryDefects requires discussions: write"));
+    const { feedbackProblems } = await import("../../scripts/factory/doctor.mjs");
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, null, null).problems)
+      .toEqual(expect.arrayContaining([
+        expect.stringContaining("Could not read the App installation permissions"),
+        expect.stringContaining("Could not read the repository Discussions settings"),
+      ]));
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "write" }, { hasDiscussionsEnabled: false }).warnings)
+      .toContainEqual(expect.stringContaining("Discussions are disabled"));
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "write" }, {
+      hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Other" }] },
+    }).warnings).toContainEqual(expect.stringContaining('"Factory feedback"'));
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: false } }, null, null))
+      .toEqual({ problems: [], warnings: [] });
   });
 
   it("accepts a complete bootstrap configuration", async () => {
