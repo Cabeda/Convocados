@@ -871,6 +871,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "backlog-report.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "attempt.ts": ["FACTORY_BLOCKED_LABEL", "FACTORY_ATTEMPTS_PER_TASK"],
       "issue-attempt.ts": ["FACTORY_ATTEMPTS_PER_TASK", "FACTORY_ISSUES_PER_DAY"],
+      "housekeep.ts": ["FACTORY_ATTEMPTS_PER_TASK"],
       "factory-merge-run.ts": ["FACTORY_BLOCKED_LABEL"],
       "automerge-run.ts": ["FACTORY_BLOCKED_LABEL"],
       "next-fix.ts": ["FACTORY_BLOCKED_LABEL", "FACTORY_ATTEMPTS_PER_TASK"],
@@ -917,7 +918,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(23);
+    expect(checked, "the parity scan matched the expected step population").toBe(24);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");

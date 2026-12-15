@@ -238,6 +238,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: node scripts/factory/housekeep.ts
 
       - name: Verify native V2 permissions
