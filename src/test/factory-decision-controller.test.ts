@@ -458,7 +458,7 @@ describe("owner decision controller CLI", () => {
     ["a waiting label", { presetLabels: ["ready-for-agent", "factory:blocked", "needs-human"] }],
     ["no ready label", { presetLabels: ["factory:blocked"] }],
     ["a pull request", { presetLabels: ["ready-for-agent", "factory:blocked"], ownerMerge: {} }],
-  ] as const)("does not retry a technical report with %s", (_name, extra) => {
+  ])("does not retry a technical report with %s", (_name, extra) => {
     const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
       notified: false, ...extra,
     });
