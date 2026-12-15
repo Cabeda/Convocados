@@ -1352,6 +1352,137 @@ describe("Game-row remaining readers (#2176)", () => {
     }
   });
 
+  it("a partial stats ballot blanks only that event instead of resurrecting the frozen snapshot through the enrichment fallback", async () => {
+    const rita = await seedUser("rita-partial-ballot", "Real Rita");
+    const first = await seedRetimedDisagreeingOccurrenceFor(rita, "-partial-fail");
+    const second = await seedRetimedDisagreeingOccurrenceFor(rita, "-partial-ok");
+
+    // The first event's ballot (and served) maps come back partial — the
+    // drift row is missing, as when a history settled after the initial
+    // load — while every later read, including the ISO-keyed enrichment
+    // fallback re-read, succeeds via the real roster read. The fallback
+    // must not resurrect the frozen snapshot names/side for the event.
+    const actualRoster = mockOccurrenceRosterNamesMap.getMockImplementation();
+    mockOccurrenceRosterNamesMap.mockImplementation(async (eventId: string, occurrences: any) => {
+      if (eventId !== first.event.id) return actualRoster!(eventId, occurrences);
+      if (occurrences[0]?.key?.includes("T")) return actualRoster!(eventId, occurrences);
+      const names = await actualRoster!(eventId, occurrences);
+      names.delete(first.driftHistoryId);
+      return names;
+    });
+    const actualServed = mockServedTeamsSnapshots.getMockImplementation();
+    mockServedTeamsSnapshots.mockImplementation(async (eventId: string, occurrences: any, db: any) => {
+      if (eventId !== first.event.id) return actualServed!(eventId, occurrences, db);
+      const served = await actualServed!(eventId, occurrences, db);
+      served.delete(first.driftHistoryId);
+      return served;
+    });
+    try {
+      mockAuthenticateRequest.mockResolvedValue(null);
+      mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+      const res = await getMeStats({
+        request: new Request("http://localhost/api/me/stats"),
+        url: new URL("http://localhost/api/me/stats"),
+      } as any);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+
+      const byEvent = new Map<string, any>(body.events.map((e: any) => [e.eventId, e]));
+      expect(byEvent.get(first.event.id).attendance).toBeNull();
+      expect(byEvent.get(second.event.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+      expect(body.progress.form).toEqual(["W"]);
+    } finally {
+      if (actualRoster) mockOccurrenceRosterNamesMap.mockImplementation(actualRoster);
+      if (actualServed) mockServedTeamsSnapshots.mockImplementation(actualServed);
+    }
+  });
+
+  it("a served teams row missing from the served map blanks only that form letter, never the frozen side", async () => {
+    const rita = await seedUser("rita-served-partial", "Real Rita");
+    const first = await seedRetimedDisagreeingOccurrenceFor(rita, "-served-partial-fail");
+    const second = await seedRetimedDisagreeingOccurrenceFor(rita, "-served-partial-ok");
+
+    // Ballot resolution succeeds for both events, but the first event's
+    // drift row never lands in the served map. Its form letter must
+    // blank (served null) instead of parsing the frozen snapshot, which
+    // puts Rita on losing side B; attendance still comes from the ballot.
+    const actualServed = mockServedTeamsSnapshots.getMockImplementation();
+    mockServedTeamsSnapshots.mockImplementation(async (eventId: string, occurrences: any, db: any) => {
+      if (eventId !== first.event.id) return actualServed!(eventId, occurrences, db);
+      const served = await actualServed!(eventId, occurrences, db);
+      served.delete(first.driftHistoryId);
+      return served;
+    });
+    try {
+      mockAuthenticateRequest.mockResolvedValue(null);
+      mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+      const res = await getMeStats({
+        request: new Request("http://localhost/api/me/stats"),
+        url: new URL("http://localhost/api/me/stats"),
+      } as any);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+
+      const byEvent = new Map<string, any>(body.events.map((e: any) => [e.eventId, e]));
+      expect(byEvent.get(first.event.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+      expect(byEvent.get(second.event.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+      expect(body.progress.form).toEqual(["W"]);
+    } finally {
+      if (actualServed) mockServedTeamsSnapshots.mockImplementation(actualServed);
+    }
+  });
+
+  it("autoConfirm does not credit either linked namesake for a neither-exact normalized snapshot spelling", async () => {
+    const sam = await seedUser("sam-normalized-linked-a", "Sam");
+    const samUpper = await seedUser("sam-normalized-linked-b", "SAM");
+    const event = await seedAutoConfirmEvent("Ambiguous normalized regulars");
+    await seedEventPlayer(event.id, "Sam", sam.id);
+    await seedEventPlayer(event.id, "SAM", samUpper.id);
+
+    // Both snapshot spellings name lowercase "sam" — neither exact row
+    // name — and the normalized name matches two linked rows event-wide,
+    // so it resolves to nobody. Relaxing the uniqueness check to >= 1
+    // would credit whichever row the database returns first.
+    for (const daysAgo of [14, 7]) {
+      await prisma.gameHistory.create({
+        data: {
+          eventId: event.id, dateTime: new Date(Date.now() - daysAgo * DAY), status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          teamsSnapshot: snapshot([["A", ["sam"]], ["B", ["Bob"]]]),
+        },
+      });
+    }
+
+    const result = await getAutoConfirmedUserIds(event.id);
+    expect(result.has(sam.id)).toBe(false);
+    expect(result.has(samUpper.id)).toBe(false);
+    expect(result.size).toBe(0);
+  });
+
+  it("autoConfirm stays empty at a non-positive threshold", async () => {
+    const carol = await seedUser("carol-nonpositive-threshold", "Carol");
+    const event = await seedAutoConfirmEvent("Non-positive threshold regulars");
+    await seedEventPlayer(event.id, "Carol", carol.id);
+    for (const daysAgo of [14, 7]) {
+      await prisma.gameHistory.create({
+        data: {
+          eventId: event.id, dateTime: new Date(Date.now() - daysAgo * DAY), status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          teamsSnapshot: snapshot([["A", ["Carol"]], ["B", ["Bob"]]]),
+        },
+      });
+    }
+
+    // Threshold 0: without the positivity guard, slice(-0) windows the
+    // whole history and Carol qualifies. A negative threshold windows
+    // from the wrong end the same way.
+    await prisma.event.update({ where: { id: event.id }, data: { autoConfirmThreshold: 0 } });
+    expect((await getAutoConfirmedUserIds(event.id)).size).toBe(0);
+
+    await prisma.event.update({ where: { id: event.id }, data: { autoConfirmThreshold: -1 } });
+    expect((await getAutoConfirmedUserIds(event.id)).size).toBe(0);
+  });
+
   it("MCP get_history serves scores with a null lineup when the served-teams read fails", async () => {
     const { rita, event } = await seedDisagreeingOccurrence();
     const tool = TOOLS.find((t) => t.name === "convocados_get_history");
@@ -1376,5 +1507,165 @@ describe("Game-row remaining readers (#2176)", () => {
     } finally {
       if (actualServed) mockServedTeamsSnapshots.mockImplementation(actualServed);
     }
+  });
+
+  it("a fail-closed chooser null keeps the frozen snapshot in attendance, autoConfirm, stats and MCP when the excluded Game disagrees", async () => {
+    const rita = await seedUser("rita-failclosed-disagree", "Real Rita");
+    const ghost = await seedUser("ghost-failclosed-disagree", "Ghost Gary");
+    const event = await seedAutoConfirmEvent("Fail-closed disagreeing regulars");
+    const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+    await seedEventPlayer(event.id, "Ghost Gary", ghost.id);
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+
+    const base = Date.now();
+    // H1 at -14d, paired to its Game (created before the history) with Rita.
+    const h1At = new Date(base - 14 * DAY);
+    const g1 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: h1At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        createdAt: new Date(h1At.getTime() - DAY),
+      },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: g1.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: g1.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: h1At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Real Rita"]], ["B", ["Bob"]]]),
+        createdAt: h1At,
+      },
+    });
+
+    // H2 at -7d: the frozen snapshot names Ghost/Bob (1-0), while its
+    // at-time Game G2 — created after H2 with differing scores (2-0) —
+    // rosters Rita/Bob. The chooser fails closed to the snapshot
+    // (explicit gameId null), so no reader may resurrect G2 by dateTime.
+    const h2At = new Date(base - 7 * DAY);
+    const h2 = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: h2At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0,
+        teamsSnapshot: snapshot([["A", ["Ghost Gary"]], ["B", ["Bob"]]]),
+        createdAt: h2At,
+      },
+    });
+    const g2 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: h2At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0,
+        createdAt: new Date(h2At.getTime() + DAY),
+      },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: g2.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: g2.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    await prisma.playerRating.create({
+      data: {
+        eventId: event.id, userId: rita.id, name: "Real Rita", rating: 1200,
+        gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+
+    // gameOccurrences seam (autoConfirm + attendance): H1 Rita, H2 Ghost
+    // from the snapshot — nobody attended both, and Rita's gamesPlayed
+    // stays 1. Turning the explicit null into undefined would dateTime-
+    // pair G2 and credit Rita with H2 as well.
+    const result = await getAutoConfirmedUserIds(event.id);
+    expect(result.has(rita.id)).toBe(false);
+    expect(result.has(ghost.id)).toBe(false);
+
+    const attendanceRes = await getAttendance({
+      params: { id: event.id },
+      request: new Request(`http://localhost/api/events/${event.id}/attendance`),
+    } as any);
+    expect(attendanceRes.status).toBe(200);
+    const attendance = await attendanceRes.json();
+    expect(attendance.players.find((p: any) => p.name === "Real Rita")).toMatchObject({
+      gamesPlayed: 1, totalGames: 2,
+    });
+    expect(attendance.players.find((p: any) => p.name === "Ghost Gary")).toMatchObject({
+      gamesPlayed: 1, totalGames: 2,
+    });
+
+    // Stats ballot: same snapshot answer, so Rita's attendance is 1 of 2.
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+    const statsRes = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(statsRes.status).toBe(200);
+    const stats = await statsRes.json();
+    expect(stats.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+
+    // MCP served lineup: the snapshot Ghost/Bob, never G2's Rita/Bob.
+    const tool = TOOLS.find((t) => t.name === "convocados_get_history");
+    const mcpResult: any = await tool!.handler(
+      { eventId: event.id },
+      { userId: rita.id, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" },
+    );
+    const entry = mcpResult.history.find((h: any) => h.id === h2.id);
+    const servedNames = (JSON.parse(entry.teamsSnapshot) as Array<{ players: Array<{ name: string }> }>)
+      .flatMap((t) => t.players.map((p) => p.name));
+    expect(servedNames).toContain("Ghost Gary");
+    expect(servedNames).not.toContain("Real Rita");
+  });
+
+  it("a fail-closed chooser null keeps the frozen side in the stats form when the excluded Game disagrees on sides", async () => {
+    const rita = await seedUser("rita-failclosed-served", "Real Rita");
+    const ghost = await seedUser("ghost-failclosed-served", "Ghost Gary");
+    const base = Date.now();
+    const at = new Date(base - 7 * DAY);
+    const event = await prisma.event.create({
+      data: {
+        title: "Fail-closed served regulars", location: "Pitch",
+        dateTime: new Date(base + 7 * DAY), maxPlayers: 10, ownerId: rita.id,
+      },
+    });
+    const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+    await seedEventPlayer(event.id, "Ghost Gary", ghost.id);
+
+    // One fail-closed occurrence: the snapshot puts Rita on losing side B
+    // (Ghost on A, 3-1), while the excluded at-time Game — created after
+    // the history with differing scores — rosters Rita on winning side A.
+    // The served teams must stay the snapshot, so the form is L; turning
+    // the served call's explicit null into undefined would serve W.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: at, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Ghost Gary"]], ["B", ["Real Rita"]]]),
+        createdAt: at,
+      },
+    });
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: at, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0,
+        createdAt: new Date(at.getTime() + DAY),
+      },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.playerRating.create({
+      data: {
+        eventId: event.id, userId: rita.id, name: "Real Rita", rating: 1200,
+        gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+      },
+    });
+
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+    const res = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+    expect(body.progress.form).toEqual(["L"]);
   });
 });

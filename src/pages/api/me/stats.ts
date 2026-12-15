@@ -469,19 +469,15 @@ export const GET: APIRoute = async ({ request }) => {
         if (rows.every((h) => ballotByHistory.has(h.id))) {
           return [eid, collapse(rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] })))] as const;
         }
-        try {
-          const namesByKey = await occurrenceRosterNamesMap(
-            eid,
-            rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-          );
-          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] })))] as const;
-        } catch {
-          // Per-event guard: a failed fallback read (e.g. the ballot block
-          // above never loaded this event) blanks only this event's
-          // attendance instead of rejecting the whole Promise.all and
-          // losing every later event's stats.
-          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
-        }
+        // Partial ballot: some row of this event never resolved through
+        // the chooser (e.g. it settled after the ballot load). Blank the
+        // whole event — names and served teams — rather than re-reading
+        // by dateTime pairing, which would miss a re-timed Game and
+        // resurrect the frozen snapshot names/side, disagreeing with the
+        // rows the chooser already resolved. Same blanking as a failed
+        // fallback read, scoped to this event only.
+        for (const h of rows) servedTeamsByHistory.set(h.id, null);
+        return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
       }),
     ),
   );
@@ -542,11 +538,15 @@ export const GET: APIRoute = async ({ request }) => {
       // Served teams (durable Game roster, frozen only pre-Game) decide the
       // side — never a served `null` falling back to the frozen snapshot,
       // which would resurrect a ghost side on an emptied roster.
+      // A row absent from the served map never serves the frozen
+      // snapshot: a successful resolution sets an entry for every row
+      // (pre-Game rows carry their frozen teams as that entry), so
+      // absence is a failure blank, like the initial-load flag above.
       const servedSnapshot = initialBallotLoadFailed
         ? null
         : servedTeamsByHistory.has(row.id)
           ? servedTeamsByHistory.get(row.id) ?? null
-          : row.teamsSnapshot;
+          : null;
       const teams = parseTeamsSnapshot(servedSnapshot);
       if (teams && row.scoreOne !== null && row.scoreTwo !== null) {
         const mine = (playerNameByEvent.get(eid) ?? "").toLowerCase();
