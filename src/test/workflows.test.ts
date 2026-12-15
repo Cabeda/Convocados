@@ -773,8 +773,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "398f7a66c34cd102a83a4a6171ed2d1012258e5d";
-    const PIN_TAG = "v1.17.0";
+    const PIN_SHA = "edc84546af83c5afac9aa11ca4bbb02ed2f56128";
+    const PIN_TAG = "v1.18.0";
     const ACTIONS = ["factory-runtime", "factory-token"];
     let pinCount = 0;
     for (const file of workflowFiles) {
@@ -831,8 +831,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("materialized runtime HEAD equals the pinned SHA (tags are mutable)", () => {
-    const PIN_SHA = "398f7a66c34cd102a83a4a6171ed2d1012258e5d";
-    const PIN_TAG = "v1.17.0";
+    const PIN_SHA = "edc84546af83c5afac9aa11ca4bbb02ed2f56128";
+    const PIN_TAG = "v1.18.0";
     const runtime = join(repoRoot, ".factory-runtime");
     const head = execFileSync("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     expect(head).toBe(PIN_SHA);
@@ -930,11 +930,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.17.0"]);
+    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.18.0"]);
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.17.0"]);
+    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.18.0"]);
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1008,23 +1008,23 @@ if (args[0] === "clone") {
       }
     };
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
-      const matching = run(script, "v1.17.0");
+      const matching = run(script, "v1.18.0");
       expect(matching.clones, `${script} matching ref`).toEqual([]);
-      expect(matching.marker, `${script} matching marker`).toBe("v1.17.0");
+      expect(matching.marker, `${script} matching marker`).toBe("v1.18.0");
       expect(matching.sentinel, `${script} matching tree kept`).toBe(true);
       const stale = run(script, "v1.15.0");
       expect(stale.clones, `${script} stale clone`).toHaveLength(1);
-      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.17.0"]));
-      expect(stale.marker, `${script} stale marker`).toBe("v1.17.0");
+      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.18.0"]));
+      expect(stale.marker, `${script} stale marker`).toBe("v1.18.0");
       expect(stale.sentinel, `${script} stale tree removed before clone`).toBe(false);
       const missing = run(script, null);
       expect(missing.clones, `${script} missing clone`).toHaveLength(1);
-      expect(missing.marker, `${script} missing marker`).toBe("v1.17.0");
+      expect(missing.marker, `${script} missing marker`).toBe("v1.18.0");
       expect(missing.sentinel, `${script} missing sentinel`).toBe(false);
       const failed = run(script, "v1.15.0", { failClone: true });
       expect(failed.status, `${script} failing clone exits nonzero`).not.toBe(0);
       expect(failed.clones, `${script} failing clone attempted`).toHaveLength(1);
-      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.17.0");
+      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.18.0");
       expect(failed.sentinel, `${script} stale sentinel after failed clone`).toBe(false);
     }
   });

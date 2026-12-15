@@ -383,7 +383,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(noOwner.labels).toEqual(["factory:blocked", "needs-human"]);
 
     const waitingDown = parkCase({ labels: ["ready-for-agent"], failWaiting: true });
-    expect(waitingDown.comment).toContain("labels could not be read after 3 attempts");
+    expect(waitingDown.comment).toContain("waiting labels could not be derived");
     expect(waitingDown.comment).not.toContain("Queued for the factory");
     expect(waitingDown.output).toContain("::warning title=Waiting labels unavailable::");
     expect(waitingDown.labels).toEqual(["factory:blocked", "needs-human"]);
