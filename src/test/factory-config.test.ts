@@ -190,6 +190,36 @@ describe("setup validation", () => {
       .toBe("ready-for-agent,factory:review,factory:blocked,needs-human");
   });
 
+  it("doctor main reports the configured custom blocked label as missing", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-doctor-"));
+    try {
+      writeFileSync(join(dir, "gh"), `#!/bin/sh
+case "$*" in
+  *"/rules/branches/"*) echo '[]' ;;
+  *"/labels"*) echo '[[{"name":"ready-for-agent"},{"name":"factory:review"},{"name":"factory:blocked"},{"name":"needs-human"}]]' ;;
+  *) echo '[]' ;;
+esac
+`, { mode: 0o755 });
+      chmodSync(join(dir, "gh"), 0o755);
+      const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/factory/doctor.mjs")], {
+        cwd: process.cwd(), encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: "Cabeda/Convocados", DEFAULT_BRANCH: "main", REVIEWER_APP_ID: "123",
+          FACTORY_REVIEW_KEY: "k".repeat(40), FACTORY_BLOCKED_LABEL: " custom:blocked ",
+        },
+      });
+      expect(result.stderr).toContain("Create the custom:blocked label");
+      expect(result.stderr).not.toContain("Create the factory:blocked label");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("accepts a complete bootstrap configuration", async () => {
     const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
     const bootstrap = {

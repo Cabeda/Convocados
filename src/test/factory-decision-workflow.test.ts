@@ -6,7 +6,15 @@ import { parse } from "yaml";
 const root = process.cwd();
 
 describe("owner decisions run outside advisory housekeeping", () => {
-  type Job = { needs?: unknown; concurrency?: { group?: string }; permissions?: Record<string, string>; steps: Array<{ id?: string; if?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> }> };
+  type Job = {
+    needs?: unknown;
+    if?: string;
+    concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+    permissions?: Record<string, string>;
+    outputs?: Record<string, string>;
+    strategy?: { "fail-fast"?: boolean; "max-parallel"?: number; matrix?: { issue?: string } };
+    steps: Array<{ id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> }>;
+  };
   const workflow = () => parse(readFileSync(path.join(root, ".github/workflows/factory-decisions.yml"), "utf8")) as { on: Record<string, { types?: string[] }>; jobs: Record<string, Job> };
 
   it("uses the resolved target lock for both event and sweep paths, without an agent", () => {
@@ -49,5 +57,35 @@ describe("owner decisions run outside advisory housekeeping", () => {
     for (const step of job.steps.filter(item => item.uses?.startsWith("actions/checkout"))) {
       expect(step.with?.ref).toBe("${{ github.event.repository.default_branch }}");
     }
+  });
+
+  it("wires pick outputs, matrices, run flags, token bindings and concurrency", () => {
+    const doc = workflow();
+    expect(doc.jobs.pick.outputs?.targets, "pick exposes its step output to decide/wake").toBe("${{ steps.pick.outputs.targets }}");
+    expect(doc.jobs.pick.steps.find(step => step.run?.startsWith("node scripts/factory/decisions.ts"))?.id).toBe("pick");
+    expect(doc.jobs.pick.steps.find(step => step.id === "pick")?.run).toBe("node scripts/factory/decisions.ts --pick");
+    for (const name of ["decide", "wake"] as const) {
+      expect(doc.jobs[name].strategy?.matrix?.issue, `${name} matrix resolves the pick targets`)
+        .toBe("${{ fromJSON(needs.pick.outputs.targets) }}");
+      expect(doc.jobs[name].strategy?.["fail-fast"], `${name} leg failure must not cancel other targets`).toBe(false);
+      expect(doc.jobs[name].concurrency?.["cancel-in-progress"], `${name} must not cancel an in-flight handoff`).toBe(false);
+      expect(doc.jobs[name].needs === "pick" || Array.isArray(doc.jobs[name].needs), `${name} needs pick`).toBe(true);
+    }
+    const decideStep = doc.jobs.decide.steps.find(step => step.id === "decisions");
+    expect(decideStep?.run, "decide is the write-capable run").toBe("node scripts/factory/decisions.ts");
+    const wakeStep = doc.jobs.wake.steps.find(step => step.id === "decisions");
+    expect(wakeStep?.run, "wake reads the pending handoff").toBe("node scripts/factory/decisions.ts --pending");
+    expect(doc.jobs.wake.steps.find(step => step.run?.includes("decisions.ts --complete"))?.run)
+      .toBe("node scripts/factory/decisions.ts --complete");
+    // Mutating jobs run under their minted App token, not github.token, and
+    // must request the write permissions those mutations need.
+    const triageOffer = doc.jobs.triage.steps.find(step => step.run === "node scripts/factory/triage.ts");
+    expect(triageOffer?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
+    expect(decideStep?.env?.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
+    const tokenPermissions = (job: Job) => job.steps
+      .find(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"))
+      ?.with?.permissions;
+    expect(tokenPermissions(doc.jobs.triage)).toBe('{"issues":"write"}');
+    expect(tokenPermissions(doc.jobs.decide)).toBe('{"issues":"write","pull_requests":"write"}');
   });
 });

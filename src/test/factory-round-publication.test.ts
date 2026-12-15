@@ -670,6 +670,11 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     const sameCut = parkCase({ labels: ["ready-for-agent"], title: `${"A".repeat(200)}C` });
     expect(searchOf(beyondCut)).toBe(`factory:blocker:${slugOf("A".repeat(200))}`);
     expect(searchOf(sameCut)).toBe(searchOf(beyondCut));
+    // GitHub rejects an over-10k body: the create body is bounded at 10,000
+    // bytes before the marker so an oversized blocker.md still parks.
+    const oversized = parkCase({ labels: ["ready-for-agent"], blockerContent: "A".repeat(10_500) });
+    expect((oversized.created as { created: string }).created)
+      .toBe(`${"A".repeat(10_000)}\n<!-- factory:blocker:${slugOf("A".repeat(200))} -->\n`);
   });
 
   it("accepts the section headings in the casing the Change already uses", () => {
