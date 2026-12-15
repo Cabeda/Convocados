@@ -773,8 +773,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "d35eacad14eabad214a1697c985ce09fdf133856";
-    const PIN_TAG = "v1.19.0";
+    const PIN_SHA = "257a58d3152c4356f24475fae082c12e3222a7e5";
+    const PIN_TAG = "v1.20.0";
     const ACTIONS = ["factory-runtime", "factory-token"];
     let pinCount = 0;
     for (const file of workflowFiles) {
@@ -840,8 +840,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
   });
 
   it("materialized runtime HEAD equals the pinned SHA (tags are mutable)", () => {
-    const PIN_SHA = "d35eacad14eabad214a1697c985ce09fdf133856";
-    const PIN_TAG = "v1.19.0";
+    const PIN_SHA = "257a58d3152c4356f24475fae082c12e3222a7e5";
+    const PIN_TAG = "v1.20.0";
     const runtime = join(repoRoot, ".factory-runtime");
     // Read .git/HEAD directly: `git -C` would discover the parent repo if the
     // runtime clone were momentarily absent, masking a missing materialization.
@@ -922,6 +922,33 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(decisions).toContain("github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked')");
     expect(decisions).toContain("github.event.label.name == 'needs-human'");
     expect(decisions).toContain("vars.FACTORY_PAUSED != 'true'");
+    const decisionsDoc = parse(readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8")) as unknown as {
+      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown> }> }>;
+    };
+    for (const jobName of ["pick", "triage"]) {
+      expect(decisionsDoc.jobs[jobName]?.if, `${jobName} job paused guard`).toContain("vars.FACTORY_PAUSED != 'true'");
+    }
+    // The wake step must see the paused var (wake.sh no-ops on it), and the
+    // complete step must re-check it: wake.sh exits 0 when paused, so without
+    // the conjunct a pause flipped in after pick strips factory:resume-pending
+    // for a wake that never dispatched.
+    const decideSteps = decisionsDoc.jobs.wake?.steps ?? [];
+    const wakeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("wake.sh"));
+    expect(wakeStep?.env?.FACTORY_PAUSED, "wake step binds FACTORY_PAUSED").toBe("${{ vars.FACTORY_PAUSED }}");
+    const completeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("decisions.ts --complete"));
+    expect(String(completeStep?.if ?? ""), "complete step re-checks paused").toContain("vars.FACTORY_PAUSED != 'true'");
+    expect(String(completeStep?.if ?? ""), "complete step still requires the wake").toContain("steps.decisions.outputs.resumed == 'true'");
+    for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {
+          if (jobName === "pick") {
+            expect(step.env?.FACTORY_DECISION_TARGET, "pick step binds the event target").toBe("${{ inputs.issue || github.event.issue.number || github.event.pull_request.number || '' }}");
+          } else {
+            expect(step.env?.FACTORY_DECISION_TARGET, `${jobName} decisions step binds its matrix target`).toBe("${{ matrix.issue }}");
+          }
+        }
+      }
+    }
     const reviewer = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
     expect(reviewer).toContain("at most three");
     expect(reviewer).not.toContain("at most two daily/* lenses");
@@ -963,11 +990,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.19.0"]);
+    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.20.0"]);
     expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.19.0"]);
+    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.20.0"]);
     expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
     // Presence is not version: both scripts record the materialized ref and
     // re-clone when it differs, so a pin bump cannot leave a stale runtime
@@ -1041,23 +1068,23 @@ if (args[0] === "clone") {
       }
     };
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
-      const matching = run(script, "v1.19.0");
+      const matching = run(script, "v1.20.0");
       expect(matching.clones, `${script} matching ref`).toEqual([]);
-      expect(matching.marker, `${script} matching marker`).toBe("v1.19.0");
+      expect(matching.marker, `${script} matching marker`).toBe("v1.20.0");
       expect(matching.sentinel, `${script} matching tree kept`).toBe(true);
       const stale = run(script, "v1.15.0");
       expect(stale.clones, `${script} stale clone`).toHaveLength(1);
-      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.19.0"]));
-      expect(stale.marker, `${script} stale marker`).toBe("v1.19.0");
+      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.20.0"]));
+      expect(stale.marker, `${script} stale marker`).toBe("v1.20.0");
       expect(stale.sentinel, `${script} stale tree removed before clone`).toBe(false);
       const missing = run(script, null);
       expect(missing.clones, `${script} missing clone`).toHaveLength(1);
-      expect(missing.marker, `${script} missing marker`).toBe("v1.19.0");
+      expect(missing.marker, `${script} missing marker`).toBe("v1.20.0");
       expect(missing.sentinel, `${script} missing sentinel`).toBe(false);
       const failed = run(script, "v1.15.0", { failClone: true });
       expect(failed.status, `${script} failing clone exits nonzero`).not.toBe(0);
       expect(failed.clones, `${script} failing clone attempted`).toHaveLength(1);
-      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.19.0");
+      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.20.0");
       expect(failed.sentinel, `${script} stale sentinel after failed clone`).toBe(false);
     }
   });
@@ -1516,13 +1543,13 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
         writeFileSync(join(binDir, "gh"), body, { mode: 0o755 });
         chmodSync(join(binDir, "gh"), 0o755);
       };
-      const runPick = () => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
+      const runPick = (extra: Record<string, string> = {}) => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
         cwd: repoRoot,
         encoding: "utf8",
         env: {
           ...process.env,
           FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "prov/model",
-          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`,
+          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`, ...extra,
         },
       });
       writeStub(`#!/bin/sh
@@ -1555,6 +1582,38 @@ exit 0
 `);
       const empty = runPick();
       expect(empty.stdout).toContain("admission --pick is empty");
+      // Padded custom ready var: admission must fetch with the trimmed label
+      // (readyLabel()), or gh --label " custom-ready " matches nothing in
+      // production and the picker silently offers no work. The stub models
+      // gh's label filter instead of ignoring argv.
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    prev=""; label=""
+    for a in "$@"; do if [ "$prev" = "--label" ]; then label="$a"; fi; prev="$a"; done
+    if [ "$label" = "custom-ready" ]; then echo '[{"number":57,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"custom-ready"}],"comments":[]}]'; else echo '[]'; fi ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const padded = runPick({ FACTORY_READY_LABEL: " custom-ready " });
+      expect(padded.status).toBe(0);
+      expect(padded.stdout).toContain("#57");
+      // Whitespace-only: readyLabel() falls back to the default instead of
+      // resolving to "" (admission would fetch --label "" and offer nothing).
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    prev=""; label=""
+    for a in "$@"; do if [ "$prev" = "--label" ]; then label="$a"; fi; prev="$a"; done
+    if [ "$label" = "ready-for-agent" ]; then echo '[{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]'; else echo '[]'; fi ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const whitespace = runPick({ FACTORY_READY_LABEL: "   " });
+      expect(whitespace.status).toBe(0);
+      expect(whitespace.stdout).toContain("#56");
       writeStub("#!/bin/sh\nexit 1\n");
       expect(runPick().status).toBe(1);
     } finally {
