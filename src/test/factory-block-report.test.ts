@@ -58,16 +58,21 @@ describe("blocked work does not imply a missing owner decision", () => {
     const author = "github-actions[bot]";
     const report = (body: string, createdAt: string) => ({ body, author, createdAt });
     expect(latestBlockReport([report("<!-- factory:block:decision -->\nold", "2026-01-03T09:57:00Z")], at, [author])).toBeUndefined();
+    expect(latestBlockReport([report("<!-- factory:block:decision -->\ntoo-old", "2026-01-03T09:58:59Z")], at, [author])).toBeUndefined();
+    expect(latestBlockReport([report("<!-- factory:block:decision -->\nexact", "2026-01-03T09:59:00Z")], at, [author])?.body)
+      .toContain("<!-- factory:block:decision -->");
     expect(latestBlockReport([report("<!-- factory:block:technical -->\nwithin", "2026-01-03T09:59:01Z")], at, [author])?.body)
       .toContain("technical");
     const earlier = report("<!-- factory:block:decision -->\nearlier", "2026-01-03T09:59:50Z");
     const later = report("<!-- factory:block:technical -->\nlater", "2026-01-03T10:00:00Z");
-    expect(latestBlockReport([later, earlier], at, [author])?.body).toContain("later");
+    const middle = report("<!-- factory:block:unknown -->\nmiddle", "2026-01-03T09:59:55Z");
+    expect(latestBlockReport([earlier, later, middle], at, [author])?.body).toContain("later");
   });
 
   it("normalises run URLs and delivery suffixes before fingerprinting failures", () => {
     expect(failureFingerprint("x https://a/runs/1")).toBe(failureFingerprint("x https://b/runs/2"));
-    expect(failureFingerprint("branch factory/59-x-delivery-111 failed")).toBe(failureFingerprint("branch factory/59-x-delivery-222 failed"));
+    expect(failureFingerprint("branch factory/59-x-delivery-48788536363 failed"))
+      .toBe(failureFingerprint("branch factory/59-x-delivery-48788536364 failed"));
     expect(failureFingerprint("same message")).not.toBe(failureFingerprint("different message"));
   });
 

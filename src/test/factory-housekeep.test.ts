@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   behindBase,
@@ -61,5 +65,56 @@ describe("housekeeping rules", () => {
     expect(behindBase(change({ mergeStateStatus: "BEHIND" }))).toBe(true);
     expect(behindBase(change({ mergeStateStatus: "BEHIND", headRefName: "human/topic" }))).toBe(false);
     expect(behindBase(change({ mergeStateStatus: "DIRTY" }))).toBe(false);
+  });
+
+  it("reconcile CLI honours the configured attempt budget", () => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-housekeep-cli-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const log = join(dir, "calls");
+      writeFileSync(join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+const all = args.join(" ");
+if (args[0] === "issue" && args[1] === "list") { console.log("[]"); process.exit(0); }
+if (args[0] === "api") { console.log("[[]]"); process.exit(0); }
+if (args[0] === "pr" && args[1] === "list") {
+  const open = args.includes("open");
+  console.log(JSON.stringify(open ? [{ number: 10, reviewDecision: "CHANGES_REQUESTED", labels: [], mergeStateStatus: "DIRTY", headRefName: "factory/10-thing" }] : []));
+  process.exit(0);
+}
+if (args[0] === "pr" && args[1] === "view") {
+  const attempts = Number(process.env.ATTEMPTS || "0");
+  console.log(JSON.stringify({
+    headRefOid: "a".repeat(40),
+    comments: Array.from({ length: attempts }, () => ({ body: "factory: attempt <review> (1/5)", author: { login: "github-actions[bot]" } })),
+    reviews: [],
+  }));
+  process.exit(0);
+}
+if ((args[0] === "pr" && /edit|comment|update-branch/.test(args[1])) || args[0] === "issue") process.exit(0);
+process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
+`, { mode: 0o755 });
+      const run = (attempts: number) => {
+        writeFileSync(log, "");
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: String(attempts),
+            GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return readFileSync(log, "utf8");
+      };
+      expect(run(4)).not.toContain("--add-label");
+      const spent = run(5);
+      expect(spent).toContain("--add-label");
+      expect(spent).toContain("needs-human");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

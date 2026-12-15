@@ -1064,8 +1064,44 @@ if (args[0] === "pr" && args[1] === "view") {
     });
     const packageStep = workflow.jobs.round.steps.find((step: { name?: string }) => step.name === "Package the round");
     expect(packageStep.env?.AGENT_OUTCOME).toBe("${{ steps.agent.outcome }}");
+    expect(packageStep.if).toBe("always()");
     expect(packageStep.run).toContain('branch="${{ needs.ledger.outputs.branch }}"');
     expect(packageStep.run).toContain("needs.ledger.outputs.pr");
+    const upload = workflow.jobs.round.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/upload-artifact"));
+    expect(upload?.if).toBe("always()");
+    expect(upload?.with?.["include-hidden-files"]).toBe(true);
+  });
+
+  it("sets recheck only for a body-only validated round", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const run = String(step.run);
+    const start = run.indexOf('if [ "$pushed" = "0" ]');
+    const end = run.indexOf("\nfi", start);
+    const snippet = run.slice(start, end + "\nfi".length);
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-recheck-"));
+    try {
+      const output = path.join(caseDir, "output");
+      const execute = (pushed: string, files: string[]) => {
+        const handoff = path.join(caseDir, "handoff");
+        rmSync(handoff, { recursive: true, force: true });
+        mkdirSync(handoff, { recursive: true });
+        for (const file of files) writeFileSync(path.join(handoff, file), "x\n");
+        writeFileSync(output, "");
+        const result = spawnSync("bash", ["-euc", `pushed=${pushed}\n${snippet}`], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), HANDOFF_DIR: handoff, GITHUB_OUTPUT: output },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return readFileSync(output, "utf8");
+      };
+      expect(execute("0", ["validated", "pr-body.md"])).toBe("recheck=true\n");
+      expect(execute("1", ["validated", "pr-body.md"])).toBe("");
+      expect(execute("0", ["validated"])).toBe("");
+      expect(execute("0", ["pr-body.md"])).toBe("");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
   });
   it("rejects bodies missing any required section", () => {
     for (const section of ["Summary", "Evidence", "Merge Danger"]) {

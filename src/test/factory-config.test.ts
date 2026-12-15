@@ -190,8 +190,8 @@ if (all.includes("/rules/branches/")) {
 } else if (all.includes("/labels")) {
   // Labels only come back when the caller paginates, like real multi-page repos.
   process.stdout.write(args.includes("--paginate") && args.includes("--slurp") ? ${JSON.stringify(labelJson)} : "[]");
-} else if (all.includes("installation")) process.stdout.write(process.env.INSTALLATION_JSON ?? "[]");
-else if (all.includes("graphql")) process.stdout.write(process.env.GRAPHQL_JSON ?? "[]");
+} else if (all.includes("installation")) process.stdout.write(process.env.FAIL_INSTALLATION ? (process.exit(1), "") : process.env.INSTALLATION_JSON ?? "[]");
+else if (all.includes("graphql")) process.stdout.write(process.env.FAIL_GRAPHQL ? (process.exit(1), "") : process.env.GRAPHQL_JSON ?? "[]");
 else process.stdout.write("[]");
 `, { mode: 0o755 });
       chmodSync(join(dir, "gh"), 0o755);
@@ -414,6 +414,13 @@ else process.stdout.write("[]");
         INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "write" } }), GRAPHQL_JSON: graphql,
       }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
       expect(good.status, good.stderr).toBe(0);
+      const unavailable = await runDoctor({
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer",
+        FAIL_INSTALLATION: "1", FAIL_GRAPHQL: "1",
+      }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
+      expect(unavailable.status).toBe(1);
+      expect(unavailable.stderr).toContain("Could not verify the App installation");
+      expect(unavailable.stderr).toContain("Could not read the repository Discussions settings");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
