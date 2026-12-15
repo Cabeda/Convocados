@@ -24,6 +24,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.input.RemoteInputIntentHelper
 import dev.convocados.wear.BuildConfig
+import dev.convocados.wear.ui.AppVersionLabel
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.squareHorizontalPadding
@@ -37,6 +38,8 @@ fun AuthScreen(
     onAuthenticated: () -> Unit,
     onQuickGame: () -> Unit = {},
     viewModel: AuthViewModel = hiltViewModel(),
+    appVersionName: String = BuildConfig.VERSION_NAME,
+    appVersionCode: Int = BuildConfig.VERSION_CODE,
 ) {
     val isAuthenticated by viewModel.isAuthenticated.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
@@ -264,6 +267,16 @@ fun AuthScreen(
                 // Dev-only: backend selector
                 if (BuildConfig.DEBUG) {
                     item { BackendSelector(viewModel) }
+                }
+
+                // #2271: the build line, outside the dev-only block above so
+                // it ships in release too — the signed-out screen is where a
+                // broken sign-in strands the wearer.
+                item {
+                    AppVersionLabel(
+                        versionName = appVersionName,
+                        versionCode = appVersionCode,
+                    )
                 }
             }
     

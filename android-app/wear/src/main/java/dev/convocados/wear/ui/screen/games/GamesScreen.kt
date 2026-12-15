@@ -36,8 +36,10 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.designsystem.ExpressiveMotion
 import dev.convocados.designsystem.ExpressiveSemanticRole
 import dev.convocados.wear.ui.theme.expressiveMotion
+import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.R
 import dev.convocados.wear.data.local.entity.WearGameEntity
+import dev.convocados.wear.ui.AppVersionLabel
 import dev.convocados.wear.ui.theme.expressiveTokens
 import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
@@ -62,6 +64,8 @@ fun GamesScreen(
     onContinueQuickGame: () -> Unit = {},
     finishedQuickGame: Boolean = false,
     onViewFinishedQuickGame: () -> Unit = {},
+    appVersionName: String = BuildConfig.VERSION_NAME,
+    appVersionCode: Int = BuildConfig.VERSION_CODE,
 ) {
     val state by viewModel.uiState.collectAsState()
     val now by remember { tickFlow() }.collectAsState(initial = Instant.now())
@@ -439,6 +443,15 @@ fun GamesScreen(
                             ) {
                                 Text(stringResource(R.string.history_title))
                             }
+                        }
+
+                        // #2271: the build line as the last list item, so it
+                        // scrolls with the list and clears the bezel with it.
+                        item {
+                            AppVersionLabel(
+                                versionName = appVersionName,
+                                versionCode = appVersionCode,
+                            )
                         }
                     }
                 }

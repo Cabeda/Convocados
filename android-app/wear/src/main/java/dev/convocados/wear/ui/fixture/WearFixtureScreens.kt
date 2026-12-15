@@ -15,6 +15,7 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.convocados.wear.R
 import dev.convocados.wear.data.local.entity.WearGameEntity
+import dev.convocados.wear.ui.AppVersionLabel
 import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundListContentPadding
@@ -34,6 +35,10 @@ fun WearGamesFixtureContent(
     onGameSelected: (String) -> Unit = {},
     onQuickGame: () -> Unit = {},
     onHistory: () -> Unit = {},
+    // Fixed on purpose (#2271): this renderer feeds Roborazzi goldens and
+    // store captures, and a live versionCode changes on every build.
+    appVersionName: String = "1.0.2",
+    appVersionCode: Int = 29946270,
 ) {
     val columnState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -112,6 +117,13 @@ fun WearGamesFixtureContent(
                             modifier = Modifier.fillMaxWidth().roundListInset(),
                             colors = ButtonDefaults.filledTonalButtonColors(),
                         ) { Text(stringResource(R.string.history_title)) }
+                    }
+                    // #2271: mirrors the production games-list footer.
+                    item {
+                        AppVersionLabel(
+                            versionName = appVersionName,
+                            versionCode = appVersionCode,
+                        )
                     }
                 }
             }

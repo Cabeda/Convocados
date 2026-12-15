@@ -54,7 +54,16 @@ class GamesScreenStuckScreenshotTest {
             ),
         )
         composeRule.setContent {
-            ConvocadosWearTheme { GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {}) }
+            ConvocadosWearTheme {
+                GamesScreen(
+                    viewModel = viewModel,
+                    onGameSelected = {},
+                    onSignOut = {},
+                    // Fixed so the goldens stay stable across builds (#2271).
+                    appVersionName = "1.0.2",
+                    appVersionCode = 29946270,
+                )
+            }
         }
         composeRule.onRoot().captureRoboImage("src/test/screenshots/shapes/$name.png")
     }

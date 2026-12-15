@@ -539,7 +539,14 @@ class WearFontScaleTest {
             ),
         )
         every { viewModel.isAuthenticated } returns MutableStateFlow(false)
-        AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+        AuthScreen(
+            onAuthenticated = {},
+            viewModel = viewModel,
+            // Fixed so the goldens stay stable: a live versionCode changes
+            // on every build (#2271).
+            appVersionName = "1.0.2",
+            appVersionCode = 29946270,
+        )
     }
 
     @Composable
