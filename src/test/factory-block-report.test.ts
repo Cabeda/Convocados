@@ -57,5 +57,13 @@ describe("blocked work does not imply a missing owner decision", () => {
     expect(blockedByMarker(2244)).toBe("<!-- factory:blocked-by:#2244 -->");
     expect(latestBlockedBy(["nothing here", blockedByMarker(9), `again ${blockedByMarker(12)}`])).toBe(12);
     expect(latestBlockedBy(["no marker", undefined, null])).toBeNull();
+    // Writers filter: a stranger pointing a held Change at a closed Issue
+    // must not be read as its blocker.
+    const writers = new Set(["convocarados-factory[bot]"]);
+    expect(latestBlockedBy([
+      { body: blockedByMarker(44), author: "outside-contributor" },
+      { body: blockedByMarker(45), author: "convocarados-factory[bot]" },
+    ], writers)).toBe(45);
+    expect(latestBlockedBy([{ body: blockedByMarker(44), author: "outside-contributor" }], writers)).toBeNull();
   });
 });

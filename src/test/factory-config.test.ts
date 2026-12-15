@@ -172,6 +172,22 @@ describe("setup validation", () => {
     expect(setupProblems(bootstrap, rules(123), 123)).toEqual([]);
   });
 
+  it("resolves doctor delivery labels through the configured blocked label", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const labels = (env: Record<string, string>) => {
+      const result = spawnSync(process.execPath, [
+        "--input-type=module", "-e",
+        'import { DELIVERY_LABELS } from "./scripts/factory/doctor.mjs"; console.log(DELIVERY_LABELS.join(","));',
+      ], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...env } });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    // DELIVERY_LABELS is evaluated at import time; a reverted literal
+    // "factory:blocked" would pass a default-label check but fail here.
+    expect(labels({ FACTORY_BLOCKED_LABEL: " custom:blocked " })).toContain("custom:blocked");
+    expect(labels({ FACTORY_BLOCKED_LABEL: "   " })).toContain("factory:blocked");
+  });
+
   it("accepts a complete bootstrap configuration", async () => {
     const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
     const bootstrap = {

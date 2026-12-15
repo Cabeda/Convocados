@@ -158,6 +158,8 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(deferral).toBeDefined();
     expect(String(deferral?.if ?? "")).toContain("steps.admit.outputs.run == 'true'");
     expect(String(deferral?.if ?? "")).toContain("steps.reserve.outputs.run != 'true'");
+    expect(deferral?.env?.BLOCKED_LABEL, "deferral binds the configured blocked label")
+      .toBe("${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}");
     const script = String(deferral?.run ?? "");
     expect(script).toContain("gh issue comment");
     expect(script).toContain("gh issue edit");
@@ -185,9 +187,12 @@ describe("delivery runs after the work, with a fresh token", () => {
         expect(result.status, result.stderr).toBe(0);
         return readFileSync(calls, "utf8");
       };
-      expect(run("   ")).toContain("issue edit 2271 --add-label factory:blocked");
-      expect(run(" custom:blocked ")).toContain("issue edit 2271 --add-label custom:blocked");
-      expect(run("   ")).not.toContain("--add-label    ");
+      // Exact line match: a trailing-space label passes a prefix toContain
+      // but GitHub rejects it as an unknown label.
+      expect(run("   ").split("\n")).toContain("issue edit 2271 --add-label factory:blocked");
+      expect(run(" custom:blocked ").split("\n")).toContain("issue edit 2271 --add-label custom:blocked");
+      expect(run("   ").split("\n").filter(line => line.startsWith("issue edit")))
+        .toEqual(["issue edit 2271 --add-label factory:blocked"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
