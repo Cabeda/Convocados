@@ -973,6 +973,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(gateStep?.if, "owner-token preflight runs for the reviewer role").toBe("matrix.role == 'reviewer'");
     expect(gateStep?.env?.OWNER_TOKEN, "preflight checks FACTORY_PAT").toBe("${{ secrets.FACTORY_PAT }}");
     expect(String(gateStep?.run ?? ""), "preflight gives the owner an actionable message").toContain("FACTORY_PAT secret with repository administration read");
+    expect(setupDoc.jobs.doctor.steps.indexOf(gateStep!), "owner-token preflight runs before doctor")
+      .toBeLessThan(setupDoc.jobs.doctor.steps.indexOf(doctorStep!));
     expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
     // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
     // would make the doctor's separate-review-key check permanently green.

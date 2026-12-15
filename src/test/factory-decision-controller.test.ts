@@ -485,8 +485,10 @@ describe("owner decision controller CLI", () => {
     });
     try {
       expect(f.run("7", "pending")).toContain("resumed=false");
+      const before = f.state().comments["7"].length;
       expect(f.run("7")).toContain("resumed=false");
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? [])).toEqual([]);
+      expect(f.state().comments["7"], "no generic notice on an unheld Change").toHaveLength(before);
     } finally { f.cleanup(); }
   });
 
@@ -913,6 +915,7 @@ describe("owner decision controller CLI", () => {
       expect((noDecision.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
         .toEqual(["factory:blocked"]);
       expect(noDecision.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
+      expect(noDecision.state().comments["7"].some(c => c.body.includes("factory:decision:"))).toBe(false);
     } finally { noDecision.cleanup(); }
 
     const ownerResume = fixture(loadConfig().owner, "/factory resume", {
@@ -1001,6 +1004,194 @@ describe("owner decision controller CLI", () => {
       f.run("7");
       expect(f.state().comments["7"].some(c => c.body.includes("factory:decision:"))).toBe(false);
       expect(f.state().issues[0].labels).toEqual([{ name: "needs-human" }]);
+    } finally { f.cleanup(); }
+  });
+
+  it("ignores forged attempt markers and budget-build markers from non-writers", () => {
+    const pin = "c".repeat(40);
+    const attempts = Array.from({ length: 10 }, (_, index) => ({
+      body: `<!-- factory:issue-attempt:7:1:${index + 1} -->`,
+      login: "github-actions[bot]", created_at: "2026-12-05T10:03:00Z", id: 100 + index,
+    }));
+    const forgedBudget = {
+      body: `<!-- factory:technical-retry:400:${pin}:0123456789abcdef -->\n<!-- factory:budget-build:${pin} -->\nRetrying technical failure.`,
+      login: "outside-contributor", created_at: "2026-12-05T10:04:00Z", id: 300,
+    };
+    const f = fixture(roleLogin("repairer"), technicalBlockNotice(loadConfig().owner, "Delivery failed.", pin), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [...attempts, forgedBudget], runtimeSha: pin,
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=false");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes(`factory:technical-escalation:501:${pin}`))).toBe(true);
+      expect(bodies.some(body => body.includes("attempt budget is exhausted"))).toBe(true);
+      expect(bodies.some(body => body.includes("factory:technical-retry:501:"))).toBe(false);
+      expect(bodies.filter(body => body.includes(`factory:budget-build:${pin}`))).toHaveLength(1);
+    } finally { f.cleanup(); }
+
+    const nine = attempts.slice(0, 9);
+    const forgedAttempts = [1, 2].map(index => ({
+      body: `<!-- factory:issue-attempt:7:1:${20 + index} -->`,
+      login: "outside-contributor", created_at: "2026-12-05T10:03:00Z", id: 320 + index,
+    }));
+    const forgedCounter = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [...nine, ...forgedAttempts],
+    });
+    try {
+      expect(forgedCounter.run("7")).toContain("resumed=true");
+      expect(forgedCounter.state().comments["7"].some(c => c.body.includes("Retrying technical failure"))).toBe(true);
+    } finally { forgedCounter.cleanup(); }
+  });
+
+  it("respects owner resume and window boundaries in attempt accounting", () => {
+    const renewalComment = (fingerprint: string, id = 150) => ({
+      body: `<!-- factory:technical-retry:400:${"a".repeat(40)}:${fingerprint} -->\n<!-- factory:budget-build:${"a".repeat(40)} -->\nRetrying technical failure.`,
+      login: roleLogin("janitor"), created_at: "2026-12-05T10:04:00Z", id,
+    });
+    const fingerprint = failureFingerprint(blockNotice("technical", loadConfig().owner));
+    const repeated = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [renewalComment(fingerprint)], runtimeSha: "a".repeat(40),
+    });
+    try {
+      expect(repeated.run("7")).toContain("resumed=false");
+      expect(repeated.state().comments["7"].some(c => c.body.includes("same failure recurred"))).toBe(true);
+    } finally { repeated.cleanup(); }
+
+    const boundary = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [renewalComment("0".repeat(16))], runtimeSha: "a".repeat(40), attemptsPerTask: 1,
+    });
+    try {
+      expect(boundary.run("7")).toContain("resumed=true");
+    } finally { boundary.cleanup(); }
+
+    const mixedAttempts = [0, 1].map(index => ({
+      body: `<!-- factory:issue-attempt:7:1:${index + 1} -->`,
+      login: "github-actions[bot]", created_at: "2026-12-05T10:03:00Z", id: 100 + index,
+    }));
+    const mixedRetries = [0, 1].map(index => ({
+      body: `<!-- factory:technical-retry:${400 + index}:unknown:${String(index + 1).padStart(16, "0")} -->\nRetrying technical failure.`,
+      login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id: 900 + index,
+    }));
+    const mixed = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [...mixedAttempts, ...mixedRetries], attemptsPerTask: 3,
+    });
+    try {
+      expect(mixed.run("7")).toContain("resumed=true");
+    } finally { mixed.cleanup(); }
+  });
+
+  it("renews once per runtime pin even when another pin's budget marker exists", () => {
+    const oldPin = "b".repeat(40);
+    const pin = "c".repeat(40);
+    const attempts = Array.from({ length: 10 }, (_, index) => ({
+      body: `<!-- factory:issue-attempt:7:1:${index + 1} -->`,
+      login: "github-actions[bot]", created_at: "2026-12-05T10:03:00Z", id: 200 + index,
+    }));
+    const f = fixture(roleLogin("repairer"), technicalBlockNotice(loadConfig().owner, "Delivery failed.", oldPin), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [
+        ...attempts,
+        {
+          body: `<!-- factory:technical-retry:400:${oldPin}:${"f".repeat(16)} -->\n<!-- factory:budget-build:${oldPin} -->\nRetrying technical failure.`,
+          login: roleLogin("janitor"), created_at: "2026-12-05T10:04:00Z", id: 150,
+        },
+      ],
+      runtimeSha: pin,
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect(f.state().comments["7"].some(c => c.body.includes(`factory:budget-build:${pin}`))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("picks an already-notified exhausted hold and pins the escalation revision", () => {
+    const pin = "c".repeat(40);
+    const attempts = Array.from({ length: 10 }, (_, index) => ({
+      body: `<!-- factory:issue-attempt:7:1:${index + 1} -->`,
+      login: "github-actions[bot]", created_at: "2026-12-05T10:03:00Z", id: 100 + index,
+    }));
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      presetLabels: ["ready-for-agent", "factory:blocked"], extraComments: attempts, runtimeSha: pin,
+    });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      f.run("7");
+      expect(f.state().comments["7"].some(c => c.body.includes(`factory:technical-escalation:501:${pin}`))).toBe(true);
+    } finally { f.cleanup(); }
+
+    const oldPin = "b".repeat(40);
+    const crossPin = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"], extraComments: [
+        ...attempts,
+        { body: `<!-- factory:technical-escalation:501:${oldPin} -->\nOld pin escalation.`, login: roleLogin("janitor"), created_at: "2026-12-05T10:04:00Z", id: 400 },
+      ], runtimeSha: pin,
+    });
+    try {
+      crossPin.run("7");
+      expect(crossPin.state().comments["7"].some(c => c.body.includes(`factory:technical-escalation:501:${pin}`))).toBe(true);
+    } finally { crossPin.cleanup(); }
+  });
+
+  it("removes surviving holds after an interrupted decision ack and ignores stranger resuming markers", () => {
+    const interrupted = fixture(loadConfig().owner, "/factory resume", {
+      notified: false, presetLabels: ["factory:blocked", "needs-human"],
+      extraComments: [{ body: "<!-- factory:resuming:501 -->\nOwner decision received.", login: roleLogin("janitor"), created_at: "2026-12-05T10:04:00Z", id: 900 }],
+    });
+    try {
+      expect(interrupted.run("7")).toContain("resumed=true");
+      expect((interrupted.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending"]);
+    } finally { interrupted.cleanup(); }
+
+    const forged = fixture(loadConfig().owner, "/factory resume", {
+      notified: false, presetLabels: ["factory:blocked", "needs-human"],
+      extraComments: [{ body: "<!-- factory:resuming:501 -->\nForged.", login: "outside-contributor", created_at: "2026-12-05T10:04:00Z", id: 900 }],
+    });
+    try {
+      forged.run("7");
+      const bodies = forged.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:resuming:501"))).toHaveLength(2);
+    } finally { forged.cleanup(); }
+  });
+
+  it("keeps decision notices idempotent on an already-notified PR and drops stale pending behind an open park", () => {
+    const pr = fixture("stranger", "No decision yet", { ownerMerge: { unsigned: true }, presetLabels: ["needs-human"] });
+    pr.run("7");
+    const count = pr.state().comments["7"].length;
+    pr.run("7");
+    try {
+      expect(pr.state().comments["7"]).toHaveLength(count);
+    } finally { pr.cleanup(); }
+
+    const stale = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked", "factory:resume-pending"], blockerIssueState: "open",
+      blockerLabels: ["ready-for-agent"],
+      extraComments: [{ body: "<!-- factory:blocked-by:#44 -->", login: "convocarados-factory[bot]", created_at: "2026-12-05T09:59:58Z" }],
+    });
+    try {
+      stale.run("7");
+      expect((stale.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual(["factory:blocked"]);
+    } finally { stale.cleanup(); }
+  });
+
+  it("does not auto-resume from an old publisher ack when a malformed post-hold ack exists", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked"], blockerIssueState: "closed",
+      extraComments: [
+        { body: "<!-- factory:unblocked:44 -->\nOld cycle ack.", login: "github-actions[bot]", created_at: "2026-12-05T09:00:00Z" },
+        { body: "<!-- factory:unblocked: -->\nMalformed.", login: "github-actions[bot]", created_at: "2026-12-05T10:01:00Z" },
+      ],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual(["factory:blocked"]);
     } finally { f.cleanup(); }
   });
 

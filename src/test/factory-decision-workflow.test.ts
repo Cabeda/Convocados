@@ -91,6 +91,13 @@ describe("owner decisions run outside advisory housekeeping", () => {
       ?.with?.permissions;
     expect(tokenPermissions(doc.jobs.triage)).toBe('{"issues":"write"}');
     expect(tokenPermissions(doc.jobs.decide)).toBe('{"issues":"write","pull_requests":"write"}');
+    for (const job of [doc.jobs.triage, doc.jobs.decide]) {
+      const tokenStep = job.steps.find(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"));
+      expect(tokenStep?.with?.role, "triage/decide mint the janitor role").toBe("janitor");
+      expect(tokenStep?.with?.identities, "token step receives identities").toBe("${{ secrets.FACTORY_IDENTITIES }}");
+      expect(tokenStep?.with?.["legacy-id"]).toBe("${{ vars.FACTORY_APP_ID }}");
+      expect(tokenStep?.with?.["legacy-key"]).toBe("${{ secrets.FACTORY_APP_KEY }}");
+    }
     // Exact job permission maps: no write scope leaks into read-only jobs,
     // and the wake/complete handoff keeps the scopes it needs.
     expect(doc.jobs.pick.permissions).toEqual({ contents: "read", issues: "write", "pull-requests": "read" });

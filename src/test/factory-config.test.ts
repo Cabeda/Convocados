@@ -181,12 +181,14 @@ describe("setup validation", () => {
     try {
       const labelJson = JSON.stringify([labels.map(name => ({ name }))]);
       const rulesJson = JSON.stringify(rules);
-      writeFileSync(join(dir, "gh"), `#!/bin/sh
-case "$*" in
-  *"/rules/branches/"*) printf '%s' '${rulesJson}' ;;
-  *"/labels"*) printf '%s' '${labelJson}' ;;
-  *) echo '[]' ;;
-esac
+      writeFileSync(join(dir, "gh"), `#!${process.execPath}
+const args = process.argv.slice(2);
+const all = args.join(" ");
+if (all.includes("/rules/branches/")) process.stdout.write(${JSON.stringify(rulesJson)});
+else if (all.includes("/labels")) {
+  // Labels only come back when the caller paginates, like real multi-page repos.
+  process.stdout.write(args.includes("--paginate") && args.includes("--slurp") ? ${JSON.stringify(labelJson)} : "[]");
+} else process.stdout.write("[]");
 `, { mode: 0o755 });
       chmodSync(join(dir, "gh"), 0o755);
       return spawnSync(process.execPath, [join(process.cwd(), "scripts/factory/doctor.mjs")], {
