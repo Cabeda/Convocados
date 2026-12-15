@@ -245,6 +245,9 @@
     <string name="device_push_off">Le notifiche sono disattivate su questo dispositivo</string>
     <string name="device_push_blocked">Le notifiche sono bloccate nelle impostazioni di sistema</string>
     <string name="open_notification_settings">Apri impostazioni</string>
+    <string name="digest_mode">Ricevi un riepilogo giornaliero delle partite che organizzo, invece degli avvisi in tempo reale</string>
+    <string name="digest_mode_hint">Vale solo per le partite che organizzi. Gli avvisi di attività dei giocatori di quelle partite attendono il riepilogo; i promemoria del calcio d\'inizio e le richieste di risultato a fine partita restano in pausa. Squadra al completo o posto libero arrivano subito.</string>
+    <string name="digest_time">Ora del riepilogo</string>
     <string name="player_activity_desc">Quando i giocatori si uniscono o escono</string>
     <string name="game_reminders_desc">Prima dell\'inizio della partita</string>
     <string name="event_updates">Aggiornamenti dell\'evento</string>
@@ -364,6 +367,9 @@
     <string name="competitive_settings_locked">Le impostazioni competitive sono bloccate mentre una Stagione è attiva.</string>
     <string name="advanced_settings">Avanzate</string>
     <string name="mvp_voting">Votazione MVP</string>
+    <string name="auto_confirm_enabled">Conferma gli abituali automaticamente</string>
+    <string name="auto_confirm_desc">Chi ha giocato le ultime partite di fila è confermato per la prossima. Un\'assenza azzera la serie.</string>
+    <string name="auto_confirm_threshold">Partite di fila</string>
     <string name="mvp_elo">ELO MVP</string>
     <string name="elo_ratings">Classifiche ELO</string>
     <string name="hide_elo_teams">Nascondi ELO nelle squadre</string>

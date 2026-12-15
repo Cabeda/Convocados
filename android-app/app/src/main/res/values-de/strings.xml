@@ -245,6 +245,9 @@
     <string name="device_push_off">Benachrichtigungen sind auf diesem Gerät deaktiviert</string>
     <string name="device_push_blocked">Benachrichtigungen sind in den Systemeinstellungen blockiert</string>
     <string name="open_notification_settings">Einstellungen öffnen</string>
+    <string name="digest_mode">Eine tägliche Zusammenfassung der Spiele, die ich organisiere, statt Live-Updates erhalten</string>
+    <string name="digest_mode_hint">Gilt nur für Spiele, die du organisierst. Spieleraktivitäts-Hinweise für diese Spiele warten auf die Zusammenfassung; Erinnerungen zum Anpfiff und Ergebnis-Abfragen nach dem Spiel pausieren. Ein volles Spiel oder ein freier Platz kommt weiterhin sofort.</string>
+    <string name="digest_time">Zeit der Zusammenfassung</string>
     <string name="player_activity_desc">Wenn Spieler beitreten oder gehen</string>
     <string name="game_reminders_desc">Vor Beginn deines Spiels</string>
     <string name="event_updates">Ereignis-Updates</string>
@@ -364,6 +367,9 @@
     <string name="competitive_settings_locked">Wettbewerbseinstellungen sind gesperrt, solange eine Saison aktiv ist.</string>
     <string name="advanced_settings">Erweitert</string>
     <string name="mvp_voting">MVP-Abstimmung</string>
+    <string name="auto_confirm_enabled">Stammspieler automatisch bestätigen</string>
+    <string name="auto_confirm_desc">Wer die letzten Spiele in Folge gespielt hat, ist für das nächste bestätigt. Ein Fehlen setzt die Serie zurück.</string>
+    <string name="auto_confirm_threshold">Spiele in Folge</string>
     <string name="mvp_elo">MVP-ELO</string>
     <string name="elo_ratings">ELO-Bewertungen</string>
     <string name="hide_elo_teams">ELO in Teams ausblenden</string>

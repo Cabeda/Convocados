@@ -284,6 +284,9 @@
     <string name="device_push_off">Notifications are off on this device</string>
     <string name="device_push_blocked">Notifications are blocked in system settings</string>
     <string name="open_notification_settings">Open settings</string>
+    <string name="digest_mode">Send me one daily summary for games I organize, instead of live updates</string>
+    <string name="digest_mode_hint">Applies only to games you organize. Player-activity pushes for those games wait for the summary; kickoff reminders and post-game score prompts are paused. A full game or an open spot still arrives right away.</string>
+    <string name="digest_time">Summary time</string>
     <string name="player_activity_desc">When players join or leave</string>
     <string name="game_reminders_desc">Before your game starts</string>
     <string name="event_updates">Event updates</string>
@@ -409,6 +412,9 @@
     <string name="competitive_settings_locked">Competitive settings are locked while a Season is active.</string>
     <string name="advanced_settings">Advanced</string>
     <string name="mvp_voting">MVP voting</string>
+    <string name="auto_confirm_enabled">Confirm regulars automatically</string>
+    <string name="auto_confirm_desc">Players who played the last games in a row are confirmed for the next one. A no-show resets it.</string>
+    <string name="auto_confirm_threshold">Games in a row</string>
     <string name="mvp_elo">MVP ELO</string>
     <string name="elo_ratings">ELO ratings</string>
     <string name="hide_elo_teams">Hide ELO in teams</string>

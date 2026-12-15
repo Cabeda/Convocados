@@ -26,6 +26,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun updateNotificationPrefs(prefs: Map<String, Boolean>): NotificationPrefs =
         client.put("/api/me/notification-preferences", prefs)
 
+    /** ADR 0018: the digest time is a string, so it cannot ride the boolean-prefs map above. */
+    suspend fun updateNotificationPrefsDigestTime(digestTime: String): NotificationPrefs =
+        client.put("/api/me/notification-preferences", DigestTimeRequest(digestTime))
+
     // ── Events ────────────────────────────────────────────────────────────
     suspend fun createEvent(data: CreateEventRequest): CreateEventResponse =
         client.post("/api/events", data)
@@ -215,6 +219,13 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     suspend fun updateMvpEloEnabled(eventId: String, enabled: Boolean): OkResponse =
         client.put("/api/events/$eventId/mvp-elo-enabled", MvpEloEnabledRequest(enabled))
+
+    // ADR 0018: separate single-field writes like the web screen — the server 400s an empty body.
+    suspend fun updateAutoConfirmEnabled(eventId: String, enabled: Boolean): OkResponse =
+        client.put("/api/events/$eventId/auto-confirm", AutoConfirmEnabledRequest(enabled))
+
+    suspend fun updateAutoConfirmThreshold(eventId: String, threshold: Int): OkResponse =
+        client.put("/api/events/$eventId/auto-confirm", AutoConfirmThresholdRequest(threshold))
 
     suspend fun updateDuration(eventId: String, minutes: Int): OkResponse =
         client.put("/api/events/$eventId/duration", DurationRequest(minutes))
@@ -605,6 +616,9 @@ data class CreateEventRequest(
 @Serializable data class ManualRatingRequest(val allowManualRating: Boolean)
 @Serializable data class MvpEnabledRequest(val mvpEnabled: Boolean)
 @Serializable data class MvpEloEnabledRequest(val mvpEloEnabled: Boolean)
+@Serializable data class AutoConfirmEnabledRequest(val autoConfirmEnabled: Boolean)
+@Serializable data class AutoConfirmThresholdRequest(val autoConfirmThreshold: Int)
+@Serializable data class DigestTimeRequest(val digestTime: String)
 @Serializable data class DurationRequest(val durationMinutes: Int)
 @Serializable data class PasswordRequest(val password: String?)
 @Serializable data class PasswordVerifyRequest(val password: String)

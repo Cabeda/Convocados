@@ -245,6 +245,9 @@
     <string name="device_push_off">Les notifications sont désactivées sur cet appareil</string>
     <string name="device_push_blocked">Les notifications sont bloquées dans les réglages du système</string>
     <string name="open_notification_settings">Ouvrir les réglages</string>
+    <string name="digest_mode">Recevoir un résumé quotidien des matchs que j\'organise, au lieu des alertes en temps réel</string>
+    <string name="digest_mode_hint">S\'applique uniquement aux matchs que vous organisez. Les alertes d\'activité des joueurs de ces matchs attendent le résumé ; les rappels de coup d\'envoi et les demandes de score d\'après-match sont mis en pause. Complet ou place libre arrivent toujours aussitôt.</string>
+    <string name="digest_time">Heure du résumé</string>
     <string name="player_activity_desc">Quand des joueurs rejoignent ou partent</string>
     <string name="game_reminders_desc">Avant le début de votre match</string>
     <string name="event_updates">Mises à jour de l\'événement</string>
@@ -364,6 +367,9 @@
     <string name="competitive_settings_locked">Les réglages compétitifs sont verrouillés tant qu\'une Saison est active.</string>
     <string name="advanced_settings">Avancé</string>
     <string name="mvp_voting">Vote MVP</string>
+    <string name="auto_confirm_enabled">Confirmer les habitués automatiquement</string>
+    <string name="auto_confirm_desc">Ceux qui ont joué les derniers matchs d\'affilée sont confirmés pour le suivant. Une absence remet la série à zéro.</string>
+    <string name="auto_confirm_threshold">Matchs d\'affilée</string>
     <string name="mvp_elo">ELO du MVP</string>
     <string name="elo_ratings">Classements ELO</string>
     <string name="hide_elo_teams">Masquer l\'ELO dans les équipes</string>

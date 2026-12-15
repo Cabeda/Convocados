@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.R
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.NotificationPrefs
+import dev.convocados.data.api.OrganizerAutomation
 import dev.convocados.data.datastore.SettingsStore
 import dev.convocados.data.push.DevicePushState
 import dev.convocados.data.push.classifyDevicePushState
@@ -68,6 +70,38 @@ val SECTIONS = listOf(
         PrefItem("reminder1h", R.string.reminder_1h),
     )),
 )
+
+/** One boolean pref flipped, everything else (incl. the digest time) untouched — turning the digest off keeps its time for next time. */
+internal fun updatedNotificationPref(p: NotificationPrefs, key: String, v: Boolean): NotificationPrefs = when (key) {
+    "emailEnabled" -> p.copy(emailEnabled = v)
+    "pushEnabled" -> p.copy(pushEnabled = v)
+    "gameInviteEmail" -> p.copy(gameInviteEmail = v)
+    "gameInvitePush" -> p.copy(gameInvitePush = v)
+    "gameReminderEmail" -> p.copy(gameReminderEmail = v)
+    "gameReminderPush" -> p.copy(gameReminderPush = v)
+    "playerActivityPush" -> p.copy(playerActivityPush = v)
+    "eventDetailsPush" -> p.copy(eventDetailsPush = v)
+    "postGamePush" -> p.copy(postGamePush = v)
+    "weeklySummaryEmail" -> p.copy(weeklySummaryEmail = v)
+    "paymentReminderEmail" -> p.copy(paymentReminderEmail = v)
+    "paymentReminderPush" -> p.copy(paymentReminderPush = v)
+    "reminder24h" -> p.copy(reminder24h = v)
+    "reminder2h" -> p.copy(reminder2h = v)
+    "reminder1h" -> p.copy(reminder1h = v)
+    "digestMode" -> p.copy(digestMode = v)
+    else -> p
+}
+
+internal fun notificationPrefValue(p: NotificationPrefs, key: String): Boolean = when (key) {
+    "emailEnabled" -> p.emailEnabled; "pushEnabled" -> p.pushEnabled
+    "gameInviteEmail" -> p.gameInviteEmail; "gameInvitePush" -> p.gameInvitePush
+    "gameReminderEmail" -> p.gameReminderEmail; "gameReminderPush" -> p.gameReminderPush
+    "playerActivityPush" -> p.playerActivityPush; "eventDetailsPush" -> p.eventDetailsPush
+    "postGamePush" -> p.postGamePush; "weeklySummaryEmail" -> p.weeklySummaryEmail
+    "paymentReminderEmail" -> p.paymentReminderEmail; "paymentReminderPush" -> p.paymentReminderPush
+    "reminder24h" -> p.reminder24h; "reminder2h" -> p.reminder2h
+    "reminder1h" -> p.reminder1h; "digestMode" -> p.digestMode; else -> false
+}
 
 @HiltViewModel
 class NotificationPrefsViewModel @Inject constructor(
@@ -111,34 +145,24 @@ class NotificationPrefsViewModel @Inject constructor(
         }
     }
 
-    private fun updatePref(p: NotificationPrefs, key: String, v: Boolean): NotificationPrefs = when (key) {
-        "emailEnabled" -> p.copy(emailEnabled = v)
-        "pushEnabled" -> p.copy(pushEnabled = v)
-        "gameInviteEmail" -> p.copy(gameInviteEmail = v)
-        "gameInvitePush" -> p.copy(gameInvitePush = v)
-        "gameReminderEmail" -> p.copy(gameReminderEmail = v)
-        "gameReminderPush" -> p.copy(gameReminderPush = v)
-        "playerActivityPush" -> p.copy(playerActivityPush = v)
-        "eventDetailsPush" -> p.copy(eventDetailsPush = v)
-        "postGamePush" -> p.copy(postGamePush = v)
-        "weeklySummaryEmail" -> p.copy(weeklySummaryEmail = v)
-        "paymentReminderEmail" -> p.copy(paymentReminderEmail = v)
-        "paymentReminderPush" -> p.copy(paymentReminderPush = v)
-        "reminder24h" -> p.copy(reminder24h = v)
-        "reminder2h" -> p.copy(reminder2h = v)
-        "reminder1h" -> p.copy(reminder1h = v)
-        else -> p
-    }
+    private fun updatePref(p: NotificationPrefs, key: String, v: Boolean): NotificationPrefs =
+        updatedNotificationPref(p, key, v)
 
-    fun getPrefValue(p: NotificationPrefs, key: String): Boolean = when (key) {
-        "emailEnabled" -> p.emailEnabled; "pushEnabled" -> p.pushEnabled
-        "gameInviteEmail" -> p.gameInviteEmail; "gameInvitePush" -> p.gameInvitePush
-        "gameReminderEmail" -> p.gameReminderEmail; "gameReminderPush" -> p.gameReminderPush
-        "playerActivityPush" -> p.playerActivityPush; "eventDetailsPush" -> p.eventDetailsPush
-        "postGamePush" -> p.postGamePush; "weeklySummaryEmail" -> p.weeklySummaryEmail
-        "paymentReminderEmail" -> p.paymentReminderEmail; "paymentReminderPush" -> p.paymentReminderPush
-        "reminder24h" -> p.reminder24h; "reminder2h" -> p.reminder2h
-        "reminder1h" -> p.reminder1h; else -> false
+    fun getPrefValue(p: NotificationPrefs, key: String): Boolean = notificationPrefValue(p, key)
+
+    /**
+     * ADR 0018 summary time. An invalid or unchanged value never reaches the server
+     * (web parity); a rejected write reverts to the saved time, not the typed one.
+     */
+    fun setDigestTime(value: String) {
+        if (!OrganizerAutomation.isValidDigestTime(value)) return
+        val current = _prefs.value ?: return
+        if (current.digestTime == value) return
+        _prefs.value = current.copy(digestTime = value)
+        viewModelScope.launch {
+            runCatching { api.updateNotificationPrefsDigestTime(value) }
+                .onFailure { _prefs.value = current }
+        }
     }
 }
 
@@ -157,6 +181,7 @@ fun NotificationPrefsScreen(
     var notificationsEnabled by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
+    var showDigestTimePicker by remember { mutableStateOf(false) }
     // Refresh when returning from system settings so ON/OFF/BLOCKED stays truthful.
     LifecycleResumeEffect(Unit) {
         notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -236,6 +261,56 @@ fun NotificationPrefsScreen(
                         }
                     }
                 }
+            }
+            // Organizer digest (ADR 0018): after reminder timing, like the web section.
+            // Off unless the organizer opts in; with push off there is no summary to send,
+            // so both controls disable exactly as on the web.
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.digest_mode), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.digest_mode_hint), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = p.digestMode,
+                        onCheckedChange = { viewModel.toggle("digestMode", it) },
+                        enabled = p.pushEnabled,
+                        modifier = Modifier.testTag("digest-mode-toggle"),
+                        colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primaryContainer),
+                    )
+                }
+            }
+            if (p.digestMode) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.digest_time), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showDigestTimePicker = true }, enabled = p.pushEnabled, modifier = Modifier.testTag("digest-time")) {
+                            Text(p.digestTime, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+            }
+            if (showDigestTimePicker) {
+                val digestStart = OrganizerAutomation.parseDigestTime(p.digestTime) ?: (9 to 0)
+                val timePickerState = rememberTimePickerState(
+                    initialHour = digestStart.first,
+                    initialMinute = digestStart.second,
+                    is24Hour = true,
+                )
+                AlertDialog(
+                    onDismissRequest = { showDigestTimePicker = false },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            viewModel.setDigestTime(OrganizerAutomation.formatDigestTime(timePickerState.hour, timePickerState.minute))
+                            showDigestTimePicker = false
+                        }) { Text(stringResource(android.R.string.ok)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDigestTimePicker = false }) { Text(stringResource(android.R.string.cancel)) }
+                    },
+                    title = { Text(stringResource(R.string.digest_time)) },
+                    text = { TimePicker(state = timePickerState) },
+                )
             }
             Spacer(Modifier.height(40.dp))
         }

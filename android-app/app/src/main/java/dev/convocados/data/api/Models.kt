@@ -96,6 +96,9 @@ data class EventDetail(
     val hideEloInTeams: Boolean = false,
     val splitCostsEnabled: Boolean = false,
     val mvpEnabled: Boolean = true,
+    // ADR 0018: off unless the organizer opts in; absent on older servers / the locked shell.
+    val autoConfirmEnabled: Boolean = false,
+    val autoConfirmThreshold: Int = 3,
     val allowManualRating: Boolean = false,
     val balanced: Boolean = false,
     val showCompetitiveData: Boolean = true,
@@ -646,6 +649,9 @@ data class NotificationPrefs(
     val reminder24h: Boolean = true,
     val reminder2h: Boolean = true,
     val reminder1h: Boolean = true,
+    // ADR 0018 organizer digest: off unless the organizer opts in.
+    val digestMode: Boolean = false,
+    val digestTime: String = "09:00",
 )
 
 @Serializable

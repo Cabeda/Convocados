@@ -75,6 +75,12 @@ class StringsParityTest {
         "sign_in_with_passkey_unavailable",
         "no_passkey_on_device",
         "passkey_signin_failed",
+        "auto_confirm_enabled",
+        "auto_confirm_desc",
+        "auto_confirm_threshold",
+        "digest_mode",
+        "digest_mode_hint",
+        "digest_time",
     )
 
     @Test

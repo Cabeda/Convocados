@@ -245,6 +245,9 @@
     <string name="device_push_off">As notificações estão desativadas neste dispositivo</string>
     <string name="device_push_blocked">As notificações estão bloqueadas nas definições do sistema</string>
     <string name="open_notification_settings">Abrir definições</string>
+    <string name="digest_mode">Receber um resumo diário dos jogos que organizo, em vez de avisos em tempo real</string>
+    <string name="digest_mode_hint">Aplica-se apenas aos jogos que organiza. Os avisos de atividade de jogadores desses jogos ficam para o resumo; os lembretes de início e os pedidos de resultado no fim do jogo ficam em pausa. Casa cheia ou vaga aberta continuam a chegar de imediato.</string>
+    <string name="digest_time">Hora do resumo</string>
     <string name="player_activity_desc">Quando jogadores entram ou saem</string>
     <string name="game_reminders_desc">Antes do início do jogo</string>
     <string name="event_updates">Atualizações do evento</string>
@@ -364,6 +367,9 @@
     <string name="competitive_settings_locked">As definições competitivas estão bloqueadas enquanto uma Época estiver ativa.</string>
     <string name="advanced_settings">Avançado</string>
     <string name="mvp_voting">Votação MVP</string>
+    <string name="auto_confirm_enabled">Confirmar habituais automaticamente</string>
+    <string name="auto_confirm_desc">Quem jogou os últimos jogos seguidos fica confirmado para o próximo. Uma falta reinicia a série.</string>
+    <string name="auto_confirm_threshold">Jogos seguidos</string>
     <string name="mvp_elo">ELO do MVP</string>
     <string name="elo_ratings">Classificações ELO</string>
     <string name="hide_elo_teams">Ocultar ELO nas equipas</string>

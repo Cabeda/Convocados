@@ -245,6 +245,9 @@
     <string name="device_push_off">Las notificaciones están desactivadas en este dispositivo</string>
     <string name="device_push_blocked">Las notificaciones están bloqueadas en la configuración del sistema</string>
     <string name="open_notification_settings">Abrir ajustes</string>
+    <string name="digest_mode">Recibir un resumen diario de los partidos que organizo, en vez de avisos en tiempo real</string>
+    <string name="digest_mode_hint">Solo se aplica a los partidos que organizas. Los avisos de actividad de jugadores de esos partidos esperan al resumen; los recordatorios de inicio y las peticiones de resultado al terminar el partido quedan en pausa. Equipo completo o plaza libre siguen llegando al instante.</string>
+    <string name="digest_time">Hora del resumen</string>
     <string name="player_activity_desc">Cuando los jugadores se unen o salen</string>
     <string name="game_reminders_desc">Antes de que empiece tu partido</string>
     <string name="event_updates">Actualizaciones del evento</string>
@@ -364,6 +367,9 @@
     <string name="competitive_settings_locked">Los ajustes competitivos están bloqueados mientras una temporada esté activa.</string>
     <string name="advanced_settings">Avanzado</string>
     <string name="mvp_voting">Votación MVP</string>
+    <string name="auto_confirm_enabled">Confirmar habituales automáticamente</string>
+    <string name="auto_confirm_desc">Quien jugó los últimos partidos seguidos queda confirmado para el siguiente. Una ausencia reinicia la racha.</string>
+    <string name="auto_confirm_threshold">Partidos seguidos</string>
     <string name="mvp_elo">ELO del MVP</string>
     <string name="elo_ratings">Clasificaciones ELO</string>
     <string name="hide_elo_teams">Ocultar ELO en los equipos</string>

@@ -33,6 +33,7 @@ import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.OrganizerAutomation
 import dev.convocados.data.api.Player
 import dev.convocados.data.repository.UserRepository
 import dev.convocados.ui.screen.create.SPORT_PRESETS
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @HiltViewModel
 class EventSettingsViewModel @Inject constructor(
@@ -98,6 +100,17 @@ class EventSettingsViewModel @Inject constructor(
     fun toggleManualRating(id: String, v: Boolean) = exec { api.updateAllowManualRating(id, v); load(id) }
     fun toggleMvp(id: String, v: Boolean) = exec { api.updateMvpEnabled(id, v); load(id) }
     fun toggleMvpElo(id: String, v: Boolean) = exec { api.updateMvpEloEnabled(id, v); load(id) }
+    fun toggleAutoConfirm(id: String, v: Boolean) = saveAutoConfirm(id) { api.updateAutoConfirmEnabled(id, v) }
+    fun saveAutoConfirmThreshold(id: String, v: Int) =
+        saveAutoConfirm(id) { api.updateAutoConfirmThreshold(id, OrganizerAutomation.coerceAutoConfirmThreshold(v)) }
+
+    /** A rejected auto-confirm write reloads the persisted Event instead of leaving the optimistic switch looking saved. */
+    private fun saveAutoConfirm(id: String, block: suspend () -> Unit) = viewModelScope.launch {
+        runCatching { block(); _message.value = null }
+            .onFailure { _message.value = it.message ?: "Request failed" }
+        load(id)
+    }
+
     fun saveDuration(id: String, minutes: Int) = exec { api.updateDuration(id, minutes); load(id) }
     fun savePassword(id: String, pw: String?) = exec { api.updatePassword(id, pw); load(id) }
     fun archive(id: String) = exec { repository.archiveEvent(id); _event.value = _event.value?.copy(archivedAt = "archived") }
@@ -180,6 +193,13 @@ fun EventSettingsScreen(
     var allowManualRating by remember(event) { mutableStateOf(event?.allowManualRating ?: false) }
     var mvpEnabled by remember(event) { mutableStateOf(event?.mvpEnabled ?: false) }
     var mvpEloEnabled by remember(event) { mutableStateOf(event?.mvpEloEnabled ?: false) }
+    var autoConfirmEnabled by remember(event) { mutableStateOf(event?.autoConfirmEnabled ?: false) }
+    var autoConfirmThreshold by remember(event) {
+        mutableStateOf(
+            event?.autoConfirmThreshold?.let { OrganizerAutomation.coerceAutoConfirmThreshold(it) }
+                ?: OrganizerAutomation.AUTO_CONFIRM_DEFAULT_THRESHOLD,
+        )
+    }
     var reminder24h by remember(event) { mutableStateOf(event?.reminder24h ?: true) }
     var reminder2h by remember(event) { mutableStateOf(event?.reminder2h ?: true) }
     var reminder1h by remember(event) { mutableStateOf(event?.reminder1h ?: false) }
@@ -300,6 +320,32 @@ fun EventSettingsScreen(
             ToggleRow(stringResource(R.string.split_costs), splitCosts) { splitCosts = it; viewModel.toggleSplitCosts(eventId, it) }
             ToggleRow(stringResource(R.string.mvp_voting), mvpEnabled) { mvpEnabled = it; viewModel.toggleMvp(eventId, it) }
             ToggleRow(stringResource(R.string.mvp_elo), mvpEloEnabled, enabled = mvpEnabled) { mvpEloEnabled = it; viewModel.toggleMvpElo(eventId, it) }
+            // ADR 0018: regulars only exist on a recurring game — the web hides this there too,
+            // and the server reader returns nobody for a one-off even if the flag was set.
+            if (ev.isRecurring) {
+                ToggleRow(stringResource(R.string.auto_confirm_enabled), autoConfirmEnabled) { autoConfirmEnabled = it; viewModel.toggleAutoConfirm(eventId, it) }
+                if (autoConfirmEnabled) {
+                    Text(
+                        stringResource(R.string.auto_confirm_desc),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    Text(
+                        "${stringResource(R.string.auto_confirm_threshold)}: $autoConfirmThreshold",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Slider(
+                        value = autoConfirmThreshold.toFloat(),
+                        onValueChange = { autoConfirmThreshold = OrganizerAutomation.coerceAutoConfirmThreshold(it.roundToInt()) },
+                        onValueChangeFinished = { viewModel.saveAutoConfirmThreshold(eventId, autoConfirmThreshold) },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("auto-confirm-threshold"),
+                        valueRange = OrganizerAutomation.AUTO_CONFIRM_MIN_THRESHOLD.toFloat()..OrganizerAutomation.AUTO_CONFIRM_MAX_THRESHOLD.toFloat(),
+                        steps = OrganizerAutomation.AUTO_CONFIRM_MAX_THRESHOLD - OrganizerAutomation.AUTO_CONFIRM_MIN_THRESHOLD - 1,
+                    )
+                }
+            }
 
             // Reminders
             SectionTitle(stringResource(R.string.game_reminders))

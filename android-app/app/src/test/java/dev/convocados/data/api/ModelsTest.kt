@@ -186,6 +186,40 @@ class ModelsTest {
     }
 
     @Test
+    fun `decodes the ADR 0018 auto-confirm settings on an event`() {
+        val event = json.decodeFromString<EventDetail>(
+            """{"id":"e1","title":"Friday game","autoConfirmEnabled":true,"autoConfirmThreshold":4}"""
+        )
+        assertEquals(true, event.autoConfirmEnabled)
+        assertEquals(4, event.autoConfirmThreshold)
+    }
+
+    @Test
+    fun `auto-confirm defaults off with threshold 3 on an older server or the locked shell`() {
+        val event = json.decodeFromString<EventDetail>(
+            """{"id":"e1","title":"Friday game","locked":true}"""
+        )
+        assertEquals(false, event.autoConfirmEnabled)
+        assertEquals(3, event.autoConfirmThreshold)
+    }
+
+    @Test
+    fun `decodes the ADR 0018 organizer digest on notification prefs`() {
+        val prefs = json.decodeFromString<NotificationPrefs>(
+            """{"digestMode":true,"digestTime":"07:30"}"""
+        )
+        assertEquals(true, prefs.digestMode)
+        assertEquals("07:30", prefs.digestTime)
+    }
+
+    @Test
+    fun `digest defaults off at 09-00 when the server row predates ADR 0018`() {
+        val prefs = json.decodeFromString<NotificationPrefs>("""{"pushEnabled":true}""")
+        assertEquals(false, prefs.digestMode)
+        assertEquals("09:00", prefs.digestTime)
+    }
+
+    @Test
     fun `defaults rankStanding viewerPaymentSettled and score fields when absent`() {
         val status = json.decodeFromString<PostGameStatus>("""{"gameEnded":true}""")
         assertNull(status.rankStanding)
