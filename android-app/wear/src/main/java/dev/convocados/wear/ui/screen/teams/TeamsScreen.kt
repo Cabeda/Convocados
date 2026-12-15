@@ -123,6 +123,25 @@ fun TeamsScreen(
                             }
                         }
 
+                        // Each side's win chance, as web and phone show it under
+                        // the Teams heading. Null hides the line (no teams
+                        // drawn, ratings untracked, competitive data hidden,
+                        // a move in flight); a malformed percent never renders.
+                        state.teamBalance?.takeIf { it.percent.size == 2 }?.let { balance ->
+                            item {
+                                val teamOneLabel = state.teamOneName.ifBlank { "Team 1" }
+                                val teamTwoLabel = state.teamTwoName.ifBlank { "Team 2" }
+                                val line = "$teamOneLabel ${balance.percent[0]}% · ${balance.percent[1]}% $teamTwoLabel"
+                                Text(
+                                    text = if (balance.balanced) "$line · ${stringResource(R.string.teams_balanced)}" else line,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                )
+                            }
+                        }
+
                         item {
                             Text(
                                 text = state.teamOneName,

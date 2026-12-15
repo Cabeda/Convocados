@@ -1,6 +1,8 @@
 package dev.convocados.wear.ui.screen.teams
 
 import app.cash.turbine.test
+import dev.convocados.wear.data.api.GameHistory
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.api.TeamInfo
 import dev.convocados.wear.data.api.TeamsResponse
 import dev.convocados.wear.data.local.entity.WearGameEntity
@@ -187,6 +189,101 @@ class TeamsViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value.saved)
+    }
+
+    // GH #2070: the balance line is priced by the server for the drawn teams.
+    @Test
+    fun `load populates teamBalance from the teams response`() = runTest {
+        val balance = TeamBalance(percent = listOf(52, 48), balanced = true)
+        coEvery { repository.refreshTeams("event1") } returns Result.success(
+            TeamsResponse(TeamInfo("Red", emptyList()), TeamInfo("Blue", emptyList()), emptyList(), emptyList(), 5, balance)
+        )
+        every { repository.observePlayers("event1") } returns flowOf(samplePlayers)
+
+        viewModel = TeamsViewModel(repository, gameRepository, checkInStore, workManager)
+        viewModel.load("event1")
+        advanceUntilIdle()
+
+        assertEquals(balance, viewModel.uiState.value.teamBalance)
+    }
+
+    @Test
+    fun `a failed refresh leaves teamBalance null (no invented percent offline)`() = runTest {
+        coEvery { repository.refreshTeams("event1") } returns Result.failure(RuntimeException("offline"))
+        every { repository.observePlayers("event1") } returns flowOf(samplePlayers)
+        coEvery { gameRepository.getGame("event1") } returns null
+
+        viewModel = TeamsViewModel(repository, gameRepository, checkInStore, workManager)
+        viewModel.load("event1")
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.teamBalance)
+        assertFalse(viewModel.uiState.value.isLoading)
+    }
+
+    @Test
+    fun `moving a player clears the balance, then refreshes it for the new teams`() = runTest {
+        val before = TeamBalance(percent = listOf(52, 48), balanced = true)
+        val after = TeamBalance(percent = listOf(61, 39), balanced = false)
+        coEvery { repository.refreshTeams(any()) } returnsMany listOf(
+            Result.success(TeamsResponse(TeamInfo("Red", emptyList()), TeamInfo("Blue", emptyList()), emptyList(), emptyList(), 5, before)),
+            Result.success(TeamsResponse(TeamInfo("Red", emptyList()), TeamInfo("Blue", emptyList()), emptyList(), emptyList(), 5, after)),
+        )
+        every { repository.observePlayers("event1") } returns flowOf(samplePlayers)
+        coEvery { repository.updateTeams(any(), any(), any()) } returns Result.success(Unit)
+
+        viewModel = TeamsViewModel(repository, gameRepository, checkInStore, workManager)
+        viewModel.load("event1")
+        advanceUntilIdle()
+        assertEquals(before, viewModel.uiState.value.teamBalance)
+
+        viewModel.movePlayerToTeamOne(samplePlayers[2]) // Charlie -> teamOne
+        // Optimistic roster is on screen; the old percent must not price it.
+        assertNull(viewModel.uiState.value.teamBalance)
+
+        advanceUntilIdle()
+        assertEquals(after, viewModel.uiState.value.teamBalance)
+    }
+
+    @Test
+    fun `a failed move keeps the balance hidden instead of a stale percent`() = runTest {
+        val before = TeamBalance(percent = listOf(52, 48), balanced = true)
+        coEvery { repository.refreshTeams(any()) } returns Result.success(
+            TeamsResponse(TeamInfo("Red", emptyList()), TeamInfo("Blue", emptyList()), emptyList(), emptyList(), 5, before)
+        )
+        every { repository.observePlayers("event1") } returns flowOf(samplePlayers)
+        coEvery { repository.updateTeams(any(), any(), any()) } returns Result.failure(RuntimeException("offline"))
+
+        viewModel = TeamsViewModel(repository, gameRepository, checkInStore, workManager)
+        viewModel.load("event1")
+        advanceUntilIdle()
+
+        viewModel.movePlayerToTeamOne(samplePlayers[2])
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.teamBalance)
+        assertFalse(viewModel.uiState.value.saved)
+    }
+
+    @Test
+    fun `a read-only snapshot never carries the next draw's balance`() = runTest {
+        val snapshot = """[{"team":"Red","players":[{"name":"Alice","order":0}]},{"team":"Blue","players":[{"name":"Bob","order":0}]}]"""
+        coEvery { gameRepository.getLatestTodayHistory("event1") } returns GameHistory(
+            id = "h1",
+            dateTime = "2026-09-11T18:00:00Z",
+            teamOneName = "Red",
+            teamTwoName = "Blue",
+            teamsSnapshot = snapshot,
+        )
+
+        viewModel = TeamsViewModel(repository, gameRepository, checkInStore, workManager)
+        viewModel.load("event1")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isReadOnly)
+        assertNull(state.teamBalance)
+        assertEquals("Alice", state.teamOnePlayers[0].name)
     }
 
     @Test

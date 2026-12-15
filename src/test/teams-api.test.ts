@@ -239,6 +239,96 @@ describe("GET /api/events/[id]/teams", () => {
 		expect(body.unassigned).toHaveLength(1);
 		expect(body.unassigned[0].name).toBe("Alice");
 	});
+
+	// GH #2070: the watch reads this endpoint, so it carries the same
+	// teamBalance the event payload computes — with the event's gate.
+	async function seedDrawnRated(overrides: Record<string, unknown> = {}) {
+		await prisma.playerRating.deleteMany();
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, ...overrides });
+		await prisma.player.createMany({
+			data: [
+				{ name: "Strong", eventId: event.id, order: 0 },
+				{ name: "Weak", eventId: event.id, order: 1 },
+			],
+		});
+		await prisma.playerRating.createMany({
+			data: [
+				{ eventId: event.id, name: "Strong", rating: 1300 },
+				{ eventId: event.id, name: "Weak", rating: 1000 },
+			],
+		});
+		const t1 = await prisma.teamResult.create({ data: { name: "Red", eventId: event.id } });
+		const t2 = await prisma.teamResult.create({ data: { name: "Blue", eventId: event.id } });
+		await prisma.teamMember.createMany({
+			data: [
+				{ name: "Strong", order: 0, teamResultId: t1.id },
+				{ name: "Weak", order: 0, teamResultId: t2.id },
+			],
+		});
+		return { owner, event };
+	}
+
+	it("returns each side's win chance as teamBalance, without any rating", async () => {
+		const { event } = await seedDrawnRated();
+
+		const res = await GET(getContext({ id: event.id }, "GET"));
+		expect(res.status).toBe(200);
+
+		const body = await res.json();
+		expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
+		expect(body.teamBalance.percent[0]).toBeGreaterThan(80); // 300-point gap
+		expect(body.teamBalance.balanced).toBe(false);
+	});
+
+	it("returns a null teamBalance when ratings are not tracked", async () => {
+		const { event } = await seedDrawnRated({ eloEnabled: false });
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("returns a null teamBalance when only one side is drawn", async () => {
+		await prisma.playerRating.deleteMany();
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true });
+		await prisma.player.create({ data: { name: "Alice", eventId: event.id, order: 0 } });
+		const t1 = await prisma.teamResult.create({ data: { name: "Red", eventId: event.id } });
+		await prisma.teamMember.create({ data: { name: "Alice", order: 0, teamResultId: t1.id } });
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("hides teamBalance from a non-manager while competitive data is hidden", async () => {
+		const { event } = await seedDrawnRated({ showCompetitiveData: false });
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("still shows teamBalance to an event admin while competitive data is hidden", async () => {
+		await seedOAuthApp();
+		await prisma.oauthAccessToken.deleteMany();
+		const { event } = await seedDrawnRated({ showCompetitiveData: false });
+		const admin = await seedUser({ name: "Admin" });
+		await prisma.eventAdmin.create({ data: { eventId: event.id, userId: admin.id } });
+		const token = await seedOAuthToken(admin.id);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET", undefined, { authorization: `Bearer ${token}` }))).json();
+		expect(body.teamBalance).not.toBeNull();
+	});
+
+	it("still shows teamBalance to the organizer (Bearer, as the watch sends) while competitive data is hidden", async () => {
+		await seedOAuthApp();
+		await prisma.oauthAccessToken.deleteMany();
+		const { owner, event } = await seedDrawnRated({ showCompetitiveData: false });
+		const token = await seedOAuthToken(owner.id);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET", undefined, { authorization: `Bearer ${token}` }))).json();
+		expect(body.teamBalance).not.toBeNull();
+		expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
+	});
 });
 
 // ── PATCH /api/events/[id]/teams ──────────────────────────────────────────
@@ -509,6 +599,44 @@ it("rejects bench players from team assignment", async () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.maxPlayers).toBe(5);
+	});
+
+	it("returns the new teams' teamBalance to the managing caller (GH #2070)", async () => {
+		await prisma.event.update({ where: { id: event.id }, data: { eloEnabled: true } });
+		await prisma.playerRating.deleteMany();
+		const p1 = await prisma.player.create({ data: { name: "Strong", eventId: event.id, order: 0 } });
+		const p2 = await prisma.player.create({ data: { name: "Weak", eventId: event.id, order: 1 } });
+		await prisma.playerRating.createMany({
+			data: [
+				{ eventId: event.id, name: "Strong", rating: 1300 },
+				{ eventId: event.id, name: "Weak", rating: 1000 },
+			],
+		});
+
+		const res = await PATCH(getContext({ id: event.id }, "PATCH", {
+			teamOnePlayerIds: [p1.id],
+			teamTwoPlayerIds: [p2.id],
+		}, { authorization: `Bearer ${accessToken}` }));
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.teamBalance.percent[0]).toBeGreaterThan(80);
+		expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
+		expect(body.teamBalance.balanced).toBe(false);
+	});
+
+	it("returns a null teamBalance when a PATCH leaves one side empty", async () => {
+		await prisma.event.update({ where: { id: event.id }, data: { eloEnabled: true } });
+		const p1 = await prisma.player.create({ data: { name: "Alice", eventId: event.id, order: 0 } });
+
+		const res = await PATCH(getContext({ id: event.id }, "PATCH", {
+			teamOnePlayerIds: [p1.id],
+			teamTwoPlayerIds: [],
+		}, { authorization: `Bearer ${accessToken}` }));
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.teamBalance).toBeNull();
 	});
 });
 

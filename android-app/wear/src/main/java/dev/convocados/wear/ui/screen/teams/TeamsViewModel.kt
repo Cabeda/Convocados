@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.wear.data.api.ApiException
 import dev.convocados.wear.data.api.StakesPreview
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.data.local.CheckInStore
 import dev.convocados.wear.data.repository.WearGameRepository
@@ -36,6 +37,8 @@ data class TeamsUiState(
     val error: String? = null,
     val stakes: StakesPreview? = null,
     val stakesScenario: Int = 0,
+    /** Each side's win chance for the drawn teams; null hides the balance line. */
+    val teamBalance: TeamBalance? = null,
 )
 
 @Serializable
@@ -73,7 +76,9 @@ class TeamsViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            // A new event's teams have no server balance yet — never carry the
+            // previous event's percent over the freshly loading roster.
+            _uiState.update { it.copy(isLoading = true, teamBalance = null) }
 
             // Check if there's an active history for today (a played game session)
             // with a teams snapshot.
@@ -101,7 +106,7 @@ class TeamsViewModel @Inject constructor(
         val teams = try {
             json.decodeFromString<List<SnapshotTeam>>(snapshot)
         } catch (_: Exception) {
-            _uiState.update { it.copy(isLoading = false, isReadOnly = true) }
+            _uiState.update { it.copy(isLoading = false, isReadOnly = true, teamBalance = null) }
             return
         }
 
@@ -122,6 +127,10 @@ class TeamsViewModel @Inject constructor(
                 bench = emptyList(),
                 isLoading = false,
                 isReadOnly = true,
+                // The snapshot is the finished game's teams; the server's
+                // balance describes the next drawn teams, so it must not
+                // be read over this roster.
+                teamBalance = null,
             )
         }
     }
@@ -151,6 +160,7 @@ class TeamsViewModel @Inject constructor(
                         it.copy(
                             teamOneName = response.teamOne.name.ifBlank { it.teamOneName },
                             teamTwoName = response.teamTwo.name.ifBlank { it.teamTwoName },
+                            teamBalance = response.teamBalance,
                         )
                     }
                 }
@@ -167,6 +177,10 @@ class TeamsViewModel @Inject constructor(
             teamTwoPlayers = current.teamTwoPlayers.filter { it.id != player.id },
             isSaving = true,
             error = null,
+            // The roster on screen no longer matches the server's percent
+            // until the refresh after this move lands; show no percent than
+            // a stale one.
+            teamBalance = null,
         )
         _uiState.value = optimisticState
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
@@ -181,6 +195,7 @@ class TeamsViewModel @Inject constructor(
             teamOnePlayers = current.teamOnePlayers.filter { it.id != player.id },
             isSaving = true,
             error = null,
+            teamBalance = null,
         )
         _uiState.value = optimisticState
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
@@ -195,6 +210,7 @@ class TeamsViewModel @Inject constructor(
             teamTwoPlayers = current.teamTwoPlayers.filter { it.id != player.id },
             isSaving = true,
             error = null,
+            teamBalance = null,
         )
         _uiState.value = optimisticState
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
@@ -238,6 +254,23 @@ class TeamsViewModel @Inject constructor(
                     saved = result.isSuccess,
                     error = result.exceptionOrNull()?.let { e -> parseTeamError(e) },
                 )
+            }
+            // The move changed the teams the server priced, and the optimistic
+            // copy cleared its percent. Refresh once here so the line comes
+            // back for the new teams (the repository already refreshed the
+            // cached roster; this is the names-and-balance half). A failed
+            // write queued the change instead — then the cleared line stays
+            // hidden rather than pricing a roster the server has not seen.
+            if (result.isSuccess) {
+                repository.refreshTeams(eventId).onSuccess { response ->
+                    _uiState.update {
+                        it.copy(
+                            teamOneName = response.teamOne.name.ifBlank { it.teamOneName },
+                            teamTwoName = response.teamTwo.name.ifBlank { it.teamTwoName },
+                            teamBalance = response.teamBalance,
+                        )
+                    }
+                }
             }
         }
     }

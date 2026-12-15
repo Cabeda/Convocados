@@ -94,6 +94,14 @@ data class TeamInfo(
     val players: List<TeamPlayer> = emptyList(),
 )
 
+/** How even the drawn teams are: each side's win chance in whole percent ([teamOne, teamTwo]). */
+@Serializable
+data class TeamBalance(
+    val percent: List<Int> = emptyList(),
+    /** Inside the balance band (each side 45–55%). */
+    val balanced: Boolean = false,
+)
+
 @Serializable
 data class TeamsResponse(
     val teamOne: TeamInfo,
@@ -101,6 +109,8 @@ data class TeamsResponse(
     val unassigned: List<TeamPlayer> = emptyList(),
     val bench: List<TeamPlayer> = emptyList(),
     val maxPlayers: Int,
+    /** Null until two teams are drawn, when ratings are not tracked, or while the event hides competitive data. */
+    val teamBalance: TeamBalance? = null,
 )
 
 @Serializable

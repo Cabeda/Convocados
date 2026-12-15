@@ -2,7 +2,8 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { authenticateRequest, requireScope } from "../../../../lib/authenticate.server";
 import { insufficientScopeChallenge } from "../../../../lib/mcp/protocol";
-import { getSession } from "../../../../lib/auth.helpers.server";
+import { getSession, checkEventAdmin } from "../../../../lib/auth.helpers.server";
+import { teamBalanceView } from "../../../../lib/teamBalance";
 import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { applyFormationLayout } from "../../../../lib/teams";
@@ -19,6 +20,40 @@ import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.s
  * Updates team assignments by reassigning players between teams.
  * Body: { teamOnePlayerIds: string[], teamTwoPlayerIds: string[] }
  */
+
+type BalanceEvent = { id: string; eloEnabled: boolean; showCompetitiveData: boolean; ownerId: string | null };
+
+/**
+ * Each side's win chance for the drawn teams, as the event payload's
+ * `teamBalance` computes it (GH #2070: the watch reads this endpoint, not the
+ * event). The gate is the event's, not the caller's convenience: nothing when
+ * ratings are untracked, and nothing for a non-manager while the event hides
+ * competitive data — organizers always see it. It carries no single player's
+ * rating, so `hideEloInTeams` does not apply.
+ */
+async function teamsBalance(
+	event: BalanceEvent,
+	teamOnePlayers: readonly { name: string }[],
+	teamTwoPlayers: readonly { name: string }[],
+	viewerManages: boolean,
+) {
+	if (!event.eloEnabled || teamOnePlayers.length === 0 || teamTwoPlayers.length === 0) return null;
+	if (!event.showCompetitiveData && !viewerManages) return null;
+	const names = [...teamOnePlayers, ...teamTwoPlayers].map((p) => p.name);
+	const rows = await prisma.playerRating.findMany({ where: { eventId: event.id, name: { in: names } }, select: { name: true, rating: true } });
+	return teamBalanceView(
+		[{ members: teamOnePlayers }, { members: teamTwoPlayers }],
+		new Map(rows.map((r) => [r.name, r.rating])),
+	);
+}
+
+/** Whether this viewer manages the event (owner or admin); false when signed out. */
+async function viewerManagesEvent(request: Request, event: BalanceEvent): Promise<boolean> {
+	const session = await getSession(request).catch(() => null);
+	if (!session?.user) return false;
+	if (event.ownerId && session.user.id === event.ownerId) return true;
+	return checkEventAdmin(event.id, session.user.id);
+}
 
 export const GET: APIRoute = async ({ params, request }) => {
 	const limited = await rateLimitResponse(request, "read");
@@ -64,6 +99,15 @@ export const GET: APIRoute = async ({ params, request }) => {
 		(p) => !memberLookup.has(p.name),
 	);
 
+	// The win-chance line, gated exactly as the event payload gates it. The
+	// session is only resolved when the answer depends on it: competitive
+	// data hidden, ratings tracked, and both sides drawn.
+	const viewerManages =
+		event.showCompetitiveData || !event.eloEnabled || teamOnePlayers.length === 0 || teamTwoPlayers.length === 0
+			? false
+			: await viewerManagesEvent(request, event);
+	const teamBalance = await teamsBalance(event, teamOnePlayers, teamTwoPlayers, viewerManages);
+
 	return Response.json({
 		teamOne: {
 			name: event.teamOneName || "Team 1",
@@ -92,6 +136,7 @@ export const GET: APIRoute = async ({ params, request }) => {
 			order: p.order,
 		})),
 		maxPlayers,
+		teamBalance,
 	});
 };
 
@@ -277,6 +322,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const t1Id = updatedEvent.teamResults[0]?.id;
     const t2Id = updatedEvent.teamResults[1]?.id;
 
+    const updatedTeamOne = activeUpdated.filter((p) => t1Id && updatedMemberLookup.get(p.name) === t1Id);
+    const updatedTeamTwo = activeUpdated.filter((p) => t2Id && updatedMemberLookup.get(p.name) === t2Id);
+    // A successful PATCH caller is the owner or an admin, so they always see
+    // the balance line (the event payload's organizer rule).
+    const teamBalance = await teamsBalance(updatedEvent, updatedTeamOne, updatedTeamTwo, true);
+
     return Response.json({
       teamOne: {
         name: updatedEvent.teamOneName || "Team 1",
@@ -295,6 +346,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
         .map((p) => ({ id: p.id, name: p.name, order: p.order })),
       bench: benchUpdated.map((p) => ({ id: p.id, name: p.name, order: p.order })),
       maxPlayers: updatedEvent.maxPlayers,
+      teamBalance,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error";
