@@ -100,6 +100,17 @@ it("reads live GitHub state before labeling and does not admit a failed write", 
     );
     expect(paddedHeld.output).toBe("");
     expect(paddedHeld.calls).not.toContain("POST");
+    // Whitespace-only: readyLabel() falls back to the default instead of
+    // resolving to "" (an empty labels[]= would queue nothing).
+    const whitespace = run(original, { FACTORY_READY_LABEL: "   " });
+    expect(whitespace.output).toBe("queued=true\n");
+    expect(whitespace.calls).toContain("labels[]=ready-for-agent");
+    const whitespaceHeld = run(
+      { ...original, labels: [{ name: ready }] },
+      { FACTORY_READY_LABEL: "   " },
+    );
+    expect(whitespaceHeld.output).toBe("");
+    expect(whitespaceHeld.calls).not.toContain("POST");
     expect(run(original, { FACTORY_PAUSED: "true" }).calls).toBe("");
     const failed = run(original, { WRITE_EXIT: "1" });
     expect(failed.result.status).not.toBe(0);

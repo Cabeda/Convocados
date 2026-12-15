@@ -206,6 +206,34 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("keeps the blocked hold when the technical-retry comment fails, then completes on rerun", () => {
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["custom-ready", "factory:blocked"], envReadyLabel: " custom-ready ", failAck: true,
+    });
+    try {
+      expect(() => f.run("7")).toThrow();
+      // Pending is persisted before the comment; the blocked hold must still
+      // be there too, or the rerun cannot recognise the technical hold.
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["custom-ready", "factory:blocked", "factory:resume-pending"]);
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["custom-ready", "factory:resume-pending"]);
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:technical-retry:501:"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("retries a technical hold under a whitespace-only ready label (default)", () => {
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"], envReadyLabel: "   ",
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "ready-for-agent"]);
+    } finally { f.cleanup(); }
+  });
+
   it("retries a technical hold under a padded custom ready label", () => {
     const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
       notified: false, presetLabels: ["custom-ready", "factory:blocked"], envReadyLabel: " custom-ready ",
@@ -460,6 +488,24 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("does not apply needs-human when the blocker-waiting comment fails, then posts it on rerun", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent", "needs-human"], failAck: true,
+    });
+    try {
+      expect(() => f.run("7")).toThrow();
+      // The marker comment precedes the needs-human edit: a failed comment
+      // must leave the Change escalatable on the next sweep.
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked"]);
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:ad12ff4e5744426f");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
   it("fingerprints a blocker that is both waiting-labelled and missing the ready label", () => {
     const f = fixture("convocarados-factory[bot]", "parked", {
       parked: "open", notified: false, blockerLabels: ["needs-human"],
@@ -568,6 +614,19 @@ describe("owner decision controller CLI", () => {
   it("honours a padded custom ready label in the sweep", () => {
     const offered = fixture("convocarados-factory[bot]", "parked", {
       parked: "open", notified: false, blockerLabels: ["custom-ready"], envReadyLabel: " custom-ready ",
+    });
+    try {
+      const before = offered.state().comments["7"].map(c => c.body);
+      offered.run("7");
+      expect(offered.state().comments["7"].map(c => c.body)).toEqual(before);
+      expect((offered.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked"]);
+    } finally { offered.cleanup(); }
+  });
+
+  it("treats a whitespace-only ready label as the default in the sweep", () => {
+    const offered = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent"], envReadyLabel: "   ",
     });
     try {
       const before = offered.state().comments["7"].map(c => c.body);

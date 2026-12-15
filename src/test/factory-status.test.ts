@@ -1,6 +1,13 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { formatFactoryStatus, type StatusPull } from "../../scripts/factory/status-view.ts";
 import { fetchFactoryStatus } from "../../scripts/factory/status.ts";
+
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 const early = "2026-12-01T10:00:00Z";
 const late = "2026-12-02T10:00:00Z";
@@ -142,4 +149,64 @@ it("reports an owner-bound refusal as Needs human despite spare rounds", () => {
     ].map(comment => JSON.stringify(comment)).join("\n");
   });
   expect(formatFactoryStatus(result, policy.waitingLabels)).toMatch(/Needs human\s+1\s+#30/);
+});
+
+describe("factory CLI entry points resolve the ready label through config", () => {
+  const fakeGh = (dir: string, body: string[]) => {
+    writeFileSync(join(dir, "gh"), ["#!/usr/bin/env bash", ...body].join("\n"), { mode: 0o755 });
+    chmodSync(join(dir, "gh"), 0o755);
+  };
+  const spawnCli = (dir: string, script: string, extra: Record<string, string>) => spawnSync(
+    process.execPath, [join(repoRoot, "scripts/factory", script)],
+    {
+      cwd: repoRoot, encoding: "utf8",
+      env: {
+        ...process.env, PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "Cabeda/Convocados", ...extra,
+      },
+    },
+  );
+
+  it("backlog-report counts a custom-ready issue as offered under a padded var", () => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-backlog-"));
+    try {
+      fakeGh(dir, [
+        'case "$*" in',
+        '  *"/issues?state=open"*) printf "%s" "$ISSUES_JSON" ;;',
+        '  *"/pulls?state=open"*) printf "%s" "$PULLS_JSON" ;;',
+        '  *) echo "unexpected: $*" >&2; exit 1 ;;',
+        "esac",
+      ]);
+      const result = spawnCli(dir, "backlog-report.ts", {
+        FACTORY_READY_LABEL: " custom-ready ",
+        ISSUES_JSON: JSON.stringify([[{ number: 88, labels: [{ name: "custom-ready" }] }]]),
+        PULLS_JSON: JSON.stringify([[]]),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("| Offered to factory | 1 |");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("status queries the trimmed custom ready label under a padded var", () => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-status-cli-"));
+    const calls = join(dir, "calls.log");
+    try {
+      writeFileSync(calls, "");
+      fakeGh(dir, [
+        'printf "%s\\n" "$*" >> "$CALLS"',
+        'echo "[]"',
+      ]);
+      const result = spawnCli(dir, "status.ts", {
+        CALLS: calls, FACTORY_READY_LABEL: " custom-ready ",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const recorded = readFileSync(calls, "utf8");
+      expect(recorded).toContain("issue list --repo Cabeda/Convocados --state open --label custom-ready");
+      expect(recorded).not.toContain("--label  custom-ready");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

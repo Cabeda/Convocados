@@ -1589,6 +1589,21 @@ exit 0
       const padded = runPick({ FACTORY_READY_LABEL: " custom-ready " });
       expect(padded.status).toBe(0);
       expect(padded.stdout).toContain("#57");
+      // Whitespace-only: readyLabel() falls back to the default instead of
+      // resolving to "" (admission would fetch --label "" and offer nothing).
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    prev=""; label=""
+    for a in "$@"; do if [ "$prev" = "--label" ]; then label="$a"; fi; prev="$a"; done
+    if [ "$label" = "ready-for-agent" ]; then echo '[{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]'; else echo '[]'; fi ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const whitespace = runPick({ FACTORY_READY_LABEL: "   " });
+      expect(whitespace.status).toBe(0);
+      expect(whitespace.stdout).toContain("#56");
       writeStub("#!/bin/sh\nexit 1\n");
       expect(runPick().status).toBe(1);
     } finally {

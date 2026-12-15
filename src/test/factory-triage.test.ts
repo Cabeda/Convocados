@@ -22,7 +22,7 @@ describe("backlog triage publisher", () => {
         "esac",
       ].join("\n"), { mode: 0o755 });
       chmodSync(join(dir, "gh"), 0o755);
-      const run = (issues: object) => {
+      const run = (issues: object, readyLabel = " custom-ready ") => {
         writeFileSync(log, "");
         const result = spawnSync(process.execPath, [join(repoRoot, "scripts/factory/triage.ts")], {
           cwd: repoRoot,
@@ -33,7 +33,7 @@ describe("backlog triage publisher", () => {
             // Padded on purpose: triage must resolve through readyLabel()
             // (trim-then-default); an env-or-default revert posts the padded
             // name and fails to skip an already custom-ready issue.
-            FACTORY_READY_LABEL: " custom-ready ",
+            FACTORY_READY_LABEL: readyLabel,
             ISSUES: JSON.stringify(issues),
             COMMENTS: JSON.stringify([{ user: { login: "Cabeda" }, body: "<!-- factory:triage:ready -->" }]),
           },
@@ -50,6 +50,17 @@ describe("backlog triage publisher", () => {
       expect(skipped.result.status).toBe(0);
       expect(skipped.calls).not.toContain("/comments?per_page=");
       expect(skipped.calls).not.toContain("POST");
+
+      // Whitespace-only: readyLabel() falls back to the default instead of
+      // resolving to "" (which would offer under an empty label and never
+      // skip an already ready-for-agent issue).
+      const whitespaceOffered = run([{ number: 88, labels: [] }], "   ");
+      expect(whitespaceOffered.result.status).toBe(0);
+      expect(whitespaceOffered.calls).toContain("labels[]=ready-for-agent");
+      const whitespaceSkipped = run([{ number: 88, labels: [{ name: "ready-for-agent" }] }], "   ");
+      expect(whitespaceSkipped.result.status).toBe(0);
+      expect(whitespaceSkipped.calls).not.toContain("/comments?per_page=");
+      expect(whitespaceSkipped.calls).not.toContain("POST");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
