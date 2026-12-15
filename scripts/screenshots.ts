@@ -7,6 +7,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "@playwri
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { captureSucceeded } from "./screenshots-manifest.ts";
 
 const base = new URL(process.env.UI_REVIEW_URL ?? "http://localhost:4321");
 if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) {
@@ -167,11 +168,7 @@ async function capture(browser: Browser, device: keyof typeof devices, theme: ty
     await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ device, theme, viewport: devices[device], redirects: [...redirects], manifest }, null, 2));
     const captured = manifest.filter((entry) => "screenshot" in entry).length;
     console.log(`${device}/${theme} ${captured}/${manifest.length} screenshots`);
-    return captured === manifest.length && manifest.every((entry) =>
-      "status" in entry && entry.status === 200 && !entry.pageErrors.length && entry.hasVisibleContent && !entry.loading &&
-      (entry.name !== "public-map" || entry.mapMarkers > 0) &&
-      new URL(entry.rendered).pathname === new URL(entry.url, base).pathname,
-    );
+    return captured === manifest.length && manifest.every((entry) => captureSucceeded(entry, base));
   } finally {
     await Promise.all([anonymous.close(), signedIn.close()]);
   }

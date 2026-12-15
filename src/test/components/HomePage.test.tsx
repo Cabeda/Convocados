@@ -5,6 +5,7 @@ import { screen, waitFor, cleanup, fireEvent, within } from "@testing-library/re
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import HomePage, { FeaturedGameCard } from "~/components/HomePage";
+import { nextOccurrence } from "~/lib/recurrence";
 
 // Mock __APP_VERSION__
 (globalThis as any).__APP_VERSION__ = "0.0.0-test";
@@ -222,6 +223,28 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     expect(within(card).getByText("1 spot left")).toBeVisible();
     expect(within(card).getByRole("link", { name: `Join ${title}` })).toHaveAttribute("href", "/events/evt-pub-1");
     expect(within(screen.getByRole("article", { name: "Full court" })).getByText("Full")).toBeVisible();
+  });
+
+  it("advances a past recurring discover game to its next occurrence", async () => {
+    const rule = { freq: "weekly" as const, interval: 1 };
+    const past = new Date(now - 2 * DAY);
+    const expected = nextOccurrence(past, rule, new Date(), "UTC");
+    buildFetch({
+      ...homePayload,
+      discover: [{
+        ...discover[0],
+        id: "evt-recurring",
+        title: "Weekly Padel",
+        dateTime: past.toISOString(),
+        isRecurring: true,
+        recurrenceRule: JSON.stringify(rule),
+      }],
+    });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByRole("article", { name: "Weekly Padel" });
+    expect(within(card).getByText(/^Next game: /)).toBeVisible();
+    expect(card.querySelector("time")?.getAttribute("dateTime")).toBe(expected.toISOString());
   });
 
   it("loads the home feed through the API client", async () => {

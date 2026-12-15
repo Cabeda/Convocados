@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -62,7 +63,8 @@ private fun GameSummaryCard(game: PublicEvent, onOpen: () -> Unit, modifier: Mod
     val gap = MatchDayTokens.CARD_GAP.dp
     OutlinedCard(
         onClick = onOpen,
-        modifier = modifier.fillMaxWidth().heightIn(min = MatchDayTokens.TOUCH_TARGET.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = MatchDayTokens.TOUCH_TARGET.dp)
+            .testTag("game_summary_card_${game.id}"),
         shape = RoundedCornerShape(MatchDayTokens.CARD_RADIUS.dp),
     ) {
         Column(
