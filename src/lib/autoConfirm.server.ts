@@ -66,35 +66,71 @@ export async function getAutoConfirmedUserIds(eventId: string): Promise<Set<stri
   // Fallback for events with fewer played Game rows than the threshold
   // (pre-occurrence histories, or a mix): the last `threshold` settled
   // occurrences, who-played resolved by the shared seam — a Game-backed
-  // occurrence reports its GameParticipant roster, never the frozen snapshot;
-  // only a pre-Game occurrence reports its snapshot names. Names resolve to
-  // the linked EventPlayer (exact, else a unique normalized match — an
-  // ambiguous case-variant namesake is skipped, never guessed).
+  // occurrence reports its GameParticipant roster (through the settled-game
+  // chooser, so a re-timed kickoff cannot resurrect the frozen snapshot),
+  // never the frozen snapshot; only a pre-Game occurrence reports its
+  // snapshot names. Names resolve over ALL EventPlayer rows: an exact row
+  // names its own account (an unlinked guest row resolves to nobody), and a
+  // normalized match counts only when it resolves to exactly one row in the
+  // whole event — a linked Sam beside a guest SAM never inherits SAM's
+  // streak. No-show participants are excluded, as on the primary path above:
+  // the streak counts players who attended.
   const occurrences = await playedGameOccurrences(eventId);
   if (occurrences.length < threshold) return new Set();
 
-  const linkedPlayers = await prisma.eventPlayer.findMany({
-    where: { eventId, userId: { not: null } },
+  const allPlayers = await prisma.eventPlayer.findMany({
+    where: { eventId },
     select: { name: true, userId: true },
   });
-  const userIdByExactName = new Map(linkedPlayers.map((p) => [p.name, p.userId as string]));
-  const userIdsByNormalizedName = new Map<string, Set<string>>();
-  for (const p of linkedPlayers) {
+  const rowByExactName = new Map(allPlayers.map((p) => [p.name, p]));
+  const rowsByNormalizedName = new Map<string, typeof allPlayers>();
+  for (const p of allPlayers) {
     const key = normalizeName(p.name);
-    const set = userIdsByNormalizedName.get(key) ?? new Set<string>();
-    set.add(p.userId as string);
-    userIdsByNormalizedName.set(key, set);
+    const list = rowsByNormalizedName.get(key) ?? [];
+    list.push(p);
+    rowsByNormalizedName.set(key, list);
   }
   const resolveUserId = (name: string): string | undefined => {
-    const exact = userIdByExactName.get(name);
-    if (exact) return exact;
-    const normalized = userIdsByNormalizedName.get(normalizeName(name));
-    return normalized?.size === 1 ? [...normalized][0] : undefined;
+    const exact = rowByExactName.get(name);
+    if (exact) return exact.userId ?? undefined;
+    const normalized = rowsByNormalizedName.get(normalizeName(name));
+    return normalized?.length === 1 ? (normalized[0].userId ?? undefined) : undefined;
   };
 
-  const userSets = occurrences.slice(-threshold).map(
-    (o) => new Set(o.playerNames.map(resolveUserId).filter((id): id is string => !!id)),
-  );
+  const streakOccurrences = occurrences.slice(-threshold);
+  const streakGameIds = [...new Set(
+    streakOccurrences.map((o) => o.gameId).filter((id): id is string => !!id),
+  )];
+  const noShowRows = streakGameIds.length
+    ? await prisma.gameParticipant.findMany({
+        where: { gameId: { in: streakGameIds }, archivedAt: null, noShow: true },
+        select: { gameId: true, eventPlayer: { select: { name: true, userId: true } } },
+      })
+    : [];
+  const noShowUserIdsByGame = new Map<string, Set<string>>();
+  const noShowNamesByGame = new Map<string, Set<string>>();
+  for (const row of noShowRows) {
+    if (row.eventPlayer.userId) {
+      const users = noShowUserIdsByGame.get(row.gameId) ?? new Set<string>();
+      users.add(row.eventPlayer.userId);
+      noShowUserIdsByGame.set(row.gameId, users);
+    }
+    const names = noShowNamesByGame.get(row.gameId) ?? new Set<string>();
+    names.add(row.eventPlayer.name);
+    noShowNamesByGame.set(row.gameId, names);
+  }
+
+  const userSets = streakOccurrences.map((o) => {
+    const excludedUsers = o.gameId ? noShowUserIdsByGame.get(o.gameId) : undefined;
+    const excludedNames = o.gameId ? noShowNamesByGame.get(o.gameId) : undefined;
+    return new Set(
+      o.playerNames.flatMap((name) => {
+        if (excludedNames?.has(name)) return [];
+        const userId = resolveUserId(name);
+        return userId && !excludedUsers?.has(userId) ? [userId] : [];
+      }),
+    );
+  });
   const first = userSets[0];
   const autoConfirmed = new Set<string>();
   for (const userId of first) {
