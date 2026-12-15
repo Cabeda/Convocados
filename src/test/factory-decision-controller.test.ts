@@ -341,6 +341,23 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("escalates a queued park whose blocker lost its ready label", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: [],
+    });
+    try {
+      const before = f.state().comments["7"].map(c => c.body);
+      expect(f.run("7", true)).toContain("targets=[7]");
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies).toHaveLength(before.length + 1);
+      expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${failureFingerprint("missing-ready-label")}`);
+      expect(bodies.at(-1)).toContain("no longer carries");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
   it("re-applies needs-human without duplicating the notice when the marker already exists", () => {
     const marker = `<!-- factory:blocker-waiting:44:${failureFingerprint("needs-human")} -->`;
     const f = fixture("convocarados-factory[bot]", "parked", {
