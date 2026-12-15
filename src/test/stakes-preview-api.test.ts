@@ -33,7 +33,7 @@ interface GameOverrides {
   scoreTwo?: number | null;
 }
 
-async function seedSeason(opts: { active?: boolean; showCompetitiveData?: boolean; game?: GameOverrides } = {}) {
+async function seedSeason(opts: { active?: boolean; showCompetitiveData?: boolean; game?: GameOverrides; ruleVersion?: string; expectedGames?: number } = {}) {
   const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "o@test" } });
   const event = await prisma.event.create({
     data: {
@@ -57,6 +57,8 @@ async function seedSeason(opts: { active?: boolean; showCompetitiveData?: boolea
       registrationOpensAt: WINDOW.opens,
       registrationClosesAt: WINDOW.closes,
       status: opts.active === false ? "registration" : "active",
+      ruleVersion: opts.ruleVersion,
+      expectedGames: opts.expectedGames,
     },
   });
   return { event, season, owner, game };
@@ -277,6 +279,47 @@ describe("getStakesPreview (server assembly)", () => {
     );
 
     expect(preview!.roundsCounted).toBe(8);
+    expect(preview!.roundAvailable).toBe(false);
+    expect(preview!.scenarios).toEqual([]);
+  });
+
+  it("keeps the preview available past eight rounds for a scaled season-v3 Season", async () => {
+    const { event, season } = await seedSeason({ ruleVersion: "season-v3", expectedGames: 52 });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (let i = 0; i < 8; i++) {
+      const day = String(i + 2).padStart(2, "0");
+      await seedPlayedGame(event.id, `2026-01-${day}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-02-15T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Rival"] },
+      "Ana",
+    );
+
+    // A pilot Season would be done at eight; a 52-game scaled Season is not.
+    expect(preview!.roundsCounted).toBe(8);
+    expect(preview!.roundAvailable).toBe(true);
+    expect(preview!.scenarios).toHaveLength(3);
+  });
+
+  it("ends the preview at the scaled length of a short season-v3 Season", async () => {
+    const { event, season } = await seedSeason({ ruleVersion: "season-v3", expectedGames: 4 });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (let i = 0; i < 4; i++) {
+      const day = String(i + 2).padStart(2, "0");
+      await seedPlayedGame(event.id, `2026-01-${day}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-02-15T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Rival"] },
+      "Ana",
+    );
+
+    expect(preview!.roundsCounted).toBe(4);
     expect(preview!.roundAvailable).toBe(false);
     expect(preview!.scenarios).toEqual([]);
   });

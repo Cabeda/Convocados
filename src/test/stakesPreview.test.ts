@@ -62,6 +62,18 @@ describe("stakesPreview — scoring helpers", () => {
     expect(crewPoints([], "season-v2")).toBe(0);
   });
 
+  it("scales the full/half split to the expected games under season-v3", () => {
+    // 4 expected: 3 full + 1 half. 8 expected: the pilot's 6 + 2. 52: 39 + 13.
+    expect(crewPoints([3, 3, 3, 3], "season-v3", 4)).toBeCloseTo(10.5, 5);
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 1, 1], "season-v3", 8)).toBeCloseTo(19, 5);
+    expect(crewPoints(Array.from({ length: 52 }, () => 3), "season-v3", 52)).toBeCloseTo(136.5, 5);
+    // Beyond the expected count earns nothing; a missing count keeps the pilot window.
+    expect(crewPoints(Array.from({ length: 60 }, () => 3), "season-v3", 52)).toBeCloseTo(136.5, 5);
+    expect(crewPoints([3, 3, 3, 3, 3, 3, 1, 1], "season-v3")).toBeCloseTo(19, 5);
+    // Older rules ignore the count: a started season-v2 keeps six plus two.
+    expect(crewPoints(Array.from({ length: 10 }, () => 3), "season-v2", 52)).toBe(21);
+  });
+
   it("maps Crews per participant and omits non-participants and free agents", () => {
     const map = crewMapFromLineup([
       { name: "Ana", side: "teamOne", crewId: "c1", crewName: "Sharks", participant: true },
@@ -331,6 +343,21 @@ describe("stakesPreview — Crew standings movement", () => {
     expect(position("season-v1", "b")).toBe(2);
     expect(position("season-v2", "a")).toBe(2);
     expect(position("season-v2", "b")).toBe(1);
+  });
+
+  it("ranks by the scaled total under season-v3, where season-v2 would differ", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3] },
+      { crewId: "b", name: "B", scores: [3, 3, 3, 1, 1, 1, 1, 1] },
+    ];
+    const position = (ruleVersion: string, expectedGames: number | undefined, crewId: string) =>
+      projectStakes(input({ crews, ruleVersion, expectedGames }))[0].crews.find((crew) => crew.crewId === crewId)!.positionBefore;
+
+    // season-v2: A = 12, B = 12 + 1 = 13 — B leads. season-v3 at 4 expected
+    // games (3 + 1): A = 9 + 1.5 = 10.5, B = 9 + 0.5 = 9.5 — A leads.
+    expect(position("season-v2", undefined, "b")).toBe(1);
+    expect(position("season-v3", 4, "a")).toBe(1);
+    expect(position("season-v3", 4, "b")).toBe(2);
   });
 
   it("breaks an equal Season total on the all-games total", () => {

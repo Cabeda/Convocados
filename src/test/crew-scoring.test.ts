@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateLeaderboard, type LeaderboardGame, type SeasonMember } from "~/lib/leaderboard";
+import { calculateLeaderboard, crewPoints, crewScoringWindow, type LeaderboardGame, type SeasonMember } from "~/lib/leaderboard";
 import { projectStakes } from "~/lib/stakesPreview";
 
 /**
@@ -256,6 +256,163 @@ describe("crew scoring (season-v2 half credit)", () => {
       edges: [],
       crews: standings.map((crew) => ({ crewId: crew.crewId, name: crew.name, scores: crew.gameScores.map((entry) => entry.score) })),
       ruleVersion: "season-v2",
+    });
+    const projected = new Map(scenario.crews.map((crew) => [crew.crewId, crew.positionBefore]));
+    for (const crew of standings) expect(projected.get(crew.crewId)).toBe(crew.rank);
+  });
+});
+
+/**
+ * Spec: #2227 / ADR 0060. season-v3 scales the pilot's six-full-plus-two-half
+ * split to the Season's expected games: three quarters at full weight and the
+ * rest at half, totalling the expected count (4 → 3 + 1, 8 → 6 + 2, 52 →
+ * 39 + 13). Seasons stamped season-v1/season-v2 ignore the expected count, so
+ * started and completed Seasons keep their existing totals. The all-games
+ * tie-break is unchanged.
+ */
+function winGames(count: number, prefix = "g"): LeaderboardGame[] {
+  return Array.from({ length: count }, (_, index) =>
+    game(`${prefix}${index + 1}`, new Date(Date.UTC(2026, 0, 1) + index * 7 * 86_400_000).toISOString(), 1, 0, ["Alice"], ["X"]));
+}
+
+describe("crew scoring (season-v3 scaled window)", () => {
+  it("scales the window to the expected games named by the owner", () => {
+    expect(crewScoringWindow("season-v3", 4)).toEqual({ fullRounds: 3, halfRounds: 1 });
+    expect(crewScoringWindow("season-v3", 8)).toEqual({ fullRounds: 6, halfRounds: 2 });
+    expect(crewScoringWindow("season-v3", 52)).toEqual({ fullRounds: 39, halfRounds: 13 });
+  });
+
+  it("rounds odd expected counts to the nearest split that totals the expected games", () => {
+    expect(crewScoringWindow("season-v3", 5)).toEqual({ fullRounds: 4, halfRounds: 1 });
+    expect(crewScoringWindow("season-v3", 6)).toEqual({ fullRounds: 5, halfRounds: 1 });
+    expect(crewScoringWindow("season-v3", 7)).toEqual({ fullRounds: 5, halfRounds: 2 });
+    expect(crewScoringWindow("season-v3", 9)).toEqual({ fullRounds: 7, halfRounds: 2 });
+  });
+
+  it("counts a short Season's Games as three full plus one half at four expected games", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const red = crewByName(
+      calculateLeaderboard(winGames(4), members, { ruleVersion: "season-v3", expectedGames: 4 }),
+      "Red",
+    );
+    // Three wins at full weight (9) + one at half (1.5).
+    expect(red.points).toBeCloseTo(10.5, 5);
+    expect(red.roundsCounted).toBe(3);
+    expect(red.gameScores.filter((entry) => entry.credit === 1)).toHaveLength(3);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(1);
+  });
+
+  it("decides a year-long Season over 39 full plus 13 half Games, not the best six", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const red = crewByName(
+      calculateLeaderboard(winGames(54), members, { ruleVersion: "season-v3", expectedGames: 52 }),
+      "Red",
+    );
+    // 39 * 3 + 13 * 1.5 = 136.5; the two Games beyond the expected 52 earn nothing.
+    expect(red.points).toBeCloseTo(136.5, 5);
+    expect(red.roundsCounted).toBe(39);
+    expect(red.roundsRepresented).toBe(54);
+    expect(red.tieBreakTotal).toBeCloseTo(162, 5);
+    expect(red.gameScores.filter((entry) => entry.credit === 1)).toHaveLength(39);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(13);
+    expect(red.gameScores.filter((entry) => entry.credit === 0)).toHaveLength(2);
+  });
+
+  it("matches the season-v2 total at eight expected games", () => {
+    expect(crewPoints(Array.from({ length: 8 }, () => 3), "season-v3", 8)).toBeCloseTo(21, 5);
+    expect(crewPoints(Array.from({ length: 52 }, () => 3), "season-v3", 52)).toBeCloseTo(136.5, 5);
+    expect(crewPoints([3, 3, 3, 3], "season-v3", 4)).toBeCloseTo(10.5, 5);
+  });
+
+  it("falls back to the pilot's six-plus-two when the expected count is missing or invalid", () => {
+    const eightWins = Array.from({ length: 8 }, () => 3);
+    expect(crewScoringWindow("season-v3")).toEqual({ fullRounds: 6, halfRounds: 2 });
+    expect(crewScoringWindow("season-v3", null)).toEqual({ fullRounds: 6, halfRounds: 2 });
+    expect(crewScoringWindow("season-v3", 0)).toEqual({ fullRounds: 6, halfRounds: 2 });
+    expect(crewScoringWindow("season-v3", Number.NaN)).toEqual({ fullRounds: 6, halfRounds: 2 });
+    expect(crewPoints(eightWins, "season-v3")).toBeCloseTo(21, 5);
+    expect(crewPoints(eightWins, "season-v3", null)).toBeCloseTo(21, 5);
+    expect(crewPoints([], "season-v3", 52)).toBe(0);
+  });
+
+  it("keeps started Seasons on their stored rule whatever the expected count", () => {
+    // A season-v2 Season on a year-long window still counts six plus two.
+    expect(crewScoringWindow("season-v2", 52)).toEqual({ fullRounds: 6, halfRounds: 2 });
+    expect(crewPoints(Array.from({ length: 10 }, () => 3), "season-v2", 52)).toBeCloseTo(21, 5);
+    // And season-v1 (the default) still counts only the best six.
+    expect(crewScoringWindow("season-v1", 52)).toEqual({ fullRounds: 6, halfRounds: 0 });
+    expect(crewPoints(Array.from({ length: 10 }, () => 3), "season-v1", 52)).toBeCloseTo(18, 5);
+    expect(crewPoints(Array.from({ length: 10 }, () => 3), undefined, 52)).toBeCloseTo(18, 5);
+  });
+
+  it("keeps a Crew ranked with fewer represented Games than the scaled window", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const red = crewByName(
+      calculateLeaderboard(winGames(2), members, { ruleVersion: "season-v3", expectedGames: 52 }),
+      "Red",
+    );
+    expect(red.points).toBeCloseTo(6, 5);
+    expect(red.roundsCounted).toBe(2);
+    expect(red.roundsRepresented).toBe(2);
+  });
+
+  it("breaks a scaled tie on the total across all represented Games", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    // Four expected Games (3 + 1): both Crews win their first four Games, so
+    // both score 9 + 1.5 = 10.5. Beyond the window Red draws (worth nothing to
+    // the total, 1 to the tie-break) while Blue loses (0 everywhere).
+    const games = [
+      ...Array.from({ length: 4 }, (_, index) =>
+        game(`shared${index + 1}`, `2026-01-0${index + 1}`, 1, 0, ["Alice", "Bob"], ["X"])),
+      game("extra-red", "2026-01-05", 1, 1, ["Alice"], ["Y"]),
+      game("extra-blue", "2026-01-06", 1, 0, ["Y"], ["Bob"]),
+    ];
+    const result = calculateLeaderboard(games, members, { ruleVersion: "season-v3", expectedGames: 4 });
+    const [red, blue] = result.crews;
+    expect(red.points).toBeCloseTo(10.5, 5);
+    expect(blue.points).toBeCloseTo(10.5, 5);
+    expect(red.tieBreakTotal).toBeCloseTo(13, 5);
+    expect(blue.tieBreakTotal).toBeCloseTo(12, 5);
+    expect(result.crews.map((crew) => crew.name)).toEqual(["Red", "Blue"]);
+  });
+
+  it("replays without a Game that stops being eligible (friendly, cancelled, unplayed)", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = winGames(4);
+    games[3].status = "played";
+    games[3].isFriendly = true;
+    const red = crewByName(
+      calculateLeaderboard(games, members, { ruleVersion: "season-v3", expectedGames: 4 }),
+      "Red",
+    );
+    // The friendly Game drops out of the replay: three wins at full weight.
+    expect(red.points).toBeCloseTo(9, 5);
+    expect(red.roundsRepresented).toBe(3);
+  });
+
+  it("ranks the Stakes Preview the same scaled way as the standings", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    const games = [
+      game("g1", "2026-01-01", 3, 0, ["Alice"], ["Bob"]),
+      game("g2", "2026-01-02", 1, 1, ["Alice"], ["Bob"]),
+      game("g3", "2026-01-03", 0, 2, ["Alice"], ["Bob"]),
+      game("g4", "2026-01-04", 1, 0, ["Alice"], ["Bob"]),
+    ];
+    const standings = calculateLeaderboard(games, members, { ruleVersion: "season-v3", expectedGames: 4 }).crews;
+    const [scenario] = projectStakes({
+      teamOne: { players: [] },
+      teamTwo: { players: [] },
+      players: [],
+      edges: [],
+      crews: standings.map((crew) => ({ crewId: crew.crewId, name: crew.name, scores: crew.gameScores.map((entry) => entry.score) })),
+      ruleVersion: "season-v3",
+      expectedGames: 4,
     });
     const projected = new Map(scenario.crews.map((crew) => [crew.crewId, crew.positionBefore]));
     for (const crew of standings) expect(projected.get(crew.crewId)).toBe(crew.rank);

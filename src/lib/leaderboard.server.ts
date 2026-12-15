@@ -10,6 +10,7 @@ import {
 } from "./leaderboard";
 import { seasonCompetitiveWindow } from "./seasonSetup.server";
 import { loadReplayGames } from "./gameRoster.server";
+import { resolveExpectedGames } from "./seasonRank.server";
 
 export interface LeaderboardScope {
   type: "event" | "season";
@@ -26,6 +27,8 @@ export interface LeaderboardPayload {
   gamesCount: number;
   /** The Season's scoring rule, so the table can label full and half rounds. */
   ruleVersion?: string;
+  /** Games the Season is expected to hold; season-v3 scales its Crew window to this count. */
+  expectedGames?: number;
   hidden?: boolean;
 }
 
@@ -177,7 +180,14 @@ export async function computeLeaderboardPayload(
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
   const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
-  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
+  // A scaled Season's Crew window follows its expected games, resolved (and
+  // stored) the same way the Tier cut-offs are; older rules ignore the count.
+  const expectedGames = selectedSeason
+    ? ruleVersion === "season-v3"
+      ? await resolveExpectedGames(eventId, selectedSeason)
+      : selectedSeason.expectedGames ?? undefined
+    : undefined;
+  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion, expectedGames });
 
   return {
     scope: {
@@ -188,6 +198,7 @@ export async function computeLeaderboardPayload(
       endsAt: toIso(endsAt),
     },
     ruleVersion,
+    expectedGames,
     ...standings,
   };
 }

@@ -180,8 +180,8 @@ export const POST: APIRoute = async ({ params, request }) => {
         registrationOpensAt: opensAt,
         registrationClosesAt: closesAt,
         createdByUserId: session.user.id,
-        // New Seasons score with half credit beyond the best six (#2238).
-        // Existing Seasons keep their stored version and frozen standings.
+        // New Seasons scale their Crew window to the Season's expected games
+        // (#2227). Existing Seasons keep their stored version and standings.
         ruleVersion: CURRENT_RULE_VERSION,
       },
     });

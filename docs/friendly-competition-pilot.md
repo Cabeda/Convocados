@@ -87,6 +87,11 @@ count at half weight instead of nothing, so playing all eight never scores lower
 stopping at six. Seasons created before that change keep `season-v1` and their frozen
 standings.
 
+Newer Seasons are created with `season-v3` (#2227, ADR 0060): that six-plus-two split
+scales to the Season's expected Games (4 → 3 full + 1 half, 8 → 6 + 2, 52 → 39 + 13),
+so a long Season is not decided by the best six of a year. Seasons created before that
+change keep their stored rule.
+
 ## Current product constraints
 
 Convocados currently stores ELO across the lifetime of an Event. Generated teams are mutable assignments for the current Game and are replaced when teams change. It has no Season, persistent team identity, seasonal standings, or stable Crew membership.

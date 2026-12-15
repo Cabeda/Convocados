@@ -51,8 +51,10 @@ export interface StakesInput {
   crews: StakesCrewInput[];
   /** The Season's Tier cut-offs (frozen with its expected games). */
   edges: number[];
-  /** Season rule version; decides how the Games beyond a Crew's best six count. */
+  /** Season rule version; decides how a Crew's Games beyond the full-weight window count. */
   ruleVersion?: string;
+  /** Games the Season is expected to hold; "season-v3" scales its Crew window to this count. */
+  expectedGames?: number | null;
 }
 
 export interface PlayerProjection {
@@ -236,10 +238,11 @@ function playerPlaces(rows: StakesPlayerInput[]): Map<string, number> {
 function crewPositions(
   rows: Array<{ crewId: string; name: string; scores: number[] }>,
   ruleVersion?: string,
+  expectedGames?: number | null,
 ): Map<string, number> {
   const sorted = [...rows].sort(
     (a, b) =>
-      crewPoints(b.scores, ruleVersion) - crewPoints(a.scores, ruleVersion) ||
+      crewPoints(b.scores, ruleVersion, expectedGames) - crewPoints(a.scores, ruleVersion, expectedGames) ||
       total(b.scores) - total(a.scores) ||
       a.name.localeCompare(b.name),
   );
@@ -254,6 +257,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
   const crewPositionBefore = crewPositions(
     input.crews.map((c) => ({ crewId: c.crewId, name: c.name, scores: c.scores })),
     input.ruleVersion,
+    input.expectedGames,
   );
 
   const lineup: Array<[Side, string[]]> = [
@@ -317,6 +321,7 @@ export function projectStakes(input: StakesInput): StakesScenario[] {
         scores: [...c.scores, roundScoreOf(c.crewId)],
       })),
       input.ruleVersion,
+      input.expectedGames,
     );
 
     const crews: CrewProjection[] = input.crews.map((c) => {

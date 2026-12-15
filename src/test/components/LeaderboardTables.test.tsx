@@ -98,6 +98,19 @@ describe("LeaderboardTables", () => {
     expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
   });
 
+  it("names the scaled full and half counts under season-v3", () => {
+    const gameScores = [
+      ...Array.from({ length: 39 }, (_, index) => ({ gameId: `g${index + 1}`, score: 3, counted: true, credit: 1 })),
+      { gameId: "g40", score: 1, counted: false, credit: 0.5 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 52, crews: [{ ...data.crews[0], roundsCounted: 39, roundsRepresented: 40, gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Best 39 count fully, the other 13 count half")).toBeInTheDocument();
+    expect(screen.getByTitle("The best 39 count fully, the next 13 count half")).toBeInTheDocument();
+    // Rounds reached the total (40 credited), not a counted/represented fraction.
+    expect(screen.getAllByText(/40/).length).toBeGreaterThan(0);
+  });
+
   it("explains when no Crew standings exist", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, crews: [] }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Crews" }));

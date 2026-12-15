@@ -63,6 +63,70 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     expect(body.crews[0]).toMatchObject({ name: "Red", points: 4, roundsRepresented: 2 });
   });
 
+  async function seedScaledSeason(expectedGames: number | null, ruleVersion: string) {
+    const event = await prisma.event.create({ data: { title: "Scaled League", location: "Pitch", dateTime: new Date("2026-02-01") } });
+    const alice = await prisma.user.create({ data: { id: "scaled-alice", name: "Alice", email: "scaled-alice@test.com" } });
+    const alicePlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: alice.id } });
+    const season = await prisma.season.create({
+      data: {
+        eventId: event.id,
+        name: "Scaled Season",
+        status: "active",
+        ruleVersion,
+        expectedGames,
+        registrationOpensAt: new Date("2026-01-01"),
+        registrationClosesAt: new Date("2026-12-31"),
+      },
+    });
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: alicePlayer.id, userId: alice.id, crewId: red.id, joinedAt: new Date("2025-12-01") } });
+    const snapshot = JSON.stringify([
+      { team: "A", players: [{ name: "Alice", order: 0 }] },
+      { team: "B", players: [{ name: "Guest", order: 0 }] },
+    ]);
+    // Six wins inside the window: past a four-game scaled window (3 + 1) the
+    // fifth and sixth wins earn Red nothing; at the default eight they count.
+    await prisma.gameHistory.createMany({
+      data: Array.from({ length: 6 }, (_, index) => ({
+        eventId: event.id,
+        dateTime: new Date(Date.UTC(2026, 0, 2 + index)),
+        status: "played",
+        scoreOne: 2,
+        scoreTwo: 0,
+        teamOneName: "A",
+        teamTwoName: "B",
+        teamsSnapshot: snapshot,
+      })),
+    });
+    return { event, season };
+  }
+
+  it("scales Crew scoring to the Season's stored expected games under season-v3", async () => {
+    const { event, season } = await seedScaledSeason(4, "season-v3");
+    const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+    expect(body.ruleVersion).toBe("season-v3");
+    expect(body.expectedGames).toBe(4);
+    // 3 full wins (9) + 1 half win (1.5); wins five and six earn nothing.
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 10.5, roundsCounted: 3, roundsRepresented: 6 });
+    expect(body.crews[0].gameScores.filter((entry: { credit: number }) => entry.credit === 0.5)).toHaveLength(1);
+  });
+
+  it("resolves a missing expected count for a season-v3 Season to the pilot window", async () => {
+    const { event, season } = await seedScaledSeason(null, "season-v3");
+    const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+    // The event does not recur, so the resolved count is the default eight:
+    // six full wins (18), no half games played yet.
+    expect(body.expectedGames).toBe(8);
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 18, roundsCounted: 6, roundsRepresented: 6 });
+  });
+
+  it("keeps a season-v2 Season on six-plus-two whatever its expected games", async () => {
+    const { event, season } = await seedScaledSeason(4, "season-v2");
+    const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+    expect(body.ruleVersion).toBe("season-v2");
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 18, roundsCounted: 6, roundsRepresented: 6 });
+  });
+
   it("counts period games for a retroactive Season whose members joined after the games", async () => {
     const event = await prisma.event.create({ data: { title: "Retro League", location: "Pitch", dateTime: new Date("2026-02-01") } });
     const alice = await prisma.user.create({ data: { id: "retro-alice", name: "Alice", email: "retro-alice@test.com" } });

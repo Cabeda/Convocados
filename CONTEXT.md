@@ -70,7 +70,7 @@ Crew membership is independent of **Game** participation and match-team assignme
 _Avoid_: Team (the side fielded in one Game), squad (implies a fixed lineup)
 
 ## Season Round
-One of the first eight eligible **Games** after a Season becomes active. An eligible Game is played, non-friendly, and has two immutable match-team lineups. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the active Season sequence; a later eligible Game takes its place.
+An eligible **Game** inside the **Season** window. An eligible Game is played, non-friendly, and has two immutable match-team lineups. There is no fixed round count: standings always replay the whole window, so a Season holds as many rounds as eligible Games it contains — four expected Games on a short Season, a year of weekly ones on a long one. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the Season; a later eligible Game in the window takes its place. (The pilot format's first-eight limit survives only as the Stakes Preview gate of older Seasons.)
 _Avoid_: fixture (Games are not scheduled specifically for the Season), matchday
 
 ## Season Contribution
@@ -78,7 +78,7 @@ The 3, 1, or 0 points earned by a confirmed **Crew** member for a win, draw, or 
 _Avoid_: Skill Rating points, individual Season score
 
 ## Crew Round Score
-The arithmetic mean of all Season Contributions earned by one **Crew** in a **Season Round**, or zero when no member contributes. A Crew's standing totals its best six Crew Round Scores from the eight-round Season.
+The arithmetic mean of all Season Contributions earned by one **Crew** in a **Season Round**, or zero when no member contributes. A Crew's standing totals its best Crew Round Scores under the Season's rule: `season-v1` counts the best six; `season-v2` counts the best six at full weight plus the next two at half; `season-v3` (the rule new Seasons are created with) scales that split to the Season's expected Games — stored on the Season when it activates, like the **Tier** cut-offs — so three quarters of the expected Games count at full weight and the rest at half (4 expected → 3 + 1, 8 → 6 + 2, 52 → 39 + 13). Games beyond the credited window earn a Crew nothing but still count toward the tie-break: crews level on the Season total are separated by their total across all represented Games, then by name. Seasons created before `season-v3` keep their rule, started or completed.
 _Avoid_: team score (the Game's goals or sets), Crew Rank
 
 ## Skill Rating

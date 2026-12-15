@@ -6,7 +6,7 @@ import {
 } from "@mui/material";
 import { EmojiEvents } from "@mui/icons-material";
 import { useT } from "~/lib/useT";
-import type { CrewStanding, LeaderboardResult, PlayerStanding } from "~/lib/leaderboard";
+import { crewScoringWindow, type CrewStanding, type LeaderboardResult, type PlayerStanding } from "~/lib/leaderboard";
 
 export interface LeaderboardScope {
   type: "event" | "season";
@@ -20,6 +20,8 @@ export interface LeaderboardPayload extends LeaderboardResult {
   scope: LeaderboardScope;
   /** The Season's scoring rule, so full and half rounds are labelled correctly. */
   ruleVersion?: string;
+  /** Games the Season is expected to hold; season-v3 scales its Crew window to this count. */
+  expectedGames?: number;
   hidden?: boolean;
 }
 
@@ -135,13 +137,38 @@ function CrewScoreChips({ row, eventId }: { row: CrewStanding; eventId?: string 
   );
 }
 
-/** Rounds that reached the Season total: a fraction for v1, one number for v2. */
+/** Rules that credit Games beyond the full-weight window at half weight. */
+function creditsHalfRounds(ruleVersion?: string): boolean {
+  return ruleVersion === "season-v2" || ruleVersion === "season-v3";
+}
+
+/** Rounds that reached the Season total: a fraction for v1, one number once half rounds count. */
 function roundsLabel(row: CrewStanding, ruleVersion?: string): string {
-  if (ruleVersion !== "season-v2") return `${row.roundsCounted}/${row.roundsRepresented}`;
+  if (!creditsHalfRounds(ruleVersion)) return `${row.roundsCounted}/${row.roundsRepresented}`;
   return String(row.gameScores.filter((entry) => entry.credit > 0).length);
 }
 
-function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string }) {
+type Translate = ReturnType<typeof useT>;
+
+/** Tooltip for the Crew points column, naming the Season's own full/half split under season-v3. */
+function crewPointsTitle(t: Translate, ruleVersion?: string, expectedGames?: number): string {
+  if (ruleVersion === "season-v3") {
+    const { fullRounds, halfRounds } = crewScoringWindow(ruleVersion, expectedGames);
+    return t("crewPointsTitleV3", { full: fullRounds, half: halfRounds });
+  }
+  return ruleVersion === "season-v2" ? t("crewPointsTitleV2") : t("crewBestSixTitle");
+}
+
+/** Tooltip for the Crew rounds column, naming the Season's own full/half split under season-v3. */
+function crewRoundsTitle(t: Translate, ruleVersion?: string, expectedGames?: number): string {
+  if (ruleVersion === "season-v3") {
+    const { fullRounds, halfRounds } = crewScoringWindow(ruleVersion, expectedGames);
+    return t("crewRoundsTitleV3", { full: fullRounds, half: halfRounds });
+  }
+  return ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle");
+}
+
+function CrewStandingsList({ rows, label, eventId, ruleVersion, expectedGames }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string; expectedGames?: number }) {
   const t = useT();
   return (
     <Stack spacing={1} sx={{ p: 1.5 }} data-testid="crew-standings-mobile" aria-label={label}>
@@ -166,13 +193,13 @@ function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewSt
             <Typography
               variant="h6"
               fontWeight={700}
-              title={ruleVersion === "season-v2" ? t("crewPointsTitleV2") : t("crewBestSixTitle")}
+              title={crewPointsTitle(t, ruleVersion, expectedGames)}
               sx={{ fontVariantNumeric: "tabular-nums" }}
             >
               {Math.round(row.points)}
             </Typography>
           </Stack>
-          <Typography variant="caption" color="text.secondary" title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")}>
+          <Typography variant="caption" color="text.secondary" title={crewRoundsTitle(t, ruleVersion, expectedGames)}>
             {roundsLabel(row, ruleVersion)} {t("leaderboardRounds")}
           </Typography>
           <Box sx={{ mt: 1 }}>
@@ -184,11 +211,11 @@ function CrewStandingsList({ rows, label, eventId, ruleVersion }: { rows: CrewSt
   );
 }
 
-function CrewStandingsTable({ rows, label, eventId, ruleVersion }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string }) {
+function CrewStandingsTable({ rows, label, eventId, ruleVersion, expectedGames }: { rows: CrewStanding[]; label: string; eventId?: string; ruleVersion?: string; expectedGames?: number }) {
   const t = useT();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"), { noSsr: true });
-  if (isMobile) return <CrewStandingsList rows={rows} label={label} eventId={eventId} ruleVersion={ruleVersion} />;
+  if (isMobile) return <CrewStandingsList rows={rows} label={label} eventId={eventId} ruleVersion={ruleVersion} expectedGames={expectedGames} />;
   return (
     <TableContainer sx={{ overflowX: "auto" }}>
       <Table size="small" aria-label={label}>
@@ -196,8 +223,8 @@ function CrewStandingsTable({ rows, label, eventId, ruleVersion }: { rows: CrewS
           <TableRow>
             <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
             <TableCell sx={{ fontWeight: 700, minWidth: 140 }}>{label}</TableCell>
-            <StatHeader label={t("leaderboardPoints")} title={ruleVersion === "season-v2" ? t("crewPointsTitleV2") : t("crewBestSixTitle")} />
-            <StatHeader label={t("leaderboardRounds")} title={ruleVersion === "season-v2" ? t("crewRoundsTitleV2") : t("crewRoundsTitle")} />
+            <StatHeader label={t("leaderboardPoints")} title={crewPointsTitle(t, ruleVersion, expectedGames)} />
+            <StatHeader label={t("leaderboardRounds")} title={crewRoundsTitle(t, ruleVersion, expectedGames)} />
             <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{t("crewGameScores")}</TableCell>
           </TableRow>
         </TableHead>
@@ -233,15 +260,16 @@ function PlayerStandingsPanel({ rows, label, emptyMessage }: {
     : <Alert severity="info" sx={{ m: 2 }}>{emptyMessage}</Alert>;
 }
 
-function CrewStandingsPanel({ rows, label, emptyMessage, eventId, ruleVersion }: {
+function CrewStandingsPanel({ rows, label, emptyMessage, eventId, ruleVersion, expectedGames }: {
   rows: CrewStanding[];
   label: string;
   emptyMessage?: string;
   eventId?: string;
   ruleVersion?: string;
+  expectedGames?: number;
 }) {
   return rows.length > 0
-    ? <CrewStandingsTable rows={rows} label={label} eventId={eventId} ruleVersion={ruleVersion} />
+    ? <CrewStandingsTable rows={rows} label={label} eventId={eventId} ruleVersion={ruleVersion} expectedGames={expectedGames} />
     : <Alert severity="info" sx={{ m: 2 }}>{emptyMessage}</Alert>;
 }
 
@@ -298,7 +326,7 @@ export function LeaderboardTables({ data, loading, selectedScopeId, seasonOption
             <PlayerStandingsPanel rows={data.players} label={t("leaderboardPlayer")} emptyMessage={t("leaderboardNoGames")} />
           )}
           {crewTabActive && (
-            <CrewStandingsPanel rows={data.crews} label={t("leaderboardCrew")} emptyMessage={t("leaderboardNoCrews")} eventId={eventId} ruleVersion={data.ruleVersion} />
+            <CrewStandingsPanel rows={data.crews} label={t("leaderboardCrew")} emptyMessage={t("leaderboardNoCrews")} eventId={eventId} ruleVersion={data.ruleVersion} expectedGames={data.expectedGames} />
           )}
         </Paper>
       )}
