@@ -696,7 +696,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       } catch {
         failed = true;
       }
-      const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string; node?: string[] });
+      const entries = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[] | { comment?: string; node?: string[]; timeout?: string[] });
       const comments = entries.filter((entry): entry is { comment: string } => !Array.isArray(entry) && entry.comment !== undefined).map(entry => entry.comment);
       const edits = (entries.filter(Array.isArray) as string[][]).filter(args => args[0] === "pr" && args[1] === "edit");
       const labels = edits.flatMap(args => args.filter((_arg, index) => args[index - 1] === "--add-label"));
