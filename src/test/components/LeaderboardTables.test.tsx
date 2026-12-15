@@ -112,8 +112,30 @@ describe("LeaderboardTables", () => {
     expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
-  it("explains when competitive data is hidden", () => {
-    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+  it("explains when competitive data is hidden for event-wide standings", () => {
+    const eventScope: LeaderboardPayload = {
+      ...data,
+      hidden: true,
+      players: [],
+      crews: [],
+      scope: { type: "event", seasonId: null, name: null, startsAt: null, endsAt: null },
+    };
+    renderWithTheme(<LeaderboardTables data={eventScope} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByText("Competitive standings are hidden for this event.")).toBeInTheDocument();
+  });
+
+  it("still shows Crew standings (without detailed players) in a Season scope when competitive data is hidden (#2228)", () => {
+    // Mirrors the server payload: hidden details, empty players, crews present.
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, players: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.queryByText("Competitive standings are hidden for this event.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.getByText("Red")).toBeInTheDocument();
+  });
+
+  it("explains hidden details when Crew standings are not shown", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, players: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} showCrews={false} />);
     expect(screen.getByText("Competitive standings are hidden for this event.")).toBeInTheDocument();
   });
 

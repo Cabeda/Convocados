@@ -26,6 +26,13 @@ export interface LeaderboardPayload {
   gamesCount: number;
   /** The Season's scoring rule, so the table can label full and half rounds. */
   ruleVersion?: string;
+  /**
+   * Detailed player/per-game stats are hidden from this viewer
+   * (`showCompetitiveData=false`, not owner/admin): `players` is empty. In a
+   * Season scope the Crew standings, scope and gamesCount are still carried —
+   * an explicitly enabled Season's standings basics stay visible (#2228);
+   * event-wide scope is hidden entirely.
+   */
   hidden?: boolean;
 }
 
@@ -120,6 +127,12 @@ const EMPTY_SCOPE: LeaderboardScope = { type: "event", seasonId: null, name: nul
  * Build the standings payload for an event, optionally scoped to a Season.
  * Shared by GET /history/leaderboard and the Season detail response so the
  * Season page can render standings without a second request.
+ *
+ * Visibility (#2228, owner decision 2026-12-14): `showCompetitiveData=false`
+ * hides detailed player/per-game stats from non-admins, but it does not hide
+ * an explicitly enabled Season — a Season scope still carries Crew standings
+ * (RP/Tier/Place ride the ungated Season rank route). Event access/password
+ * remain the callers' gates. Event-wide scope stays fully hidden.
  */
 export async function computeLeaderboardPayload(
   eventId: string,
@@ -129,9 +142,10 @@ export async function computeLeaderboardPayload(
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, showCompetitiveData: true } });
   if (!event) return null;
 
-  if (!event.showCompetitiveData) {
+  let detailedVisible = event.showCompetitiveData;
+  if (!detailedVisible) {
     const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, eventId);
-    if (!isOwner && !isAdmin) return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
+    detailedVisible = isOwner || isAdmin;
   }
 
   const [history, seasons] = await Promise.all([
@@ -158,6 +172,13 @@ export async function computeLeaderboardPayload(
     return null;
   }
 
+  // No Season in scope: competitive data hidden from this viewer hides the
+  // whole event-wide table, as before. A Season in scope falls through with
+  // crews only (below).
+  if (!detailedVisible && !selectedSeason) {
+    return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
+  }
+
   const seasonMembers: SeasonMember[] = selectedSeason
     ? selectedSeason.memberships.map((membership) => ({
         membershipId: membership.id,
@@ -175,7 +196,8 @@ export async function computeLeaderboardPayload(
   const startsAt = window?.startsAt ?? null;
   const endsAt = window?.endsAt ?? null;
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
-  const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
+  // Goals/assists/MVP are detailed stats: never load them for a hidden viewer.
+  const gameStats = detailedVisible ? await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt }) : undefined;
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
   const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
 
@@ -188,6 +210,9 @@ export async function computeLeaderboardPayload(
       endsAt: toIso(endsAt),
     },
     ruleVersion,
-    ...standings,
+    ...(detailedVisible ? {} : { hidden: true }),
+    gamesCount: standings.gamesCount,
+    players: detailedVisible ? standings.players : [],
+    crews: standings.crews,
   };
 }

@@ -53,9 +53,9 @@ beforeEach(async () => {
   await prisma.user.deleteMany();
 });
 
-async function seedEvent() {
+async function seedEvent(overrides: { showCompetitiveData?: boolean } = {}) {
   const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "o@test" } });
-  return prisma.event.create({ data: { title: "T", location: "L", dateTime: new Date("2026-01-01"), maxPlayers: 10, ownerId: owner.id, eloEnabled: true, rankEnabled: true, balanced: true } });
+  return prisma.event.create({ data: { title: "T", location: "L", dateTime: new Date("2026-01-01"), maxPlayers: 10, ownerId: owner.id, eloEnabled: true, rankEnabled: true, balanced: true, ...overrides } });
 }
 
 describe("PUT /api/events/:id/competition", () => {
@@ -177,6 +177,23 @@ describe("GET /api/events/:id/seasons/:seasonId/rank", () => {
       enabled: true,
       youName: null,
     });
+  });
+
+  it("still serves RP, Tier and Place when showCompetitiveData is off (#2228: the explicit-Season exception)", async () => {
+    const event = await seedEvent({ showCompetitiveData: false });
+    expect(event.showCompetitiveData).toBe(false);
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue(null);
+    const player = { name: "Ana", hidden: 6, display: 6, tier: 2, tierName: "Gold", games: 2, provisional: false, seeded: true, place: 1, decidedBy: "rp" };
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [player], edges: [0, 2, 5, 8, 11, 14], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 2, enabled: true });
+
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.players).toEqual([player]);
+    // Event access was still the only gate consulted.
+    expect(mockAuthorize).toHaveBeenCalledTimes(1);
   });
 
   it("404s when the Season has no Rank payload", async () => {

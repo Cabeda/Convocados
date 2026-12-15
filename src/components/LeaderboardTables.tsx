@@ -20,6 +20,7 @@ export interface LeaderboardPayload extends LeaderboardResult {
   scope: LeaderboardScope;
   /** The Season's scoring rule, so full and half rounds are labelled correctly. */
   ruleVersion?: string;
+  /** Detailed player/per-game stats hidden; a Season scope still carries Crew standings (#2228). */
   hidden?: boolean;
 }
 
@@ -250,12 +251,18 @@ export function LeaderboardTables({ data, loading, selectedScopeId, seasonOption
   const [tab, setTab] = useState(0);
   if (loading && !data) return <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><Typography color="text.secondary">{t("loading")}</Typography></Paper>;
   if (!data) return null;
-  if (data.hidden) return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
+  // Detailed stats hidden (#2228): event-wide standings are hidden outright,
+  // but an explicitly enabled Season's Crew standings stay visible — render
+  // the Crew surface only, above the (also visible) Season Rank table.
+  if (data.hidden && (data.scope.type !== "season" || !showCrews)) {
+    return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
+  }
+  const effectiveShowPlayers = showPlayers && !data.hidden;
 
   const scopeLabel = data.scope.type === "season" ? data.scope.name ?? t("season") : t("allGames");
   const availableSeasonOptions = seasonOptions.filter((season) => season.status !== "cancelled");
-  const bothTabs = showPlayers && showCrews;
-  const playerTabActive = showPlayers && (!bothTabs || tab === 0);
+  const bothTabs = effectiveShowPlayers && showCrews;
+  const playerTabActive = effectiveShowPlayers && (!bothTabs || tab === 0);
   const crewTabActive = showCrews && (!bothTabs || tab === 1);
   return (
     <Stack spacing={2}>

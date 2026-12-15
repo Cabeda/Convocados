@@ -24,13 +24,13 @@ function season(status: string, crewPoints: number, hidden = false) {
 
 const rank = { seasonId: "season-1", players: [], edges: [0, 3, 6, 10, 14, 18], expectedGames: 10, maxPoints: 30, anchor: 0, gamesCount: 1, enabled: true, youName: null };
 
-function route(status: string) {
+function route(status: string, hidden = false) {
   let crewPoints = 3;
   vi.mocked(fetch).mockImplementation((input) => {
     const url = String(input);
     if (url.endsWith("/rank")) return Promise.resolve(json(rank));
     if (url.includes("crew-proposals")) return Promise.resolve(json({ canPropose: false, canReview: false, candidates: [], proposals: [] }));
-    return Promise.resolve(json(season(status, crewPoints)));
+    return Promise.resolve(json(season(status, crewPoints, hidden)));
   });
   return { bump: () => { crewPoints = 7; } };
 }
@@ -63,6 +63,14 @@ describe("SeasonPage — live standings", () => {
     // The page stays put while it refreshes; only the numbers move.
     expect(screen.getByRole("heading", { name: "September Season" })).toBeInTheDocument();
     expect(screen.getByText("7")).toBeInTheDocument();
+  });
+
+  it("shows Crew standings when detailed stats are hidden in an enabled Season (#2228)", async () => {
+    route("active", true);
+    renderWithTheme(<SeasonPage eventId="event-1" seasonId="season-1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("Brothers")).toBeInTheDocument();
+    expect(screen.queryByText("Competitive standings are hidden for this event.")).not.toBeInTheDocument();
   });
 
   it("does not poll a completed Season: nothing about it can change", async () => {
