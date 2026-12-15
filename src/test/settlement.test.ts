@@ -1667,7 +1667,7 @@ describe("getWrapUpGameSettlement", () => {
   });
 });
 
-describe("isGameParticipant + participant settlement authorization", () => {
+describe("game involvement + settlement authorization (payer/owner only)", () => {
   it("is true for a player on the game and false for a stranger", async () => {
     const { event, game } = await seedEvent({ cost: 60 });
     await linkUser("Ana", "user-ana");
@@ -1689,7 +1689,26 @@ describe("isGameParticipant + participant settlement authorization", () => {
     expect(await isGameParticipant(event.id, game.id, "user-ana")).toBe(true);
   });
 
-  it("lets a game participant settle and revert a share", async () => {
+  const receivedCount = (eventId: string, gameId: string) =>
+    prisma.walletTransaction.count({ where: { eventId, eventInstanceId: gameId, reason: "payment_received" } });
+  const paymentRow = (gameId: string, eventPlayerId: string) =>
+    prisma.gamePayment.findUniqueOrThrow({ where: { gameId_eventPlayerId: { gameId, eventPlayerId } } });
+
+  it("rejects a non-payer participant settling their own share (self-settle would clear their own balance)", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    await linkUser("Ana", "user-ana");
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: false, isAdmin: false, session: null });
+    mockGetSession.mockResolvedValue({ user: { id: "user-ana", name: "Ana" } });
+
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    const res = await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: ana.id }, "PUT"));
+    expect(res.status).toBe(403);
+    expect((await paymentRow(game.id, ana.id)).status).toBe("pending");
+    expect(await receivedCount(event.id, game.id)).toBe(0);
+  });
+
+  it("rejects a non-payer participant settling another debtor's share", async () => {
     const { event, game } = await seedEvent({ cost: 60 });
     await syncGamePayments(game.id, event.id);
     await linkUser("Ana", "user-ana");
@@ -1697,19 +1716,87 @@ describe("isGameParticipant + participant settlement authorization", () => {
     mockGetSession.mockResolvedValue({ user: { id: "user-ana", name: "Ana" } });
 
     const bruno = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Bruno" } });
+    const res = await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: bruno.id }, "PUT"));
+    expect(res.status).toBe(403);
+    expect((await paymentRow(game.id, bruno.id)).status).toBe("pending");
+    expect(await receivedCount(event.id, game.id)).toBe(0);
+  });
+
+  it("lets the game's payer settle and revert a debtor's share", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Ana", "user-ana");
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: false, isAdmin: false, session: null });
+    mockGetSession.mockResolvedValue({ user: { id: "user-ana", name: "Ana" } });
+
+    const bruno = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Bruno" } });
     const put = await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: bruno.id }, "PUT"));
     expect(put.status).toBe(200);
-    let row = await prisma.gamePayment.findUniqueOrThrow({
-      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: bruno.id } },
-    });
+    let row = await paymentRow(game.id, bruno.id);
     expect(row.status).toBe("paid");
+    expect(row.markedBy).toBe("user-ana");
+    expect(await receivedCount(event.id, game.id)).toBe(1);
 
     const del = await unsettle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: bruno.id }, "DELETE"));
     expect(del.status).toBe(200);
-    row = await prisma.gamePayment.findUniqueOrThrow({
-      where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: bruno.id } },
-    });
+    row = await paymentRow(game.id, bruno.id);
     expect(row.status).toBe("pending");
+    expect(await receivedCount(event.id, game.id)).toBe(0);
+  });
+
+  it("refuses a non-payer participant reverting a settled share", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await linkUser("Ana", "user-ana");
+    await linkUser("Carla", "user-carla");
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: false, isAdmin: false, session: null });
+    mockGetSession.mockResolvedValue({ user: { id: "user-ana", name: "Ana" } });
+
+    const bruno = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Bruno" } });
+    expect((await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: bruno.id }, "PUT"))).status).toBe(200);
+    expect(await receivedCount(event.id, game.id)).toBe(1);
+
+    mockGetSession.mockResolvedValue({ user: { id: "user-carla", name: "Carla" } });
+    const res = await unsettle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: bruno.id }, "DELETE"));
+    expect(res.status).toBe(403);
+    expect((await paymentRow(game.id, bruno.id)).status).toBe("paid");
+    expect(await receivedCount(event.id, game.id)).toBe(1);
+  });
+
+  it("refuses a payer who stood down from collecting", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    await setPaymentConfig(event.id, game.id, { mode: "tracked", payerEventPlayerId: ana.id });
+    await prisma.game.update({ where: { id: game.id }, data: { payerStoodDownAt: new Date() } });
+    await linkUser("Ana", "user-ana");
+    vi.mocked(checkOwnership).mockResolvedValue({ isOwner: false, isAdmin: false, session: null });
+    mockGetSession.mockResolvedValue({ user: { id: "user-ana", name: "Ana" } });
+
+    const bruno = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Bruno" } });
+    const res = await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: bruno.id }, "PUT"));
+    expect(res.status).toBe(403);
+    expect((await paymentRow(game.id, bruno.id)).status).toBe("pending");
+    expect(await receivedCount(event.id, game.id)).toBe(0);
+  });
+
+  it("still lets the owner settle and revert a debtor's share", async () => {
+    const { event, game } = await seedEvent({ cost: 60 });
+    await syncGamePayments(game.id, event.id);
+    mockGetSession.mockResolvedValue({ user: { id: "owner-settlement", name: "Owner" } });
+
+    const ana = await prisma.eventPlayer.findFirstOrThrow({ where: { name: "Ana" } });
+    expect((await settle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: ana.id }, "PUT"))).status).toBe(200);
+    expect((await paymentRow(game.id, ana.id)).status).toBe("paid");
+    expect(await receivedCount(event.id, game.id)).toBe(1);
+
+    expect((await unsettle(ctx({ id: event.id }, { gameId: game.id, eventPlayerId: ana.id }, "DELETE"))).status).toBe(200);
+    expect((await paymentRow(game.id, ana.id)).status).toBe("pending");
+    expect(await receivedCount(event.id, game.id)).toBe(0);
   });
 
   it("rejects a logged-in non-participant", async () => {

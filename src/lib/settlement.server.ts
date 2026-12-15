@@ -249,8 +249,9 @@ export async function isEventParticipant(eventId: string, userId: string): Promi
 
 /**
  * Whether a user took part in a specific game — an active participant or the
- * game's player-payer. Used to authorize settling a share from the history /
- * game-detail page, matching what the card lets a participant edit.
+ * game's player-payer. Describes involvement only: it is NOT sufficient to
+ * settle a share. `paid` clears the balance, so settlement requires the
+ * game's payer (`isGamePayer`) or owner/admin — see ADR 0006.
  */
 export async function isGameParticipant(eventId: string, gameId: string, userId: string): Promise<boolean> {
   if (!userId) return false;
@@ -271,8 +272,9 @@ export async function isGameParticipant(eventId: string, gameId: string, userId:
 
 /**
  * Whether a user is the game's player-payer. Unlike `isGameParticipant`, this is
- * only true for the payer: an ordinary participant may settle their own share,
- * but may not revert the whole game's payments.
+ * only true for the payer: an ordinary participant may self-report their own
+ * share as `sent`, but may not settle or revert any share — only the payer (or
+ * owner/admin at the route) confirms receipt by marking `paid`.
  */
 export async function isGamePayer(eventId: string, gameId: string, userId: string): Promise<boolean> {
   if (!userId) return false;
@@ -1011,7 +1013,7 @@ export async function setPaymentConfig(
 }
 // ─── Settle actions ─────────────────────────────────────────────────────────
 
-/** Mark one share paid (owner/admin). Dual-writes the ledger credit. */
+/** Mark one share paid (owner/admin or the game's payer; the route authorizes). Dual-writes the ledger credit. */
 export async function settleShare(
   eventId: string,
   gameId: string,

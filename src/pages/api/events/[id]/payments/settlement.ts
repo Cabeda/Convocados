@@ -4,7 +4,7 @@ import { getSession, checkEventAdmin } from "../../../../../lib/auth.helpers.ser
 import { checkAccess } from "../../../../../lib/eventAccess";
 import { authorizeEventMutation } from "../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
-import { getSettlementSummary, settleShare, unsettleShare, isEventParticipant, isGameParticipant } from "../../../../../lib/settlement.server";
+import { getSettlementSummary, settleShare, unsettleShare, isEventParticipant, isGamePayer } from "../../../../../lib/settlement.server";
 
 /**
  * GET  /api/events/[id]/payments/settlement — people-first settlement summary.
@@ -13,9 +13,9 @@ import { getSettlementSummary, settleShare, unsettleShare, isEventParticipant, i
  *      there they see every row, so they can settle each share. Owner/admin, event player, or the holder
  *      of an ownerless unlisted Event's link required — the link holder reads the
  *      payers-only view, never the manager view.
- * PUT  /api/events/[id]/payments/settlement — settle one share (owner/admin).
+ * PUT  /api/events/[id]/payments/settlement — settle one share (owner/admin or the game's payer).
  *      Body: { gameId, eventPlayerId }
- * DELETE /api/events/[id]/payments/settlement — revert a settled share (owner/admin).
+ * DELETE /api/events/[id]/payments/settlement — revert a settled share (owner/admin or the game's payer).
  *      Body: { gameId, eventPlayerId }
  */
 export const GET: APIRoute = async ({ params, request }) => {
@@ -103,10 +103,12 @@ export const PUT: APIRoute = async ({ params, request }) => {
   }
 
   const authz = await authorizeEventMutation(request, event, session);
-  // Owner/admin (and the ownerless-open link) manage any game; a participant may
-  // settle within their own game.
+  // Owner/admin (and the ownerless-open link) manage any game; the game's payer
+  // may settle within their own game. An ordinary participant may not: `paid`
+  // clears the balance and writes the ledger credit, so it is the payer's (or a
+  // manager's) confirmation of receipt — never the debtor's own word (ADR 0006).
   if (!authz.allowed) {
-    if (!session?.user || !(await isGameParticipant(eventId, gameId, session.user.id))) {
+    if (!session?.user || !(await isGamePayer(eventId, gameId, session.user.id))) {
       return Response.json({ error: "Only the event owner can do this." }, { status: 403 });
     }
   }
@@ -145,10 +147,11 @@ export const DELETE: APIRoute = async ({ params, request }) => {
 
   const session = await getSession(request);
   const authz = await authorizeEventMutation(request, event, session);
-  // Owner/admin (and the ownerless-open link) manage any game; a participant may
-  // revert within their own game.
+  // Owner/admin (and the ownerless-open link) manage any game; the game's payer
+  // may revert within their own game. An ordinary participant may not resurrect
+  // another player's debt (see PUT above).
   if (!authz.allowed) {
-    if (!session?.user || !(await isGameParticipant(eventId, gameId, session.user.id))) {
+    if (!session?.user || !(await isGamePayer(eventId, gameId, session.user.id))) {
       return Response.json({ error: "Only the event owner can do this." }, { status: 403 });
     }
   }
