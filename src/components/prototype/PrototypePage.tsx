@@ -1,6 +1,6 @@
 import "@fontsource/barlow-condensed/latin-600.css";
 import "@fontsource/barlow-condensed/latin-700.css";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Avatar, Box, Button, ButtonBase, Chip, Container, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, IconButton, Paper, Stack, TextField, Tooltip, Typography, alpha, useTheme,
@@ -42,6 +42,7 @@ interface Group {
   record: string;
   balance: string;
   inviteUrl: string;
+  templateKey?: string;
 }
 
 interface Charge {
@@ -57,6 +58,7 @@ interface Charge {
 }
 
 interface SheetTemplate {
+  templateKey: string;
   name: string;
   sport: string;
   slot: string;
@@ -104,6 +106,8 @@ const SCENES: { id: Scene; label: string; shortLabel: string; title: string; sub
   },
 ];
 
+const INVITE_FACES = ["Marta", "João", "Sam", "Alex", "Rui", "Inês", "Tomás"];
+
 const FIRST_GROUP: Group = {
   id: "tuesday-5s",
   name: "Tuesday 5-a-side",
@@ -116,13 +120,15 @@ const FIRST_GROUP: Group = {
   joined: 7,
   maxPlayers: 10,
   status: "in",
-  faces: ["Marta", "João", "Sam", "Alex", "Rui", "Inês", "Sofia"],
+  faces: INVITE_FACES,
   record: "W2 · D1",
   balance: `You owe ${money(5)}`,
   inviteUrl: inviteUrlFor("Tuesday 5-a-side"),
+  templateKey: "tuesday-5s",
 };
 
 const THURSDAY_TEMPLATE: SheetTemplate = {
+  templateKey: "thursday-padel",
   name: "Thursday Padel",
   sport: "Padel",
   slot: "Thu · 20:00",
@@ -135,6 +141,7 @@ const THURSDAY_TEMPLATE: SheetTemplate = {
 };
 
 const SUNDAY_TEMPLATE: SheetTemplate = {
+  templateKey: "sunday-football",
   name: "Sunday Football",
   sport: "Football 7v7",
   slot: "Sun · 11:00",
@@ -166,7 +173,7 @@ const FIRST_CHARGES: Charge[] = [
     group: "Tuesday 5-a-side",
     note: "Pitch split · Tue 9 Dec",
     handleLabel: "MB WAY",
-    handleValue: "933 456 789",
+    handleValue: "911 111 111",
     settled: false,
   },
 ];
@@ -224,6 +231,7 @@ function groupFromTemplate(template: SheetTemplate, index: number): Group {
     record: "New sheet",
     balance: template.cost ? `${money(Number.parseFloat(template.cost) || 0)} each` : "",
     inviteUrl: inviteUrlFor(template.name),
+    templateKey: template.templateKey,
   };
 }
 
@@ -251,7 +259,7 @@ function Stamp({ children, tone = "neutral" }: { children: React.ReactNode; tone
   );
 }
 
-function Sheet({ children, sx, ...rest }: { children: React.ReactNode; sx?: object; "aria-label"?: string }) {
+function Sheet({ children, sx, ...rest }: { children: React.ReactNode; sx?: object; "aria-label"?: string; "data-testid"?: string }) {
   return (
     <Paper
       elevation={0}
@@ -379,7 +387,10 @@ function InviteScene({ status, onChangeStatus, onContinue }: { status: InviteSta
                   <Box><Stamp tone="green">You&apos;re in</Stamp></Box>
                   <Typography sx={typo.fine} color="text.secondary">Your name is on the sheet. We&apos;ll nudge you the morning of the game.</Typography>
                 </Box>
-                <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onContinue}>Continue to your week</Button>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", sm: "auto" } }}>
+                  <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onContinue}>Continue to your week</Button>
+                  <Button onClick={() => onChangeStatus("out")}>Can&apos;t make it after all</Button>
+                </Stack>
               </Box>
             )}
             {status === "out" && (
@@ -475,8 +486,9 @@ function TeamColumns({ group }: { group: Group }) {
       </Box>
     );
   }
-  const reds = ["Marta", "João", "Sofia", "Inês"];
-  const blues = ["Alex", "Rui", "Sam"];
+  const split = Math.ceil(group.faces.length / 2);
+  const reds = group.faces.slice(0, split);
+  const blues = group.faces.slice(split);
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2 }}>
       <Box>
@@ -518,7 +530,8 @@ function HomeScene({
   onOpenMatch: () => void;
 }) {
   const selected = groups.find((group) => group.id === selectedId) ?? groups[0];
-  const nextTemplate = groups.length === 1 ? THURSDAY_TEMPLATE : SUNDAY_TEMPLATE;
+  const hasThursday = groups.some((group) => group.templateKey === THURSDAY_TEMPLATE.templateKey);
+  const nextTemplate = hasThursday ? SUNDAY_TEMPLATE : THURSDAY_TEMPLATE;
   const pendingCharge = charges.filter((charge) => !charge.settled);
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1.55fr) minmax(280px, 1fr)" }, gap: 3, alignItems: "start" }}>
@@ -532,7 +545,7 @@ function HomeScene({
             <GhostGroupCard template={nextTemplate} onClick={() => onOpenCreator(nextTemplate)} />
           </Box>
         </Box>
-        <Sheet>
+        <Sheet data-testid="selected-sheet">
           <Box sx={{ p: { xs: 2.25, sm: 2.75 }, display: "grid", gap: 2 }}>
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1.5, flexWrap: "wrap" }}>
               <Box>
@@ -646,7 +659,7 @@ function MatchScene({
 }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [summaryCopy, setSummaryCopy] = useState<"idle" | "copied" | "failed">("idle");
-  const hasThursday = groups.some((group) => group.name === THURSDAY_TEMPLATE.name);
+  const hasThursday = groups.some((group) => group.templateKey === THURSDAY_TEMPLATE.templateKey);
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1.55fr) minmax(280px, 1fr)" }, gap: 3, alignItems: "start" }}>
       <Box sx={{ display: "grid", gap: 2.5 }}>
@@ -777,7 +790,7 @@ function MoneyScene({
           {charges.map((charge) => {
             const accent = charge.settled ? "divider" : charge.kind === "owe" ? "error.main" : "primary.main";
             return (
-              <Sheet key={charge.id} sx={{ borderLeft: "4px solid", borderLeftColor: accent }}>
+              <Sheet key={charge.id} data-testid={`charge-${charge.id}`} sx={{ borderLeft: "4px solid", borderLeftColor: accent }}>
                 <Box sx={{ p: 2.25, display: "grid", gap: 1.25 }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, flexWrap: "wrap" }}>
                     <Avatar sx={{ width: 36, height: 36, bgcolor: avatarColor(charge.name), color: "#fff", fontWeight: 700 }}>{initials(charge.name)}</Avatar>
@@ -786,7 +799,9 @@ function MoneyScene({
                         {charge.kind === "owe" ? `You owe ${charge.name} ${money(charge.amount)}` : `${charge.name} owes you ${money(charge.amount)}`}
                       </Typography>
                       <Typography sx={typo.fine} color="text.secondary">{charge.note} · {charge.group}</Typography>
-                      <Typography sx={typo.fine} color="text.secondary">{charge.handleLabel} · {charge.handleValue}</Typography>
+                      <Typography sx={typo.fine} color="text.secondary">
+                        {charge.handleLabel} · {charge.handleValue}{charge.kind === "owed" ? " · your handle" : ""}
+                      </Typography>
                     </Box>
                     <Stamp tone={charge.settled ? "green" : charge.kind === "owe" ? "clay" : "green"}>
                       {charge.settled ? "Settled" : charge.kind === "owe" ? "To pay" : "To receive"}
@@ -799,7 +814,7 @@ function MoneyScene({
                           {charge.kind === "owe" ? "Mark as paid" : "Mark as received"}
                         </Button>
                         <Button variant="outlined" size="small" startIcon={<ContentCopyIcon />} onClick={() => onCopyHandle(charge)}>
-                          Copy {charge.handleLabel}
+                          {charge.kind === "owe" ? `Copy ${charge.handleLabel}` : `Copy my ${charge.handleLabel}`}
                         </Button>
                       </>
                     ) : (
@@ -874,12 +889,12 @@ function CreateGroupDialog({
                 Same setup, different crew. We pre-filled the useful bits — change anything.
               </Typography>
               <TextField label="Group name" size="small" value={fields.name} onChange={(event) => update("name", event.target.value)} autoFocus fullWidth />
-              <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1.5 }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5 }}>
                 <TextField label="Sport" size="small" value={fields.sport} onChange={(event) => update("sport", event.target.value)} />
                 <TextField label="Usual slot" size="small" value={fields.slot} onChange={(event) => update("slot", event.target.value)} />
               </Box>
               <TextField label="Venue" size="small" value={fields.venue} onChange={(event) => update("venue", event.target.value)} fullWidth />
-              <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1.5 }}>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5 }}>
                 <TextField label="Players" size="small" value={fields.players} onChange={(event) => update("players", event.target.value)} />
                 <TextField label="Cost each" size="small" value={fields.cost} onChange={(event) => update("cost", event.target.value)} />
               </Box>
@@ -934,8 +949,21 @@ function PrototypeExperience() {
   const [charges, setCharges] = useState<Charge[]>(FIRST_CHARGES);
   const [creator, setCreator] = useState<CreatorState | null>(null);
   const [notice, setNotice] = useState("");
+  const noticeGenerationRef = useRef(0);
+
+  const changeInviteStatus = (next: InviteState) => {
+    setInviteStatus(next);
+    setGroups((previous) => previous.map((group) => group.id === FIRST_GROUP.id
+      ? {
+          ...group,
+          joined: next === "in" ? 8 : 7,
+          faces: next === "in" ? ["Marta", "João", "Sam", "Sofia", "Alex", "Rui", "Inês", "Tomás"] : INVITE_FACES,
+        }
+      : group));
+  };
 
   const reset = () => {
+    noticeGenerationRef.current += 1;
     setScene("invite");
     setInviteStatus("open");
     setGroups([FIRST_GROUP]);
@@ -957,13 +985,17 @@ function PrototypeExperience() {
   };
 
   const copyInvite = (group: Group) => {
+    const generation = ++noticeGenerationRef.current;
     void copyText(group.inviteUrl).then((ok) => {
+      if (noticeGenerationRef.current !== generation) return;
       setNotice(ok ? `Invite link for ${group.name} copied` : `Clipboard blocked — copy this link manually: ${group.inviteUrl}`);
     });
   };
 
   const copyHandle = (charge: Charge) => {
+    const generation = ++noticeGenerationRef.current;
     void copyText(charge.handleValue).then((ok) => {
+      if (noticeGenerationRef.current !== generation) return;
       setNotice(ok ? `${charge.handleLabel} details copied` : `Clipboard blocked — copy this ${charge.handleLabel} number manually: ${charge.handleValue}`);
     });
   };
@@ -1006,7 +1038,7 @@ function PrototypeExperience() {
               aria-controls="story-panel"
               variant={scene === item.id ? "contained" : "text"}
               size="small"
-              onClick={() => { setScene(item.id); setNotice(""); }}
+              onClick={() => { noticeGenerationRef.current += 1; setScene(item.id); setNotice(""); }}
               sx={{ flexShrink: 0 }}
             >
               {item.label}
@@ -1034,7 +1066,7 @@ function PrototypeExperience() {
           {scene === "invite" && (
             <InviteScene
               status={inviteStatus}
-              onChangeStatus={setInviteStatus}
+              onChangeStatus={changeInviteStatus}
               onContinue={() => setScene("home")}
             />
           )}

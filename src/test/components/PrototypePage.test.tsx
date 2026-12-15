@@ -36,6 +36,8 @@ describe("multi-group interactive prototype", () => {
 
     expect(screen.getByRole("heading", { name: "Your groups" })).toBeVisible();
     expect(screen.getByText("1 sheet on your shelf")).toBeVisible();
+    expect(screen.getByText("8 of 10 in")).toBeVisible();
+    expect(screen.getAllByText("Tomás").length).toBeGreaterThan(0);
   });
 
   it("starts Thursday Padel from the pre-filled ghost card, shares the same invite link as the sheet, and adds it to the week", async () => {
@@ -50,26 +52,39 @@ describe("multi-group interactive prototype", () => {
     expect(within(dialog).getByLabelText("Group name")).toHaveValue("Thursday Padel");
     expect(within(dialog).getByLabelText("Venue")).toHaveValue("Clube Norte");
 
+    fireEvent.change(within(dialog).getByLabelText("Group name"), { target: { value: "Thursday Padel Club" } });
+    fireEvent.change(within(dialog).getByLabelText("Venue"), { target: { value: "Clube Atlântico" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Start the sheet" }));
     expect(within(dialog).getByText("Sheet started.")).toBeVisible();
-    expect(within(dialog).getByText("https://convocados.app/invite/thursday-padel")).toBeVisible();
+    expect(within(dialog).getByText("https://convocados.app/invite/thursday-padel-club")).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Copy invite link" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://convocados.app/invite/thursday-padel"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://convocados.app/invite/thursday-padel-club"));
     expect(within(dialog).getByRole("status")).toHaveTextContent("Invite link copied.");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "See it on your week" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText("2 sheets on your shelf")).toBeVisible();
-    expect(screen.getAllByText("Thursday Padel").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Thursday Padel Club").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Clube Atlântico · 20:00/).length).toBeGreaterThan(0);
 
+    const selectedSheet = screen.getByTestId("selected-sheet");
     writeText.mockClear();
-    fireEvent.click(screen.getAllByRole("button", { name: "Copy invite link" })[0]);
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://convocados.app/invite/thursday-padel"));
+    fireEvent.click(within(selectedSheet).getByRole("button", { name: "Copy invite link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://convocados.app/invite/thursday-padel-club"));
+
+    const openSheet = screen.getByRole("button", { name: "Open sheet" });
+    fireEvent.click(openSheet);
+    await waitFor(() => expect(within(selectedSheet).getAllByText("Tuesday 5-a-side").length).toBeGreaterThan(0));
+    expect(within(selectedSheet).getByText("Reds · You're here")).toBeVisible();
+    writeText.mockClear();
+    fireEvent.click(within(selectedSheet).getByRole("button", { name: "Copy invite link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://convocados.app/invite/tuesday-5-a-side"));
 
     expect(screen.getByText(/Sunday Football with other friends/i)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /Another group/i }));
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent(/Start Sunday Football's sheet/));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("tab", { name: "3 · After the match" }));
     expect(screen.getByRole("heading", { name: "Thursday Padel is already on your week." })).toBeVisible();
@@ -107,19 +122,31 @@ describe("multi-group interactive prototype", () => {
     renderWithTheme(<PrototypePage />);
     fireEvent.click(screen.getByRole("tab", { name: "4 · Settle up" }));
 
+    const marta = screen.getByTestId("charge-marta-tuesday");
+    const joao = screen.getByTestId("charge-joao-tuesday");
     expect(screen.getByText(/€5 in · €5 out/)).toBeVisible();
-    fireEvent.click(screen.getAllByRole("button", { name: "Copy MB WAY" })[0]);
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("912 345 678"));
+
+    fireEvent.click(within(marta).getByRole("button", { name: "Copy MB WAY" }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("912 345 678"));
+    writeText.mockClear();
+    fireEvent.click(within(joao).getByRole("button", { name: "Copy my MB WAY" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("911 111 111"));
     expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining("MB WAY"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark as paid" }));
+    fireEvent.click(within(marta).getByRole("button", { name: "Mark as paid" }));
     expect(screen.getByText("€5 to receive")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Mark as received" }));
+    fireEvent.click(within(joao).getByRole("button", { name: "Mark as received" }));
     expect(screen.getByRole("heading", { name: "All square." })).toBeVisible();
     expect(screen.getAllByText("Settled")).toHaveLength(2);
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Undo" })[0]);
+    fireEvent.click(within(marta).getByRole("button", { name: "Undo" }));
+    expect(within(marta).getByText("To pay")).toBeVisible();
+    expect(within(joao).getByText("Settled")).toBeVisible();
     expect(screen.getByText("€5 to pay")).toBeVisible();
+
+    fireEvent.click(within(joao).getByRole("button", { name: "Undo" }));
+    expect(within(joao).getByText("To receive")).toBeVisible();
+    expect(screen.getByText(/€5 in · €5 out/)).toBeVisible();
   });
 
   it("does not claim a copy succeeded when the clipboard rejects, and shows the value manually", async () => {
@@ -170,7 +197,7 @@ describe("multi-group interactive prototype", () => {
     fireEvent.click(screen.getByRole("tab", { name: "4 · Settle up" }));
     fireEvent.click(screen.getByRole("button", { name: "Mark as paid" }));
     expect(screen.getByText("Settled")).toBeVisible();
-    fireEvent.click(screen.getAllByRole("button", { name: "Copy MB WAY" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Copy my MB WAY" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("MB WAY details copied"));
 
     fireEvent.click(screen.getByRole("button", { name: "Reset demo" }));
