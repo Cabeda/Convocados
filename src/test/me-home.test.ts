@@ -122,9 +122,18 @@ describe("GET /api/me/home", () => {
     await prisma.eventAdmin.create({ data: { eventId: admin.id, userId: user.id } });
     const res = await GET(ctx());
     const body = await res.json();
-    const titles = body.upNext.map((g: { title: string }) => g.title);
-    expect(titles).toContain("Playing");
-    expect(titles).toContain("Adminning");
+    const byTitle = new Map(body.upNext.map((g: { title: string; relation: string }) => [g.title, g]));
+    expect(byTitle.get("Playing")).toMatchObject({ relation: "player" });
+    expect(byTitle.get("Adminning")).toMatchObject({ relation: "admin" });
+  });
+
+  it("returns organizer relation for owned upcoming events", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    await seedEvent({ title: "My Owned", ownerId: user.id });
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext.find((g: { title: string }) => g.title === "My Owned")).toMatchObject({ relation: "organizer" });
   });
 
   it("excludes past events and events the user is not involved in", async () => {

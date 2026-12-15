@@ -55,6 +55,7 @@ interface UpNextGame {
   isRecurring: boolean;
   recurrenceRule?: string | null;
   status: string;
+  relation?: "organizer" | "admin" | "player";
 }
 
 interface DiscoverGame {
@@ -485,7 +486,7 @@ export default function HomePage() {
     const adminIds = new Set((games?.admin ?? []).map((game) => game.id));
     const byId = new Map<string, {
       id: string; title: string; location: string; dateTime: string; timezone?: string;
-      sport: string; maxPlayers: number; playerCount: number; relation: Relation;
+      sport: string; maxPlayers: number; playerCount: number; relation: Relation; status?: string;
     }>();
     const add = (game: GameSummary | UpNextGame, relation: Relation) => {
       if (byId.has(game.id)) return;
@@ -499,10 +500,11 @@ export default function HomePage() {
         maxPlayers: game.maxPlayers,
         playerCount: game.playerCount,
         relation,
+        status: "status" in game ? game.status : undefined,
       });
     };
     for (const game of upNext) {
-      add(game, ownedIds.has(game.id) ? "organizer" : adminIds.has(game.id) ? "admin" : "player");
+      add(game, game.relation ?? (ownedIds.has(game.id) ? "organizer" : adminIds.has(game.id) ? "admin" : "player"));
     }
     const addUpcoming = (items: GameSummary[], relation: Relation) => {
       for (const game of items) {
@@ -562,9 +564,12 @@ export default function HomePage() {
                           variant="outlined"
                         />
                       </Box>
-                      <Typography variant="body2" color="text.secondary">
-                        {formatKickoff(new Date(game.dateTime), locale, game.timezone ?? "UTC")}
-                      </Typography>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography variant="body2" color="text.secondary">
+                          {formatKickoff(new Date(game.dateTime), locale, game.timezone ?? "UTC")}
+                        </Typography>
+                        {game.status === "in_progress" && <Chip label={t("liveNow")} size="small" color="error" />}
+                      </Box>
                       <Typography variant="body2" color="text.secondary">{game.location || t("noLocationSet")}</Typography>
                       <Typography variant="caption" color="text.secondary">
                         {t(getSportPreset(game.sport).labelKey as Parameters<typeof t>[0])} · {game.playerCount}/{game.maxPlayers}

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { GET as getFeatureFlags } from "~/pages/api/feature-flags";
 import { featureFlags } from "~/lib/featureFlags";
@@ -31,5 +32,13 @@ describe("feature flags", () => {
     await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
     process.env.FEATURE_PLAYER_HOME = "false";
     await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
+  });
+
+  it("parses the production fly.toml env to the enabled flag", () => {
+    const fly = readFileSync("fly.toml", "utf8");
+    const match = /^\s*FEATURE_PLAYER_HOME\s*=\s*"([^"]+)"/m.exec(fly);
+    expect(match).not.toBeNull();
+    expect(featureFlags({ FEATURE_PLAYER_HOME: match?.[1] }).playerHome).toBe(true);
+    expect(readFileSync("src/pages/api/feature-flags.ts", "utf8")).not.toContain("prerender");
   });
 });

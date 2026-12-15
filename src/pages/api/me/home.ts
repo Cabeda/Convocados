@@ -32,6 +32,8 @@ const upNextSelect = {
   isRecurring: true,
   recurrenceRule: true,
   currentGameId: true,
+  ownerId: true,
+  admins: { select: { userId: true } },
 } as const;
 
 interface UpNextEvent {
@@ -46,6 +48,7 @@ interface UpNextEvent {
   isRecurring: boolean;
   recurrenceRule: string | null;
   status: string;
+  relation: "organizer" | "admin" | "player";
 }
 
 export const GET: APIRoute = async ({ request }) => {
@@ -138,6 +141,7 @@ export const GET: APIRoute = async ({ request }) => {
       isRecurring: row.isRecurring,
       recurrenceRule: row.recurrenceRule,
       status: phase,
+      relation: row.ownerId === userId ? "organizer" : row.admins.some((admin) => admin.userId === userId) ? "admin" : "player",
     })),
   );
 

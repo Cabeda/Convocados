@@ -398,8 +398,62 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     renderWithTheme(<HomePage />);
 
     await waitFor(() => expect(screen.getByText("Your groups")).toBeInTheDocument());
+    expect(screen.queryByText("No upcoming games yet.")).not.toBeInTheDocument();
+    expect(screen.getByText("Manage my games")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
     expect(screen.getByRole("dialog")).toBeVisible();
     expect(screen.queryByText("Same setup, different crew. We pre-filled what we know — change anything.")).not.toBeInTheDocument();
+  });
+
+  it("pre-fills from a joined-only upcoming group and shows Live now", async () => {
+    const joined = {
+      ...upNext[0],
+      id: "evt-joined-only",
+      title: "Joined Crew",
+      location: "Joined Venue",
+      dateTime: new Date(now + 2 * DAY).toISOString(),
+      sport: "padel",
+      maxPlayers: 6,
+      status: "in_progress",
+      relation: "player" as const,
+    };
+    buildFetch(
+      { ...homePayload, upNext: [joined], discover: [], actions: [], suggestAddGames: false },
+      { playerHome: true },
+      { ...gamesPayload, owned: [], admin: [], followed: [] },
+    );
+    renderWithTheme(<HomePage />);
+
+    await waitFor(() => expect(screen.getByTestId("group-card-evt-joined-only")).toBeInTheDocument());
+    const card = screen.getByTestId("group-card-evt-joined-only");
+    expect(within(card).getByText("You're in")).toBeInTheDocument();
+    expect(within(card).getByText("Live now")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
+    expect(screen.getByText("Same setup, different crew. We pre-filled what we know — change anything.")).toBeVisible();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(6);
+    expect(within(dialog).getByLabelText(/Location/i)).toHaveValue("Joined Venue");
+    expect(within(dialog).getAllByText(/Padel/).length).toBeGreaterThan(0);
+  });
+
+  it("uses the upNext relation when the paginated owned list omits the event", async () => {
+    const ownedBeyondPage = {
+      ...upNext[1],
+      id: "evt-owned-beyond",
+      title: "Owned Beyond Page",
+      dateTime: new Date(now + DAY).toISOString(),
+      relation: "organizer" as const,
+    };
+    buildFetch(
+      { ...homePayload, upNext: [ownedBeyondPage], discover: [], actions: [], suggestAddGames: false },
+      { playerHome: true },
+      { ...gamesPayload, owned: [], admin: [], followed: [] },
+    );
+    renderWithTheme(<HomePage />);
+    await waitFor(() => expect(screen.getByTestId("group-card-evt-owned-beyond")).toBeInTheDocument());
+    const card = screen.getByTestId("group-card-evt-owned-beyond");
+    expect(within(card).getByText("My Games")).toBeInTheDocument();
+    expect(within(card).queryByText("You're in")).not.toBeInTheDocument();
   });
 });
