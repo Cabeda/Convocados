@@ -206,6 +206,26 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("retries a technical hold under a padded custom ready label", () => {
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["custom-ready", "factory:blocked"], envReadyLabel: " custom-ready ",
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["custom-ready", "factory:resume-pending"]);
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:technical-retry:501:"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("refuses --complete without a target before any mutation", () => {
+    const f = fixture();
+    try {
+      expect(() => f.run("", "complete")).toThrow();
+      expect(f.state().issues.map(i => i.labels.map(label => label.name))).toEqual([["needs-human"], ["needs-human"]]);
+    } finally { f.cleanup(); }
+  });
+
   it("recognizes the exact-head merge notice instead of sending repair instructions", () => {
     const f = fixture("stranger", "No decision yet", { notified: false, ownerMerge: {} });
     try {

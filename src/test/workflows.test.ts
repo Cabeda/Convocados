@@ -932,7 +932,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       for (const step of job.steps ?? []) {
         if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {
           if (jobName === "pick") {
-            expect(String(step.env?.FACTORY_DECISION_TARGET ?? ""), "pick step binds the event target").toContain("github.event");
+            expect(step.env?.FACTORY_DECISION_TARGET, "pick step binds the event target").toBe("${{ inputs.issue || github.event.issue.number || github.event.pull_request.number || '' }}");
           } else {
             expect(step.env?.FACTORY_DECISION_TARGET, `${jobName} decisions step binds its matrix target`).toBe("${{ matrix.issue }}");
           }

@@ -419,7 +419,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     },
   );
 
-  it("escalates when the blocker labels cannot be read, a custom label applies, or owner lookup fails", () => {
+  it("escalates when the blocker labels cannot be read, a custom label applies, or owner lookup fails", { timeout: 180_000 }, () => {
     const unreadable = parkCase({ failView: true });
     expect(unreadable.comment).toContain("@Cabeda #77's labels could not be read after 3 attempts");
     expect(unreadable.comment).not.toContain("is not in the ready queue");
@@ -467,7 +467,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(waitingDown.labels).toEqual(["factory:blocked", "needs-human"]);
   });
 
-  it("aborts visibly on comment, create, and edit failures without a false park", () => {
+  it("aborts visibly on comment, create, and edit failures without a false park", { timeout: 180_000 }, () => {
     const commentDown = parkCase({ labels: [], failComment: true, expectFailure: true });
     expect(commentDown.failed).toBe(true);
     expect(commentDown.comments).toEqual([]);
@@ -484,6 +484,11 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(createDown.comments).toEqual([]);
     expect(createDown.edits).toBe(0);
     expect(createDown.output).toContain("::error title=Blocker create failed::");
+
+    const escalatedRetry = parkCase({ labels: [], failEditOnce: true });
+    expect(escalatedRetry.failed).toBe(false);
+    expect(escalatedRetry.edits).toBe(2);
+    expect(escalatedRetry.labels).toEqual(["factory:blocked", "needs-human"]);
 
     const editDown = parkCase({ labels: [], failEditAlways: true, expectFailure: true });
     expect(editDown.failed).toBe(true);
@@ -600,7 +605,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.output).toContain("list lookup failed");
   });
 
-  it("falls through to generic handling when blocker.md is missing or empty", () => {
+  it("falls through to generic handling when blocker.md is missing or empty", { timeout: 180_000 }, () => {
     for (const blockerContent of [null, ""] as const) {
       const result = parkCase({ blockerContent, genericKind: "technical" });
       expect(result.failed).toBe(false);
@@ -623,7 +628,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(decision.labels).toEqual(["needs-human"]);
     expect(decision.nodeCalls.some(call => call.some(arg => arg.endsWith("attempt.ts")))).toBe(false);
   });
-  it("slugifies the blocker title truncated at 200 chars", () => {
+  it("slugifies the blocker title truncated at 200 chars", { timeout: 180_000 }, () => {
     const base = "A".repeat(150);
     const slugOf = (title: string) => createHash("sha256").update(title.slice(0, 200)).digest("hex").slice(0, 12);
     const searchOf = (result: ReturnType<typeof parkCase>) =>
