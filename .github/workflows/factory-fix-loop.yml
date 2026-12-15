@@ -633,8 +633,8 @@ jobs:
                 echo "::warning title=Owner lookup empty::config owner was empty; falling back to the repository owner"
               fi
               mention="${owner:+@$owner }"
-              ready_label="${FACTORY_READY_LABEL:-ready-for-agent}"
-              blocked_label="${FACTORY_BLOCKED_LABEL:-factory:blocked}"
+              ready_label="$(printf '%s' "${FACTORY_READY_LABEL:-ready-for-agent}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              blocked_label="$(printf '%s' "${FACTORY_BLOCKED_LABEL:-factory:blocked}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
               # A blocker the picker can already see drains on its own. Mirror
               # admission.ts: it also skips an Issue carrying a waiting label,
               # even when that Issue is offered (ready), so the park would stall.

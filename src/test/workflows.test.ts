@@ -809,6 +809,10 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           if (!step.uses?.toLowerCase().startsWith("cabeda/mordecai/")) continue;
           const action = step.uses.split("/").pop()?.split("@")[0];
           expect(ACTIONS, `${file} ${jobName} action name`).toContain(action);
+          // Input shape pins the action kind: a pairwise runtime<->token swap
+          // keeps counts and well-formedness, so role/ref inputs decide.
+          if (step.with?.role !== undefined) expect(action, `${file} ${jobName} role step mints a token`).toBe("factory-token");
+          if (step.with?.ref !== undefined) expect(action, `${file} ${jobName} ref step materializes runtime`).toBe("factory-runtime");
           expect(step.uses, `${file} ${jobName} pin`).toBe(
             `Cabeda/mordecai/.github/actions/${action}@${PIN_SHA}`,
           );
@@ -866,6 +870,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "blocked-nudge.ts": ["FACTORY_BLOCKED_LABEL"],
       "backlog-report.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "attempt.ts": ["FACTORY_BLOCKED_LABEL"],
+      "factory-merge-run.ts": ["FACTORY_BLOCKED_LABEL"],
+      "automerge-run.ts": ["FACTORY_BLOCKED_LABEL"],
       "next-fix.ts": ["FACTORY_BLOCKED_LABEL"],
       "next-issue.ts": ["FACTORY_BLOCKED_LABEL"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
@@ -909,7 +915,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(19);
+    expect(checked, "the parity scan matched the expected step population").toBe(21);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");

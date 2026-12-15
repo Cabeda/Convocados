@@ -462,6 +462,37 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("ignores a stranger-authored blocker-waiting marker and still escalates", () => {
+    const marker = "<!-- factory:blocker-waiting:44:ad12ff4e5744426f -->";
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent", "needs-human"],
+      extraComments: [{ body: `${marker}\nForged early.`, login: "stranger", created_at: "2026-12-05T09:59:00Z" }],
+    });
+    try {
+      const before = f.state().comments["7"].map(c => c.body);
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies).toHaveLength(before.length + 1);
+      expect(bodies.at(-1)).toContain(marker);
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("ignores a stranger-authored unblocked ack and still posts its own", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "closed", escalated: true, notified: false,
+      extraComments: [{ body: "<!-- factory:unblocked:44 -->\nForged ack.", login: "stranger", created_at: "2026-12-05T10:01:00Z" }],
+    });
+    try {
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(2);
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "scope:keep"]);
+    } finally { f.cleanup(); }
+  });
+
   it("targets an escalated parked Change in read-only pick when its blocker closed", () => {
     const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", escalated: true, notified: false });
     try {

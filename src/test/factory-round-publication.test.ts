@@ -111,7 +111,7 @@ describe("repair publication follows validated work", () => {
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
-    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string;
+    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string; listLagAfterCreate?: number;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -159,7 +159,15 @@ if (args[0] === "issue" && args[1] === "list") {
     process.exit(1);
   }
   const landed = fs.existsSync(process.env.PARK_CREATED);
-  console.log(landed || fixture.existingBlocker ? "77" : "");
+  if (landed) {
+    let lists = 0;
+    try { lists = Number(fs.readFileSync(process.env.PARK_LISTS_AFTER, "utf8")); } catch {}
+    lists += 1;
+    fs.writeFileSync(process.env.PARK_LISTS_AFTER, String(lists));
+    console.log(lists > fixture.listLagAfterCreate ? "77" : "");
+  } else {
+    console.log(fixture.existingBlocker ? "77" : "");
+  }
 } else if (args[0] === "issue" && args[1] === "create") {
   if (fixture.hangCreate) setTimeout(() => {}, 5000);
   else if (fixture.failCreateAlways) { process.stderr.write("create failed\\n"); process.exit(1); }
@@ -263,7 +271,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
             ROUND_RESULT: "failure",
             PARK_CALLS: calls, PARK_VIEWS: viewCount, PARK_EDITS: path.join(caseDir, "edits.count"),
-            PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"),
+            PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"), PARK_LISTS_AFTER: path.join(caseDir, "lists-after.count"),
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
             ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
@@ -278,6 +286,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               failEditOnce: options.failEditOnce ?? false,
               listFailures: options.listFailures ?? 0,
               failCreateOnceLanded: options.failCreateOnceLanded ?? false,
+              listLagAfterCreate: options.listLagAfterCreate ?? 0,
               hangComment: options.hangComment ?? false,
               hangCreate: options.hangCreate ?? false,
               existingBlocker: options.existingBlocker ?? null,
@@ -472,6 +481,15 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(listRecovered.sleeps).toEqual([["2"]]);
     expect(listRecovered.labels).toEqual(["factory:blocked"]);
 
+    const createLagged = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true, listLagAfterCreate: 1 });
+    expect(createLagged.failed).toBe(false);
+    expect(createLagged.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
+    expect(createLagged.comment).toContain("factory:blocked-by:#77");
+
+    const paddedBlocked = parkCase({ labels: ["ready-for-agent", "custom:blocked"], blockedLabel: " custom:blocked " });
+    expect(paddedBlocked.comment).toContain("waiting on a human (custom:blocked)");
+    expect(paddedBlocked.labels).toEqual(["custom:blocked", "needs-human"]);
+
     const createLanded = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true });
     expect(createLanded.failed).toBe(false);
     expect(createLanded.comment).toContain("factory:blocked-by:#77");
@@ -489,6 +507,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(ownerEmpty.output).toContain("::warning title=Owner lookup empty::");
 
     const waitingHang = parkCase({ labels: ["ready-for-agent"], hangWaiting: true });
+    expect(waitingHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[1] === "node" && timeout.some(arg => arg.includes("waitingOnHumanLabels")))).toBe(true);
     expect(waitingHang.comment).toContain("waiting labels could not be derived");
     expect(waitingHang.labels).toEqual(["factory:blocked", "needs-human"]);
 

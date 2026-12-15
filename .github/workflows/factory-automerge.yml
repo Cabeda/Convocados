@@ -100,5 +100,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           DRY_RUN: ${{ inputs.dry-run == 'true' }}
         run: node scripts/factory/automerge-run.ts
