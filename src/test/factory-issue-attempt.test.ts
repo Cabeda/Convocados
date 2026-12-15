@@ -151,6 +151,14 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
       expect(renewed.output).toBe("run=true\n");
       expect(renewed.calls.some(args => args.includes("POST"))).toBe(true);
 
+      history = [1, 2].map(index => ({
+        id: index, body: `<!-- factory:issue-attempt:59:1:${index} -->`, user: { login: "github-actions[bot]" },
+      }));
+      const overTask = run({ FACTORY_ATTEMPTS_PER_TASK: "2" });
+      expect(overTask.output).toBe("run=false\n");
+      expect(overTask.result.stdout).toContain("Issue attempt budget exhausted");
+      expect(overTask.calls.some(args => args.includes("POST"))).toBe(false);
+
       history = [];
       today = [1, 2].map(runId => ({ id: runId, body: `<!-- factory:issue-attempt:${runId}:${runId}:1 -->`, user: { login: "github-actions[bot]" } }));
       const limited = run({ FACTORY_ISSUES_PER_DAY: "2" });
