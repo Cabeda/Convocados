@@ -64,6 +64,7 @@ let result;
 if (args.includes('DELETE')) {
   const label = decodeURIComponent(endpoint.split('/').at(-1));
   const issue = state.issues.find(issue => issue.number === number);
+  if (!issue.labels.some(item => item.name === label)) throw new Error('Label not found: ' + label);
   issue.labels = issue.labels.filter(item => item.name !== label);
 } else if (args[0] === 'api') {
   if (endpoint.includes('/pulls/')) result = { head: { sha: 'a'.repeat(40) } };
@@ -490,6 +491,67 @@ describe("owner decision controller CLI", () => {
       expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(2);
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:resume-pending", "scope:keep"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("derives the blocker from an ack predating a partial hold removal", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "closed", notified: false,
+      presetLabels: ["needs-human", "scope:keep", "factory:resume-pending"],
+      presetEvents: [
+        { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T09:30:00Z" },
+        { id: 504, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:30Z" },
+      ],
+      extraComments: [{ body: "<!-- factory:unblocked:44 -->\nBlocker closed.", login: roleLogin("janitor"), created_at: "2026-12-05T10:00:20Z" }],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "scope:keep"]);
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(1);
+      expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("ignores a foreign unlabeled event when deriving the parked blocker", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "closed", escalated: true, notified: false,
+      presetEvents: [
+        { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T09:30:00Z" },
+        { id: 504, event: "unlabeled", label: { name: "scope:keep" }, created_at: "2026-12-05T10:00:30Z" },
+      ],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked:44"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it.each([["wayfinder:grilling", "ad20bed8996977f5"], ["ready-for-human", "07c70d1adc4150bc"]])(
+    "escalates a queued park whose blocker gains %s",
+    (held, fingerprint) => {
+      const f = fixture("convocarados-factory[bot]", "parked", {
+        parked: "open", notified: false, blockerLabels: ["ready-for-agent", held],
+      });
+      try {
+        f.run("7");
+        const bodies = f.state().comments["7"].map(c => c.body);
+        expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${fingerprint}`);
+        expect(bodies.at(-1)).toContain(`\`${held}\``);
+        expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+          .toEqual(["factory:blocked", "needs-human"]);
+      } finally { f.cleanup(); }
+    },
+  );
+
+  it("refuses --complete without a target", () => {
+    const f = fixture();
+    try {
+      expect(() => f.run("", "complete")).toThrow();
+      expect((f.state().issues.find(i => i.number === 8)?.labels.map(label => label.name) ?? [])).toEqual(["needs-human"]);
     } finally { f.cleanup(); }
   });
 
