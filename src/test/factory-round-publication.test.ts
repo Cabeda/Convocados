@@ -254,7 +254,8 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ timeout: args }) + "\\n");
 const [duration, command, ...rest] = args;
 const parsed = duration.endsWith("s") ? Number(duration.slice(0, -1)) * 1000 : Number(duration) * 1000;
-const ms = process.env.PARK_TIMEOUT_FORCE_MS ? Number(process.env.PARK_TIMEOUT_FORCE_MS) : parsed;
+const match = process.env.PARK_TIMEOUT_MATCH ?? "";
+const ms = process.env.PARK_TIMEOUT_FORCE_MS && (!match || args.join(" ").includes(match)) ? Number(process.env.PARK_TIMEOUT_FORCE_MS) : parsed;
 const child = spawn(command, rest, { stdio: "inherit" });
 const timer = setTimeout(() => child.kill("SIGKILL"), ms);
 child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (signal ? 124 : 1)); });
@@ -275,6 +276,11 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
             ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
+            ...(options.hangOwner ? { PARK_TIMEOUT_MATCH: "loadConfig().owner" }
+              : options.hangWaiting ? { PARK_TIMEOUT_MATCH: "waitingOnHumanLabels" }
+              : options.hangView ? { PARK_TIMEOUT_MATCH: "issue view" }
+              : options.hangComment ? { PARK_TIMEOUT_MATCH: "pr comment" }
+              : options.hangCreate ? { PARK_TIMEOUT_MATCH: "issue create" } : {}),
             PARK_FIXTURE: JSON.stringify({
               labels: options.labels ?? [],
               viewFailures: options.viewFailures ?? (options.failView ? 3 : 0),
@@ -642,7 +648,8 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ timeout: args }) + "\\n");
 const [duration, command, ...rest] = args;
 const parsed = duration.endsWith("s") ? Number(duration.slice(0, -1)) * 1000 : Number(duration) * 1000;
-const ms = process.env.RETRY_TIMEOUT_FORCE_MS ? Number(process.env.RETRY_TIMEOUT_FORCE_MS) : parsed;
+const match = process.env.RETRY_TIMEOUT_MATCH ?? "";
+const ms = process.env.RETRY_TIMEOUT_FORCE_MS && (!match || args.join(" ").includes(match)) ? Number(process.env.RETRY_TIMEOUT_FORCE_MS) : parsed;
 const child = spawn(command, rest, { stdio: "inherit" });
 const timer = setTimeout(() => child.kill("SIGKILL"), ms);
 child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (signal ? 124 : 1)); });
@@ -661,7 +668,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
             ...(options.failComment ? { RETRY_FAIL_COMMENT: "1" } : {}),
             ...(options.failEdit ? { RETRY_FAIL_EDIT: "1" } : {}),
-            ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "100" } : {}),
+            ...(options.hangComment ? { RETRY_HANG_COMMENT: "1", RETRY_TIMEOUT_FORCE_MS: "100", RETRY_TIMEOUT_MATCH: "pr comment" } : {}),
           },
         });
       } catch {
