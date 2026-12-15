@@ -2014,6 +2014,12 @@ statsGoals: "Buts",
   paAskNobody: "Demandez à l'organisateur de planifier le prochain.",
   paNowEvery: "Désormais chaque {day}",
   paFailed: "Impossible de le rendre hebdomadaire. Réessayez.",
+  yourGroups: "Vos groupes",
+  anotherGroup: "Un autre groupe",
+  anotherGroupBody: "Vous jouez avec une autre équipe ? Créez sa feuille — nous pré-remplissons ce que nous savons.",
+  startTheirSheet: "Créer sa feuille",
+  prefilledSheetHint: "Même format, autre équipe. Nous pré-remplissons l'essentiel — modifiez ce que vous voulez.",
+  groupYoureIn: "Vous êtes inscrit",
   skipToContent: "Aller au contenu",
 };
 

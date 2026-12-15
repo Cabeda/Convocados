@@ -141,8 +141,11 @@ const suggestionPayload = (names: string[]) => ({
 const ok = (body: unknown) =>
   Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: async () => body });
 
-function buildFetch(home: unknown = homePayload) {
+function buildFetch(home: unknown = homePayload, flags: Record<string, boolean> = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/feature-flags")) {
+      return ok({ flags });
+    }
     if (url.startsWith("/api/me/home")) {
       return ok(home);
     }
@@ -340,5 +343,36 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
       expect(screen.getByText("No upcoming games yet.")).toBeInTheDocument();
     });
     expect(screen.getAllByText("Create a Game").length).toBeGreaterThan(0);
+  });
+
+  it("keeps the legacy Add your other games prompt when playerHome is off", async () => {
+    buildFetch({ ...homePayload, suggestAddGames: true });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText("Add your other games")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Your groups")).not.toBeInTheDocument();
+  });
+
+  it("shows the groups shelf and pre-fills another-group starter when playerHome is on", async () => {
+    buildFetch({
+      ...homePayload,
+      upNext: [{ ...upNext[0], title: "Sunday Basketball", sport: "basketball", maxPlayers: 12 }, upNext[1]],
+      suggestAddGames: true,
+    }, { playerHome: true });
+    renderWithTheme(<HomePage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Your groups")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("You're in").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Add your other games")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Sunday Basketball").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
+    expect(screen.getByText("Same setup, different crew. We pre-filled what we know — change anything.")).toBeVisible();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(12);
+    expect(within(dialog).getAllByText(/Basketball/).length).toBeGreaterThan(0);
   });
 });

@@ -2014,6 +2014,12 @@ statsGoals: "Goles",
   paAskNobody: "Pide a quien organiza que planifique el siguiente.",
   paNowEvery: "Ahora cada {day}",
   paFailed: "No se pudo hacerlo semanal. Inténtalo de nuevo.",
+  yourGroups: "Tus grupos",
+  anotherGroup: "Otro grupo",
+  anotherGroupBody: "¿Juegas con otro equipo? Crea su ficha — rellenamos lo que sabemos.",
+  startTheirSheet: "Crear su ficha",
+  prefilledSheetHint: "Mismo formato, otro equipo. Rellenamos lo que sabemos — cambia lo que quieras.",
+  groupYoureIn: "Estás dentro",
   skipToContent: "Saltar al contenido",
 };
 

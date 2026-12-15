@@ -2074,6 +2074,12 @@ statsGoals: "Goals",
   paAskNobody: "Ask the organizer to plan the next one.",
   paNowEvery: "Now every {day}",
   paFailed: "Couldn't make it weekly. Try again.",
+  yourGroups: "Your groups",
+  anotherGroup: "Another group",
+  anotherGroupBody: "Playing with another crew? Start their sheet — we'll pre-fill what we know.",
+  startTheirSheet: "Start their sheet",
+  prefilledSheetHint: "Same setup, different crew. We pre-filled what we know — change anything.",
+  groupYoureIn: "You're in",
   skipToContent: "Skip to content",
 } as const;
 
