@@ -846,7 +846,10 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       ? readFileSync(join(runtime, ".git", gitHead.slice("ref:".length).trim()), "utf8").trim()
       : gitHead;
     expect(head).toBe(PIN_SHA);
-    expect(readFileSync(join(runtime, ".mordecai-ref"), "utf8")).toBe(PIN_TAG);
+    // CI materializes via the factory-runtime action (no marker); the local
+    // bootstrap scripts write .mordecai-ref. When present it must agree.
+    const marker = join(runtime, ".mordecai-ref");
+    if (existsSync(marker)) expect(readFileSync(marker, "utf8")).toBe(PIN_TAG);
   });
 
   it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", () => {
