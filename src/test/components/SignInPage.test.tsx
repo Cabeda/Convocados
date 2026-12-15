@@ -6,14 +6,12 @@ import "@testing-library/jest-dom/vitest";
 
 // Mock auth.client BEFORE importing the component
 const mockSignInEmail = vi.fn();
-const mockSignInMagicLink = vi.fn();
 const mockSignInSocial = vi.fn();
 const mockUseSession = vi.fn();
 
 vi.mock("~/lib/auth.client", () => ({
   signIn: {
     email: (...args: unknown[]) => mockSignInEmail(...args),
-    magicLink: (...args: unknown[]) => mockSignInMagicLink(...args),
     social: (...args: unknown[]) => mockSignInSocial(...args),
   },
   useSession: () => mockUseSession(),
@@ -44,8 +42,22 @@ beforeEach(() => {
   // Default: not signed in, no pending state
   mockUseSession.mockReturnValue({ data: null, isPending: false });
   mockSignInEmail.mockResolvedValue({ error: null });
-  mockSignInMagicLink.mockResolvedValue({ error: null });
   mockSignInSocial.mockResolvedValue({ redirect: true, url: "https://google.test" });
+});
+
+describe("SignInPage — magic-link sign-in removed (#2326)", () => {
+  it("renders email/password directly with no tabs and no magic-link affordance", () => {
+    renderAtUrl("/auth/signin?callbackURL=/events/abc");
+    // Password form is present on first render — no tab click needed.
+    expect(document.querySelector('input[type="password"]')).toBeInTheDocument();
+    expect(document.querySelector('input[type="email"]')).toBeInTheDocument();
+    // No tab strip and no magic-link button anywhere in the form.
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText(/magicLinkBtn/)).toBeNull();
+    expect(screen.queryByText(/sendingMagicLink/)).toBeNull();
+    // Surviving methods stay on screen.
+    expect(screen.getByTestId("google-signin")).toBeInTheDocument();
+  });
 });
 
 describe("SignInPage — form guard against pre-hydration GET submit", () => {

@@ -5,13 +5,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 const mockSignInEmail = vi.fn();
-const mockSignInMagicLink = vi.fn();
 const mockSignInSocial = vi.fn();
 
 vi.mock("~/lib/auth.client", () => ({
   signIn: {
     email: (...args: unknown[]) => mockSignInEmail(...args),
-    magicLink: (...args: unknown[]) => mockSignInMagicLink(...args),
     social: (...args: unknown[]) => mockSignInSocial(...args),
   },
 }));
@@ -30,7 +28,6 @@ afterEach(() => {
 
 beforeEach(() => {
   mockSignInEmail.mockResolvedValue({ error: null });
-  mockSignInMagicLink.mockResolvedValue({ error: null });
   mockSignInSocial.mockResolvedValue({ redirect: true, url: "https://google.test" });
 });
 
@@ -43,6 +40,13 @@ describe("SignInModal", () => {
   it("renders the shared sign-in form when open", () => {
     render(<SignInModal open onClose={() => {}} callbackURL="/events/abc" onSuccess={() => {}} />);
     expect(screen.getByTestId("google-signin")).toBeInTheDocument();
+  });
+
+  it("shows the password form directly — no tabs, no magic-link affordance (#2326)", () => {
+    render(<SignInModal open onClose={() => {}} callbackURL="/events/abc" onSuccess={() => {}} />);
+    expect(document.querySelector('input[type="password"]')).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText(/magicLinkBtn/)).toBeNull();
   });
 
   it("Google sign-in uses the plain redirect flow with the given callbackURL (returns to the same page)", async () => {
@@ -63,9 +67,6 @@ describe("SignInModal", () => {
     const user = userEvent.setup();
     const onSuccess = vi.fn();
     render(<SignInModal open onClose={() => {}} callbackURL="/events/abc" onSuccess={onSuccess} />);
-
-    // Switch to the password tab
-    await user.click(screen.getByRole("tab", { name: /signInWithPassword/ }));
 
     const inputs = screen.getAllByRole("textbox"); // email field
     await user.type(inputs[0], "a@b.com");

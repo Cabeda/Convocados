@@ -135,13 +135,6 @@ async function signIn(page: Page): Promise<boolean> {
     await page.goto(`${BASE_URL}/auth/signin`, { waitUntil: "networkidle", timeout: 20_000 });
     await page.waitForTimeout(2000);
 
-    // Default tab is Magic Link (email-only). Switch to Password tab.
-    const passwordTab = page.locator('button[role="tab"]:has-text("Password")');
-    if (await passwordTab.isVisible({ timeout: 5_000 })) {
-      await passwordTab.click();
-      await page.waitForTimeout(500);
-    }
-
     const emailInput = page.locator('input[type="email"]').first();
     const passwordInput = page.locator('input[type="password"]').first();
     const submitButton = page.locator('button[type="submit"]').first();

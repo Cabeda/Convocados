@@ -33,7 +33,6 @@
 
 | Capability | Web | Android | Wear OS |
 |------------|:---:|:-------:|:-------:|
-| Email Magic Link | ✅ | ✅ | ❌ |
 | Google Sso | ✅ | ✅ | ✅ |
 | Oauth2 Pkce | ✅ | ✅ | ✅ |
 | Passkey | ✅ | ✅ | ❌ |

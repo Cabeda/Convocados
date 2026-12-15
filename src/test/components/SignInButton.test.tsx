@@ -7,7 +7,6 @@ import "@testing-library/jest-dom/vitest";
 vi.mock("~/lib/auth.client", () => ({
   signIn: {
     email: vi.fn().mockResolvedValue({ error: null }),
-    magicLink: vi.fn().mockResolvedValue({ error: null }),
     social: vi.fn().mockResolvedValue({ redirect: true, url: "https://google.test" }),
   },
 }));

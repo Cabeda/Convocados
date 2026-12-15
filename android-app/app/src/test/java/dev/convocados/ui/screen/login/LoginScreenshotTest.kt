@@ -38,7 +38,6 @@ class LoginScreenshotTest {
                     onGoogleSignIn = {},
                     onSignIn = { _, _ -> },
                     onSignUp = { _, _, _ -> },
-                    onSendMagicLink = {},
                     onClearMessages = {},
                     getServerUrl = { "https://convocados.cabeda.dev" },
                     setServerUrl = {},

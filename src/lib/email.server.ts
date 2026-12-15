@@ -333,18 +333,6 @@ export async function sendWeeklySummary(to: string, data: WeeklySummaryData) {
   });
 }
 
-export async function sendMagicLinkEmail(to: string, url: string) {
-  await sendTemplatedEmail(to, {
-    subject: "Sign in to Convocados",
-    heading: "Sign in to Convocados",
-    body: "Click the button below to sign in. This link will expire in 5 minutes.",
-    buttonText: "Sign in",
-    buttonUrl: url,
-    footnote: "If you didn't request this link, you can safely ignore this email.",
-    errorPrefix: "Failed to send magic link email",
-  });
-}
-
 export async function sendChangeEmailVerification(to: string, url: string) {
   await sendTemplatedEmail(to, {
     subject: "Confirm your new email — Convocados",

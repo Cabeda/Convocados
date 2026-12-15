@@ -1,17 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  TextField, Button, Stack, Alert, Link, Divider, Tabs, Tab, Box,
+  TextField, Button, Stack, Alert, Link, Divider, Box,
 } from "@mui/material";
 import GoogleIcon from "@mui/icons-material/Google";
-import EmailIcon from "@mui/icons-material/Email";
 import FingerprintIcon from "@mui/icons-material/Fingerprint";
 import { useT } from "~/lib/useT";
 import { signIn } from "~/lib/auth.client";
 import { sanitizeCallbackUrl } from "~/lib/safeRedirect";
-
-function TabPanel({ children, value, index }: { children: React.ReactNode; value: number; index: number }) {
-  return value === index ? <Box>{children}</Box> : null;
-}
 
 export interface SignInFormProps {
   /** Relative path to return to after a Google redirect / where to send the user on success. */
@@ -27,7 +22,7 @@ export interface SignInFormProps {
 }
 
 /**
- * Shared sign-in form body: Google button + magic-link / password tabs.
+ * Shared sign-in form body: Google button, passkey button, email/password form.
  *
  * Used both by the full-page `SignInPage` and the in-place `SignInModal`.
  * The only context-dependent behaviour is what happens on success:
@@ -47,17 +42,15 @@ export interface SignInFormProps {
  */
 export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpLink = true }: SignInFormProps) {
   const t = useT();
-  // The sink: every navigation, magic-link and social call below uses this
-  // value, so sanitizing here covers full-page, modal and link consumers at
-  // once (callers may pass an unsanitized value).
+  // The sink: every navigation and social call below uses this value, so
+  // sanitizing here covers full-page, modal and link consumers at once
+  // (callers may pass an unsanitized value).
   const callbackURL = sanitizeCallbackUrl(rawCallbackURL);
-  const [tab, setTab] = useState(0);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [unverified, setUnverified] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [magicLinkSent, setMagicLinkSent] = useState(false);
   // Passkey support is a static browser capability — read it once. When
   // absent the form renders exactly as before (no button, no preload).
   const [passkeySupported] = useState(
@@ -153,35 +146,9 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
     }
   };
 
-  const handleMagicLinkSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setMagicLinkSent(false);
-    setLoading(true);
-    try {
-      const result = await signIn.magicLink({ email, callbackURL });
-      if (result.error) {
-        setError(t("magicLinkError"));
-      } else {
-        setMagicLinkSent(true);
-      }
-    } catch {
-      setError(t("magicLinkError"));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleGoogleSignIn = async () => {
     // Plain top-level redirect on every platform (see component doc comment).
     await signIn.social({ provider: "google", callbackURL });
-  };
-
-  const handleTabChange = (_: React.SyntheticEvent, newValue: number) => {
-    setTab(newValue);
-    setError(null);
-    setUnverified(false);
-    setMagicLinkSent(false);
   };
 
   return (
@@ -194,12 +161,6 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
           </Link>
         </Alert>
       )}
-      {magicLinkSent && (
-        <Alert severity="success">
-          {t("magicLinkSent").replace("{email}", email)}
-        </Alert>
-      )}
-
       <Button
         variant="outlined"
         size="large"
@@ -229,60 +190,30 @@ export function SignInForm({ callbackURL: rawCallbackURL, onSuccess, showSignUpL
 
       <Divider>{t("or")}</Divider>
 
-      <Tabs value={tab} onChange={handleTabChange} variant="fullWidth" sx={{ minHeight: 40 }}>
-        <Tab
-          icon={<EmailIcon sx={{ fontSize: 18 }} />}
-          iconPosition="start"
-          label={t("signInWithEmail")}
-          sx={{ minHeight: 40, textTransform: "none" }}
+      {/* Email/password form */}
+      <Stack spacing={3} component="form" action="#" method="post" onSubmit={handlePasswordSubmit}>
+        <TextField
+          label={t("email")}
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          fullWidth
+          autoComplete="email webauthn"
         />
-        <Tab label={t("signInWithPassword")} sx={{ minHeight: 40, textTransform: "none" }} />
-      </Tabs>
-
-      {/* Magic link tab */}
-      <TabPanel value={tab} index={0}>
-        <Stack spacing={3} component="form" action="#" method="post" onSubmit={handleMagicLinkSubmit}>
-          <TextField
-            label={t("email")}
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            fullWidth
-            autoComplete="email webauthn"
-          />
-          <Button type="submit" variant="contained" size="large" disabled={loading || magicLinkSent} fullWidth>
-            {loading ? t("sendingMagicLink") : t("magicLinkBtn")}
-          </Button>
-        </Stack>
-      </TabPanel>
-
-      {/* Password tab */}
-      <TabPanel value={tab} index={1}>
-        <Stack spacing={3} component="form" action="#" method="post" onSubmit={handlePasswordSubmit}>
-          <TextField
-            label={t("email")}
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            fullWidth
-            autoComplete="email webauthn"
-          />
-          <TextField
-            label={t("password")}
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            fullWidth
-            autoComplete="current-password webauthn"
-          />
-          <Button type="submit" variant="contained" size="large" disabled={loading} fullWidth>
-            {loading ? t("signingIn") : t("signIn")}
-          </Button>
-        </Stack>
-      </TabPanel>
+        <TextField
+          label={t("password")}
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          fullWidth
+          autoComplete="current-password webauthn"
+        />
+        <Button type="submit" variant="contained" size="large" disabled={loading} fullWidth>
+          {loading ? t("signingIn") : t("signIn")}
+        </Button>
+      </Stack>
 
       {showSignUpLink && (
         <Box textAlign="center">

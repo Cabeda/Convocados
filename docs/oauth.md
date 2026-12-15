@@ -7,7 +7,7 @@ Convocados acts as a full OAuth 2.1 / OIDC provider powered by [better-auth](htt
 | Method | Description |
 |--------|-------------|
 | Email + password | Standard sign-up with email verification |
-| Magic link | Passwordless — click a link sent to your inbox |
+| Passkey | Passwordless WebAuthn sign-in (web + Android) |
 | Google SSO | OAuth via Google |
 | OIDC (for apps) | Authorization Code + PKCE for third-party clients |
 
