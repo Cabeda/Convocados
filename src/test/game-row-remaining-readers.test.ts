@@ -208,7 +208,10 @@ async function seedRetimedDisagreeingOccurrenceFor(
  * resolve the same Game forward). Collapsing onto the snapshot sibling is
  * what makes the corrected score/date win.
  */
-async function seedBackwardDuplicatePair() {
+async function seedBackwardDuplicatePair(
+  opts: { duplicateSnapshot?: boolean } = {},
+) {
+  const duplicateSnapshot = opts.duplicateSnapshot ?? false;
   const ana = await seedUser("ana-backward-duplicate", "Ana");
   const base = Date.now();
   const t = new Date(base - 14 * DAY);
@@ -242,7 +245,9 @@ async function seedBackwardDuplicatePair() {
     data: {
       eventId: event.id, dateTime: t, status: "played",
       teamOneName: "A", teamTwoName: "B", scoreOne: 0, scoreTwo: 1,
-      teamsSnapshot: null,
+      // The production advance duplicate carries a teamResults snapshot;
+      // the null shape is the pre-existing seed's.
+      teamsSnapshot: duplicateSnapshot ? snapshot([["A", ["Ana"]], ["B", ["Bob"]]]) : null,
       createdAt: new Date(base - 11 * DAY),
     },
   });
@@ -261,7 +266,7 @@ async function seedBackwardDuplicatePair() {
       gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
     },
   });
-  return { ana, event, snapAt };
+  return { ana, event, snapAt, dupAt: t };
 }
 
 /**
@@ -272,7 +277,10 @@ async function seedBackwardDuplicatePair() {
  * exactly as in the forward duplicate test below). Preferring the snapshot
  * sibling — not keep-last — is what makes the corrected score/date win.
  */
-async function seedForwardDuplicatePair() {
+async function seedForwardDuplicatePair(
+  opts: { duplicateSnapshot?: boolean } = {},
+) {
+  const duplicateSnapshot = opts.duplicateSnapshot ?? false;
   const ana = await seedUser("ana-forward-duplicate", "Ana");
   const base = Date.now();
   const snapAt = new Date(base - 14 * DAY);
@@ -322,7 +330,7 @@ async function seedForwardDuplicatePair() {
     data: {
       eventId: event.id, dateTime: nullAt, status: "played",
       teamOneName: "A", teamTwoName: "B", scoreOne: 0, scoreTwo: 1,
-      teamsSnapshot: null,
+      teamsSnapshot: duplicateSnapshot ? snapshot([["A", ["Ghost Gary"]], ["B", ["Bob"]]]) : null,
       createdAt: new Date(base - 12 * DAY),
     },
   });
@@ -333,7 +341,7 @@ async function seedForwardDuplicatePair() {
       gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
     },
   });
-  return { ana, event, snapAt };
+  return { ana, event, snapAt, dupAt: nullAt };
 }
 
 /** A played Game emptied of participants, over a frozen Ghost/Bob snapshot. */
@@ -977,6 +985,40 @@ describe("Game-row remaining readers (#2176)", () => {
     expect(result.has(carol.id)).toBe(true);
   });
 
+  it("autoConfirm excludes archived participants on unpaired played Games", async () => {
+    const dana = await seedUser("archived-dana", "Archived Dana");
+    const carol = await seedUser("carol-orphan-active-archived", "Carol");
+    const event = await seedAutoConfirmEvent("Archived orphan regulars");
+    const danaEp = await seedEventPlayer(event.id, "Archived Dana", dana.id);
+    const carolEp = await seedEventPlayer(event.id, "Carol", carol.id);
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+
+    // Two unpaired played Games with no histories: an archived participant
+    // (archived by leave/settlement) is not roster math on the unpaired-Game
+    // path either — dropping archivedAt: null from the orphan query would
+    // keep Dana's streak alive after she left, while active Carol qualifies.
+    const base = Date.now();
+    for (const daysAgo of [14, 7]) {
+      const at = new Date(base - daysAgo * DAY);
+      const game = await prisma.game.create({
+        data: {
+          eventId: event.id, dateTime: at, status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          createdAt: new Date(at.getTime() - DAY),
+        },
+      });
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: danaEp.id, order: 0, team: "A", archivedAt: new Date() },
+      });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: carolEp.id, order: 1, team: "A" } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    }
+
+    const result = await getAutoConfirmedUserIds(event.id);
+    expect(result.has(dana.id)).toBe(false);
+    expect(result.has(carol.id)).toBe(true);
+  });
+
   it("autoConfirm windows orphan Games and a newer pre-Game history by dateTime, not concat order", async () => {
     const rita = await seedUser("rita-orphan-order", "Real Rita");
     const ghost = await seedUser("ghost-orphan-order", "Ghost Gary");
@@ -1091,6 +1133,75 @@ describe("Game-row remaining readers (#2176)", () => {
     // stale 0-1 — keep-last in the stats collapse would yield ["L"].
     expect(stats.progress.form).toEqual(["W"]);
     expect(stats.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+  });
+
+  it("a forward both-snapshot duplicate pair keeps the first snapshot sibling in attendance and stats form", async () => {
+    const { ana, event, snapAt } = await seedForwardDuplicatePair({ duplicateSnapshot: true });
+
+    const attendanceRes = await getAttendance({
+      params: { id: event.id },
+      request: new Request(`http://localhost/api/events/${event.id}/attendance`),
+    } as any);
+    expect(attendanceRes.status).toBe(200);
+    const attendance = await attendanceRes.json();
+    // Production advance builds the outgoing duplicate's snapshot from
+    // teamResults, so both siblings carry a snapshot. Keep-first (the
+    // earliest by dateTime, mirroring `loadReplayGames`) keeps snapAt, not
+    // the duplicate's later nullAt — prefer-last moves lastPlayed.
+    expect(attendance.totalGames).toBe(2);
+    expect(attendance.players.find((p: any) => p.name === "Ana")).toMatchObject({
+      gamesPlayed: 1,
+      totalGames: 2,
+      lastPlayed: snapAt.toISOString(),
+    });
+
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: ana.id, name: ana.name } } as any);
+    const statsRes = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(statsRes.status).toBe(200);
+    const stats = await statsRes.json();
+    // The first sibling's 3-1 win, not the duplicate's stale 0-1 — a
+    // prefer-last collapse in stats would yield ["L"].
+    expect(stats.progress.form).toEqual(["W"]);
+    expect(stats.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+  });
+
+  it("a backward both-snapshot duplicate pair keeps the first snapshot sibling in attendance and stats form", async () => {
+    const { ana, event, dupAt } = await seedBackwardDuplicatePair({ duplicateSnapshot: true });
+
+    const attendanceRes = await getAttendance({
+      params: { id: event.id },
+      request: new Request(`http://localhost/api/events/${event.id}/attendance`),
+    } as any);
+    expect(attendanceRes.status).toBe(200);
+    const attendance = await attendanceRes.json();
+    // Both siblings carry a snapshot; the earlier duplicate at T is the
+    // first by dateTime, so keep-first keeps its date and prefer-last would
+    // move lastPlayed from T to T+1d.
+    expect(attendance.totalGames).toBe(1);
+    expect(attendance.players.find((p: any) => p.name === "Ana")).toMatchObject({
+      gamesPlayed: 1,
+      totalGames: 1,
+      lastPlayed: dupAt.toISOString(),
+    });
+    // The duplicate sibling precedes snapAt (T < snapAt), so keep-first
+    // keeps the T row's stale 0-1 loss; its teamsSnapshot names Ana on A.
+
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: ana.id, name: ana.name } } as any);
+    const statsRes = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(statsRes.status).toBe(200);
+    const stats = await statsRes.json();
+    // The first sibling's stale 0-1 loss (Ana on A), not the later
+    // snapshot's corrected 3-1 — a prefer-last collapse would yield ["W"].
+    expect(stats.progress.form).toEqual(["L"]);
+    expect(stats.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
   });
 
   it("a persistent roster-names failure blanks only that event in stats and leaves later events intact", async () => {
@@ -1481,6 +1592,34 @@ describe("Game-row remaining readers (#2176)", () => {
 
     await prisma.event.update({ where: { id: event.id }, data: { autoConfirmThreshold: -1 } });
     expect((await getAutoConfirmedUserIds(event.id)).size).toBe(0);
+  });
+
+  it("MCP get_history serves a null lineup for a row absent from the served map, never the frozen snapshot", async () => {
+    const { rita, event } = await seedDisagreeingOccurrence();
+    const tool = TOOLS.find((t) => t.name === "convocados_get_history");
+    expect(tool).toBeDefined();
+
+    const actualServed = mockServedTeamsSnapshots.getMockImplementation();
+    mockServedTeamsSnapshots.mockImplementation(async (eventId: string, occurrences: any, db: any) => {
+      const served = await actualServed!(eventId, occurrences, db);
+      for (const occurrence of occurrences) served.delete(occurrence.key);
+      return served;
+    });
+    try {
+      const result: any = await tool!.handler(
+        { eventId: event.id },
+        { userId: rita.id, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" },
+      );
+
+      // Absence from the served map is a failure blank (as in stats), not
+      // the frozen snapshot that names Ghost Gary.
+      expect(result.history).toHaveLength(1);
+      expect(result.history[0].teamsSnapshot).toBeNull();
+      expect(result.history[0].scoreOne).toBe(3);
+      expect(result.history[0].scoreTwo).toBe(1);
+    } finally {
+      if (actualServed) mockServedTeamsSnapshots.mockImplementation(actualServed);
+    }
   });
 
   it("MCP get_history serves scores with a null lineup when the served-teams read fails", async () => {

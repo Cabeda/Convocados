@@ -233,7 +233,9 @@ async function getHistory(args: Record<string, unknown>, ctx: AuthContext) {
   return {
     history: rows.map((r) => ({
       ...r,
-      teamsSnapshot: servedTeamsByHistory.has(r.id) ? servedTeamsByHistory.get(r.id) ?? null : r.teamsSnapshot,
+      // A row absent from the served map is a failure blank, never the
+      // frozen snapshot — the same rule /api/me/stats serves.
+      teamsSnapshot: servedTeamsByHistory.has(r.id) ? servedTeamsByHistory.get(r.id) ?? null : null,
       scoreOne: hideCompetitive ? null : r.scoreOne,
       scoreTwo: hideCompetitive ? null : r.scoreTwo,
       scoreSets: hideCompetitive ? null : r.scoreSets,
