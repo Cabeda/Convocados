@@ -1002,6 +1002,7 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const snippet = run.slice(start, end + "\nfi".length);
+    expect(snippet).toContain("exit 0");
     const caseDir = mkdtempSync(path.join(tmpdir(), "factory-no-reply-"));
     try {
       const bin = path.join(caseDir, "bin");

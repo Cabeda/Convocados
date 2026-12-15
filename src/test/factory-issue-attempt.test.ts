@@ -51,6 +51,9 @@ describe("issue attempt ledger", () => {
     expect(issueBudget("59", record, owner, limits, [existing], [], janitor)).toBe("Attempt already reserved");
     const forgedRecord = { id: 2, body: record, user: { login: "outside-contributor" } };
     expect(issueBudget("59", record, owner, limits, [forgedRecord], [], janitor)).toBeNull();
+    expect(issueBudget("59", record, owner, { attemptsPerTask: 3, issuesPerDay: 100 }, [attempt(1), attempt(2)], [], janitor)).toBeNull();
+    expect(issueBudget("59", record, owner, { attemptsPerTask: 3, issuesPerDay: 100 }, [attempt(1), attempt(2), attempt(3)], [], janitor))
+      .toBe("Issue attempt budget exhausted");
     const marker = (runId: number, issue = 59) => ({ id: runId, body: `<!-- factory:issue-attempt:${issue}:${runId}:1 -->`, user: { login: "github-actions[bot]" } });
     expect(issueBudget("59", record, owner, limits, [], [marker(1), marker(2)], janitor)).toBe("Daily issue budget exhausted");
     expect(issueBudget("59", record, owner, limits, [], [marker(1), marker(2, 58)], janitor)).toBe("Daily issue budget exhausted");
@@ -102,7 +105,7 @@ if (endpoint.includes("/issues/59/comments?")) process.stdout.write(JSON.stringi
 else if (endpoint.includes("/issues/comments?")) process.stdout.write(JSON.stringify([data.today]));
 else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exit(1); }
 `, { mode: 0o755 });
-      const run = () => {
+      const run = (extraEnv: Record<string, string> = {}) => {
         writeFileSync(callsPath, "");
         writeFileSync(output, "");
         writeFileSync(state, JSON.stringify({ history, today }));
@@ -111,6 +114,7 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: callsPath, GITHUB_OUTPUT: output,
             STATE: state, TZ: "America/New_York", GITHUB_REPOSITORY: "owner/repo", ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2",
+            ...extraEnv,
           },
         });
         const calls = readFileSync(callsPath, "utf8").trim().split("\n").filter(Boolean)
@@ -121,9 +125,10 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
       const accepted = run();
       expect(accepted.result.status, accepted.result.stderr).toBe(0);
       expect(accepted.output).toBe("run=true\n");
-      expect(accepted.calls.some(args => args.includes("--method") && args.includes("POST") &&
-        args.includes("repos/owner/repo/issues/59/comments") &&
-        args.includes("body=<!-- factory:issue-attempt:59:77:2 -->"))).toBe(true);
+      const posts = accepted.calls.filter(args => args.includes("POST"));
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toContain("repos/owner/repo/issues/59/comments");
+      expect(posts[0]).toContain("body=<!-- factory:issue-attempt:59:77:2 -->");
       const todayCall = accepted.calls.find(args => args.some(arg => arg.includes("/issues/comments?")));
       expect(todayCall?.some(arg => arg.includes(`since=${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`))).toBe(true);
 
@@ -145,6 +150,13 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
       expect(renewed.result.status, renewed.result.stderr).toBe(0);
       expect(renewed.output).toBe("run=true\n");
       expect(renewed.calls.some(args => args.includes("POST"))).toBe(true);
+
+      history = [];
+      today = [1, 2].map(runId => ({ id: runId, body: `<!-- factory:issue-attempt:${runId}:${runId}:1 -->`, user: { login: "github-actions[bot]" } }));
+      const limited = run({ FACTORY_ISSUES_PER_DAY: "2" });
+      expect(limited.output).toBe("run=false\n");
+      expect(limited.result.stdout).toContain("Daily issue budget exhausted");
+      expect(limited.calls.some(args => args.includes("POST"))).toBe(false);
       today = [];
     } finally {
       rmSync(dir, { recursive: true, force: true });
