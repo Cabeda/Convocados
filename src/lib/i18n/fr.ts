@@ -2020,6 +2020,7 @@ statsGoals: "Buts",
   startTheirSheet: "Créer sa feuille",
   prefilledSheetHint: "Même format, autre équipe. Nous pré-remplissons l'essentiel — modifiez ce que vous voulez.",
   groupYoureIn: "Vous êtes inscrit",
+  groupInvitePending: "Invitation en attente",
   skipToContent: "Aller au contenu",
 };
 

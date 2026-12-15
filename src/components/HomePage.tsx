@@ -56,6 +56,7 @@ interface UpNextGame {
   recurrenceRule?: string | null;
   status: string;
   relation?: "organizer" | "admin" | "player";
+  playerState?: "in" | "out" | "pending";
 }
 
 interface DiscoverGame {
@@ -301,6 +302,7 @@ export default function HomePage() {
   const [loadingFollowed, setLoadingFollowed] = useState(false);
   const [managedSuggestions, setManagedSuggestions] = useState<ManagedGameSuggestions[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [createPrefill, setCreatePrefill] = useState<CreateEventPrefill | undefined>(undefined);
   const flags = useFeatureFlags();
   const openCreate = (prefill?: CreateEventPrefill) => {
@@ -349,6 +351,7 @@ export default function HomePage() {
     const [homeData, gamesData] = await Promise.all([fetchHome(), fetchGames()]);
     setHome(homeData);
     setGames(gamesData);
+    setNow(Date.now());
     setManagedSuggestions(await fetchManagedSuggestions(gamesData.owned, gamesData.admin ?? []));
   }, [fetchHome, fetchGames, fetchManagedSuggestions]);
 
@@ -368,6 +371,7 @@ export default function HomePage() {
 
     const poll = () => {
       if (document.visibilityState === "hidden") return;
+      setNow(Date.now());
       fetchHome().then(setHome).catch(() => {});
       fetchGames().then((data) => {
         setGames(data);
@@ -432,9 +436,7 @@ export default function HomePage() {
   };
 
   // #136: high-intent = any non-archived game the user is involved in starts
-  // within HIGH_INTENT_HOURS. Snapshot "now" once per render so the calc is
-  // stable and the lint rule against Date.now() in render does not fire.
-  const [now] = React.useState(() => Date.now());
+  // within HIGH_INTENT_HOURS.
   const involved = games ? [...games.owned, ...games.admin, ...games.followed] : [];
   const highIntent = involved.some((g) => {
     const hoursUntil = (new Date(g.dateTime).getTime() - now) / (60 * 60 * 1000);
@@ -487,6 +489,7 @@ export default function HomePage() {
     const byId = new Map<string, {
       id: string; title: string; location: string; dateTime: string; timezone?: string;
       sport: string; maxPlayers: number; playerCount: number; relation: Relation; status?: string;
+      playerState?: "in" | "out" | "pending";
     }>();
     const add = (game: GameSummary | UpNextGame, relation: Relation) => {
       if (byId.has(game.id)) return;
@@ -501,14 +504,18 @@ export default function HomePage() {
         playerCount: game.playerCount,
         relation,
         status: "status" in game ? game.status : undefined,
+        playerState: "playerState" in game ? game.playerState : undefined,
       });
     };
     for (const game of upNext) {
+      if (game.status === "cancelled") continue;
+      if (new Date(game.dateTime).getTime() < now && game.status !== "in_progress") continue;
       add(game, game.relation ?? (ownedIds.has(game.id) ? "organizer" : adminIds.has(game.id) ? "admin" : "player"));
     }
     const addUpcoming = (items: GameSummary[], relation: Relation) => {
       for (const game of items) {
         if (new Date(game.dateTime).getTime() < now) continue;
+        if (game.currentGameStatus === "cancelled") continue;
         add(game, relation);
       }
     };
@@ -549,7 +556,7 @@ export default function HomePage() {
             {/* Invitations inbox — the most time-sensitive thing on Home. */}
             <InvitationsSection invitations={invitations} rosterAdds={rosterAdds} locale={locale} />
 
-            {flags.playerHome && (
+            {flags.playerHome && home && games && (
               <Box data-testid="groups-shelf">
                 <Typography variant="h6" fontWeight={600} gutterBottom>{t("yourGroups")}</Typography>
                 <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.5 }}>
@@ -558,7 +565,15 @@ export default function HomePage() {
                       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
                         <Typography variant="subtitle2" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>{game.title}</Typography>
                         <Chip
-                          label={game.relation === "player" ? t("groupYoureIn") : game.relation === "organizer" ? t("ownedGames") : t("adminGames")}
+                          label={game.relation === "organizer"
+                            ? t("ownedGames")
+                            : game.relation === "admin"
+                              ? t("adminGames")
+                              : game.playerState === "out"
+                                ? t("ngYoureOut")
+                                : game.playerState === "pending"
+                                  ? t("groupInvitePending")
+                                  : t("groupYoureIn")}
                           size="small"
                           color="primary"
                           variant="outlined"
@@ -574,7 +589,7 @@ export default function HomePage() {
                       <Typography variant="caption" color="text.secondary">
                         {t(getSportPreset(game.sport).labelKey as Parameters<typeof t>[0])} · {game.playerCount}/{game.maxPlayers}
                       </Typography>
-                      <Button size="small" variant="outlined" href={`/events/${game.id}`} sx={{ alignSelf: "flex-start" }}>
+                      <Button size="small" variant="outlined" href={`/events/${game.id}`} sx={{ alignSelf: "flex-start", minHeight: 48 }}>
                         {t("openGame")}
                       </Button>
                     </Paper>
@@ -587,7 +602,7 @@ export default function HomePage() {
                       variant="contained"
                       startIcon={<AddCircleOutlineIcon />}
                       onClick={() => openCreate(anotherGroupPrefill)}
-                      sx={{ alignSelf: "flex-start" }}
+                      sx={{ alignSelf: "flex-start", minHeight: 48 }}
                     >
                       {t("startTheirSheet")}
                     </Button>

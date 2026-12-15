@@ -34,9 +34,10 @@ describe("feature flags", () => {
     await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
   });
 
-  it("parses the production fly.toml env to the enabled flag", () => {
+  it("parses the production fly.toml [env] table to the enabled flag", () => {
     const fly = readFileSync("fly.toml", "utf8");
-    const match = /^\s*FEATURE_PLAYER_HOME\s*=\s*"([^"]+)"/m.exec(fly);
+    const envBlock = fly.split(/^\[env\]\n/m)[1]?.split(/^\[/m)[0] ?? "";
+    const match = /^\s*FEATURE_PLAYER_HOME\s*=\s*"([^"]+)"/m.exec(envBlock);
     expect(match).not.toBeNull();
     expect(featureFlags({ FEATURE_PLAYER_HOME: match?.[1] }).playerHome).toBe(true);
     expect(readFileSync("src/pages/api/feature-flags.ts", "utf8")).not.toContain("prerender");

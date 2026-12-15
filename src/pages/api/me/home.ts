@@ -49,6 +49,7 @@ interface UpNextEvent {
   recurrenceRule: string | null;
   status: string;
   relation: "organizer" | "admin" | "player";
+  playerState?: "in" | "out" | "pending";
 }
 
 export const GET: APIRoute = async ({ request }) => {
@@ -128,21 +129,45 @@ export const GET: APIRoute = async ({ request }) => {
     })
     .slice(0, UP_NEXT_LIMIT);
 
+  const upNextEventIds = merged.map(({ row }) => row.id);
+  const myRows = upNextEventIds.length > 0
+    ? await prisma.eventPlayer.findMany({
+        where: { userId, eventId: { in: upNextEventIds } },
+        select: {
+          id: true,
+          eventId: true,
+          participations: { where: { gameId: { in: currentGameIds } }, select: { gameId: true, status: true, archivedAt: true } },
+          rsvps: { where: { gameId: { in: currentGameIds } }, select: { gameId: true, status: true } },
+        },
+      })
+    : [];
+
   const upNext: UpNextEvent[] = await Promise.all(
-    merged.map(async ({ row, phase }) => ({
-      id: row.id,
-      title: row.title,
-      location: row.location,
-      dateTime: row.dateTime.toISOString(),
-      timezone: row.timezone,
-      sport: row.sport,
-      maxPlayers: row.maxPlayers,
-      playerCount: (await getRosterCapacity(row.id, row.maxPlayers, row.currentGameId)).totalCount,
-      isRecurring: row.isRecurring,
-      recurrenceRule: row.recurrenceRule,
-      status: phase,
-      relation: row.ownerId === userId ? "organizer" : row.admins.some((admin) => admin.userId === userId) ? "admin" : "player",
-    })),
+    merged.map(async ({ row, phase }) => {
+      const relation = row.ownerId === userId ? "organizer" : row.admins.some((admin) => admin.userId === userId) ? "admin" : "player";
+      const me = myRows.find((candidate) => candidate.eventId === row.id);
+      const participation = me?.participations.find((candidate) => candidate.gameId === row.currentGameId && candidate.archivedAt === null);
+      const rsvp = me?.rsvps.find((candidate) => candidate.gameId === row.currentGameId);
+      const playerState = relation !== "player" ? undefined
+        : participation?.status === "pending" ? "pending"
+          : rsvp?.status === "no" ? "out"
+            : "in";
+      return {
+        id: row.id,
+        title: row.title,
+        location: row.location,
+        dateTime: row.dateTime.toISOString(),
+        timezone: row.timezone,
+        sport: row.sport,
+        maxPlayers: row.maxPlayers,
+        playerCount: (await getRosterCapacity(row.id, row.maxPlayers, row.currentGameId)).totalCount,
+        isRecurring: row.isRecurring,
+        recurrenceRule: row.recurrenceRule,
+        status: phase,
+        relation,
+        ...(playerState ? { playerState } : {}),
+      };
+    }),
   );
 
   // Inferred home region + preferred sports, so Discover feels local and

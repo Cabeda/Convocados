@@ -2080,6 +2080,7 @@ statsGoals: "Goals",
   startTheirSheet: "Start their sheet",
   prefilledSheetHint: "Same setup, different crew. We pre-filled what we know — change anything.",
   groupYoureIn: "You're in",
+  groupInvitePending: "Invite pending",
   skipToContent: "Skip to content",
 } as const;
 

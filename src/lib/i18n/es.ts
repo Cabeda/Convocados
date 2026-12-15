@@ -2020,6 +2020,7 @@ statsGoals: "Goles",
   startTheirSheet: "Crear su ficha",
   prefilledSheetHint: "Mismo formato, otro equipo. Rellenamos lo que sabemos — cambia lo que quieras.",
   groupYoureIn: "Estás dentro",
+  groupInvitePending: "Invitación pendiente",
   skipToContent: "Saltar al contenido",
 };
 

@@ -2020,6 +2020,7 @@ statsGoals: "Tore",
   startTheirSheet: "Spielplan starten",
   prefilledSheetHint: "Gleiches Setup, andere Crew. Wir haben vorbefüllt, was wir wissen — ändere alles.",
   groupYoureIn: "Du bist dabei",
+  groupInvitePending: "Einladung ausstehend",
   skipToContent: "Zum Inhalt springen",
 };
 

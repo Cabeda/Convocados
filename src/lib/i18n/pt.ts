@@ -2068,6 +2068,7 @@ statsGoals: "Golos",
   startTheirSheet: "Criar a ficha deles",
   prefilledSheetHint: "Mesmo formato, outra equipa. Pré-preenchemos o que sabemos — muda o que quiseres.",
   groupYoureIn: "Estás dentro",
+  groupInvitePending: "Convite pendente",
   skipToContent: "Saltar para o conteúdo",
 };
 
