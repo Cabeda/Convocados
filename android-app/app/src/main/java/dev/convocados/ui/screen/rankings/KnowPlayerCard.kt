@@ -17,9 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -122,6 +127,82 @@ private fun SwipeBadge(label: String, alphaFraction: Float, modifier: Modifier =
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.primary,
         )
+    }
+}
+
+/**
+ * The participant-facing card around [KnowPlayerDeck] — web `KnowPlayerCard`:
+ * the event-page card and the post-add offer render this, while the Rankings
+ * dialog keeps its own empty-state wording. Renders nothing for a pair that
+ * never loaded (signed-out / ineligible / ratings off) or when nothing is
+ * pending, unless [showEmptyState] asks it to say so; after the last pair is
+ * answered informatively ([answered]) it shows the thanks instead.
+ */
+@Composable
+fun KnowPlayerCardSection(
+    next: KnowPlayerNext?,
+    busy: Boolean,
+    answered: Boolean,
+    showEmptyState: Boolean = false,
+    modifier: Modifier = Modifier,
+    onAnswer: (String) -> Unit,
+) {
+    if (next == null) {
+        if (showEmptyState) {
+            Box(modifier.padding(top = 12.dp)) { CircularProgressIndicator() }
+        }
+        return
+    }
+    val usable = !next.done && next.candidateName != null && next.anchorName != null
+    if (!usable) {
+        if (answered) {
+            Card(modifier = modifier.fillMaxWidth().padding(top = 12.dp).testTag("know_player_done")) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        stringResource(R.string.know_player_done),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        } else if (showEmptyState) {
+            Text(
+                stringResource(R.string.know_player_all_done),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = modifier.padding(top = 12.dp),
+            )
+        }
+        return
+    }
+    Card(modifier = modifier.fillMaxWidth().padding(top = 12.dp).testTag("know_player_card")) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.SportsSoccer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    stringResource(R.string.know_player_title, next.candidateName.orEmpty()),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                stringResource(R.string.know_player_hint),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            KnowPlayerDeck(next, busy, onAnswer)
+        }
     }
 }
 
