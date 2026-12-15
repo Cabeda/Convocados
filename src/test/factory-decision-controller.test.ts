@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; blockerLabels?: string[]; envBlockedLabel?: string; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -26,7 +26,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
           ? [{ name: "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
           : [{ name: "needs-human" }],
       })),
-      ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: [] }] : []),
+      ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: (options.blockerLabels ?? []).map(name => ({ name })) }] : []),
     ],
     comments: Object.fromEntries([7, 8].map(number => [number, [
       ...(options.parked && number === 7 ? [{ body: "<!-- factory:blocked-by:#44 -->", user: { login: "convocarados-factory[bot]" }, created_at: options.parked === "stale" ? "2026-12-05T09:01:00Z" : "2026-12-05T09:59:58Z" }] : []),
@@ -89,7 +89,8 @@ if (result !== undefined) console.log(JSON.stringify([result]));
       execFileSync(process.execPath, [controller, ...(mode ? [typeof mode === "string" ? `--${mode}` : "--pick"] : [])], {
         cwd: root, stdio: "pipe",
         env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}`,
-          STATE: data, CALLS: calls, FACTORY_APP_KEY: "notice-fixture", GITHUB_OUTPUT: output, FACTORY_DECISION_TARGET: target },
+          STATE: data, CALLS: calls, FACTORY_APP_KEY: "notice-fixture", GITHUB_OUTPUT: output, FACTORY_DECISION_TARGET: target,
+          FACTORY_BLOCKED_LABEL: options.envBlockedLabel ?? "" },
       });
       return readFileSync(output, "utf8");
     },
@@ -257,11 +258,72 @@ describe("owner decision controller CLI", () => {
   it("keeps both park and escalation holds while the escalated blocker is open", () => {
     const f = fixture("convocarados-factory[bot]", "parked", { parked: "open", escalated: true, notified: false });
     try {
+      const before = f.state().comments["7"].map(c => c.body);
       f.run("7");
       const issue = f.state().issues.find(i => i.number === 7);
       expect(issue).toBeDefined();
       expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:blocked", "needs-human", "scope:keep"]);
       expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked"))).toBe(false);
+      expect(f.state().comments["7"].map(c => c.body)).toEqual(before);
+    } finally { f.cleanup(); }
+  });
+
+  it("honours an owner resume on an escalated park whose blocker is still open", () => {
+    const f = fixture(loadConfig().owner, "/factory resume", { parked: "open", escalated: true, notified: false });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      f.run("7");
+      const issue = f.state().issues.find(i => i.number === 7);
+      expect(issue).toBeDefined();
+      expect((issue?.labels.map(label => label.name) ?? []).sort()).toContain("factory:resume-pending");
+      expect((issue?.labels.map(label => label.name) ?? [])).not.toContain("factory:blocked");
+      expect((issue?.labels.map(label => label.name) ?? [])).not.toContain("needs-human");
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:resuming:"))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("escalates a queued park whose blocker later gains a waiting label", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent", "needs-human"],
+    });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      expect(f.calls().some(call => call[0] === "issue")).toBe(false);
+      const before = f.state().comments["7"].map(c => c.body);
+      f.run("7");
+      const issue = f.state().issues.find(i => i.number === 7);
+      expect(issue).toBeDefined();
+      expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:blocked", "needs-human"]);
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies).toHaveLength(before.length + 1);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:");
+      expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
+      expect(bodies.some(body => body.includes("factory:unblocked"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("escalates a queued park whose blocker carries the configured blocked label", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent", "custom:blocked"], envBlockedLabel: "custom:blocked",
+    });
+    try {
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:");
+      expect(bodies.at(-1)).toContain("`custom:blocked`");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("targets an escalated parked Change in read-only pick when its blocker closed", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", escalated: true, notified: false });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      expect(f.calls().some(call => call.includes("DELETE"))).toBe(false);
+      expect(f.calls().some(call => call[0] === "issue" && call[1] === "comment")).toBe(false);
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human", "scope:keep"]);
     } finally { f.cleanup(); }
   });
 

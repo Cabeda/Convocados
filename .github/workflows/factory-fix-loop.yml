@@ -108,9 +108,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@398f7a66c34cd102a83a4a6171ed2d1012258e5d # v1.17.0
         with:
-          ref: v1.16.0
+          ref: v1.17.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -216,9 +216,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@398f7a66c34cd102a83a4a6171ed2d1012258e5d # v1.17.0
         with:
-          ref: v1.16.0
+          ref: v1.17.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -319,9 +319,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@398f7a66c34cd102a83a4a6171ed2d1012258e5d # v1.17.0
         with:
-          ref: v1.16.0
+          ref: v1.17.0
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -347,7 +347,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@398f7a66c34cd102a83a4a6171ed2d1012258e5d # v1.17.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -521,9 +521,9 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@398f7a66c34cd102a83a4a6171ed2d1012258e5d # v1.17.0
         with:
-          ref: v1.16.0
+          ref: v1.17.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -532,7 +532,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@d8125221ab440417ea7274b2c6015f26f40aacf2 # v1.16.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@398f7a66c34cd102a83a4a6171ed2d1012258e5d # v1.17.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -567,10 +567,24 @@ jobs:
             if [ -s "$HANDOFF_DIR/blocker.md" ]; then
               title="$(head -n 1 "$HANDOFF_DIR/blocker.md" | cut -c1-200)"
               slug="$(printf '%s' "$title" | sha256sum | cut -c1-12)"
-              blocker="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""')"
+              blocker=""
+              list_known=0
+              for attempt in 1 2; do
+                if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
+                  list_known=1
+                  break
+                fi
+                blocker=""
+                [ "$attempt" = 2 ] || sleep 2
+              done
+              if [ "$list_known" = 0 ]; then
+                echo "::error title=Blocker lookup failed::gh issue list failed after 2 attempts; refusing to file a possible duplicate"
+                cat "$HANDOFF_DIR/blocker-list.err" >&2 || true
+                exit 1
+              fi
               if [ -z "$blocker" ]; then
                 { head -c 10000 "$HANDOFF_DIR/blocker.md"; echo; echo "<!-- factory:blocker:$slug -->"; } > "$HANDOFF_DIR/blocker-issue.md"
-                url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
+                url="$(timeout 30s gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"
                 blocker="$(printf '%s' "$url" | grep -o '[0-9]*$')"
               fi
               owner=""
@@ -601,7 +615,12 @@ jobs:
                 blocker_labels=""
                 [ "$attempt" = 3 ] || sleep "$((attempt * 2))"
               done
-              waiting_labels="$(printf '%s\n' needs-human ready-for-human wayfinder:grilling "$blocked_label")"
+              waiting_labels="$(timeout 30s node --input-type=module -e 'import {waitingOnHumanLabels} from "./scripts/factory/admission.ts"; for (const label of waitingOnHumanLabels()) console.log(label);' 2>"$HANDOFF_DIR/waiting.err")" || waiting_labels=""
+              if [ -z "$waiting_labels" ]; then
+                echo "::warning title=Waiting labels unavailable::using the built-in waiting list"
+                cat "$HANDOFF_DIR/waiting.err" >&2 || true
+                waiting_labels="$(printf '%s\n' needs-human ready-for-human wayfinder:grilling "$blocked_label")"
+              fi
               blocker_held=""
               while IFS= read -r label; do
                 [ -n "$label" ] || continue
@@ -633,11 +652,13 @@ jobs:
                 echo "Blocked by #$blocker. Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               } > "$HANDOFF_DIR/decision.md"
               if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
-              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
               if [ -n "$escalate" ]; then
-                gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human
+                timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human \
+                  || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human
               else
-                gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked
+                timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked \
+                  || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked
               fi
               exit 0
             fi
