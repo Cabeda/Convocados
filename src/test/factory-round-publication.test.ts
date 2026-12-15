@@ -109,8 +109,9 @@ describe("repair publication follows validated work", () => {
     expect(() => repairBody(dir, target, run2, true)).toThrow();
   });
   const parkCase = (options: {
-    labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean;
+    labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
+    hangComment?: boolean; hangCreate?: boolean;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -152,7 +153,8 @@ if (args[0] === "issue" && args[1] === "list") {
   if (fixture.failList) { process.stderr.write("list lookup failed\\n"); process.exit(1); }
   console.log(fixture.existingBlocker ? String(fixture.existingBlocker) : "");
 } else if (args[0] === "issue" && args[1] === "create") {
-  if (fixture.failCreateAlways) { process.stderr.write("create failed\\n"); process.exit(1); }
+  if (fixture.hangCreate) setTimeout(() => {}, 5000);
+  else if (fixture.failCreateAlways) { process.stderr.write("create failed\\n"); process.exit(1); }
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
   fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ created: body }) + "\\n");
   console.log("https://github.invalid/owner/repo/issues/77");
@@ -173,11 +175,20 @@ if (args[0] === "issue" && args[1] === "list") {
   if (process.env.RETRY_FAIL_VIEW || process.env.PARK_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
   console.log("head abc1234, mergeable=true");
 } else if (args[0] === "pr" && args[1] === "comment") {
-  if (fixture.failComment) { process.stderr.write("comment failed\\n"); process.exit(1); }
-  const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
-  fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ comment: body }) + "\\n");
+  if (fixture.hangComment) setTimeout(() => {}, 5000);
+  else if (fixture.failComment) { process.stderr.write("comment failed\\n"); process.exit(1); }
+  else {
+    const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+    fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ comment: body }) + "\\n");
+  }
 } else if (args[0] === "pr" && args[1] === "edit") {
   if (fixture.failEditAlways) { process.stderr.write("edit failed\\n"); process.exit(1); }
+  if (fixture.failEditOnce) {
+    let tried = 0;
+    try { tried = Number(fs.readFileSync(process.env.PARK_EDITS, "utf8")); } catch {}
+    fs.writeFileSync(process.env.PARK_EDITS, String(tried + 1));
+    if (tried === 0) { process.stderr.write("edit failed\\n"); process.exit(1); }
+  }
 } else {
   throw new Error("Unexpected gh call: " + args.join(" "));
 }
@@ -233,10 +244,10 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
             HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
             ROUND_RESULT: "failure",
-            PARK_CALLS: calls, PARK_VIEWS: viewCount,
+            PARK_CALLS: calls, PARK_VIEWS: viewCount, PARK_EDITS: path.join(caseDir, "edits.count"),
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
-            ...(options.hangView ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
+            ...(options.hangView || options.hangComment || options.hangCreate ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
             PARK_FIXTURE: JSON.stringify({
               labels: options.labels ?? [],
               viewFailures: options.viewFailures ?? (options.failView ? 3 : 0),
@@ -245,6 +256,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               failComment: options.failComment ?? false,
               failCreateAlways: options.failCreateAlways ?? false,
               failEditAlways: options.failEditAlways ?? false,
+              failEditOnce: options.failEditOnce ?? false,
+              hangComment: options.hangComment ?? false,
+              hangCreate: options.hangCreate ?? false,
               existingBlocker: options.existingBlocker ?? null,
             }),
             FACTORY_READY_LABEL: options.readyLabel ?? "",
@@ -271,7 +285,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
         // The park branch must exit before the generic failure handler: exactly
         // one park comment and one label edit, never a second hold notice.
         expect(comments).toHaveLength(1);
-        if (options.blockerContent === undefined || (options.blockerContent?.length ?? 0) > 0) expect(edits).toHaveLength(1);
+        if (options.blockerContent === undefined || (options.blockerContent?.length ?? 0) > 0) expect(edits).toHaveLength(options.failEditOnce ? 2 : 1);
       }
       return {
         failed: Boolean(execError),
@@ -316,6 +330,9 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(result.sleeps).toEqual([]);
     expect(result.timeouts.length).toBeGreaterThan(0);
     expect(result.timeouts.every(timeout => timeout[0] === "30s")).toBe(true);
+    for (const verb of [["issue", "list"], ["issue", "create"], ["issue", "view"], ["pr", "comment"], ["pr", "edit"]]) {
+      expect(result.timeouts.some(timeout => timeout[2] === verb[0] && timeout[3] === verb[1]), `timeout wraps ${verb.join(" ")}`).toBe(true);
+    }
   });
 
   it("escalates an unlabelled blocker to the owner and adds needs-human", () => {
@@ -407,6 +424,30 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(editDown.failed).toBe(true);
     expect(editDown.comments).toHaveLength(1);
     expect(editDown.edits).toBe(2);
+
+    const queuedRetry = parkCase({ labels: ["ready-for-agent"], failEditOnce: true });
+    expect(queuedRetry.failed).toBe(false);
+    expect(queuedRetry.edits).toBe(2);
+    expect(queuedRetry.labels).toEqual(["factory:blocked"]);
+
+    const commentHang = parkCase({ labels: [], hangComment: true, expectFailure: true });
+    expect(commentHang.failed).toBe(true);
+    expect(commentHang.comments).toEqual([]);
+    expect(commentHang.edits).toBe(0);
+    expect(commentHang.timeouts.filter(timeout => timeout[2] === "pr" && timeout[3] === "comment")).toHaveLength(1);
+
+    const createHang = parkCase({ labels: ["ready-for-agent"], hangCreate: true, expectFailure: true });
+    expect(createHang.failed).toBe(true);
+    expect(createHang.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "create")).toHaveLength(2);
+    expect(createHang.comments).toEqual([]);
+    expect(createHang.output).toContain("::error title=Blocker create failed::");
+
+    const superstringReady = parkCase({ labels: ["ready-for-agent-2"] });
+    expect(superstringReady.comment).toContain("is not in the ready queue");
+    expect(superstringReady.labels).toEqual(["factory:blocked", "needs-human"]);
+    const superstringHeld = parkCase({ labels: ["ready-for-agent", "needs-human-2"] });
+    expect(superstringHeld.comment).toContain("Queued for the factory");
+    expect(superstringHeld.labels).toEqual(["factory:blocked"]);
   });
 
   it("reuses an open blocker Issue without filing a duplicate", () => {
@@ -454,7 +495,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean }) => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
     const start = publish.indexOf("# What failed decides who answers it");
@@ -479,9 +520,11 @@ if (args[0] === "pr" && args[1] === "view") {
   if (process.env.RETRY_FAIL_VIEW || JSON.stringify(args) !== JSON.stringify(expected)) process.exit(1);
   console.log("head abc1234, mergeable=true");
 } else if (args[0] === "pr" && args[1] === "comment") {
+  if (process.env.RETRY_FAIL_COMMENT) { process.stderr.write("comment failed\\n"); process.exit(1); }
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
   fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ comment: body }) + "\\n");
 } else if (args[0] === "pr" && args[1] === "edit") {
+  if (process.env.RETRY_FAIL_EDIT) { process.stderr.write("edit failed\\n"); process.exit(1); }
 } else {
   throw new Error("Unexpected gh call: " + args.join(" "));
 }
@@ -501,18 +544,25 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
   process.stdout.write("Cabeda");
 }
 `, { mode: 0o755 });
-      execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
-        cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
-        env: {
-          ...env(),
-          PATH: `${bin}:${env().PATH}`,
-          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
-          HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
-          RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
-          ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
-          ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
-        },
-      });
+      let failed = false;
+      try {
+        execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
+          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
+          env: {
+            ...env(),
+            PATH: `${bin}:${env().PATH}`,
+            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "Cabeda", PR: "11",
+            HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+            RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
+            ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
+            ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
+            ...(options.failComment ? { RETRY_FAIL_COMMENT: "1" } : {}),
+            ...(options.failEdit ? { RETRY_FAIL_EDIT: "1" } : {}),
+          },
+        });
+      } catch {
+        failed = true;
+      }
       const entries = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[] | { comment?: string; node?: string[] });
       const comments = entries.filter((entry): entry is { comment: string } => !Array.isArray(entry) && entry.comment !== undefined).map(entry => entry.comment);
       const edits = (entries.filter(Array.isArray) as string[][]).filter(args => args[0] === "pr" && args[1] === "edit");
@@ -521,7 +571,7 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
       const editAt = entries.findIndex(entry => Array.isArray(entry) && entry[0] === "pr" && entry[1] === "edit");
       const commentAt = entries.findIndex(entry => !Array.isArray(entry) && entry.comment !== undefined);
       const editBeforeComment = editAt >= 0 && commentAt >= 0 ? editAt < commentAt : null;
-      return { comment: comments.at(-1) ?? "", comments, edits: edits.length, labels, nodeCalls, calls: entries.filter(Array.isArray) as string[][], editBeforeComment };
+      return { failed, comment: comments.at(-1) ?? "", comments, edits: edits.length, labels, nodeCalls, calls: entries.filter(Array.isArray) as string[][], editBeforeComment };
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
@@ -567,6 +617,17 @@ if (code.includes("writeFileSync") && code.includes("blockKind")) {
     expect(viewDown.comment).not.toContain("head abc1234");
     expect(viewDown.labels).toEqual(["needs-human"]);
     expect(viewDown.editBeforeComment).toBe(true);
+
+    const editDown = retryCase({ kind: "decision", failEdit: true });
+    expect(editDown.failed).toBe(true);
+    expect(editDown.comments).toEqual([]);
+    expect(editDown.edits).toBe(1);
+
+    const commentDown = retryCase({ kind: "decision", failComment: true });
+    expect(commentDown.failed).toBe(true);
+    expect(commentDown.comments).toEqual([]);
+    expect(commentDown.edits).toBe(1);
+    expect(commentDown.labels).toEqual(["needs-human"]);
   });
   it("rejects a changed head, missing description and symlink without publishing", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());

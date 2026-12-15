@@ -5,13 +5,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
-import { blockNotice, failureFingerprint } from "../../scripts/factory/block-report.ts";
+import { blockNotice } from "../../scripts/factory/block-report.ts";
 import { activeAttempts } from "../../scripts/factory/decisions.ts";
 
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; parkLabel?: string; blockerLabels?: string[]; envBlockedLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string }>; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string }>; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -23,9 +23,11 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
     issues: [
       ...[7, 8].map(number => ({
         number, state: options.state ?? "open", pull_request: options.ownerMerge ? {} : undefined,
-        labels: options.parked && number === 7
-          ? [{ name: options.parkLabel ?? "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
-          : [{ name: "needs-human" }],
+        labels: options.presetLabels && number === 7
+          ? options.presetLabels.map(name => ({ name }))
+          : options.parked && number === 7
+            ? [{ name: options.parkLabel ?? "factory:blocked" }, ...(options.escalated ? [{ name: "needs-human" }, { name: "scope:keep" }] : [])]
+            : [{ name: "needs-human" }],
       })),
       ...(options.parked ? [{ number: 44, state: options.parked === "open" ? "open" : "closed", labels: (options.blockerLabels ?? []).map(name => ({ name })) }] : []),
     ],
@@ -40,7 +42,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
   // Production order for a park: marker comment first, factory:blocked label
   // second (factory-fix-loop.yml). A stale marker sits inside an earlier
   // park that ended with a label removal before the current hold began.
-  const events = options.parked === "stale"
+  const events = options.presetEvents ?? (options.parked === "stale"
     ? [
         { id: 500, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
         { id: 502, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:30:00Z" },
@@ -51,7 +53,7 @@ function fixture(author = loadConfig().owner, body = "/factory resume", options:
           { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: options.escalated ? "2026-12-05T09:00:00Z" : "2026-12-05T10:00:00Z" },
           ...(options.escalated ? [{ id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }] : []),
         ]
-      : [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }];
+      : [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }]);
   writeFileSync(path.join(dir, "bin/gh"), `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2), state = JSON.parse(fs.readFileSync(process.env.STATE, 'utf8'));
@@ -318,7 +320,7 @@ describe("owner decision controller CLI", () => {
       expect((issue?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:blocked", "needs-human"]);
       const bodies = f.state().comments["7"].map(c => c.body);
       expect(bodies).toHaveLength(before.length + 1);
-      expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${failureFingerprint("needs-human")}`);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:ad12ff4e5744426f");
       expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
       expect(bodies.some(body => body.includes("factory:unblocked"))).toBe(false);
     } finally { f.cleanup(); }
@@ -334,7 +336,7 @@ describe("owner decision controller CLI", () => {
       f.run("7");
       const bodies = f.state().comments["7"].map(c => c.body);
       expect(bodies).toHaveLength(before.length + 1);
-      expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${failureFingerprint("custom:blocked")}`);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:7a9aeb7a3ff8e7b9");
       expect(bodies.at(-1)).toContain("`custom:blocked`");
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["custom:blocked", "needs-human"]);
@@ -351,7 +353,7 @@ describe("owner decision controller CLI", () => {
       f.run("7");
       const bodies = f.state().comments["7"].map(c => c.body);
       expect(bodies).toHaveLength(before.length + 1);
-      expect(bodies.at(-1)).toContain(`factory:blocker-waiting:44:${failureFingerprint("missing-ready-label")}`);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:9af94c8eb4635b32");
       expect(bodies.at(-1)).toContain("no longer carries");
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "needs-human"]);
@@ -359,7 +361,7 @@ describe("owner decision controller CLI", () => {
   });
 
   it("re-applies needs-human without duplicating the notice when the marker already exists", () => {
-    const marker = `<!-- factory:blocker-waiting:44:${failureFingerprint("needs-human")} -->`;
+    const marker = "<!-- factory:blocker-waiting:44:ad12ff4e5744426f -->";
     const f = fixture("convocarados-factory[bot]", "parked", {
       parked: "open", notified: false, blockerLabels: ["ready-for-agent", "needs-human"],
       extraComments: [{ body: `${marker}\nAlready told.`, login: roleLogin("janitor"), created_at: "2026-12-05T09:59:00Z" }],
@@ -368,6 +370,56 @@ describe("owner decision controller CLI", () => {
       const before = f.state().comments["7"].map(c => c.body);
       f.run("7");
       expect(f.state().comments["7"].map(c => c.body)).toEqual(before);
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("completes a closed-blocker unblock whose ack comment failed mid-handoff", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", { parked: "closed", escalated: true, notified: false, failAck: true });
+    try {
+      expect(() => f.run("7")).toThrow();
+      const midway = f.state().issues.find(i => i.number === 7);
+      expect((midway?.labels.map(label => label.name) ?? []).sort()).toEqual(["factory:blocked", "factory:resume-pending", "needs-human", "scope:keep"]);
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:unblocked:44"))).toBe(false);
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "scope:keep"]);
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(1);
+      expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("derives the blocker from the unblocked ack after a partial hold removal", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "closed", notified: false,
+      presetLabels: ["needs-human", "scope:keep", "factory:resume-pending"],
+      presetEvents: [
+        { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 503, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T09:30:00Z" },
+        { id: 504, event: "unlabeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T10:00:30Z" },
+      ],
+      extraComments: [{ body: "<!-- factory:unblocked:44 -->\nBlocker closed.", login: roleLogin("janitor"), created_at: "2026-12-05T10:01:00Z" }],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "scope:keep"]);
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(1);
+      expect(bodies.some(body => body.includes("factory:decision:"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("fingerprints a blocker that is both waiting-labelled and missing the ready label", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["needs-human"],
+    });
+    try {
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:9f2bb51cfbf18cc9");
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "needs-human"]);
     } finally { f.cleanup(); }

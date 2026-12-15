@@ -224,6 +224,7 @@ jobs:
         # of the agent's prompt: the agent posted "no human in 7 days" after one.
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: node scripts/factory/blocked-nudge.ts
 
       # Mechanical queue hygiene, before the agent: an evidence Issue whose pull

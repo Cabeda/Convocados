@@ -824,6 +824,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       }
     }
     expect(pinCount, "the pin scans matched the expected population of pins").toBe(68);
+    // Per-action populations: swapping factory-runtime <-> factory-token on a
+    // step must fail even though the extracted-name expectation would pass.
+    const allRaw = workflowFiles.map(file => readFileSync(join(workflowsDir, file), "utf8")).join("\n");
+    expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(52);
+    expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(16);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
       expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([PIN_TAG]);
@@ -855,6 +860,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "admission.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
       "decisions.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_RUNTIME_SHA"],
       "deliver.ts": ["FACTORY_RUNTIME_SHA", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"],
+      "blocked-nudge.ts": ["FACTORY_BLOCKED_LABEL"],
+      "backlog-report.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
@@ -896,7 +903,12 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(12);
+    expect(checked, "the parity scan matched the expected step population").toBe(14);
+    // The decisions pick trigger must honour the configured blocked label:
+    // a dropped fallback silently stops wakeups on the default config.
+    const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
+    expect(decisions).toContain("github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked')");
+    expect(decisions).toContain("github.event.label.name == 'needs-human'");
   });
 
   it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
