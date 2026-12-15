@@ -65,6 +65,17 @@ describe("gamesInWindow", () => {
     expect(gamesInWindow("Alice", history, 10)).toBe(2);
   });
 
+  it("ignores a trailing empty-roster occurrence when slicing the window", () => {
+    const history = [
+      makeGame("2026-01-01", ["Alice", "Bob"]),
+      makeGame("2026-01-08", ["Alice", "Bob"]),
+      // A settled occurrence with an empty durable roll plays nobody; it must
+      // not push the last real games out of the trailing window.
+      makeGame("2026-01-15", []),
+    ];
+    expect(gamesInWindow("Alice", history, 2)).toBe(2);
+  });
+
   it("ignores cancelled games", () => {
     const history = [
       makeGame("2026-01-01", ["Alice"], "played"),
@@ -110,6 +121,24 @@ describe("calculateEligibility", () => {
     expect(result.eligible).toHaveLength(0);
     expect(result.ineligible).toHaveLength(2);
     expect(result.ineligible[0].reason).toContain("needs 3 games");
+  });
+
+  it("keeps eligibility when a trailing occurrence has an empty roster", () => {
+    const historyWithTrailingEmpty = [
+      makeGame("2026-01-01", ["Alice", "Bob"]),
+      makeGame("2026-01-08", ["Alice", "Bob"]),
+      makeGame("2026-01-15", []),
+    ];
+    const players = [makePlayer({ userId: "u1", name: "Alice" })];
+    const result = calculateEligibility(historyWithTrailingEmpty, players, {
+      threshold: 2,
+      window: 2,
+      minGames: 2,
+      maxPercent: 70,
+    });
+    expect(result.ineligible).toHaveLength(0);
+    expect(result.eligible.map((e) => e.name)).toEqual(["Alice"]);
+    expect(result.eligible[0].gamesInWindow).toBe(2);
   });
 
   it("rejects players who opted out", () => {
