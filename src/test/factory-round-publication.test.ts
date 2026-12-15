@@ -958,6 +958,74 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(decision.comment).toContain("<!-- factory:block:decision -->");
     expect(decision.labels).toEqual(["needs-human"]);
   });
+  it("check-body CLI is read-only and only views the PR", () => {
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-check-cli-"));
+    try {
+      const bare = body().replace("Closes #7\n", "");
+      writeFileSync(path.join(caseDir, "pr-body.md"), bare);
+      const log = path.join(caseDir, "calls.jsonl");
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const head = "a".repeat(40);
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (args[0] === "pr" && args[1] === "view") {
+  console.log(JSON.stringify({ body: process.env.PREV_BODY, headRefOid: ${JSON.stringify(head)} }));
+} else {
+  process.stderr.write("unexpected: " + args.join(" ") + "\\n"); process.exit(1);
+}
+`, { mode: 0o755 });
+      const result = spawnSync(process.execPath, [path.join(root, "scripts/factory/round-publication.ts"), "check-body"], {
+        cwd: root, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, PREV_BODY: bare,
+          HANDOFF_DIR: caseDir,
+          REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head }),
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      expect(calls).toEqual([["pr", "view", "11", "--repo", "owner/repo", "--json", "body,headRefOid"]]);
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("a successful push step without reply.md exits cleanly leaving the bundle as an artifact", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const run = String(step.run);
+    const start = run.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]; then');
+    const end = run.indexOf("\nfi", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const snippet = run.slice(start, end + "\nfi".length);
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-no-reply-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(caseDir, "calls");
+      writeFileSync(log, "");
+      for (const tool of ["gh", "git"]) {
+        writeFileSync(path.join(bin, tool), `#!/bin/sh\necho ${tool} "$@" >> "$CALLS"\nexit 1\n`, { mode: 0o755 });
+      }
+      const result = spawnSync("bash", ["-euc", `set -euo pipefail\n${snippet}`], {
+        cwd: caseDir, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+          HANDOFF_DIR: ".factory-handoff", BRANCH: "factory/7-fix",
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("The round did not finish; its bundle stays an artifact.");
+      expect(readFileSync(log, "utf8")).toBe("");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
   it("publishes a closing body without applying no-issue", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body());
     const calls: string[][] = [];

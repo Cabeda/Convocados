@@ -265,7 +265,7 @@ if (all.includes("/rules/branches/")) {
       ];
       const result = await runDoctor(
         {
-          FACTORY_CONFIG: configPath, FACTORY_REVIEW_KEY: "k".repeat(40),
+          FACTORY_CONFIG: configPath, FACTORY_REVIEW_KEY: "k".repeat(32),
           DEFAULT_BRANCH: "release/next", EXPECTED_BRANCH: "release%2Fnext",
         },
         ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"],
@@ -354,6 +354,30 @@ if (all.includes("/rules/branches/")) {
     }).warnings).toContainEqual(expect.stringContaining('"Factory feedback"'));
     expect(feedbackProblems({ feedback: { reportFactoryDefects: false } }, null, null))
       .toEqual({ problems: [], warnings: [] });
+    const validRepo = { hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Factory feedback" }] } };
+    for (const permissions of [{ discussions: "read" }, {}]) {
+      expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, permissions, validRepo).problems)
+        .toContainEqual(expect.stringContaining("Grant the App installation discussions: write"));
+    }
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "write" }, {}).problems)
+      .toContainEqual(expect.stringContaining("Could not read the repository Discussions settings"));
+    const split = { ...bootstrap, roles: { implementer: {}, reviewer: { identity: "reviewer" } } };
+    const splitApprovals = valid.map(rule => rule.type === "pull_request"
+      ? { ...rule, parameters: { required_approving_review_count: 1, require_last_push_approval: false } }
+      : rule);
+    expect(setupProblems(split, splitApprovals, 123)).toEqual([]);
+  });
+
+  it("doctor main fails fast when the setup context is missing", async () => {
+    const labels = ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"];
+    const missingContexts: Array<Record<string, string>> = [
+      { GITHUB_REPOSITORY: "" }, { DEFAULT_BRANCH: "" }, { REVIEWER_APP_ID: "" },
+    ];
+    for (const env of missingContexts) {
+      const result = await runDoctor(env, labels);
+      expect(result.status, JSON.stringify(env)).not.toBe(0);
+      expect(result.stderr).toContain("Missing GitHub setup context");
+    }
   });
 
   it("accepts a complete bootstrap configuration", async () => {

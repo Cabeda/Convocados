@@ -59,6 +59,21 @@ describe("issue attempt ledger", () => {
     expect(issueBudget("59", record, owner, limits, [], [marker(1), forged], janitor)).toBeNull();
   });
 
+  it("rejects embedded, trailing and zero-padded attempt markers", () => {
+    const actor = { login: "github-actions[bot]" };
+    for (const body of [
+      "prefix <!-- factory:issue-attempt:59:1:1 -->",
+      "<!-- factory:issue-attempt:59:1:1 --> trailing",
+      "<!-- factory:issue-attempt:59:1:1 -->\nmore",
+      "<!-- factory:issue-attempt:59:0:1 -->",
+      "<!-- factory:issue-attempt:59:01:1 -->",
+      "<!-- factory:issue-attempt:59:1:0 -->",
+    ]) expect(parseAttempt(body, actor)).toBeNull();
+    const record = "<!-- factory:issue-attempt:59:2:1 -->";
+    const quoted = { id: 1, body: `See ${record} for details`, user: actor };
+    expect(issueBudget("59", record, owner, { attemptsPerTask: 10, issuesPerDay: 100 }, [quoted], [], janitor)).toBeNull();
+  });
+
   it("reserve CLI posts the reservation, emits run=true and uses the UTC day and janitor window", () => {
     const dir = mkdtempSync(join(tmpdir(), "factory-attempt-cli-"));
     try {
