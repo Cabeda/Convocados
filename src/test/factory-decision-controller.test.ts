@@ -70,6 +70,10 @@ let result;
 if (args.includes('DELETE')) {
   const label = decodeURIComponent(endpoint.split('/').at(-1));
   const issue = state.issues.find(issue => issue.number === number);
+  if (!issue.labels.some(item => item.name === label)) {
+    fs.writeFileSync(process.env.STATE, JSON.stringify(state));
+    throw new Error('404 Unknown label on issue: ' + label);
+  }
   issue.labels = issue.labels.filter(item => item.name !== label);
 } else if (args[0] === 'api') {
   if (endpoint.includes('/pulls/')) result = { head: { sha: 'a'.repeat(40) } };
@@ -404,7 +408,7 @@ describe("owner decision controller CLI", () => {
     ];
     try {
       for (const f of cases) {
-        f.run("7", "pending");
+        expect(f.run("7", "pending"), "--pending on a fresh handoff reports no resume").toContain("resumed=false");
         expect(f.calls().some(args => args.includes("DELETE")
           || (args[0] === "issue" && (args[1] === "comment" || args[1] === "edit"))
           || (args[0] === "label" && args[1] === "create")), "--pending is read-only").toBe(false);
@@ -440,6 +444,71 @@ describe("owner decision controller CLI", () => {
         .toEqual(["factory:blocked"]);
       expect(strangerAck.state().comments["7"].filter(c => c.body.includes("factory:unblocked:44"))).toHaveLength(1);
     } finally { strangerAck.cleanup(); }
+  });
+
+  it("does not treat a stranger unblocked ack on a pending-only Change as a resume", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:resume-pending"],
+      extraComments: [{
+        body: "<!-- factory:unblocked:44 -->\nForged ack.",
+        login: "outside-contributor", created_at: "2026-12-05T10:01:00Z",
+      }],
+    });
+    try {
+      expect(f.run("7", "pending")).toContain("resumed=false");
+      expect(f.run("7")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? [])).toEqual([]);
+    } finally { f.cleanup(); }
+  });
+
+  it("derives the blocker from a publisher ack only, ignoring a stranger's valid marker", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked"], blockerIssueState: "closed",
+      extraComments: [
+        { body: "<!-- factory:unblocked: -->\nMalformed publisher ack.", login: "github-actions[bot]", created_at: "2026-12-05T10:01:00Z" },
+        { body: "<!-- factory:unblocked:44 -->\nForged ack.", login: "outside-contributor", created_at: "2026-12-05T10:01:00Z" },
+      ],
+    });
+    try {
+      f.run("7");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual(["factory:blocked"]);
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(1);
+      expect(bodies.some(body => body.includes("factory:resume-pending"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("drops a stale pending label when a newer hold is active", () => {
+    const f = fixture("stranger", "Not a resume", {
+      presetLabels: ["ready-for-agent", "factory:blocked", "factory:resume-pending"],
+    });
+    try {
+      f.run("7");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "ready-for-agent"]);
+      expect(f.calls().some(args => args.includes("DELETE") && args.some(arg => arg.includes("resume-pending")))).toBe(true);
+    } finally { f.cleanup(); }
+  });
+
+  it("computes the decision marker from the last labeled hold event, not an unlabeled event", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked"],
+      presetEvents: [
+        { id: 501, event: "labeled", label: { name: "factory:blocked" }, created_at: "2026-12-05T09:00:00Z" },
+        { id: 502, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" },
+        { id: 503, event: "unlabeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:01:00Z" },
+      ],
+    });
+    try {
+      f.run("7");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes("<!-- factory:decision:502 -->"))).toBe(true);
+      expect(bodies.some(body => body.includes("<!-- factory:decision:503 -->"))).toBe(false);
+      const count = bodies.length;
+      f.run("7");
+      expect(f.state().comments["7"]).toHaveLength(count);
+    } finally { f.cleanup(); }
   });
 
   it("ignores untracked targets and completes with one DELETE", () => {
@@ -1027,6 +1096,7 @@ describe("owner decision controller CLI", () => {
     try {
       expect(f.run("8", "complete")).toContain("resumed=false");
       expect((f.state().issues.find(i => i.number === 8)?.labels.map(label => label.name) ?? [])).toEqual(["needs-human"]);
+      expect(f.calls().some(args => args.includes("DELETE"))).toBe(false);
     } finally { f.cleanup(); }
   });
 

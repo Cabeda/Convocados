@@ -927,12 +927,13 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown>; "continue-on-error"?: unknown }> }>;
     };
     const squeeze = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
-    for (const jobName of ["pick", "triage"]) {
-      expect(decisionsDoc.jobs[jobName]?.if, `${jobName} job paused guard`).toContain("vars.FACTORY_PAUSED != 'true'");
-    }
     // Exact expressions: a leading && swapped to || survives a substring pin
-    // while letting decide run when paused, and always() || !cancelled() lets
-    // a cancelled run dispatch.
+    // while letting pick/triage/decide run when paused, and always() ||
+    // !cancelled() lets a cancelled run dispatch.
+    expect(squeeze(decisionsDoc.jobs.pick?.if), "pick job gate starts exactly !paused && app")
+      .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && (github.event_name != 'issue_comment' || (github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, '/factory resume') || contains(github.event.comment.body, '/factory agree') || (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG))))) && ((github.event_name != 'issues' && github.event_name != 'pull_request_target') || github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked') || github.event.label.name == 'needs-human')");
+    expect(squeeze(decisionsDoc.jobs.triage?.if), "triage job gate starts exactly !paused && app")
+      .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, '/factory agree') || (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))))");
     expect(squeeze(decisionsDoc.jobs.decide?.if), "decide job gate is exactly !paused && targets")
       .toBe("vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'");
     expect(squeeze(decisionsDoc.jobs.wake?.if), "wake job gate is exactly always && !cancelled && targets")
@@ -942,6 +943,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const decideJobSteps = decisionsDoc.jobs.decide?.steps ?? [];
     const decideStep = decideJobSteps.find(step => typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts"));
     expect(squeeze(decideStep?.if), "decide decisions step paused guard").toBe("vars.FACTORY_PAUSED != 'true'");
+    const triageSteps = decisionsDoc.jobs.triage?.steps ?? [];
+    const triageStep = triageSteps.find(step => typeof step.run === "string" && step.run.includes("scripts/factory/triage.ts"));
+    expect(squeeze(triageStep?.if), "triage offers step paused guard").toBe("vars.FACTORY_PAUSED != 'true'");
     // The wake step must see the paused var (wake.sh no-ops on it), and the
     // complete step must re-check it: wake.sh exits 0 when paused, so without
     // the conjunct a pause flipped in after pick strips factory:resume-pending

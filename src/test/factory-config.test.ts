@@ -183,9 +183,11 @@ describe("setup validation", () => {
       return result.stdout.trim();
     };
     // DELIVERY_LABELS is evaluated at import time; a reverted literal
-    // "factory:blocked" would pass a default-label check but fail here.
-    expect(labels({ FACTORY_BLOCKED_LABEL: " custom:blocked " })).toContain("custom:blocked");
-    expect(labels({ FACTORY_BLOCKED_LABEL: "   " })).toContain("factory:blocked");
+    // "factory:blocked" or an untrimmed padded value both fail this exact pin.
+    expect(labels({ FACTORY_BLOCKED_LABEL: " custom:blocked " }))
+      .toBe("ready-for-agent,factory:review,custom:blocked,needs-human");
+    expect(labels({ FACTORY_BLOCKED_LABEL: "   " }))
+      .toBe("ready-for-agent,factory:review,factory:blocked,needs-human");
   });
 
   it("accepts a complete bootstrap configuration", async () => {

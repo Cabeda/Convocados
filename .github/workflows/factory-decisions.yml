@@ -102,6 +102,9 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"issues":"write"}'
       - name: Apply triage offers under the configured autonomy level
+        # Re-check paused at step time too: a pause flipped while this job
+        # queued or minting its token must not post offers.
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
