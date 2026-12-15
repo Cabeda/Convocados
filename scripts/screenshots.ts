@@ -5,6 +5,7 @@
  */
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { captureExitCode, captureSucceeded } from "./screenshots-manifest.ts";
@@ -37,7 +38,14 @@ const history = fixture(`SELECT id FROM GameHistory WHERE eventId = '${event}' O
 const invite = fixture("SELECT token FROM PlayerInvite WHERE status = 'pending' ORDER BY id LIMIT 1");
 const fixtures: Record<string, string> = { event, season, history, invite, user };
 
-const redirects = new Set(["/court-watches", "/events/[id]/priority", "/stats"]);
+interface RegistryPage { route: string; source: string }
+interface RegistryState { name: string; route: string; source: string; prepare?: string }
+interface DesignSystemRegistry {
+  web: { pages: RegistryPage[]; states: RegistryState[]; redirects: RegistryPage[] };
+}
+
+const registry = JSON.parse(readFileSync(new URL("../src/theme/design-system.json", import.meta.url), "utf8")) as DesignSystemRegistry;
+const redirects = new Set(registry.web.redirects.map(({ route }) => route));
 interface Route {
   name: string;
   url: string;
@@ -46,42 +54,39 @@ interface Route {
   prepare?: (page: Page) => Promise<void>;
 }
 
-const routes: Route[] = execFileSync("git", ["ls-files", "src/pages/*.astro"], { encoding: "utf8" }).trim().split("\n")
-  .map((file) => file.slice("src/pages".length, -".astro".length).replace(/\/index$/, "") || "/")
-  .filter((route) => !redirects.has(route))
-  .map((route) => {
-    const id = route === "/users/[id]" ? "user" : "event";
-    const keys: Record<string, string> = { id, seasonId: "season", historyId: "history", token: "invite" };
-    const tokens = [...route.matchAll(/\[(\w+)\]/g)].map((match) => keys[match[1]]);
-    const missing = tokens.find((key) => !fixtures[key]);
-    const url = route.replace(/\[(\w+)\]/g, (_, key: string) => encodeURIComponent(fixtures[keys[key]]));
-    const anonymous = /^(\/$|\/(docs|auth|invite)(\/|$)|\/(public|privacy|terms)$)/.test(route);
-    return { name: route.slice(1).replaceAll("/", "--").replace(/[\[\]]/g, "") || "landing", url, anonymous, missing };
-  });
-routes.unshift(
-  { name: "public-table", url: "/public?view=table", anonymous: true, missing: undefined },
-  { name: "public-map", url: "/public?view=map", anonymous: true, missing: undefined },
-  { name: "invite-invalid", url: "/invite/invalid-review-invite", anonymous: true },
-  { name: "notifications-archived", url: "/notifications?archived=true", anonymous: false },
-  {
-    name: "signin-password", url: "/auth/signin", anonymous: true,
-    prepare: async (page) => page.getByRole("tab", { name: "Password", exact: true }).click(),
-  },
-  {
-    name: "dashboard-create", url: "/dashboard", anonymous: false,
-    prepare: async (page) => {
+function prepareFor(command?: string): ((page: Page) => Promise<void>) | undefined {
+  if (!command) return undefined;
+  if (command === "signin-password") {
+    return async (page) => { await page.getByRole("tab", { name: "Password", exact: true }).click(); };
+  }
+  if (command === "dashboard-create") {
+    return async (page) => {
       await page.getByRole("button", { name: "Create a Game", exact: true }).first().click();
       await page.getByRole("dialog").waitFor();
-    },
-  },
-  ...["Your activity", "Extras"].map((tab) => ({
-    name: `settle-${tab.toLowerCase().replaceAll(" ", "-")}`,
-    url: `/events/${event}/settle`,
-    anonymous: false,
-    missing: event ? undefined : "event",
-    prepare: async (page: Page) => page.getByRole("tab", { name: tab, exact: true }).click(),
-  })),
-);
+    };
+  }
+  if (command.startsWith("settle-tab:")) {
+    const tab = command.slice("settle-tab:".length);
+    return async (page) => { await page.getByRole("tab", { name: tab, exact: true }).click(); };
+  }
+  throw new Error(`Unknown design-system prepare command: ${command}`);
+}
+
+function reviewRoute(pattern: string, name: string, prepare?: string): Route {
+  const id = pattern === "/users/[id]" ? "user" : "event";
+  const keys: Record<string, string> = { id, seasonId: "season", historyId: "history", token: "invite" };
+  const tokens = [...pattern.matchAll(/\[(\w+)\]/g)].map((match) => keys[match[1]]);
+  const missing = tokens.find((key) => !fixtures[key]);
+  const url = pattern.replace(/\[(\w+)\]/g, (_, key: string) => encodeURIComponent(fixtures[keys[key]]));
+  const anonymous = /^(\/$|\/(docs|auth|invite)(\/|$)|\/(public|privacy|terms)$)/.test(pattern);
+  return { name, url, anonymous, missing, prepare: prepareFor(prepare) };
+}
+
+const nameForRoute = (route: string) => route.slice(1).replaceAll("/", "--").replace(/[\[\]]/g, "") || "landing";
+const routes: Route[] = [
+  ...registry.web.states.map((state) => reviewRoute(state.route, state.name, state.prepare)),
+  ...registry.web.pages.map((page) => reviewRoute(page.route, nameForRoute(page.route))),
+];
 for (const route of routes) {
   if (route.url === "/oauth/consent") route.url += "?client_id=Review%20Client&scope=openid%20profile%20read%3Aevents";
   if (route.url === "/auth/verify-email") route.url += "?email=demo%40convocados.app";
