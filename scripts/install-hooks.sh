@@ -1,4 +1,5 @@
 #!/bin/sh
+set -e
 # Install git hooks from scripts/ into the git hooks directory.
 # Run this once after cloning: pnpm setup-hooks
 # Uses --git-path hooks so it works in worktrees too (resolves to the shared

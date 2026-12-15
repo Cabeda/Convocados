@@ -875,6 +875,10 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // silently serving the pre-push gate.
     expect(script).toContain(".factory-runtime/.mordecai-ref");
     expect(hooks).toContain(".factory-runtime/.mordecai-ref");
+    // A failed clone must abort hook installation, not install hooks over
+    // dangling runtime symlinks and exit 0.
+    expect(script).toMatch(/^set -e$/m);
+    expect(hooks).toMatch(/^set -e$/m);
   });
 
   it("refreshes a stale materialized runtime and reuses a matching one", () => {

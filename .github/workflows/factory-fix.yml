@@ -314,4 +314,5 @@ jobs:
           ISSUE: ${{ needs.queue.outputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: .factory-handoff
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
         run: node scripts/factory/deliver.ts

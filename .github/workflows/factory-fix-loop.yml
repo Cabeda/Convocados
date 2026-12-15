@@ -551,6 +551,7 @@ jobs:
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           FACTORY_OWNER: ${{ vars.FACTORY_OWNER }}
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
         run: |
           set -euo pipefail
           set +e
@@ -652,7 +653,8 @@ jobs:
                 echo "Blocked by #$blocker. Run and retained artifacts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               } > "$HANDOFF_DIR/decision.md"
               if [ -f "$HANDOFF_DIR/reply.md" ]; then cat "$HANDOFF_DIR/reply.md" >> "$HANDOFF_DIR/decision.md"; fi
-              timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
+              timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md" \
+                || timeout 30s gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$HANDOFF_DIR/decision.md"
               if [ -n "$escalate" ]; then
                 timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human \
                   || timeout 30s gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label factory:blocked --add-label needs-human
