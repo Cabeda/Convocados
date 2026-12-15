@@ -120,7 +120,7 @@ jobs:
         run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f pr="$PR"
 
   # Expert lenses, isolated by construction. The picker (trusted main only)
-  # chooses at most two daily/* lenses from the diff's changed paths; each
+  # chooses at most three daily/* lenses from the diff's changed paths; each
   # runs here, on this job's own runner, and writes findings JSON under
   # .factory-lenses/. That filesystem is discarded when the job ends — the
   # only thing carried into the reviewer job is the findings artifact. A lens
@@ -414,7 +414,7 @@ jobs:
 
             Expert lens findings, when present, are JSON files at `.factory-lenses/<lens>.json`,
             produced before this step by isolated lens runs the workflow picked from the diff's
-            changed paths (`scripts/factory/pick-lenses.mjs`, at most two). Read each present
+            changed paths (`scripts/factory/pick-lenses.mjs`, at most three). Read each present
             file, re-judge every claim yourself against the files, and attribute what survives
             by lens (`[ux] …`), per `.opencode/agents/reviewer.md` → Expert lenses. A missing
             file means that lens was not picked, produced nothing, or failed — name the lenses

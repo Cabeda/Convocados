@@ -11,7 +11,7 @@ import { activeAttempts } from "../../scripts/factory/decisions.ts";
 const root = process.cwd();
 const controller = path.join(root, "scripts/factory/decisions.ts");
 
-function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string }>; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
+function fixture(author = loadConfig().owner, body = "/factory resume", options: { createdAt?: string; notified?: boolean; state?: string; failAck?: boolean; decisionAuthor?: string; parked?: "closed" | "open" | "stale"; escalated?: boolean; parkLabel?: string; presetLabels?: string[]; presetEvents?: Array<{ id: number; event: string; label?: { name: string }; created_at: string }>; blockerLabels?: string[]; envBlockedLabel?: string; envReadyLabel?: string; extraComments?: Array<{ body: string; login: string; created_at: string }>; ownerMerge?: { head?: string; author?: string; key?: string; unsigned?: boolean } } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "factory-decisions-"));
   mkdirSync(path.join(dir, "bin"));
   const data = path.join(dir, "state.json");
@@ -97,7 +97,7 @@ if (result !== undefined) console.log(JSON.stringify([result]));
         cwd: root, stdio: "pipe",
         env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}`,
           STATE: data, CALLS: calls, FACTORY_APP_KEY: "notice-fixture", GITHUB_OUTPUT: output, FACTORY_DECISION_TARGET: target,
-          FACTORY_BLOCKED_LABEL: options.envBlockedLabel ?? "" },
+          FACTORY_BLOCKED_LABEL: options.envBlockedLabel ?? "", FACTORY_READY_LABEL: options.envReadyLabel ?? "" },
       });
       return readFileSync(output, "utf8");
     },
@@ -422,6 +422,43 @@ describe("owner decision controller CLI", () => {
       expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:9f2bb51cfbf18cc9");
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "needs-human"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("honours a custom ready label and escalates a default-only blocker under it", () => {
+    const offered = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["custom-ready"], envReadyLabel: "custom-ready",
+    });
+    try {
+      const before = offered.state().comments["7"].map(c => c.body);
+      offered.run("7");
+      expect(offered.state().comments["7"].map(c => c.body)).toEqual(before);
+      expect((offered.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked"]);
+    } finally { offered.cleanup(); }
+
+    const stale = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", notified: false, blockerLabels: ["ready-for-agent"], envReadyLabel: "custom-ready",
+    });
+    try {
+      stale.run("7");
+      const bodies = stale.state().comments["7"].map(c => c.body);
+      expect(bodies.at(-1)).toContain("factory:blocker-waiting:44:9af94c8eb4635b32");
+      expect(bodies.at(-1)).toContain("no longer carries `custom-ready`");
+      expect((stale.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "needs-human"]);
+    } finally { stale.cleanup(); }
+  });
+
+  it("keeps the pending handoff when completing while a new hold is present", () => {
+    const f = fixture("convocarados-factory[bot]", "parked", {
+      parked: "open", escalated: true, notified: false,
+      presetLabels: ["factory:blocked", "needs-human", "scope:keep", "factory:resume-pending"],
+    });
+    try {
+      f.run("7", "complete");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "factory:resume-pending", "needs-human", "scope:keep"]);
     } finally { f.cleanup(); }
   });
 

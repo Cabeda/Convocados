@@ -45,8 +45,7 @@ describe("pickLenses (factory PR expert selection)", () => {
       "prisma/schema.prisma",
       "docs/x.md",
     ]);
-    expect(picked).toHaveLength(3);
-    expect(picked[0]).toBe("ux");
+    expect(picked).toEqual(["ux", "security", "qa"]);
   });
 
   it("returns nothing for paths no lens claims", () => {

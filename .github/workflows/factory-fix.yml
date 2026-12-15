@@ -61,6 +61,7 @@ jobs:
           DISPATCH_ISSUE: ${{ inputs.issue }}
           FACTORY_LANE: ${{ inputs.lane || 0 }}
           FACTORY_LANES: "3"
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: |
           if [ -n "${DISPATCH_ISSUE:-}" ]; then
             echo "issue=${DISPATCH_ISSUE}" >> "$GITHUB_OUTPUT"

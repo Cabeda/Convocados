@@ -111,7 +111,7 @@ describe("repair publication follows validated work", () => {
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
-    hangComment?: boolean; hangCreate?: boolean;
+    hangComment?: boolean; hangCreate?: boolean; hangOwner?: boolean; hangWaiting?: boolean; emptyOwner?: boolean; title?: string;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
     blockerContent?: string | null; genericKind?: string; attemptFails?: boolean;
   }) => {
@@ -139,7 +139,7 @@ describe("repair publication follows validated work", () => {
       mkdirSync(bin);
       mkdirSync(path.join(caseDir, ".factory-handoff"));
       if (options.blockerContent !== null) {
-        writeFileSync(path.join(caseDir, ".factory-handoff/blocker.md"), options.blockerContent ?? "Fix the E2E test\nDetails\n");
+        writeFileSync(path.join(caseDir, ".factory-handoff/blocker.md"), options.blockerContent ?? `${options.title ?? "Fix the E2E test"}\nDetails\n`);
       }
       writeFileSync(path.join(caseDir, ".factory-handoff/reply.md"), "ROUND-REPLY-SENTINEL\n");
       const calls = path.join(caseDir, "calls.jsonl");
@@ -214,17 +214,22 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ node: args }) + "\\n");
 const code = args.join(" ");
 if (code.includes("waitingOnHumanLabels")) {
-  if (process.env.PARK_WAITING_FAIL) { process.stderr.write("waiting import failed\\n"); process.exit(1); }
-  const { waitingOnHumanLabels } = await import(process.env.PARK_ADMISSION);
-  for (const label of waitingOnHumanLabels()) console.log(label);
+  if (process.env.PARK_WAITING_HANG) setTimeout(() => {}, 5000);
+  else if (process.env.PARK_WAITING_FAIL) { process.stderr.write("waiting import failed\\n"); process.exit(1); }
+  else {
+    const { waitingOnHumanLabels } = await import(process.env.PARK_ADMISSION);
+    for (const label of waitingOnHumanLabels()) console.log(label);
+  }
 } else if (args.some(arg => arg.endsWith("attempt.ts"))) process.exit(process.env.PARK_ATTEMPT_FAILS ? 1 : 0);
 if (code.includes("writeFileSync") && code.includes("blockKind")) {
   fs.writeFileSync(path.join(process.env.HANDOFF_DIR, "decision.md"), "<!-- factory:block:" + (process.env.PARK_GENERIC_KIND || "technical") + " -->\\nblocked " + (process.env.BLOCK_FACTS || "") + "\\n");
 } else if (code.includes("blockKind")) {
   process.stdout.write(process.env.PARK_GENERIC_KIND || "technical");
 } else if (code.includes("loadConfig().owner")) {
-  if (process.env.PARK_OWNER_FAIL) process.exit(1);
-  process.stdout.write("Cabeda");
+  if (process.env.PARK_OWNER_HANG) setTimeout(() => {}, 5000);
+  else if (process.env.PARK_OWNER_FAIL) process.exit(1);
+  else if (process.env.PARK_OWNER_EMPTY) process.stdout.write("");
+  else process.stdout.write("Cabeda");
 } else {
   process.stdout.write("Cabeda");
 }
@@ -261,7 +266,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"),
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
-            ...(options.hangView || options.hangComment || options.hangCreate ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
+            ...(options.hangView || options.hangComment || options.hangCreate || options.hangOwner || options.hangWaiting ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
             PARK_FIXTURE: JSON.stringify({
               labels: options.labels ?? [],
               viewFailures: options.viewFailures ?? (options.failView ? 3 : 0),
@@ -281,7 +286,10 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             FACTORY_BLOCKED_LABEL: options.blockedLabel ?? "",
             PARK_ADMISSION: path.join(root, "scripts/factory/admission.ts"),
             ...(options.failWaiting ? { PARK_WAITING_FAIL: "1" } : {}),
+            ...(options.hangWaiting ? { PARK_WAITING_HANG: "1" } : {}),
             ...(options.failOwner ? { PARK_OWNER_FAIL: "1" } : {}),
+            ...(options.hangOwner ? { PARK_OWNER_HANG: "1" } : {}),
+            ...(options.emptyOwner ? { PARK_OWNER_EMPTY: "1" } : {}),
           },
         });
       } catch (error) {
@@ -470,6 +478,20 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
     expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "list").length).toBeGreaterThanOrEqual(2);
 
+    const ownerHang = parkCase({ labels: [], hangOwner: true });
+    expect(ownerHang.failed).toBe(false);
+    expect(ownerHang.comment).toContain("@Cabeda #77 is not in the ready queue");
+    expect(ownerHang.output).toContain("::warning title=Owner lookup failed::");
+    expect(ownerHang.timeouts.some(timeout => timeout[1] === "node")).toBe(true);
+
+    const ownerEmpty = parkCase({ labels: [], emptyOwner: true });
+    expect(ownerEmpty.comment).toContain("@Cabeda #77 is not in the ready queue");
+    expect(ownerEmpty.output).toContain("::warning title=Owner lookup empty::");
+
+    const waitingHang = parkCase({ labels: ["ready-for-agent"], hangWaiting: true });
+    expect(waitingHang.comment).toContain("waiting labels could not be derived");
+    expect(waitingHang.labels).toEqual(["factory:blocked", "needs-human"]);
+
     const superstringReady = parkCase({ labels: ["ready-for-agent-2"] });
     expect(superstringReady.comment).toContain("is not in the ready queue");
     expect(superstringReady.labels).toEqual(["factory:blocked", "needs-human"]);
@@ -517,6 +539,19 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(decision.labels).toEqual(["needs-human"]);
     expect(decision.nodeCalls.some(call => call.some(arg => arg.endsWith("attempt.ts")))).toBe(false);
   });
+  it("slugifies the blocker title truncated at 200 chars", () => {
+    const base = "A".repeat(150);
+    const slugOf = (title: string) => createHash("sha256").update(title.slice(0, 200)).digest("hex").slice(0, 12);
+    const searchOf = (result: ReturnType<typeof parkCase>) =>
+      result.calls.find(call => call[0] === "issue" && call[1] === "list")?.[result.calls.find(call => call[0] === "issue" && call[1] === "list")!.indexOf("--search") + 1];
+    const first = parkCase({ labels: ["ready-for-agent"], title: `${base}${"B".repeat(100)}` });
+    expect(searchOf(first)).toBe(`factory:blocker:${slugOf(`${base}${"B".repeat(100)}`)}`);
+    const beyondCut = parkCase({ labels: ["ready-for-agent"], title: `${"A".repeat(200)}B` });
+    const sameCut = parkCase({ labels: ["ready-for-agent"], title: `${"A".repeat(200)}C` });
+    expect(searchOf(beyondCut)).toBe(`factory:blocker:${slugOf("A".repeat(200))}`);
+    expect(searchOf(sameCut)).toBe(searchOf(beyondCut));
+  });
+
   it("accepts the section headings in the casing the Change already uses", () => {
     writeFileSync(path.join(dir, "pr-body.md"), body().replace("## Merge Danger", "## Merge danger"));
     const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));

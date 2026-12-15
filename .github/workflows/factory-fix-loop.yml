@@ -118,6 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: node scripts/factory/next-fix.ts
 
   # Event -> round. Turns the three events that carry a reason for a round into a
@@ -229,6 +230,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The picker verifies the Reviewer's signature.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_PR: ${{ inputs.pr }}
           KICKED: ${{ inputs.kick }}
@@ -275,6 +277,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.resolve.outputs.pr }}
           FACTORY_ATTEMPT_REASON: ${{ steps.resolve.outputs.reason }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: |
           set -euo pipefail
           if ! node scripts/factory/attempt.ts "$PR" review; then
@@ -585,6 +588,16 @@ jobs:
                 { head -c 10000 "$HANDOFF_DIR/blocker.md"; echo; echo "<!-- factory:blocker:$slug -->"; } > "$HANDOFF_DIR/blocker-issue.md"
                 url=""
                 for attempt in 1 2; do
+                  if [ "$attempt" = 2 ]; then
+                    # Search indexing can lag a just-created Issue; re-list
+                    # once more after backoff before risking a duplicate create.
+                    sleep 2
+                    if blocker="$(timeout 30s gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "factory:blocker:$slug" --json number --jq '.[0].number // ""' 2>"$HANDOFF_DIR/blocker-list.err")"; then
+                      if [ -n "$blocker" ]; then break; fi
+                    else
+                      blocker=""
+                    fi
+                  fi
                   if url="$(timeout 30s gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$HANDOFF_DIR/blocker-issue.md")"; then
                     break
                   fi
@@ -611,6 +624,10 @@ jobs:
                 owner="${GITHUB_REPOSITORY_OWNER:-}"
                 echo "::warning title=Owner lookup failed::config owner missing; falling back to the repository owner"
                 cat "$HANDOFF_DIR/owner.err" >&2 || true
+              fi
+              if [ -z "$owner" ]; then
+                owner="${GITHUB_REPOSITORY_OWNER:-}"
+                echo "::warning title=Owner lookup empty::config owner was empty; falling back to the repository owner"
               fi
               mention="${owner:+@$owner }"
               ready_label="${FACTORY_READY_LABEL:-ready-for-agent}"
