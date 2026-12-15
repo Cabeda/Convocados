@@ -109,7 +109,7 @@ describe("repair publication follows validated work", () => {
     expect(() => repairBody(dir, target, run2, true)).toThrow();
   });
   const parkCase = (options: {
-    labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean;
+    labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
     hangComment?: boolean; hangCreate?: boolean;
     existingBlocker?: number; readyLabel?: string; blockedLabel?: string; failOwner?: boolean;
@@ -151,12 +151,25 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify(args) + "\\n");
 if (args[0] === "issue" && args[1] === "list") {
   if (fixture.failList) { process.stderr.write("list lookup failed\\n"); process.exit(1); }
-  console.log(fixture.existingBlocker ? String(fixture.existingBlocker) : "");
+  let failedLists = 0;
+  try { failedLists = Number(fs.readFileSync(process.env.PARK_LISTS, "utf8")); } catch {}
+  if (failedLists < fixture.listFailures) {
+    fs.writeFileSync(process.env.PARK_LISTS, String(failedLists + 1));
+    process.stderr.write("list lookup failed\\n");
+    process.exit(1);
+  }
+  const landed = fs.existsSync(process.env.PARK_CREATED);
+  console.log(landed || fixture.existingBlocker ? "77" : "");
 } else if (args[0] === "issue" && args[1] === "create") {
   if (fixture.hangCreate) setTimeout(() => {}, 5000);
   else if (fixture.failCreateAlways) { process.stderr.write("create failed\\n"); process.exit(1); }
   const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
   fs.appendFileSync(process.env.PARK_CALLS, JSON.stringify({ created: body }) + "\\n");
+  if (fixture.failCreateOnceLanded && !fs.existsSync(process.env.PARK_CREATED)) {
+    fs.writeFileSync(process.env.PARK_CREATED, "landed");
+    process.stderr.write("create timed out after landing\\n");
+    process.exit(1);
+  }
   console.log("https://github.invalid/owner/repo/issues/77");
 } else if (args[0] === "issue" && args[1] === "view") {
   if (fixture.hangView) setTimeout(() => {}, 5000);
@@ -245,6 +258,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
             ROUND_RESULT: "failure",
             PARK_CALLS: calls, PARK_VIEWS: viewCount, PARK_EDITS: path.join(caseDir, "edits.count"),
+            PARK_LISTS: path.join(caseDir, "lists.count"), PARK_CREATED: path.join(caseDir, "created.landed"),
             PARK_GENERIC_KIND: options.genericKind ?? "technical",
             ...(options.attemptFails ? { PARK_ATTEMPT_FAILS: "1" } : {}),
             ...(options.hangView || options.hangComment || options.hangCreate ? { PARK_TIMEOUT_FORCE_MS: "100" } : {}),
@@ -257,6 +271,8 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
               failCreateAlways: options.failCreateAlways ?? false,
               failEditAlways: options.failEditAlways ?? false,
               failEditOnce: options.failEditOnce ?? false,
+              listFailures: options.listFailures ?? 0,
+              failCreateOnceLanded: options.failCreateOnceLanded ?? false,
               hangComment: options.hangComment ?? false,
               hangCreate: options.hangCreate ?? false,
               existingBlocker: options.existingBlocker ?? null,
@@ -441,6 +457,18 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(createHang.timeouts.filter(timeout => timeout[2] === "issue" && timeout[3] === "create")).toHaveLength(2);
     expect(createHang.comments).toEqual([]);
     expect(createHang.output).toContain("::error title=Blocker create failed::");
+
+    const listRecovered = parkCase({ labels: ["ready-for-agent"], listFailures: 1 });
+    expect(listRecovered.failed).toBe(false);
+    expect(listRecovered.calls.filter(call => call[0] === "issue" && call[1] === "list")).toHaveLength(2);
+    expect(listRecovered.sleeps).toEqual([["2"]]);
+    expect(listRecovered.labels).toEqual(["factory:blocked"]);
+
+    const createLanded = parkCase({ labels: ["ready-for-agent"], failCreateOnceLanded: true });
+    expect(createLanded.failed).toBe(false);
+    expect(createLanded.comment).toContain("factory:blocked-by:#77");
+    expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "create")).toHaveLength(1);
+    expect(createLanded.calls.filter(call => call[0] === "issue" && call[1] === "list").length).toBeGreaterThanOrEqual(2);
 
     const superstringReady = parkCase({ labels: ["ready-for-agent-2"] });
     expect(superstringReady.comment).toContain("is not in the ready queue");
