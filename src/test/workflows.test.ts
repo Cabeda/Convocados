@@ -834,7 +834,12 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const PIN_SHA = "edc84546af83c5afac9aa11ca4bbb02ed2f56128";
     const PIN_TAG = "v1.18.0";
     const runtime = join(repoRoot, ".factory-runtime");
-    const head = execFileSync("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    // Read .git/HEAD directly: `git -C` would discover the parent repo if the
+    // runtime clone were momentarily absent, masking a missing materialization.
+    const gitHead = readFileSync(join(runtime, ".git/HEAD"), "utf8").trim();
+    const head = gitHead.startsWith("ref:")
+      ? readFileSync(join(runtime, ".git", gitHead.slice("ref:".length).trim()), "utf8").trim()
+      : gitHead;
     expect(head).toBe(PIN_SHA);
     expect(readFileSync(join(runtime, ".mordecai-ref"), "utf8")).toBe(PIN_TAG);
   });
