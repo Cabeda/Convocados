@@ -1200,6 +1200,158 @@ describe("Game-row remaining readers (#2176)", () => {
     }
   });
 
+  it("a failed initial histories load in stats blanks attendance and form instead of resurrecting the frozen snapshot", async () => {
+    const { rita, event } = await seedRetimedDisagreeingOccurrence();
+
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+
+    // The first `gameHistory.findMany` inside GET — the initial
+    // histories/events load that feeds the ballot/served maps — rejects
+    // once, while every later read in the same request succeeds. The
+    // rows are loaded again below for attendance, so the failure must be
+    // recorded and blanked there: no snapshot-credited attendance and no
+    // frozen `L` (the snapshot puts Rita on losing side B) in the form.
+    const findManySpy = vi.spyOn(prisma.gameHistory, "findMany");
+    findManySpy.mockRejectedValueOnce(new Error("initial histories load failed"));
+    try {
+      const res = await getMeStats({
+        request: new Request("http://localhost/api/me/stats"),
+        url: new URL("http://localhost/api/me/stats"),
+      } as any);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const failedEvent = body.events.find((e: any) => e.eventId === event.id);
+      expect(failedEvent.attendance).toBeNull();
+      expect(body.progress.form).toEqual([]);
+    } finally {
+      findManySpy.mockRestore();
+    }
+
+    // A successful load still serves the durable side: Rita on winning
+    // side A, so the form is `W` and attendance is credited from the Game
+    // roster, not the frozen snapshot.
+    const res = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+    expect(body.progress.form).toEqual(["W"]);
+  });
+
+  it("autoConfirm stays empty below the streak threshold, at one and at two settled entries", async () => {
+    const carol = await seedUser("carol-under-threshold", "Carol");
+    const event = await seedAutoConfirmEvent("Under-threshold regulars");
+    await prisma.event.update({ where: { id: event.id }, data: { autoConfirmThreshold: 3 } });
+    const carolEp = await seedEventPlayer(event.id, "Carol", carol.id);
+
+    // One attended orphan Game at threshold 3: the streak-length guard is
+    // the only barrier between this and a vacuously-intersected single
+    // entry auto-confirming Carol.
+    const base = Date.now();
+    const seedOrphan = async (daysAgo: number) => {
+      const at = new Date(base - daysAgo * DAY);
+      const game = await prisma.game.create({
+        data: {
+          eventId: event.id, dateTime: at, status: "played",
+          teamOneName: "A", teamTwoName: "B",
+          createdAt: new Date(at.getTime() - DAY),
+        },
+      });
+      await prisma.gameParticipant.create({
+        data: { gameId: game.id, eventPlayerId: carolEp.id, order: 0, team: "A" },
+      });
+    };
+    await seedOrphan(14);
+    expect((await getAutoConfirmedUserIds(event.id)).has(carol.id)).toBe(false);
+
+    await seedOrphan(7);
+    expect((await getAutoConfirmedUserIds(event.id)).has(carol.id)).toBe(false);
+  });
+
+  it("autoConfirm does not double-count a fail-closed at-time Game as its own occurrence", async () => {
+    const rita = await seedUser("rita-failclosed-at-time", "Real Rita");
+    const ghost = await seedUser("ghost-failclosed-at-time", "Ghost Gary");
+    const event = await seedAutoConfirmEvent("Fail-closed at-time regulars");
+    const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+    const ghostEp = await seedEventPlayer(event.id, "Ghost Gary", ghost.id);
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+
+    const base = Date.now();
+    // H1 at -14d, paired to its Game (created before the history) with Rita.
+    const h1At = new Date(base - 14 * DAY);
+    const g1 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: h1At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        createdAt: new Date(h1At.getTime() - DAY),
+      },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: g1.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: g1.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: h1At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Real Rita"]], ["B", ["Bob"]]]),
+        createdAt: h1At,
+      },
+    });
+
+    // H2 at -7d names Ghost only (1-0). Its at-time Game G2 (Ghost only,
+    // created after H2 with differing scores) fails closed in the chooser,
+    // so H2 stands on its snapshot and G2 is the same match viewed
+    // unpaired — counting it would make the last-two window H2+G2, both
+    // Ghost, and auto-confirm Ghost despite missing H1.
+    const h2At = new Date(base - 7 * DAY);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: h2At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0,
+        teamsSnapshot: snapshot([["A", ["Ghost Gary"]], ["B", []]]),
+        createdAt: h2At,
+      },
+    });
+    const g2 = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: h2At, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 0,
+        createdAt: new Date(h2At.getTime() + DAY),
+      },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: g2.id, eventPlayerId: ghostEp.id, order: 0, team: "A" } });
+
+    const result = await getAutoConfirmedUserIds(event.id);
+    expect(result.has(ghost.id)).toBe(false);
+    expect(result.has(rita.id)).toBe(false);
+  });
+
+  it("MCP get_history serves scores with a null lineup when the chooser read fails", async () => {
+    const { rita, event } = await seedDisagreeingOccurrence();
+    const tool = TOOLS.find((t) => t.name === "convocados_get_history");
+    expect(tool).toBeDefined();
+
+    const actualChooser = mockSettledGameIdsByOccurrence.getMockImplementation();
+    mockSettledGameIdsByOccurrence.mockImplementation(async () => {
+      throw new Error("settled-game chooser failed");
+    });
+    try {
+      const result: any = await tool!.handler(
+        { eventId: event.id },
+        { userId: rita.id, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" },
+      );
+
+      expect(result.history).toHaveLength(1);
+      expect(result.history[0].teamsSnapshot).toBeNull();
+      expect(result.history[0].scoreOne).toBe(3);
+      expect(result.history[0].scoreTwo).toBe(1);
+    } finally {
+      if (actualChooser) mockSettledGameIdsByOccurrence.mockImplementation(actualChooser);
+    }
+  });
+
   it("MCP get_history serves scores with a null lineup when the served-teams read fails", async () => {
     const { rita, event } = await seedDisagreeingOccurrence();
     const tool = TOOLS.find((t) => t.name === "convocados_get_history");
