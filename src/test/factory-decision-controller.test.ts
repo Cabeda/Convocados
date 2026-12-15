@@ -437,6 +437,72 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("preserves a completed technical-retry handoff in write and pending modes", () => {
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:resume-pending"],
+      extraComments: [{
+        body: "<!-- factory:technical-retry:501:unknown:0123456789abcdef -->\nRetrying technical failure 0123456789abcdef on runtime unknown. 1/10 attempts used.",
+        login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id: 900,
+      }],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "ready-for-agent"]);
+      expect(f.calls().some(args => args.includes("DELETE") && args.some(arg => arg.includes("resume-pending")))).toBe(false);
+      expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it.each([
+    ["a waiting label", { presetLabels: ["ready-for-agent", "factory:blocked", "needs-human"] }],
+    ["no ready label", { presetLabels: ["factory:blocked"] }],
+    ["a pull request", { presetLabels: ["ready-for-agent", "factory:blocked"], ownerMerge: {} }],
+  ] as const)("does not retry a technical report with %s", (_name, extra) => {
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, ...extra,
+    });
+    try {
+      const before = (extra.presetLabels ?? []).slice().sort();
+      expect(f.run("7")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort()).toEqual(before);
+      expect(f.state().comments["7"].some(c => c.body.includes("Retrying technical failure"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("does not renew a budget for an unknown diagnosis or unknown runtime", () => {
+    const attempts = Array.from({ length: 10 }, (_, index) => ({
+      body: `<!-- factory:issue-attempt:7:1:${index + 1} -->`,
+      login: "github-actions[bot]", created_at: "2026-12-05T10:03:00Z", id: 100 + index,
+    }));
+    for (const [diagnosis, runtimeSha] of [["unknown", "c".repeat(40)], ["b".repeat(40), ""]] as const) {
+      const f = fixture(roleLogin("repairer"), technicalBlockNotice(loadConfig().owner, "Delivery failed.", diagnosis), {
+        notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+        extraComments: attempts, runtimeSha,
+      });
+      try {
+        expect(f.run("7")).toContain("resumed=false");
+        const bodies = f.state().comments["7"].map(c => c.body);
+        expect(bodies.some(body => body.includes("factory:budget-build:"))).toBe(false);
+        expect(bodies.some(body => body.includes("factory:technical-escalation:501:"))).toBe(true);
+        expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+          .toEqual(["factory:blocked", "ready-for-agent"]);
+      } finally { f.cleanup(); }
+    }
+  });
+
+  it("retries a diagnosed hold on a new pin without renewing a spent-free budget", () => {
+    const f = fixture(roleLogin("repairer"), technicalBlockNotice(loadConfig().owner, "Delivery failed.", "b".repeat(40)), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"], runtimeSha: "c".repeat(40),
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes("Retrying technical failure"))).toBe(true);
+      expect(bodies.some(body => body.includes("factory:budget-build:"))).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {

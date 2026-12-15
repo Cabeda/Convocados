@@ -876,6 +876,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "next-issue.ts": ["FACTORY_BLOCKED_LABEL"],
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "doctor.mjs": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
     };
     let checked = 0;
@@ -915,7 +916,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(21);
+    expect(checked, "the parity scan matched the expected step population").toBe(22);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
@@ -925,9 +926,13 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const decisionsDoc = parse(readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8")) as unknown as {
       jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown> }> }>;
     };
-    for (const jobName of ["pick", "triage"]) {
+    for (const jobName of ["pick", "triage", "decide"]) {
       expect(decisionsDoc.jobs[jobName]?.if, `${jobName} job paused guard`).toContain("vars.FACTORY_PAUSED != 'true'");
     }
+    // One failing decide leg must not skip the wake for successful targets;
+    // a cancelled run must not dispatch either.
+    expect(decisionsDoc.jobs.wake?.if, "wake job runs per-leg").toContain("always()");
+    expect(decisionsDoc.jobs.wake?.if, "wake job skips cancelled runs").toContain("!cancelled()");
     // The wake step must see the paused var (wake.sh no-ops on it), and the
     // complete step must re-check it: wake.sh exits 0 when paused, so without
     // the conjunct a pause flipped in after pick strips factory:resume-pending
@@ -936,8 +941,10 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const wakeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("wake.sh"));
     expect(wakeStep?.env?.FACTORY_PAUSED, "wake step binds FACTORY_PAUSED").toBe("${{ vars.FACTORY_PAUSED }}");
     const completeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("decisions.ts --complete"));
-    expect(String(completeStep?.if ?? ""), "complete step re-checks paused").toContain("vars.FACTORY_PAUSED != 'true'");
-    expect(String(completeStep?.if ?? ""), "complete step still requires the wake").toContain("steps.decisions.outputs.resumed == 'true'");
+    // Exact match: prepending always() would complete the handoff even when
+    // wake.sh itself failed, stripping pending for a dispatch that never ran.
+    expect(String(completeStep?.if ?? ""), "complete step gate is exactly resumed && !paused")
+      .toBe("steps.decisions.outputs.resumed == 'true' && vars.FACTORY_PAUSED != 'true'");
     for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
       for (const step of job.steps ?? []) {
         if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {
