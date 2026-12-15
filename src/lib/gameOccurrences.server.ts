@@ -62,10 +62,29 @@ export async function playedGameOccurrences(eventId: string): Promise<GameOccurr
     })),
   );
 
-  return history.map((entry) => ({
-    status: entry.status,
-    dateTime: entry.dateTime,
-    playerNames: namesById.get(entry.id) ?? [],
-    gameId: gameIdByHistoryId.get(entry.id) ?? null,
-  }));
+  // Collapse duplicate histories onto their one Game: after a kickoff edit
+  // and an advance, the original history and the advance's outgoing
+  // duplicate both resolve to the same Game, and counting both would count
+  // one match as two attended games (attendance, priority, auto-confirm).
+  // Prefer the sibling carrying the frozen snapshot, as `loadReplayGames`
+  // does; pre-Game rows (gameId null) still count individually.
+  const byGameId = new Map<string, { occurrence: GameOccurrence; teamsSnapshot: string | null }>();
+  for (const entry of history) {
+    const occurrence: GameOccurrence = {
+      status: entry.status,
+      dateTime: entry.dateTime,
+      playerNames: namesById.get(entry.id) ?? [],
+      gameId: gameIdByHistoryId.get(entry.id) ?? null,
+    };
+    const key = occurrence.gameId ?? `history:${entry.id}`;
+    const kept = byGameId.get(key);
+    if (!kept) {
+      byGameId.set(key, { occurrence, teamsSnapshot: entry.teamsSnapshot });
+    } else if (kept.teamsSnapshot === null && entry.teamsSnapshot !== null) {
+      byGameId.set(key, { occurrence, teamsSnapshot: entry.teamsSnapshot });
+    }
+  }
+  return [...byGameId.values()]
+    .map(({ occurrence }) => occurrence)
+    .sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
 }

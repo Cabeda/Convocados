@@ -142,6 +142,10 @@ export const GET: APIRoute = async ({ request }) => {
   // history list shows, so form cannot credit a side the snapshot froze
   // before a roster edit/rename.
   const servedTeamsByHistory = new Map<string, string | null>();
+  // The chooser-resolved Game per history, so duplicate histories (the
+  // original row and the advance's outgoing duplicate) can collapse onto
+  // their one Game when occurrences are counted below.
+  const gameIdByHistory = new Map<string, string | null>();
   if (allEventIds.length > 0) {
     try {
       const [statHistories, statEvents] = await Promise.all([
@@ -171,6 +175,7 @@ export const GET: APIRoute = async ({ request }) => {
             latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
           })),
         );
+        for (const [historyId, gameId] of gameIds) gameIdByHistory.set(historyId, gameId);
         const namesByHistory = await occurrenceRosterNamesMap(
           eid,
           rowsForEvent.map((h) => ({
@@ -396,14 +401,31 @@ export const GET: APIRoute = async ({ request }) => {
   const enrichedHistoryByEvent = new Map(
     await Promise.all(
       [...historyByEvent.entries()].map(async ([eid, rows]) => {
+        // One Game, one occurrence: the original history and the advance's
+        // outgoing duplicate resolve to the same Game, so counting both
+        // would double-count attendance and form. Prefer the sibling
+        // carrying the frozen snapshot (as `loadReplayGames` does); rows
+        // with no resolved Game still count individually.
+        const collapse = <T extends { id: string; dateTime: Date; teamsSnapshot: string | null }>(list: T[]): T[] => {
+          const byGameId = new Map<string, T>();
+          for (const row of list) {
+            const gameId = gameIdByHistory.get(row.id) ?? null;
+            const key = gameId ?? `history:${row.id}`;
+            const kept = byGameId.get(key);
+            if (!kept || (kept.teamsSnapshot === null && row.teamsSnapshot !== null)) {
+              byGameId.set(key, row);
+            }
+          }
+          return [...byGameId.values()].sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
+        };
         if (rows.every((h) => ballotByHistory.has(h.id))) {
-          return [eid, rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] }))] as const;
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] })))] as const;
         }
         const namesByKey = await occurrenceRosterNamesMap(
           eid,
           rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
         );
-        return [eid, rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] }))] as const;
+        return [eid, collapse(rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] })))] as const;
       }),
     ),
   );
