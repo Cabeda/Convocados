@@ -340,14 +340,18 @@ internal fun TennisScoreEditor(
     val currentGame = currentSet?.tennisGameScore() ?: dev.convocados.wear.data.api.TennisGameScore()
     val now = nowOverride ?: Instant.now()
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
+    val configuration = LocalConfiguration.current
+    val shortDisplay = configuration.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
     // The sets won are the only place the match history appears on the watch,
     // so the history only steps aside where the score needs the room: on a
     // 227dp round display at 2x the tiles are left about 77dp and a tile needs
     // about 132dp (#1463). There the screen drops its header and both action
     // rows and the tiles take the whole display, exactly as they do on the
     // football screen; the offline status joins the clock band.
-    val compact = largeFont && LocalConfiguration.current.screenHeightDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
-    val showHistory = !compact
+    val compact = largeFont && shortDisplay
+    val condensedHeader = shortDisplay && !largeFont
+    val tilePadding = if (condensedHeader) 2.dp else 10.dp
+    val setLabel = "${if (state.isTiebreakScoring) "Tiebreak" else "Set"} ${state.scoreSets.size.coerceAtLeast(1)}"
     val history = state.scoreSets.joinToString(" · ") { set ->
         if (set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null) "${set.teamOne}-${set.teamTwo} (${set.tiebreakTeamOne}-${set.tiebreakTeamTwo})" else "${set.teamOne}-${set.teamTwo}"
     }.ifEmpty { "New set" }
@@ -419,29 +423,39 @@ internal fun TennisScoreEditor(
                     }
                 }
                 .padding(
-                start = 4.dp,
-                end = 4.dp,
-                // The extra top reserve at a large font scale keeps the
-                // header inside the bezel, where the circle is still narrow.
-                // The tight layout has no header, so the tiles start at the
-                // top edge with the Finish over them.
-                top = if (compact) 0.dp else if (largeFont && LocalConfiguration.current.isScreenRound) 12.dp else 4.dp,
-                // At 227dp/2x there is no row to keep clear: the band draws
-                // over the tiles, whose content stays clear of it.
-                bottom = if (compact) 0.dp else 22.dp,
-            ),
+                    start = 4.dp,
+                    end = 4.dp,
+                    // Give the set history room inside the round display's top arc.
+                    top = when {
+                        compact -> 0.dp
+                        configuration.isScreenRound && condensedHeader -> 14.dp
+                        configuration.isScreenRound && largeFont -> 12.dp
+                        configuration.isScreenRound -> SCORE_HINT_TOP_INSET
+                        else -> 4.dp
+                    },
+                    // At 227dp/2x the clock band draws over the tiles, whose
+                    // content leaves room for it.
+                    bottom = if (compact) 0.dp else 22.dp,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (showHistory) {
+            if (!compact) {
                 Text(
-                    // At a large font scale the point is already in the tiles,
-                    // so only the sets won are left to show.
-                    text = if (largeFont) history else "$history  ·  ${displayTennisPoint(currentGame)}",
-                    style = if (largeFont) MaterialTheme.typography.labelSmall else MaterialTheme.typography.titleMedium,
+                    text = when {
+                        condensedHeader -> "$setLabel · $history"
+                        largeFont || configuration.isScreenRound -> history
+                        else -> "$history  ·  ${displayTennisPoint(currentGame)}"
+                    },
+                    style = if (largeFont || condensedHeader) {
+                        MaterialTheme.typography.labelSmall
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    maxLines = if (largeFont) 1 else 2,
+                    maxLines = if (largeFont || condensedHeader) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.roundSafeWidth(if (condensedHeader) 0.5f else 0.42f),
                 )
             }
             state.legacyScalarScore?.let { (one, two) ->
@@ -454,9 +468,9 @@ internal fun TennisScoreEditor(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!compact) {
+            if (!compact && !condensedHeader) {
                 Text(
-                    "${if (state.isTiebreakScoring) "Tiebreak" else "Set"} ${state.scoreSets.size.coerceAtLeast(1)}",
+                    setLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -491,6 +505,7 @@ internal fun TennisScoreEditor(
                     enabled = true,
                     modifier = Modifier.weight(1f),
                     nameStyle = tennisNameStyle(),
+                    verticalPadding = tilePadding,
                 )
                 TeamScoreButton(
                     teamName = state.teamTwoName,
@@ -507,6 +522,7 @@ internal fun TennisScoreEditor(
                     enabled = true,
                     modifier = Modifier.weight(1f),
                     nameStyle = tennisNameStyle(),
+                    verticalPadding = tilePadding,
                 )
             }
             // Expressive ButtonGroups (connected buttons with animated width)

@@ -280,7 +280,8 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
                     {providerLabel(t, cred.providerId)}
                   </Typography>
                   {sole ? (
-                    <Chip size="small" label={t("onlyCredentialHint")} color="info" variant="outlined" />
+                    <Chip size="small" label={t("onlyCredentialHint")} color="info" variant="outlined"
+                      sx={{ maxWidth: "100%", height: "auto", "& .MuiChip-label": { whiteSpace: "normal" } }} />
                   ) : (
                     <Button
                       size="small"
@@ -330,7 +331,8 @@ export function LinkedCredentialsSection({ profilePath }: { profilePath?: string
                     </Button>
                   )}
                   {sole ? (
-                    <Chip size="small" label={t("onlyCredentialHint")} color="info" variant="outlined" />
+                    <Chip size="small" label={t("onlyCredentialHint")} color="info" variant="outlined"
+                      sx={{ maxWidth: "100%", height: "auto", "& .MuiChip-label": { whiteSpace: "normal" } }} />
                   ) : (
                     <Button size="small" color="inherit" onClick={() => handleDeletePasskey(pk.id)}>
                       {t("deletePasskeyBtn")}

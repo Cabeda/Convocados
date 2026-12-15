@@ -18,5 +18,12 @@
     }
   },
   "radius": 28,
-  "inset": 20
+  "inset": 20,
+  "card": {
+    "radius": 16,
+    "inset": 16,
+    "gap": 8,
+    "gridMin": 256
+  },
+  "touchTarget": 48
 }

@@ -1,276 +1,195 @@
 #!/usr/bin/env tsx
 /**
- * scripts/screenshots.ts
- *
- * Generates screenshots of all web app pages for use as AI-review input
- * to the MUI design pipeline.
- *
- * Usage:
- *   tsx scripts/screenshots.ts
- *   UI_REVIEW_URL=http://localhost:4321 tsx scripts/screenshots.ts
- *   UI_REVIEW_DIR=./screenshots tsx scripts/screenshots.ts
- *
- * Prerequisites:
- *   - Dev server running on the target URL (default: http://localhost:4321)
- *   - Seed data populated (npm run db:seed seeds demo@convocados.app / demo123)
+ * Capture real Astro pages against a local, migrated and seeded development database.
+ * See docs/match-day-design.md for setup and interpretation of the manifest.
  */
+import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { captureExitCode, captureSucceeded } from "./screenshots-manifest.ts";
 
-import { chromium } from "@playwright/test";
-import type { Browser, Page } from "@playwright/test";
-import path from "path";
-import fs from "fs";
+const base = new URL(process.env.UI_REVIEW_URL ?? "http://localhost:4321");
+if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) {
+  throw new Error("Use a local development server with synthetic fixtures.");
+}
+const output = path.resolve(process.env.UI_REVIEW_DIR ?? "screenshots");
+const database = process.env.UI_REVIEW_DB ?? "dev.db";
+const devices = {
+  compact: { width: 320, height: 740 },
+  phone: { width: 390, height: 844 },
+  landscape: { width: 844, height: 390 },
+  foldable: { width: 673, height: 841 },
+  tablet: { width: 840, height: 900 },
+  desktop: { width: 1440, height: 900 },
+};
+const themes = ["dark", "light"] as const;
+const selected = (value: string, filter?: string) => !filter || filter.split(",").includes(value);
 
-const BASE_URL = process.env.UI_REVIEW_URL ?? "http://localhost:4321";
-const OUTPUT_ROOT = path.resolve(process.env.UI_REVIEW_DIR ?? "./screenshots");
-const DEMO_EMAIL = "demo@convocados.app";
-const DEMO_PASSWORD = "demo123";
-const DEMO_USER_ID = "demo-organizer-001";
-
-interface DeviceProfile {
-  name: string;
-  viewport: { width: number; height: number };
-  context: { isMobile?: boolean; hasTouch?: boolean; userAgent?: string };
+function fixture(sql: string) {
+  return execFileSync("sqlite3", ["-readonly", database, sql], { encoding: "utf8" }).trim();
 }
 
-const DEVICES: DeviceProfile[] = [
-  {
-    name: "desktop",
-    viewport: { width: 1440, height: 900 },
-    context: {},
-  },
-  {
-    name: "mobile",
-    viewport: { width: 390, height: 844 },
-    context: { isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" },
-  },
-];
+const user = "demo-organizer-001";
+const event = fixture("SELECT eventId FROM Season ORDER BY status = 'active' DESC, id LIMIT 1");
+const season = fixture(`SELECT id FROM Season WHERE eventId = '${event}' ORDER BY id LIMIT 1`);
+const history = fixture(`SELECT id FROM GameHistory WHERE eventId = '${event}' ORDER BY id LIMIT 1`);
+const invite = fixture("SELECT token FROM PlayerInvite WHERE status = 'pending' ORDER BY id LIMIT 1");
+const fixtures: Record<string, string> = { event, season, history, invite, user };
 
+const redirects = new Set(["/court-watches", "/events/[id]/priority", "/stats"]);
 interface Route {
-  path: string;
   name: string;
-  requiresAuth: boolean;
+  url: string;
+  anonymous: boolean;
+  missing?: string;
+  prepare?: (page: Page) => Promise<void>;
 }
 
-async function fetchJson<T>(url: string): Promise<T | null> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    return await res.json() as T;
-  } catch {
-    return null;
-  }
-}
-
-/** Find an event ID that has at least one game history entry. */
-async function findEventWithHistory(eventIds: string[]): Promise<string | null> {
-  for (const id of eventIds) {
-    const data = await fetchJson<{ data?: unknown[] }>(`${BASE_URL}/api/events/${id}/history?limit=1`);
-    if (data && data.data && data.data.length > 0) {
-      return id;
-    }
-  }
-  return null;
-}
-
-/** Resolve routes, picking an event with game history for dynamic routes. */
-async function resolveRoutes(signedIn: boolean): Promise<Route[]> {
-  const staticRoutes: Route[] = [
-    { path: "/", name: "landing", requiresAuth: false },
-    { path: "/auth/signin", name: "auth-signin", requiresAuth: false },
-    { path: "/auth/signup", name: "auth-signup", requiresAuth: false },
-    { path: "/public", name: "public-games", requiresAuth: false },
-    { path: "/docs", name: "docs-index", requiresAuth: false },
-    { path: "/docs/quickstart", name: "docs-quickstart", requiresAuth: false },
-    { path: "/dashboard", name: "dashboard", requiresAuth: true },
-    { path: "/admin", name: "admin", requiresAuth: true },
-    { path: `/users/${DEMO_USER_ID}`, name: "user-profile", requiresAuth: true },
-  ];
-
-  // Collect public event IDs
-  const publicData = await fetchJson<{ data?: { id: string }[] }>(`${BASE_URL}/api/events/public`);
-  const publicEventIds = publicData?.data?.map((e) => e.id) ?? [];
-
-  if (publicEventIds.length === 0) {
-    try {
-      const health = await fetchJson<{ status: string }>(`${BASE_URL}/api/health`);
-      if (health) {
-        console.warn("  ⚠  Public events API returned no data — event pages will be skipped");
-      } else {
-        console.warn(`  ⚠  Server at ${BASE_URL} is not healthy — pages may fail`);
-      }
-    } catch {
-      console.warn(`  ⚠  Cannot reach server at ${BASE_URL} — is it running?`);
-    }
-    return staticRoutes;
-  }
-
-  // Also collect events the demo user owns (signed-in only)
-  let ownedEventIds: string[] = [];
-  if (signedIn) {
-    const meData = await fetchJson<{ owned?: { id: string }[] }>(`${BASE_URL}/api/me/games`);
-    if (meData?.owned) {
-      ownedEventIds = meData.owned.map((e) => e.id);
-    }
-  }
-
-  // Find an event with game history — prefer owned, fall back to public
-  const allCandidateIds = [...new Set([...ownedEventIds, ...publicEventIds])];
-  const eventId = await findEventWithHistory(allCandidateIds) ?? publicEventIds[0];
-
-  const eventRoutes: Route[] = [
-    { path: `/events/${eventId}`, name: "event-detail", requiresAuth: false },
-    { path: `/events/${eventId}/settings`, name: "event-settings", requiresAuth: true },
-    { path: `/events/${eventId}/history`, name: "event-history", requiresAuth: true },
-    { path: `/events/${eventId}/rankings`, name: "event-rankings", requiresAuth: true },
-    { path: `/events/${eventId}/settle`, name: "event-settle", requiresAuth: true },
-    { path: `/events/${eventId}/attendance`, name: "event-attendance", requiresAuth: true },
-  ];
-
-  return [...staticRoutes, ...eventRoutes];
-}
-
-async function signIn(page: Page): Promise<boolean> {
-  try {
-    // Sign-in page is a React island (client:only) — wait for hydration
-    await page.goto(`${BASE_URL}/auth/signin`, { waitUntil: "networkidle", timeout: 20_000 });
-    await page.waitForTimeout(2000);
-
-    // Default tab is Magic Link (email-only). Switch to Password tab.
-    const passwordTab = page.locator('button[role="tab"]:has-text("Password")');
-    if (await passwordTab.isVisible({ timeout: 5_000 })) {
-      await passwordTab.click();
-      await page.waitForTimeout(500);
-    }
-
-    const emailInput = page.locator('input[type="email"]').first();
-    const passwordInput = page.locator('input[type="password"]').first();
-    const submitButton = page.locator('button[type="submit"]').first();
-
-    if (!(await emailInput.isVisible({ timeout: 5_000 }))) {
-      console.warn("  ⚠  Sign-in form not visible");
-      return false;
-    }
-
-    await emailInput.fill(DEMO_EMAIL);
-    await passwordInput.fill(DEMO_PASSWORD);
-    await submitButton.click();
-
-    // Wait for the session cookie to actually land (redirect alone is racy)
-    for (let i = 0; i < 15; i++) {
-      const session = await page.evaluate(async () => {
-        const res = await fetch("/api/auth/get-session");
-        return res.ok ? res.json() : null;
-      }).catch(() => null);
-      if (session) {
-        await page.waitForTimeout(500);
-        return true;
-      }
-      await page.waitForTimeout(1000);
-    }
-    return false;
-  } catch (err) {
-    console.warn(`  ⚠  Sign-in failed: ${err instanceof Error ? err.message : err}`);
-    return false;
-  }
-}
-
-/** Capture one full set of screenshots into outputDir, signed in or not. */
-async function captureSet(browser: Browser, opts: { outputDir: string; signedIn: boolean; label: string; device: DeviceProfile }) {
-  const { outputDir, signedIn, label, device } = opts;
-  fs.mkdirSync(outputDir, { recursive: true });
-
-  const context = await browser.newContext({
-    viewport: device.viewport,
-    isMobile: device.context.isMobile,
-    hasTouch: device.context.hasTouch,
-    userAgent: device.context.userAgent,
+const routes: Route[] = execFileSync("git", ["ls-files", "src/pages/*.astro"], { encoding: "utf8" }).trim().split("\n")
+  .map((file) => file.slice("src/pages".length, -".astro".length).replace(/\/index$/, "") || "/")
+  .filter((route) => !redirects.has(route))
+  .map((route) => {
+    const id = route === "/users/[id]" ? "user" : "event";
+    const keys: Record<string, string> = { id, seasonId: "season", historyId: "history", token: "invite" };
+    const tokens = [...route.matchAll(/\[(\w+)\]/g)].map((match) => keys[match[1]]);
+    const missing = tokens.find((key) => !fixtures[key]);
+    const url = route.replace(/\[(\w+)\]/g, (_, key: string) => encodeURIComponent(fixtures[keys[key]]));
+    const anonymous = /^(\/$|\/(docs|auth|invite)(\/|$)|\/(public|privacy|terms)$)/.test(route);
+    return { name: route.slice(1).replaceAll("/", "--").replace(/[\[\]]/g, "") || "landing", url, anonymous, missing };
   });
-  const page = await context.newPage();
+routes.unshift(
+  { name: "public-table", url: "/public?view=table", anonymous: true, missing: undefined },
+  { name: "public-map", url: "/public?view=map", anonymous: true, missing: undefined },
+  { name: "invite-invalid", url: "/invite/invalid-review-invite", anonymous: true },
+  { name: "notifications-archived", url: "/notifications?archived=true", anonymous: false },
+  {
+    name: "signin-password", url: "/auth/signin", anonymous: true,
+    prepare: async (page) => page.getByRole("tab", { name: "Password", exact: true }).click(),
+  },
+  {
+    name: "dashboard-create", url: "/dashboard", anonymous: false,
+    prepare: async (page) => {
+      await page.getByRole("button", { name: "Create a Game", exact: true }).first().click();
+      await page.getByRole("dialog").waitFor();
+    },
+  },
+  ...["Your activity", "Extras"].map((tab) => ({
+    name: `settle-${tab.toLowerCase().replaceAll(" ", "-")}`,
+    url: `/events/${event}/settle`,
+    anonymous: false,
+    missing: event ? undefined : "event",
+    prepare: async (page: Page) => page.getByRole("tab", { name: tab, exact: true }).click(),
+  })),
+);
+for (const route of routes) {
+  if (route.url === "/oauth/consent") route.url += "?client_id=Review%20Client&scope=openid%20profile%20read%3Aevents";
+  if (route.url === "/auth/verify-email") route.url += "?email=demo%40convocados.app";
+}
 
-  let authed = signedIn;
-  if (signedIn) {
-    console.log(`\n→ ${label}: signing in as ${DEMO_EMAIL}...`);
-    authed = await signIn(page);
-    if (authed) {
-      console.log(`  ✓ Signed in`);
-    } else {
-      console.warn(`  ⚠  Sign-in failed — event pages may use public events without history`);
+async function authenticate(context: BrowserContext) {
+  const response = await context.request.post(new URL("/api/auth/sign-in/email", base).href, {
+    headers: { Origin: base.origin },
+    data: { email: "demo@convocados.app", password: "demo123" },
+  });
+  const session = await context.request.get(new URL("/api/auth/get-session", base).href);
+  if (!response.ok() || !(await session.json())?.user) throw new Error(`Seed sign-in failed (HTTP ${response.status()})`);
+}
+
+async function capture(browser: Browser, device: keyof typeof devices, theme: typeof themes[number]) {
+  const folder = path.join(output, device, theme);
+  await mkdir(folder, { recursive: true });
+  const contextOptions = { viewport: devices[device], colorScheme: theme };
+  const anonymous = await browser.newContext(contextOptions);
+  const signedIn = await browser.newContext(contextOptions);
+  const selectedRoutes = routes.filter(({ name }) => selected(name, process.env.UI_REVIEW_ROUTES));
+  try {
+    if (selectedRoutes.some((route) => !route.anonymous)) await authenticate(signedIn);
+    const adminAvailable = !selectedRoutes.some(({ name }) => name === "admin") ||
+      (await signedIn.request.get(new URL("/api/admin/stats", base).href)).ok();
+    for (const context of [anonymous, signedIn]) {
+      await context.addInitScript((mode) => {
+        localStorage.setItem("themeMode", mode);
+        localStorage.setItem("convocados-locale", "en");
+      }, theme);
     }
-  }
-
-  const routes = await resolveRoutes(authed);
-
-  if (authed) {
-    try { await page.goto(`${BASE_URL}/`, { timeout: 10_000 }); } catch { /* ignore */ }
-  }
-
-  console.log(`  Routes: ${routes.length} (${routes.filter((r) => r.requiresAuth).length} require auth)`);
-
-  for (const route of routes) {
-    const url = `${BASE_URL}${route.path}`;
-    const filename = `${route.name}.png`;
-    const filepath = path.join(outputDir, filename);
-
-    process.stdout.write(`  ${route.path}`);
-    try {
-      await page.goto(url, { waitUntil: "networkidle", timeout: 15_000 });
-      await page.waitForTimeout(1000);
-
-      const signedInOnPage = await page.evaluate(async () => {
-        try {
-          const res = await fetch("/api/auth/get-session");
-          const s = await res.json();
-          return Boolean(s && s.user);
-        } catch {
-          return false;
+    const pages = { anonymous: await anonymous.newPage(), signedIn: await signedIn.newPage() };
+    const manifest = [];
+    for (const route of selectedRoutes) {
+      if (route.name === "admin" && !adminAvailable) {
+        manifest.push({ ...route, error: "Start the review server with ADMIN_EMAIL=demo@convocados.app" });
+        continue;
+      }
+      if (route.missing) {
+        manifest.push({ ...route, error: `Missing ${route.missing} fixture` });
+        continue;
+      }
+      const page = pages[route.anonymous ? "anonymous" : "signedIn"];
+      const pageErrors: string[] = [];
+      const recordError = (err: Error) => pageErrors.push(err.message);
+      page.on("pageerror", recordError);
+      try {
+        const requested = new URL(route.url, base);
+        const navigate = () => page.goto(requested.href, { waitUntil: "domcontentloaded", timeout: 20_000 });
+        const response = await navigate().catch(navigate);
+        for (const island of await page.locator('astro-island[client="visible"][ssr]').all()) {
+          await island.locator(":scope > :not(style, script, template)").first().scrollIntoViewIfNeeded();
         }
-      });
-
-      await page.screenshot({ path: filepath, fullPage: true });
-      process.stdout.write(` → ${filename} [${signedInOnPage ? "signed-in" : "signed-out"}]\n`);
-    } catch (err) {
-      process.stdout.write(` ⚠ ${err instanceof Error ? err.message : "error"}\n`);
+        await page.locator("astro-island[ssr]").first().waitFor({ state: "detached", timeout: 10_000 });
+        await route.prepare?.(page);
+        await page.locator("astro-dev-toolbar").evaluateAll((toolbars) => toolbars.forEach((toolbar) => toolbar.remove()));
+        await page.locator('[role="progressbar"]:visible:not([aria-valuenow]), .MuiSkeleton-root:visible').first()
+          .waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+        if (route.name === "public-map") {
+          await page.locator(".leaflet-marker-icon").first().waitFor({ timeout: 8_000 });
+          await page.locator(".leaflet-tile-loaded").first().waitFor({ timeout: 4_000 }).catch(() => {});
+        }
+        await page.evaluate(() => {
+          window.scrollTo(0, 0);
+          return document.fonts.ready.then(() => undefined);
+        });
+        const layout = await page.evaluate(() => ({
+          heading: document.querySelector("h1, h2, [role=heading]")?.textContent?.trim() ?? null,
+          hasVisibleContent: Boolean(document.body?.innerText.trim()),
+          loading: [...document.querySelectorAll('[role="progressbar"], .MuiSkeleton-root')].some((el) => !el.hasAttribute("aria-valuenow") && el.getClientRects().length > 0),
+          mapMarkers: document.querySelectorAll(".leaflet-marker-icon").length,
+          mapTiles: document.querySelectorAll(".leaflet-tile-loaded").length,
+          horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        const screenshot = `${route.name}.png`;
+        await page.screenshot({ path: path.join(folder, screenshot), fullPage: true, animations: "disabled" });
+        manifest.push({ ...route, screenshot, status: response?.status(), rendered: page.url(), ...layout, pageErrors });
+      } catch (error) {
+        manifest.push({ ...route, error: String(error), pageErrors });
+      } finally {
+        page.off("pageerror", recordError);
+      }
     }
+    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ device, theme, viewport: devices[device], redirects: [...redirects], manifest }, null, 2));
+    const captured = manifest.filter((entry) => "screenshot" in entry).length;
+    console.log(`${device}/${theme} ${captured}/${manifest.length} screenshots`);
+    return captured === manifest.length && manifest.every((entry) => captureSucceeded(entry, base));
+  } finally {
+    await Promise.all([anonymous.close(), signedIn.close()]);
   }
-
-  await context.close();
-
-  const files = fs.readdirSync(outputDir).filter((f) => f.endsWith(".png"));
-  console.log(`  ✓ ${files.length} screenshots in ${outputDir}`);
 }
 
-async function takeScreenshots() {
-  console.log(`\n=== UI Review Screenshot Pipeline ===`);
-  console.log(`  Target:  ${BASE_URL}`);
-  console.log(`  Output:  ${OUTPUT_ROOT}`);
-  console.log(`  Devices: ${DEVICES.map((d) => `${d.name} (${d.viewport.width}x${d.viewport.height})`).join(", ")}\n`);
-
-  const browser: Browser = await chromium.launch({ headless: true });
-
-  for (const device of DEVICES) {
-    const deviceRoot = path.join(OUTPUT_ROOT, device.name);
-
-    // Anonymous pass — no cookies, genuinely logged out
-    await captureSet(browser, {
-      outputDir: path.join(deviceRoot, "anonymous"),
-      signedIn: false,
-      label: `${device.name} anonymous`,
-      device,
-    });
-
-    // Authenticated pass — signed in as demo user
-    await captureSet(browser, {
-      outputDir: path.join(deviceRoot, "auth"),
-      signedIn: true,
-      label: `${device.name} authenticated`,
-      device,
-    });
+async function run() {
+  const browser = await chromium.launch();
+  try {
+    const matrix = (Object.keys(devices) as (keyof typeof devices)[])
+      .filter((device) => selected(device, process.env.UI_REVIEW_DEVICES))
+      .flatMap((device) => themes.filter((theme) => selected(theme, process.env.UI_REVIEW_THEMES))
+        .map((theme) => ({ device, theme })));
+    if (!matrix.length) throw new Error("No matching device and theme combinations.");
+    const results = [];
+    for (let index = 0; index < matrix.length; index += 3) {
+      results.push(...await Promise.all(matrix.slice(index, index + 3).map(({ device, theme }) => capture(browser, device, theme))));
+    }
+    process.exitCode = captureExitCode(results);
+  } finally {
+    await browser.close();
   }
-
-  await browser.close();
 }
 
-takeScreenshots().catch((err) => {
-  console.error("\n✗ Fatal:", err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+run().catch((error) => { console.error(error); process.exitCode = 1; });

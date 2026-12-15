@@ -48,6 +48,7 @@ import dev.convocados.data.api.PublicEvent
 import dev.convocados.data.api.UpNextGame
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.RecentlyViewedEvent
+import dev.convocados.designsystem.MatchDayTokens
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.ui.screen.event.story.gameDateParts
 import dev.convocados.ui.screen.event.story.featuredBoundary
@@ -303,8 +304,8 @@ fun GamesScreen(
 
             Column(
                 Modifier
-                    .fillMaxSize()
                     .widthIn(max = contentMaxWidth)
+                    .fillMaxSize()
                     .align(Alignment.TopCenter),
             ) {
             // Fixed tab header — stays visible while content scrolls.
@@ -438,8 +439,8 @@ fun GamesScreen(
                             )
                         }
                     } else {
-                        items(discover, key = { "discover-${it.id}" }) { ev ->
-                            DiscoverCard(ev = ev, onClick = { onEventClick(ev.id) })
+                        item(key = "discover-games") {
+                            DiscoverGameCards(discover, onEventClick)
                         }
                     }
                 }
@@ -1093,39 +1094,14 @@ private fun HomeRosterAddCard(
     }
 }
 
-/** ADR 0041: a discoverable game the user could join. */
 @Composable
-private fun DiscoverCard(ev: PublicEvent, onClick: () -> Unit) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SportIcon(ev.sport, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    ev.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    stringResource(R.string.spots_left, ev.spotsLeft),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.event_meta, formatRelativeDate(ev.dateTime), ev.playerCount, ev.maxPlayers),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (ev.location.isNotBlank()) {
-                Text(ev.location, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+private fun DiscoverGameCards(games: List<PublicEvent>, onOpen: (String) -> Unit) {
+    val gap = MatchDayTokens.CARD_GAP.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = gameSummaryColumns(maxWidth)
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            games.chunked(columns).forEach { row ->
+                GameSummaryRow(row, columns, onOpen)
             }
         }
     }
