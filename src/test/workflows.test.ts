@@ -828,6 +828,54 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     }
   });
 
+  it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", () => {
+    // The runtime reads deployment configuration from env with code defaults,
+    // so an unbound variable silently falls back instead of failing — the
+    // deliver steps ran for releases with FACTORY_RUNTIME_SHA bound nowhere,
+    // and decisions resolved the default blocked label while the park honoured
+    // the configured one. Enumerate the combinations that matter: each script
+    // × the variables it reads must be bound at workflow, job, or step level.
+    const required: Record<string, string[]> = {
+      "admission.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
+      "decisions.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_RUNTIME_SHA"],
+      "deliver.ts": ["FACTORY_RUNTIME_SHA"],
+      "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
+    };
+    let checked = 0;
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+        env?: Record<string, unknown>;
+        jobs?: Record<string, { env?: Record<string, unknown>; steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
+      };
+      const workflowEnv = Object.keys(doc.env ?? {});
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const jobEnv = Object.keys(job.env ?? {});
+        for (const step of job.steps ?? []) {
+          if (typeof step.run !== "string") continue;
+          const bound = new Set([...workflowEnv, ...jobEnv, ...Object.keys(step.env ?? {})]);
+          for (const [script, vars] of Object.entries(required)) {
+            const invoked = script === "admission.ts"
+              ? /node\s+scripts\/factory\/admission\.ts/.test(step.run)
+              : step.run.includes(`scripts/factory/${script}`);
+            if (!invoked) continue;
+            checked++;
+            // Claim/release/verify read only the queue + lease inputs; the
+            // admission decision itself consumes the full limits set.
+            const effective = script === "admission.ts" && /admission\.ts\s+(--claim|--release|--verify)/.test(step.run)
+              ? ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"]
+              : vars;
+            for (const variable of effective) {
+              expect(bound.has(variable), `${file} ${jobName} ${script} binds ${variable}`).toBe(true);
+            }
+          }
+        }
+      }
+    }
+    expect(checked, "the parity scan matched the expected step population").toBeGreaterThan(10);
+  });
+
   it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
