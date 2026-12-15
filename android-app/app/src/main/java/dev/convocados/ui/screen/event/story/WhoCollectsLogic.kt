@@ -1,5 +1,6 @@
 package dev.convocados.ui.screen.event.story
 
+import dev.convocados.data.api.PayerCandidate
 import dev.convocados.data.api.PayerState
 
 /**
@@ -25,10 +26,12 @@ sealed interface WhoCollectsLine {
         val needsDetails: Boolean,
         /** Someone else collects and shares nothing: say so plainly. */
         val noDetails: Boolean,
+        /** Who a manager may name instead; only meaningful with [canChoose]. */
+        val candidates: List<PayerCandidate> = emptyList(),
     ) : WhoCollectsLine
 }
 
-fun whoCollectsLine(state: PayerState?, canManage: Boolean): WhoCollectsLine {
+fun whoCollectsLine(state: PayerState?): WhoCollectsLine {
     if (state == null || state.mode == "untracked" || !state.hasCost) return WhoCollectsLine.Hidden
     val collector = if (!state.vacant) state.payerName else null
     val mine = collector != null && state.isPayer
@@ -37,7 +40,10 @@ fun whoCollectsLine(state: PayerState?, canManage: Boolean): WhoCollectsLine {
         mine = mine,
         canClaim = !mine && state.isRosterPlayer && collector == null,
         canTakeOver = !mine && state.isRosterPlayer && collector != null,
-        canChoose = canManage,
+        // The server's own answer, as on web's PayerCard: the same manager set the PATCH accepts,
+        // and somebody on the roster to pick. A player never sees the roster here.
+        canChoose = state.canManage && state.candidates.isNotEmpty(),
+        candidates = state.candidates,
         needsDetails = mine && state.payerHasDetails != true && !state.payerDetailsUrl.isNullOrBlank(),
         noDetails = collector != null && !mine && state.payerHasDetails == false,
     )

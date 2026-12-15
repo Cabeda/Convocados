@@ -1,16 +1,19 @@
 package dev.convocados.ui.screen.event.story
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,14 +49,15 @@ import kotlinx.coroutines.delay
  * page names the payer for the next game: there is no second card for it.
  *
  * [enabled]: the game has a price, the viewer is signed in and may see it, and the game is still ahead.
+ *
+ * A manager names the collector here, in a picker on this same line (web's PayerCard dialog): there
+ * is no second card to walk to.
  */
 @Composable
 fun WhoCollects(
     eventId: String,
     enabled: Boolean,
-    canManage: Boolean,
     recapVisible: Boolean,
-    onChoose: () -> Unit,
     onAddDetails: (path: String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PayerCardViewModel = hiltViewModel(),
@@ -70,7 +74,7 @@ fun WhoCollects(
     }
     LaunchedEffect(announced) { if (announced != null) { delay(4000); viewModel.clearAnnouncement() } }
     if (!enabled) return
-    val line = whoCollectsLine(state, canManage) as? WhoCollectsLine.Shown ?: return
+    val line = whoCollectsLine(state) as? WhoCollectsLine.Shown ?: return
     val said = when (announced) {
         PayerAnnouncement.Claimed -> stringResource(R.string.story_collect_done_claim)
         PayerAnnouncement.StoodDown -> stringResource(R.string.story_collect_done_stand_down)
@@ -85,7 +89,8 @@ fun WhoCollects(
         detailsPath = state?.payerDetailsUrl,
         onClaim = { viewModel.claim(eventId) },
         onStandDown = { viewModel.standDown(eventId) },
-        onChoose = onChoose,
+        onAssign = { candidateId, onResult -> viewModel.assign(eventId, candidateId, onResult) },
+        onDismissChoose = { viewModel.clearError() },
         onAddDetails = onAddDetails,
         modifier = modifier,
     )
@@ -103,11 +108,19 @@ fun WhoCollectsView(
     detailsPath: String?,
     onClaim: () -> Unit,
     onStandDown: () -> Unit,
-    onChoose: () -> Unit,
+    onAssign: (candidateId: String, onResult: (Boolean) -> Unit) -> Unit,
+    onDismissChoose: () -> Unit,
     onAddDetails: (path: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var takeOver by rememberSaveable { mutableStateOf(false) }
+    var choose by rememberSaveable { mutableStateOf(false) }
+    var chosenId by rememberSaveable { mutableStateOf<String?>(null) }
+    val closeChoose = {
+        choose = false
+        chosenId = null
+        onDismissChoose()
+    }
     val collector = line.collector
     val label = stringResource(R.string.story_collect_label)
     val base = when {
@@ -136,7 +149,7 @@ fun WhoCollectsView(
             if (line.canChoose) {
                 QuietAction(
                     stringResource(if (collector != null) R.string.story_collect_change else R.string.story_collect_choose),
-                    true, "collect-choose", onChoose, bold = true,
+                    !busy, "collect-choose", { choose = true }, bold = true,
                 )
             }
         }
@@ -158,7 +171,8 @@ fun WhoCollectsView(
                 modifier = Modifier.testTag("collect-no-details"),
             )
         }
-        if (failed) {
+        // While the picker is open it carries the refusal itself, as on web.
+        if (failed && !choose) {
             Text(
                 stringResource(R.string.story_collect_error),
                 style = StoryTextRole.Caption.style(),
@@ -179,6 +193,64 @@ fun WhoCollectsView(
                 }
             },
             dismissButton = { TextButton(onClick = { takeOver = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    // The manager picker, mirroring web's PayerCard dialog: pick a player, Save PATCHes the role
+    // onto them, a refusal stays in the dialog, and Cancel forgets the pick (and the refusal).
+    if (choose && line.canChoose) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) closeChoose() },
+            modifier = Modifier.testTag("collect-choose-dialog"),
+            title = { Text(stringResource(R.string.payer_card_choose_title)) },
+            text = {
+                Column {
+                    line.candidates.forEach { candidate ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("collect-candidate-${candidate.eventPlayerId}")
+                                .clickable(enabled = !busy) { chosenId = candidate.eventPlayerId }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = chosenId == candidate.eventPlayerId,
+                                onClick = { if (!busy) chosenId = candidate.eventPlayerId },
+                                enabled = !busy,
+                            )
+                            Text(candidate.name, style = StoryTextRole.Label.style(), modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    if (failed) {
+                        Text(
+                            stringResource(R.string.story_collect_error),
+                            style = StoryTextRole.Caption.style(),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Assertive }
+                                .testTag("collect-choose-error"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && chosenId != null,
+                    onClick = {
+                        val picked = chosenId ?: return@TextButton
+                        onAssign(picked) { ok -> if (ok) closeChoose() }
+                    },
+                    modifier = Modifier.testTag("collect-choose-confirm"),
+                ) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { closeChoose() },
+                    modifier = Modifier.testTag("collect-choose-cancel"),
+                ) { Text(stringResource(R.string.cancel)) }
+            },
         )
     }
 }

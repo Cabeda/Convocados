@@ -300,6 +300,7 @@
     <string name="payer_card_take_over">Sustituir a %1$s</string>
     <string name="payer_card_take_over_title">¿Asumir el cobro?</string>
     <string name="payer_card_take_over_body">%1$s está cobrando. ¿Asumir?</string>
+    <string name="payer_card_choose_title">Elegir quién cobra</string>
     <string name="set_custom_cost">Definir coste personalizado</string>
     <string name="custom_cost_for">Coste personalizado para %1$s</string>
     <string name="amount">Importe</string>

@@ -3,6 +3,8 @@ package dev.convocados.ui.screen.payments
 import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.OkResponse
+import dev.convocados.data.api.PaymentConfigRequest
+import dev.convocados.data.api.PayerCandidate
 import dev.convocados.data.api.PayerState
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -34,11 +36,14 @@ class PayerCardViewModelTest {
     fun tearDown() { Dispatchers.resetMain() }
 
     private fun state(
+        gameId: String? = "g1",
         payerName: String? = null,
         isPayer: Boolean = false,
         vacant: Boolean = false,
+        canManage: Boolean = false,
+        candidates: List<PayerCandidate> = emptyList(),
     ) = PayerState(
-        gameId = "g1",
+        gameId = gameId,
         mode = "tracked",
         hasCost = true,
         payerName = payerName,
@@ -46,7 +51,11 @@ class PayerCardViewModelTest {
         isRosterPlayer = true,
         canClaim = true,
         vacant = vacant,
+        canManage = canManage,
+        candidates = candidates,
     )
+
+    private val bruno = PayerCandidate("ep2", "Bruno")
 
     @Test
     fun `unclaimed payer transitions to claimed`() = runTest {
@@ -166,6 +175,135 @@ class PayerCardViewModelTest {
         advanceUntilIdle()
         assertNull(vm.announcement.value)
         assertEquals("no", vm.error.value)
+    }
+
+    @Test
+    fun `a manager assigns another player and the line re-reads`() = runTest {
+        coEvery { api.fetchPayer("e1") } returnsMany listOf(
+            state(vacant = true, canManage = true, candidates = listOf(bruno)),
+            state(payerName = "Bruno", canManage = true, candidates = listOf(bruno)),
+        )
+        coEvery { api.setPaymentConfig("e1", any()) } returns OkResponse()
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        var result: Boolean? = null
+        vm.assign("e1", "ep2") { result = it }
+        advanceUntilIdle()
+
+        assertEquals(true, result)
+        assertEquals("Bruno", vm.state.value?.payerName)
+        assertFalse(vm.state.value!!.vacant)
+        assertNull(vm.announcement.value)
+        assertNull(vm.error.value)
+        coVerify {
+            api.setPaymentConfig(
+                "e1",
+                PaymentConfigRequest(gameId = "g1", mode = "tracked", payerEventPlayerId = "ep2"),
+            )
+        }
+    }
+
+    @Test
+    fun `assigning over a sitting collector replaces them`() = runTest {
+        coEvery { api.fetchPayer("e1") } returnsMany listOf(
+            state(payerName = "Ana", canManage = true, candidates = listOf(bruno)),
+            state(payerName = "Bruno", canManage = true, candidates = listOf(bruno)),
+        )
+        coEvery { api.setPaymentConfig("e1", any()) } returns OkResponse()
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        var result: Boolean? = null
+        vm.assign("e1", "ep2") { result = it }
+        advanceUntilIdle()
+
+        assertEquals(true, result)
+        assertEquals("Bruno", vm.state.value?.payerName)
+    }
+
+    @Test
+    fun `a refused assign keeps the sitting collector and reports failure`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(payerName = "Ana", canManage = true, candidates = listOf(bruno))
+        coEvery { api.setPaymentConfig("e1", any()) } throws ApiException(403, "Only the event owner can do this.")
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        var result: Boolean? = null
+        vm.assign("e1", "ep2") { result = it }
+        advanceUntilIdle()
+
+        assertEquals(false, result)
+        assertEquals("Ana", vm.state.value?.payerName)
+        assertEquals("Only the event owner can do this.", vm.error.value)
+        assertNull(vm.announcement.value)
+    }
+
+    @Test
+    fun `assigning with no current game sends nothing`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(gameId = null, canManage = true, candidates = listOf(bruno))
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        var result: Boolean? = null
+        vm.assign("e1", "ep2") { result = it }
+
+        assertEquals(false, result)
+        coVerify(exactly = 0) { api.setPaymentConfig(any(), any()) }
+    }
+
+    @Test
+    fun `assigning nobody sends nothing`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(canManage = true, candidates = listOf(bruno))
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        var result: Boolean? = null
+        vm.assign("e1", "") { result = it }
+
+        assertEquals(false, result)
+        coVerify(exactly = 0) { api.setPaymentConfig(any(), any()) }
+    }
+
+    @Test
+    fun `a second assign while one is in flight does nothing`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(canManage = true, candidates = listOf(bruno))
+        coEvery { api.setPaymentConfig("e1", any()) } returns OkResponse()
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+        vm.assign("e1", "ep2")
+        vm.assign("e1", "ep2")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { api.setPaymentConfig("e1", any()) }
+    }
+
+    @Test
+    fun `clearing the error forgets a refused assign`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(canManage = true, candidates = listOf(bruno))
+        coEvery { api.setPaymentConfig("e1", any()) } throws ApiException(400, "no")
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+        vm.assign("e1", "ep2")
+        advanceUntilIdle()
+        assertEquals("no", vm.error.value)
+
+        vm.clearError()
+        assertNull(vm.error.value)
     }
 
     @Test

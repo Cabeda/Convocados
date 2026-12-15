@@ -841,6 +841,17 @@ data class PayerState(
     /** The reminder has somewhere to send people. Whether, never where; null when the server does not say. */
     val payerHasDetails: Boolean? = null,
     val vacant: Boolean = false,
+    /** Owner/admin (the same set `PATCH /payments/config` accepts): may name any roster player as collector. */
+    val canManage: Boolean = false,
+    /** The roster the manager may pick from; empty for everyone else, and when nobody is on the roster yet. */
+    val candidates: List<PayerCandidate> = emptyList(),
+)
+
+/** One player a manager may name as collector (`candidates` of `GET /api/events/{id}/payments/payer`). */
+@Serializable
+data class PayerCandidate(
+    val eventPlayerId: String,
+    val name: String,
 )
 
 @Serializable

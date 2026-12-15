@@ -340,6 +340,7 @@
     <string name="payer_card_take_over">Take over from %1$s</string>
     <string name="payer_card_take_over_title">Take over collecting?</string>
     <string name="payer_card_take_over_body">%1$s is collecting. Take over?</string>
+    <string name="payer_card_choose_title">Choose who collects</string>
     <string name="set_custom_cost">Set custom cost</string>
     <string name="custom_cost_for">Custom cost for %1$s</string>
     <string name="amount">Amount</string>

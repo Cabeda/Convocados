@@ -1,5 +1,6 @@
 package dev.convocados.ui.screen.event
 
+import dev.convocados.data.api.PayerCandidate
 import dev.convocados.data.api.PayerState
 import dev.convocados.ui.screen.event.story.*
 import org.junit.Assert.assertEquals
@@ -159,20 +160,23 @@ class EventHeaderLogicTest {
     @Test fun `a link is its host`() = assertEquals(VenueParts("maps.app.goo.gl", null), venueParts("https://www.maps.app.goo.gl/abc"))
 
     // ── whoCollectsLine ───────────────────────────────────────────────────────
+    private val candidates = listOf(PayerCandidate("ep1", "Ana"), PayerCandidate("ep2", "Bruno"))
+
     private fun payer(
         mode: String = "tracked", hasCost: Boolean = true, name: String? = "Maria", isPayer: Boolean = false,
         roster: Boolean = true, vacant: Boolean = false, url: String? = null, details: Boolean? = true,
+        canManage: Boolean = false, candidates: List<PayerCandidate> = emptyList(),
     ) = PayerState(
         gameId = "g", mode = mode, hasCost = hasCost, payerName = name, isPayer = isPayer, isRosterPlayer = roster,
-        payerDetailsUrl = url, payerHasDetails = details, vacant = vacant,
+        payerDetailsUrl = url, payerHasDetails = details, vacant = vacant, canManage = canManage, candidates = candidates,
     )
 
-    private fun shown(state: PayerState?, canManage: Boolean = false) = whoCollectsLine(state, canManage) as WhoCollectsLine.Shown
+    private fun shown(state: PayerState?) = whoCollectsLine(state) as WhoCollectsLine.Shown
 
     @Test fun `nothing to say without a price, with untracked payments, or while unknown`() {
-        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(null, false))
-        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(hasCost = false), false))
-        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(mode = "untracked"), false))
+        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(null))
+        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(hasCost = false)))
+        assertEquals(WhoCollectsLine.Hidden, whoCollectsLine(payer(mode = "untracked")))
     }
 
     @Test fun `a roster player may take over from someone else`() {
@@ -205,9 +209,16 @@ class EventHeaderLogicTest {
         assertFalse(shown(payer(details = null)).noDetails)
     }
 
-    @Test fun `only the organizer may name someone else`() {
-        assertTrue(shown(payer(), canManage = true).canChoose)
-        assertFalse(shown(payer(), canManage = false).canChoose)
+    @Test fun `only a manager the server named may name someone else, and only with somebody to pick`() {
+        val s = shown(payer(canManage = true, candidates = candidates))
+        assertTrue(s.canChoose)
+        assertEquals(candidates, s.candidates)
+        // A roster player is never offered the picker, candidates in hand or not.
+        assertFalse(shown(payer(canManage = false, candidates = candidates)).canChoose)
+        // A manager with an empty roster has nobody to name.
+        assertFalse(shown(payer(canManage = true, candidates = emptyList())).canChoose)
+        // The vacant role is pickable too, not only a sitting collector.
+        assertTrue(shown(payer(vacant = true, name = null, canManage = true, candidates = candidates)).canChoose)
     }
 
     @Test fun `a bystander off the roster has no action`() {
