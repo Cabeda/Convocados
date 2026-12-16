@@ -72,6 +72,7 @@ jobs:
           # The picker verifies the Reviewer's signature, so a forged marker
           # cannot make it skip a Change it should read.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_REVIEW_APP_ID: ${{ vars.FACTORY_APP_ID }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           DISPATCH_PR: ${{ inputs.pr }}

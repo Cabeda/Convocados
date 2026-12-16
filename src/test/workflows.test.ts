@@ -879,6 +879,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
       "doctor.mjs": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "next-review.ts": ["FACTORY_REVIEW_APP_ID"],
       "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
     };
     let checked = 0;
@@ -912,13 +913,16 @@ describe("a review is bounded by minutes that buy a verdict", () => {
               ? ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"]
               : vars;
             for (const variable of effective) {
-              expect(bound.get(variable), `${file} ${jobName} ${script} binds ${variable} from vars`).toBe(`\${{ vars.${variable} }}`);
+              // FACTORY_REVIEW_APP_ID is the picker-facing name for the same
+              // repository variable that mints the reviewer App token.
+              const expectedSource = variable === "FACTORY_REVIEW_APP_ID" ? "FACTORY_APP_ID" : variable;
+              expect(bound.get(variable), `${file} ${jobName} ${script} binds ${variable} from vars`).toBe(`\${{ vars.${expectedSource} }}`);
             }
           }
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(24);
+    expect(checked, "the parity scan matched the expected step population").toBe(25);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
