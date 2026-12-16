@@ -495,6 +495,7 @@ const pt: TranslationKeys = {
   knowPlayerRerankAction: "Classificar {name} outra vez",
   knowPlayerRerankSeed: "Pedir reclassificação",
   knowPlayerRerankRequested: "Reavaliação pedida para {name}. Os colegas serão convidados a votar.",
+  historyManageRatings: "Gerir classificações",
   knowPlayerRerankConfirm: "Pedir aos jogadores que jogaram com {name} para o reclassificarem? O rating atual é o ponto de partida — os votos de quem jogou com ele podem movê-lo.",
   notifyKnowPlayerRerank: "Reclassifica {name} — conta à app como ele realmente joga",
   knowPlayerRerankRefused: "Jogos demais para reclassificar — edita o rating inicial.",

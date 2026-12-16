@@ -539,6 +539,10 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    // No re-rank control in the row itself (#2351): it lives in the sheet.
+    const tfRow = screen.getByText("TF").closest("[data-player-row]") as HTMLElement;
+    expect(within(tfRow).queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     await user.click(screen.getByRole("button", { name: /rank TF again/i }));
     // Confirm dialog (mirrors the roster flow), then the reset POST fires.
     expect(screen.getAllByText("Request re-rank").length).toBeGreaterThan(0);
@@ -551,9 +555,11 @@ describe("HistoryCardFull — admin controls", () => {
     });
   });
 
-  it("hides the rating re-evaluation trigger for non-managers and veterans", () => {
+  it("hides the rating re-evaluation trigger for non-managers and veterans", async () => {
+    const user = userEvent.setup();
     renderCard({}, undefined, { playerRatings: [{ name: "TF", rating: 1000, gamesPlayed: 1 }] });
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
 
     cleanup();
     renderWithTheme(
@@ -573,6 +579,8 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1400, gamesPlayed: 10 }]}
       />,
     );
+    // TF is a veteran, so the sheet (opened for the other early players) omits him.
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
@@ -595,13 +603,15 @@ describe("HistoryCardFull — admin controls", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
   });
 
   // Regression: the ratings list used to be one capped page ordered by rating, so a
   // player below the top 20 read as "0 games" — the control offered a reset the server
   // refuses (400) for a veteran, and the reset copy ("rating returns to 1000") for a
   // 1-game player the server actually re-ranks from their current rating.
-  it("reads a player past the first ratings page correctly (veteran is hidden)", () => {
+  it("reads a player past the first ratings page correctly (veteran is hidden)", async () => {
+    const user = userEvent.setup();
     const filler = Array.from({ length: 30 }, (_, i) => ({
       name: `Filler ${i}`, rating: 2000 - i, gamesPlayed: 5,
     }));
@@ -622,6 +632,7 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[...filler, { name: "TF", rating: 900, gamesPlayed: 9 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
@@ -647,6 +658,7 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[...filler, { name: "TF", rating: 900, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     await user.click(screen.getByRole("button", { name: /rank TF again/i }));
     const titles = screen.getAllByText("Request re-rank");
     expect(titles.length).toBeGreaterThan(0);
@@ -675,11 +687,13 @@ describe("HistoryCardFull — admin controls", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /rank .* again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
   });
 
   // Review round 2: the reset deletes the candidate's votes, and the deck cannot
   // serve the voter their own row — so the manager's own row must not offer it.
-  it("offers no re-rank control on the manager's own row", () => {
+  it("offers no re-rank control on the manager's own row", async () => {
+    const user = userEvent.setup();
     renderWithTheme(
       <HistoryCardFull
         entry={baseEntry}
@@ -697,12 +711,14 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
   // Review round 3: a linked row keeps the ledger name it was played under, so the
   // name alone cannot identify the viewer. The account id wins, as in findSelfRosterRow.
-  it("recognises the viewer's own row by account id when the ledger name differs", () => {
+  it("recognises the viewer's own row by account id when the ledger name differs", async () => {
+    const user = userEvent.setup();
     renderWithTheme(
       <HistoryCardFull
         entry={baseEntry}
@@ -722,10 +738,12 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
-  it("does not claim another account's linked row that happens to share the viewer's name", () => {
+  it("does not claim another account's linked row that happens to share the viewer's name", async () => {
+    const user = userEvent.setup();
     renderWithTheme(
       <HistoryCardFull
         entry={baseEntry}
@@ -745,13 +763,15 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
   });
 
   // Review round 4: the id-only branch dropped the name fallback for every signed-in
   // manager, so an unlinked row carrying their own name (imported/organizer-added)
   // offered the destructive reset again.
-  it("recognises its own UNLINKED row by name even when the viewer has an account", () => {
+  it("recognises its own UNLINKED row by name even when the viewer has an account", async () => {
+    const user = userEvent.setup();
     renderWithTheme(
       <HistoryCardFull
         entry={baseEntry}
@@ -772,10 +792,12 @@ describe("HistoryCardFull — admin controls", () => {
       />,
     );
     // The row is unlinked, so the name decides: "TF" is not the viewer.
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
   });
 
-  it("hides the control on the viewer's unlinked row that carries their own name", () => {
+  it("hides the control on the viewer's unlinked row that carries their own name", async () => {
+    const user = userEvent.setup();
     renderWithTheme(
       <HistoryCardFull
         entry={baseEntry}
@@ -795,6 +817,7 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument();
   });
 
@@ -834,6 +857,7 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     await user.click(screen.getByRole("button", { name: /rank TF again/i }));
     await user.click(screen.getByRole("button", { name: "Request re-rank" }));
 
@@ -866,9 +890,146 @@ describe("HistoryCardFull — admin controls", () => {
         playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
       />,
     );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
     await user.click(screen.getByRole("button", { name: /rank TF again/i }));
     await user.click(screen.getByRole("button", { name: "Request re-rank" }));
     expect(await screen.findByText(/Re-rank requested for TF/i)).toBeInTheDocument();
+  });
+
+  it("does not POST a reset when the confirm dialog is cancelled from the sheet", async () => {
+    const fetchMock = mockFetchSequence({
+      "POST /api/events/evt-1/know-player/reset": { ok: true },
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+    expect(calls.some(([u, i]) => u.includes("/know-player/reset") && (i?.method ?? "GET") === "POST")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Request re-rank" })).not.toBeInTheDocument());
+  });
+
+  it("gives a 0-game player (no rating row) the reset copy from the sheet", async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "Rodrigo Stange", rating: 1000, gamesPlayed: 2 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    expect(screen.getAllByText("Reset ranking reads").length).toBeGreaterThan(0);
+    expect(screen.getByText(/rating returns to 1000/i)).toBeInTheDocument();
+  });
+
+  it("closes the sheet on Cancel without offering a re-rank", async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /rank TF again/i })).not.toBeInTheDocument());
+    expect(screen.queryByText("Request re-rank")).not.toBeInTheDocument();
+  });
+
+  it("shows no manage-ratings control when nobody in the game is eligible", () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[
+          { name: "João Fernandes", rating: 1400, gamesPlayed: 10 },
+          { name: "Rodrigo Stange", rating: 1400, gamesPlayed: 10 },
+          { name: "Gonçalo", rating: 1400, gamesPlayed: 10 },
+          { name: "TF", rating: 1400, gamesPlayed: 10 },
+        ]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("manage-ratings")).not.toBeInTheDocument();
+  });
+
+  it("keeps a ~20-character name readable on the row with its chips and no re-rank track (#2351)", () => {
+    const longName = "Alexandrina Fernandes";
+    renderCard({
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: longName, order: 0 }, { name: "Rodrigo Stange", order: 1 }] },
+        { team: "Gunas", players: [{ name: "Gonçalo", order: 0 }, { name: "TF", order: 1 }] },
+      ]),
+      paymentsSnapshot: JSON.stringify([
+        { playerName: longName, amount: 5, status: "paid" },
+        { playerName: "Rodrigo Stange", amount: 5, status: "pending" },
+        { playerName: "Gonçalo", amount: 5, status: "paid" },
+        { playerName: "TF", amount: 5, status: "paid" },
+      ]),
+      eloUpdates: [
+        { name: longName, delta: 13 },
+        { name: "Rodrigo Stange", delta: 14 },
+        { name: "Gonçalo", delta: -19 },
+        { name: "TF", delta: -18 },
+      ],
+    });
+    const row = screen.getByText(longName).closest("[data-player-row]") as HTMLElement;
+    // Name, rating chip and payment chip all survive the lost seventh track.
+    expect(within(row).getByText("+13")).toBeInTheDocument();
+    expect(within(row).getByText("5.00€")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /rank .* again/i })).not.toBeInTheDocument();
   });
 
   it("hides the 'Who paid' config control when there is no cost", () => {
@@ -903,6 +1064,19 @@ describe("HistoryCardFull — typography floor", () => {
       if (px < 12) offenders.push(`${px}px (${m[0]})`);
     }
     expect(offenders, `fontSize below 12px found:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  // #2351: the row had seven tracks; the 44px re-rank control must not come back
+  // as a row track. It lives in the sheet, where each entry keeps a 44px target.
+  it("keeps six row tracks and the re-rank target at 44px in the sheet", async () => {
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    const file = path.resolve(__dirname, "../../components/HistoryCardFull.tsx");
+    const src = await fs.readFile(file, "utf8");
+    expect(src).not.toContain('"1fr auto auto auto auto auto auto"');
+    expect(src).toContain('"1fr auto auto auto auto auto"');
+    expect(src).toContain('data-testid="manage-ratings"');
+    expect(src).toContain("sx={{ width: 44, height: 44, p: 0 }}");
   });
 });
 

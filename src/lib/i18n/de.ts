@@ -466,6 +466,7 @@ const de: TranslationKeys = {
   knowPlayerRerankAction: "{name} erneut einordnen",
   knowPlayerRerankSeed: "Neu-Einordnung anfragen",
   knowPlayerRerankRequested: "Neubewertung für {name} angefordert. Mitspieler werden um ihre Stimme gebeten.",
+  historyManageRatings: "Bewertungen verwalten",
   knowPlayerRerankConfirm: "Spieler, die mit {name} gespielt haben, um eine neue Einordnung bitten? Das aktuelle Rating bleibt der Startpunkt — ihre Stimmen können es bewegen.",
   notifyKnowPlayerRerank: "Ordne {name} neu ein — sag, wie er wirklich spielt",
   knowPlayerRerankRefused: "Zu viele Spiele für eine Neu-Einordnung — passe stattdessen das Anfangsrating an.",

@@ -2,6 +2,7 @@
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import HistoryPage from "~/components/HistoryPage";
@@ -99,6 +100,7 @@ describe("HistoryPage — ratings load failure", () => {
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /rank Veteran again/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /rank One Game again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
   });
 
   it("renders no re-rank control when the ratings fetch fails", async () => {
@@ -109,6 +111,7 @@ describe("HistoryPage — ratings load failure", () => {
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /rank Veteran again/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /rank One Game again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
   });
 
   it("still offers the control when the ratings fetch succeeds", async () => {
@@ -128,6 +131,8 @@ describe("HistoryPage — ratings load failure", () => {
     renderWithTheme(<HistoryPage eventId="evt-1" />);
 
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
+    // The control now lives in the card-level sheet (#2351), not on the row.
+    await userEvent.setup().click(await screen.findByRole("button", { name: /manage ratings/i }));
     expect(await screen.findByRole("button", { name: /rank One Game again/i })).toBeInTheDocument();
   });
 });

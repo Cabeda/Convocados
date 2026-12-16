@@ -494,6 +494,7 @@ const en = {
   knowPlayerRerankAction: "Rank {name} again",
   knowPlayerRerankSeed: "Request re-rank",
   knowPlayerRerankRequested: "Re-rank requested for {name}. Co-players will be asked to vote.",
+  historyManageRatings: "Manage ratings",
   knowPlayerRerankConfirm: "Ask players who played with {name} to re-rank them? Their rating stays the starting point — co-players' votes can move it.",
   notifyKnowPlayerRerank: "Re-rank {name} — tell the deck how they really play",
   knowPlayerRerankRefused: "Too many games played to re-rank — edit their initial rating instead.",
