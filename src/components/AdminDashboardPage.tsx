@@ -371,9 +371,12 @@ export default function AdminDashboardPage() {
       <ResponsiveLayout>
         <Container maxWidth="lg" sx={{ py: 4 }}>
           <Stack spacing={4}>
-            <Box>
-              <Typography component="h1" variant="h4" fontWeight={700}>{t("adminDashboard")}</Typography>
-              <Typography variant="body2" color="text.secondary">{t("adminDashboardDesc")}</Typography>
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+              <Box>
+                <Typography component="h1" variant="h4" fontWeight={700}>{t("adminDashboard")}</Typography>
+                <Typography variant="body2" color="text.secondary">{t("adminDashboardDesc")}</Typography>
+              </Box>
+              <Button variant="outlined" href="/admin/features">{t("adminFeatureFlags")}</Button>
             </Box>
 
             {loading || !stats ? (

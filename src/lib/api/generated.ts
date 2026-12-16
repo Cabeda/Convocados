@@ -1574,6 +1574,13 @@ export interface ApiOperations {
       id: string;
     };
   };
+  "GET /api/admin/feature-flags": Record<string, never>;
+  "PUT /api/admin/feature-flags": {
+    body: {
+      name: "playerHome";
+      enabled: boolean;
+    };
+  };
   "GET /.well-known/oauth-protected-resource": Record<string, never>;
   "GET /.well-known/oauth-authorization-server": Record<string, never>;
 }

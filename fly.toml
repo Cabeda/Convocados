@@ -22,9 +22,6 @@ primary_region = "cdg"
   # and /api/health reports litestream.enabled=false (not degraded).
   # When R2 is re-enabled, set this to "true" (or remove the line) and deploy.
   BACKUPS_ENABLED = "false"
-  # Multi-group player Home (groups shelf + pre-filled another-group starter).
-  # Flip to "false" here to roll back without reverting code.
-  FEATURE_PLAYER_HOME = "true"
 
 [http_service]
   internal_port = 3000

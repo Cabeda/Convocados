@@ -1001,6 +1001,15 @@ model AppPushToken {
   @@index([userId])
 }
 
+// ── Instance feature flags ────────────────────────────────────────────────────
+
+model FeatureFlag {
+  name      String   @id
+  enabled   Boolean  @default(false)
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
 // ── Event activity log ────────────────────────────────────────────────────────
 
 model EventLog {

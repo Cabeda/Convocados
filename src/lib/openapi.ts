@@ -2820,6 +2820,29 @@ export const openApiSpec = {
         responses: { "200": { description: "User deleted" }, ...errorResponses },
       },
     },
+    "/api/admin/feature-flags": {
+      get: {
+        summary: "Admin list feature flags with their persisted state",
+        tags: ["Admin"],
+        responses: { "200": { description: "Feature flags" }, ...errorResponses },
+      },
+      put: {
+        summary: "Admin toggle a feature flag for the instance",
+        tags: ["Admin"],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: {
+            type: "object",
+            required: ["name", "enabled"],
+            properties: {
+              name: { type: "string", enum: ["playerHome"] },
+              enabled: { type: "boolean" },
+            },
+          } } },
+        },
+        responses: { "200": { description: "Feature flag updated" }, ...errorResponses },
+      },
+    },
 
     "/.well-known/oauth-protected-resource": {
       get: {

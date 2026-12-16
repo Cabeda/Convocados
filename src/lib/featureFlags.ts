@@ -2,24 +2,21 @@ export const FEATURE_FLAG_NAMES = ["playerHome"] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAG_NAMES)[number];
 
-const ENV_KEYS: Record<FeatureFlag, string> = {
-  playerHome: "FEATURE_PLAYER_HOME",
-};
-
-function parseFlag(value: string | undefined): boolean | undefined {
-  if (value === undefined) return undefined;
-  const normalized = value.trim().toLowerCase();
-  if (["1", "true", "on", "yes"].includes(normalized)) return true;
-  if (["0", "false", "off", "no"].includes(normalized)) return false;
-  return undefined;
+export interface FeatureFlagInfo {
+  name: FeatureFlag;
+  enabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
 
-export function featureFlags(
-  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
-): Record<FeatureFlag, boolean> {
-  const flags = {} as Record<FeatureFlag, boolean>;
-  for (const name of FEATURE_FLAG_NAMES) {
-    flags[name] = parseFlag(env[ENV_KEYS[name]]) ?? false;
+export function isFeatureFlagName(value: unknown): value is FeatureFlag {
+  return typeof value === "string" && (FEATURE_FLAG_NAMES as readonly string[]).includes(value);
+}
+
+export function resolveFeatureFlags(rows: { name: string; enabled: boolean }[]): Record<FeatureFlag, boolean> {
+  const flags = Object.fromEntries(FEATURE_FLAG_NAMES.map((name) => [name, false])) as Record<FeatureFlag, boolean>;
+  for (const row of rows) {
+    if (isFeatureFlagName(row.name)) flags[row.name] = row.enabled;
   }
   return flags;
 }
