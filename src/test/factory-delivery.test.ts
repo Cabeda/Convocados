@@ -109,11 +109,8 @@ describe("delivery runs after the work, with a fresh token", () => {
   it("admits only the label that queues work", () => {
     const admit = jobs().admit;
     expect(admit, "factory-issue.yml must have an admit job").toBeDefined();
-    const cond = (admit?.if ?? "").replace(/\s+/g, " ");
-    expect(cond).toContain("github.event_name == 'workflow_dispatch'");
-    expect(cond).toContain("github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')");
-    expect(cond).toContain("needs.intake.outputs.queued == 'true'");
-    expect(cond).toContain("!cancelled()");
+    const cond = (admit?.if ?? "").replace(/\s+/g, " ").trim();
+    expect(cond).toBe("vars.FACTORY_PAUSED != 'true' && !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')) || (github.event.action == 'opened' && needs.intake.outputs.queued == 'true'))");
     expect(admit.needs).toBe("intake");
   });
 

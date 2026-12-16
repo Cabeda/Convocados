@@ -130,6 +130,7 @@ jobs:
     # start a checkout to answer a question nobody asked.
     needs: intake
     if: >-
+      vars.FACTORY_PAUSED != 'true' &&
       !cancelled() &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.action == 'labeled' && github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')) ||

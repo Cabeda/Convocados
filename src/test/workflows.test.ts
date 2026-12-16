@@ -1491,6 +1491,7 @@ describe("only the offer takes an Issue's lock", () => {
     // is what lets it run past the skipped intake; deliver's always() is
     // what lets it report declines. Removing any one silently re-stalls.
     expect(squash(doc().jobs?.admit?.if)).toContain("!cancelled()");
+    expect(squash(doc().jobs?.admit?.if)).toContain("vars.FACTORY_PAUSED != 'true'");
     expect(squash(doc().jobs?.deliver?.if)).toContain("always()");
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
