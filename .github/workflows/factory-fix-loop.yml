@@ -328,6 +328,51 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         with:
           ref: v1.21.0
+      # Record the spend from trusted default-branch code before any Change
+      # branch checkout or setup step: the Attempt must advance even when
+      # setup fails, and branch-controlled files must never touch the
+      # write-scoped token minted for this step.
+      # attempt.ts records the spend with a PR comment, which needs
+      # pull_requests: write; the job token below is read-only for the agent.
+      - name: Mint a scoped token to record the round
+        id: record-token
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        with:
+          role: ${{ needs.ledger.outputs.role || 'repairer' }}
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"pull_requests":"write"}'
+      - name: Record the round attempt
+        id: record
+        if: vars.FACTORY_PAUSED != 'true'
+        env:
+          GH_TOKEN: ${{ steps.record-token.outputs.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+          FACTORY_ATTEMPT_REASON: ${{ needs.ledger.outputs.reason }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
+        run: |
+          set -euo pipefail
+          # Exit 1 means this round spent the budget — honest, and the round still
+          # runs. Exit 2 means the Attempt could not be written, and the round
+          # must not: an unrecorded round leaves the count at zero, so the same
+          # Change is picked forever and the three-round handoff never fires.
+          # `|| true` here masked both, which is what made the budget a fiction.
+          set +e
+          record_output="$(node .factory-runtime/scripts/factory/attempt.ts "$PR" review --set 2>&1)"
+          spent=$?
+          set -e
+          printf '%s\n' "$record_output"
+          if [ "$spent" -eq 1 ] && ! printf '%s' "$record_output" | grep -q "recorded"; then
+            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
+            exit "$spent"
+          fi
+          if [ "$spent" -ne 0 ] && [ "$spent" -ne 1 ]; then
+            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
+            exit "$spent"
+          fi
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -385,50 +430,6 @@ jobs:
             test -n "$(git diff --name-only --diff-filter=U)"
           fi
 
-      # Record the spend only now that checkout and the runtime are in place
-      # and this job's paused re-check has passed: a pause flipped during
-      # setup must not burn a counted round that never runs.
-      # attempt.ts records the spend with a PR comment, which needs
-      # pull_requests: write; the job token below is read-only for the agent.
-      - name: Mint a scoped token to record the round
-        id: record-token
-        if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
-        with:
-          role: ${{ needs.ledger.outputs.role || 'repairer' }}
-          identities: ${{ secrets.FACTORY_IDENTITIES }}
-          legacy-id: ${{ vars.FACTORY_APP_ID }}
-          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
-          permissions: '{"pull_requests":"write"}'
-      - name: Record the round attempt
-        id: record
-        if: vars.FACTORY_PAUSED != 'true'
-        env:
-          GH_TOKEN: ${{ steps.record-token.outputs.token }}
-          PR: ${{ needs.ledger.outputs.pr }}
-          FACTORY_ATTEMPT_REASON: ${{ needs.ledger.outputs.reason }}
-          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
-          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
-        run: |
-          set -euo pipefail
-          # Exit 1 means this round spent the budget — honest, and the round still
-          # runs. Exit 2 means the Attempt could not be written, and the round
-          # must not: an unrecorded round leaves the count at zero, so the same
-          # Change is picked forever and the three-round handoff never fires.
-          # `|| true` here masked both, which is what made the budget a fiction.
-          set +e
-          record_output="$(node scripts/factory/attempt.ts "$PR" review --set 2>&1)"
-          spent=$?
-          set -e
-          printf '%s\n' "$record_output"
-          if [ "$spent" -eq 1 ] && ! printf '%s' "$record_output" | grep -q "recorded"; then
-            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
-            exit "$spent"
-          fi
-          if [ "$spent" -ne 0 ] && [ "$spent" -ne 1 ]; then
-            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
-            exit "$spent"
-          fi
       - name: Answer the findings
         id: agent
         if: vars.FACTORY_PAUSED != 'true' && steps.record.outcome == 'success'

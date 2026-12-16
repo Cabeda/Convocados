@@ -1109,9 +1109,18 @@ if (args[0] === "pr" && args[1] === "view") {
     }
     const roundStepsNow = workflow.jobs.round.steps;
     const recordIdx = roundStepsNow.findIndex((s: { name?: string }) => s.name === "Record the round attempt");
-    expect(recordIdx, "record runs after integrate and runtime materialization")
-      .toBeGreaterThan(roundStepsNow.findIndex((s: { name?: string }) => s.name === "Integrate the current base"));
-    expect(recordIdx).toBeGreaterThan(roundStepsNow.findIndex((s: { uses?: string }) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime")));
+    const runtimeAt = roundStepsNow.findIndex((s: { uses?: string }) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime"));
+    const checkoutChangeAt = roundStepsNow.findIndex((s: { name?: string }) => s.name === "Check out the Change");
+    const installAt = roundStepsNow.findIndex((s: { run?: string }) => s.run?.includes("pnpm install"));
+    expect(recordIdx, "record runs after runtime materialization").toBeGreaterThan(runtimeAt);
+    expect(recordIdx, "record runs before the Change branch is checked out").toBeLessThan(checkoutChangeAt);
+    expect(recordIdx, "record runs before setup so a pre-record failure still advances the Attempt").toBeLessThan(installAt);
+    expect(roundStepsNow.findIndex((s: { id?: string }) => s.id === "record-token"),
+      "the write-scoped record token is minted before the Change checkout").toBeLessThan(checkoutChangeAt);
+    const recordRun = String(roundStepsNow.find((s: { id?: string }) => s.id === "record")?.run ?? "");
+    expect(recordRun, "record runs trusted materialized runtime code, not the branch symlink")
+      .toContain("node .factory-runtime/scripts/factory/attempt.ts");
+    expect(recordRun).not.toMatch(/node scripts\/factory\/attempt\.ts/);
     const budgetStep = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
     expect(squeeze(budgetStep.if)).toBe("vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''");
     const agentStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "agent");
@@ -1461,7 +1470,7 @@ esac
           env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(caseDir, "out-record"), SET_EXIT: setExit, SPENT_LINE: "1", CALLS: budgetLog, CHECK_EXIT: "0" },
         });
         expect(result.status, `record set exit ${setExit}: stdout=${JSON.stringify(result.stdout)} stderr=${JSON.stringify(result.stderr)}`).toBe(expected);
-        expect(readFileSync(budgetLog, "utf8")).toContain("node scripts/factory/attempt.ts 11 review --set");
+        expect(readFileSync(budgetLog, "utf8")).toContain("node .factory-runtime/scripts/factory/attempt.ts 11 review --set");
       }
       {
         writeFileSync(budgetLog, "");
