@@ -54,6 +54,20 @@ describe("FeatureFlagsPage", () => {
     expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({ name: "playerHome", enabled: true });
   });
 
+  it("shows a load error instead of spinning forever when loading fails", async () => {
+    const fetchMock = vi.fn((url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.includes("/api/admin/check")) return jsonResponse({ isAdmin: true });
+      if (u.includes("/api/admin/feature-flags")) return jsonResponse({ error: "nope" }, false, 500);
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithTheme(<FeatureFlagsPage />);
+    expect(await screen.findByText("Could not load feature flags.")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
   it("rolls back the toggle and shows an error when saving fails", async () => {
     const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
       const u = String(url);
