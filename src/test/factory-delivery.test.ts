@@ -276,6 +276,7 @@ if (args.includes("--paginate")) {
       rmSync(dir, { recursive: true, force: true });
     }
     const releaseStep = (refund?.steps ?? []).find((s) => s.name === "Release the lease this run took without working");
+    expect(releaseStep?.if, "release still runs after the refund step fails").toBe("always()");
     expect(releaseStep?.env, "release carries auth and the lease/admission inputs").toEqual({
       GH_TOKEN: "${{ github.token }}",
       ISSUE: "${{ github.event.issue.number || inputs.issue }}",
@@ -285,6 +286,67 @@ if (args.includes("--paginate")) {
     });
     expect(String(releaseStep?.run ?? "")).toBe('node scripts/factory/admission.ts --release "$ISSUE"');
     expect(refund?.steps?.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@")), "release materializes the runtime").toBe(true);
+
+    // Execute the job's two shell steps in order after a refund failure: a
+    // transient DELETE failure (or zero marker match) must still release the
+    // lease, because `always()` on the release step is what keeps it reachable.
+    const jobDir = mkdtempSync(path.join(tmpdir(), "factory-refund-job-"));
+    try {
+      const bin = path.join(jobDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(jobDir, "calls");
+      const released = path.join(jobDir, "released");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (process.env.FAIL_DELETE && args.includes("DELETE")) process.exit(1);
+if (args.includes("--paginate")) console.log(JSON.stringify(process.env.NO_MATCH ? [[]] : [[
+  { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
+]]));
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv.slice(2).some(arg => arg.endsWith("admission.ts"))) {
+  fs.writeFileSync(process.env.RELEASED, "released\\n");
+}
+`, { mode: 0o755 });
+      const runStep = (run: string) => spawnSync("/bin/bash", ["-euc", run], {
+        cwd: jobDir, encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, RELEASED: released,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+          RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: jobDir,
+        },
+      });
+      for (const [name, flags] of [
+        ["injected DELETE failure", { FAIL_DELETE: "1" }],
+        ["zero marker match", { NO_MATCH: "1" }],
+      ] as const) {
+        rmSync(released, { force: true });
+        writeFileSync(log, "");
+        const env = { ...flags };
+        const refundRun = spawnSync("/bin/bash", ["-euc", refundScript], {
+          cwd: jobDir, encoding: "utf8",
+          env: {
+            ...process.env, ...env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, RELEASED: released,
+            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+            RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: jobDir,
+          },
+        });
+        expect(refundRun.status, `${name}: refund fails before release`).not.toBe(0);
+        // GitHub's implicit success() skips the release when its predecessor
+        // failed; only an explicit always() keeps the release reachable.
+        const runsOnFailure = String(releaseStep?.if ?? "").includes("always()");
+        expect(runsOnFailure, `${name}: release condition survives failure`).toBe(true);
+        const releaseRun = runStep(String(releaseStep?.run ?? ""));
+        expect(releaseRun.status, releaseRun.stderr).toBe(0);
+        expect(readFileSync(released, "utf8"), `${name}: lease released`).toBe("released\n");
+      }
+    } finally {
+      rmSync(jobDir, { recursive: true, force: true });
+    }
   });
 
   it("surfaces a refused attempt on the Issue instead of stranding it green", () => {

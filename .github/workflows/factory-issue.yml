@@ -540,6 +540,10 @@ jobs:
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->
           The agent did not run for this reservation; the unused issue-attempt reservation is refunded."
       - name: Release the lease this run took without working
+        # Runs even when the refund step failed: refunding the reservation and
+        # freeing the lease are independent bookkeeping, and a failed DELETE or
+        # missing marker must not leave the Issue leased until the TTL.
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
