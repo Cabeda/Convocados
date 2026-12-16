@@ -344,7 +344,7 @@
     <string name="purge_player">Remover jogador</string>
     <string name="purge_player_confirm">Remover %1$s das classificações? O histórico de rating será eliminado.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Os ratings são calculados a partir dos resultados dos jogos usando ELO. Novos jogadores começam sem rating até que um seja atribuído ou calculado.</string>
+    <string name="elo_explainer">A classificação de habilidade atualiza após cada jogo — é uma projeção de uma estimativa oculta OpenSkill, não uma tabela de pontos fixos por resultado. Ganhas mais ao vencer adversários mais fortes e perdes mais ao perder contra mais fracos. Novos jogadores têm mais incerteza, por isso a sua classificação mexe mais depressa no início; à medida que jogam e os passamos a conhecer melhor, ela estabiliza.</string>
 
     <string name="event_settings">Definições do evento</string>
     <string name="location">Local</string>

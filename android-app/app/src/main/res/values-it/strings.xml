@@ -344,7 +344,7 @@
     <string name="purge_player">Rimuovi giocatore</string>
     <string name="purge_player_confirm">Rimuovere %1$s dalla classifica? Lo storico sarà eliminato.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Le valutazioni sono calcolate dai risultati tramite ELO. I nuovi giocatori partono senza valutazione finché non viene assegnata o calcolata.</string>
+    <string name="elo_explainer">La valutazione abilità si aggiorna dopo ogni partita: è una proiezione di una stima nascosta OpenSkill, non una tabella di punti fissi per risultato. Guadagni più punti battendo avversari più forti e ne perdi di più perdendo contro i più deboli. I nuovi giocatori portano più incertezza, quindi la loro valutazione si muove più velocemente all\'inizio; man mano che giocano e li conosciamo meglio, si stabilizza.</string>
 
     <string name="event_settings">Impostazioni evento</string>
     <string name="location">Luogo</string>

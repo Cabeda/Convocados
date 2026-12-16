@@ -344,7 +344,7 @@
     <string name="purge_player">Eliminar jugador</string>
     <string name="purge_player_confirm">¿Eliminar a %1$s de la clasificación? Se borrará su historial de valoración.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Las valoraciones se calculan a partir de los resultados usando ELO. Los jugadores nuevos empiezan sin valoración hasta que se asigna o calcula.</string>
+    <string name="elo_explainer">La clasificación de habilidad se actualiza tras cada partido: es una proyección de una estimación oculta de OpenSkill, no una tabla de puntos fijos por resultado. Ganas más al vencer a rivales más fuertes y pierdes más al perder contra más débiles. Los jugadores nuevos tienen más incertidumbre, así que su clasificación se mueve más rápido al principio; a medida que juegan y los conocemos mejor, se estabiliza.</string>
 
     <string name="event_settings">Ajustes del evento</string>
     <string name="location">Ubicación</string>

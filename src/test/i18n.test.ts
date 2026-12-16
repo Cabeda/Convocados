@@ -224,3 +224,40 @@ describe("random titles i18n coverage", () => {
     }
   });
 });
+
+describe("eloExplainer (OpenSkill)", () => {
+  const supportedLocales: Locale[] = ["en", "pt", "es", "fr", "de", "it"];
+
+  it("contains no K= constant in any locale (#2349)", () => {
+    for (const locale of supportedLocales) {
+      expect(
+        translations[locale].eloExplainer,
+        `${locale} eloExplainer must not teach the retired K-factor`,
+      ).not.toMatch(/\bK=/);
+    }
+  });
+
+  it("names the OpenSkill projection in every locale", () => {
+    for (const locale of supportedLocales) {
+      expect(
+        translations[locale].eloExplainer,
+        `${locale} eloExplainer must describe the OpenSkill projection`,
+      ).toContain("OpenSkill");
+    }
+  });
+
+  it("does not describe the rating as an ELO system in any locale", () => {
+    for (const locale of supportedLocales) {
+      expect(
+        translations[locale].eloExplainer,
+        `${locale} eloExplainer must not teach the retired ELO system`,
+      ).not.toMatch(/\bELO\b|\bElo\b/);
+    }
+  });
+
+  it("falls back to the OpenSkill English explainer for an unshipped locale", () => {
+    const t = createT("nl" as Locale);
+    expect(t("eloExplainer")).toContain("OpenSkill");
+    expect(t("eloExplainer")).not.toMatch(/\bK=/);
+  });
+});

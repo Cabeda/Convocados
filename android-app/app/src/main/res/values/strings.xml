@@ -388,7 +388,7 @@
     <string name="purge_player">Remove player</string>
     <string name="purge_player_confirm">Remove %1$s from the rankings? Their rating history will be deleted.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Ratings are computed from match results using ELO. New players start unrated until a rating is assigned or calculated.</string>
+    <string name="elo_explainer">Skill Rating updates after each game — it is a projection of a hidden OpenSkill estimate, not a fixed-points-per-result table. You gain more for beating stronger opponents and lose more for losing to weaker ones. New players carry more uncertainty, so their ratings move faster at first; as games pile up and we know them better, they settle.</string>
 
     <!-- Event settings -->
     <string name="event_settings">Event Settings</string>

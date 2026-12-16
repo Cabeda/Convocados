@@ -472,7 +472,7 @@ const fr: TranslationKeys = {
   notifyKnowPlayer: "Tu connais {name} ? Classe-le en moins d'une minute",
   editRating: "Modifier",
   eloHowItWorks: "Comment fonctionne l'ELO",
-  eloExplainer: "Le classement de compétence se met à jour après chaque match via le système ELO. Tu gagnes plus de points en battant des adversaires plus forts et en perds plus en perdant contre des plus faibles. Les nouveaux joueurs (K=48) se stabilisent après 6 matchs (K=32).",
+  eloExplainer: "Le classement de compétence se met à jour après chaque match : c'est une projection d'une estimation cachée OpenSkill, pas un barème de points fixes par résultat. Tu gagnes plus en battant des adversaires plus forts et tu perds plus en perdant contre des plus faibles. Les nouveaux joueurs portent plus d'incertitude, donc leur classement bouge plus vite au début ; à mesure qu'ils jouent et qu'on les connaît mieux, il se stabilise.",
   eloTooltipRating: "Ton rating : {rating}",
   eloTooltipOpponent: "Moyenne adverse : {rating}",
   eloTooltipExpected: "Probabilité de victoire : {pct}%",

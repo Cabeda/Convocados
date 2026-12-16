@@ -125,6 +125,25 @@ class StringsParityTest {
         }
     }
 
+    @Test
+    fun `elo explainer names OpenSkill and no K constant in every locale`() {
+        // #2349: the phone rankings explainer must not teach the retired
+        // K-factor Elo engine any more than the web eloExplainer does.
+        for (suffix in listOf("", "-pt", "-es", "-fr", "-de", "-it")) {
+            val parsed = parseResources(readStringsFile(suffix))
+            val explainer = parsed["elo_explainer"]
+            assertTrue("Missing elo_explainer in values$suffix/strings.xml", explainer != null)
+            assertTrue(
+                "elo_explainer in values$suffix must name OpenSkill: $explainer",
+                explainer!!.contains("OpenSkill"),
+            )
+            assertTrue(
+                "elo_explainer in values$suffix must not teach K=: $explainer",
+                !explainer!!.contains("K="),
+            )
+        }
+    }
+
     /**
      * Loads the raw production strings.xml for the given locale suffix from the
      * module's source tree. Unit tests run with the module directory as their
