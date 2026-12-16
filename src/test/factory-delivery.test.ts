@@ -316,7 +316,10 @@ if (args.includes("--paginate")) console.log(JSON.stringify(process.env.NO_MATCH
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "node"), `#!${process.execPath}
 const fs = require("node:fs");
-if (process.argv.slice(2).some(arg => arg.endsWith("admission.ts"))) {
+const args = process.argv.slice(2);
+if (args.includes("-e")) {
+  if (!process.env.NO_MATCH) console.log("42");
+} else if (args.some(arg => arg.endsWith("admission.ts"))) {
   fs.writeFileSync(process.env.RELEASED, "released\\n");
 }
 `, { mode: 0o755 });
@@ -351,6 +354,15 @@ echo ${"a".repeat(40)}
           },
         });
         expect(refundRun.status, `${name}: refund fails before release`).not.toBe(0);
+        const refundCalls = readFileSync(log, "utf8");
+        const refundOutput = `${refundRun.stdout}${refundRun.stderr}`;
+        if (flags.FAIL_DELETE) {
+          expect(refundOutput, "DELETE failure reaches the DELETE call").not.toContain("not found");
+          expect(refundCalls).toContain("DELETE");
+        } else {
+          expect(refundOutput, "zero-match fails at the marker guard").toContain("not found");
+          expect(refundCalls).not.toContain("DELETE");
+        }
         // GitHub's implicit success() skips the release when its predecessor
         // failed; only an explicit always() ANDed with the verify outcome keeps
         // the release reachable here without outrunning a pin mismatch.
