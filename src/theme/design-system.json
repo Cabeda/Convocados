@@ -206,6 +206,10 @@
         "source": "src/pages/invite/[token].astro"
       },
       {
+        "route": "/money",
+        "source": "src/pages/money.astro"
+      },
+      {
         "route": "/notifications",
         "source": "src/pages/notifications.astro"
       },
@@ -328,8 +332,10 @@
       "src/components/LineupPage.tsx",
       "src/components/LinkedCredentialsSection.tsx",
       "src/components/LocationAutocomplete.tsx",
+      "src/components/MatchCardDialog.tsx",
       "src/components/MatchEventsTimeline.tsx",
       "src/components/MergeDiscoveryPrompt.tsx",
+      "src/components/MoneyPage.tsx",
       "src/components/MvpVotingCard.tsx",
       "src/components/NotificationSettingsSection.tsx",
       "src/components/NotificationsBell.tsx",
@@ -342,6 +348,7 @@
       "src/components/PaymentsPage.tsx",
       "src/components/PlayerProgressCard.tsx",
       "src/components/PlayerStatsPage.tsx",
+      "src/components/PlayerWeekJourney.tsx",
       "src/components/ProfilePhotoDialog.tsx",
       "src/components/PublicGamesPage.tsx",
       "src/components/PushPromptBanner.tsx",

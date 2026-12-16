@@ -25,7 +25,7 @@ export const GET: APIRoute = async ({ params, request }) => {
           name: true,
           userId: true,
           event: {
-            select: { id: true, title: true, location: true, dateTime: true, timezone: true, maxPlayers: true },
+            select: { id: true, title: true, location: true, dateTime: true, timezone: true, maxPlayers: true, sport: true, durationMinutes: true, isRecurring: true, recurrenceRule: true },
           },
         },
       },
@@ -84,6 +84,10 @@ export const GET: APIRoute = async ({ params, request }) => {
       dateTime: invite.game.dateTime,
       timezone: invite.eventPlayer.event.timezone,
       maxPlayers,
+      sport: invite.eventPlayer.event.sport,
+      durationMinutes: invite.eventPlayer.event.durationMinutes,
+      isRecurring: invite.eventPlayer.event.isRecurring,
+      recurrenceRule: invite.eventPlayer.event.recurrenceRule,
     },
   });
 };

@@ -401,6 +401,8 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
             <Box sx={{ gridArea: "recap", minWidth: 0, "&:empty": { display: "none" }, "&:not(:empty)": { mb: 3 } }}>
               <EventRecap
                 eventId={eventId}
+                eventTitle={event.title}
+                eventLocation={event.location}
                 initialStatus={event?.postGameStatus ?? null}
                 viewerName={session?.user?.name ?? null}
                 isAuthenticated={isAuthenticated}

@@ -1,4 +1,4 @@
-export const FEATURE_FLAG_NAMES = ["playerHome"] as const;
+export const FEATURE_FLAG_NAMES = ["playerHome", "multiGroupJourney"] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAG_NAMES)[number];
 

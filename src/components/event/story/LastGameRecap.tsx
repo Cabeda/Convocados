@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Box, Button, Typography } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import ShareIcon from "@mui/icons-material/Share";
+import MatchCardDialog from "../../MatchCardDialog";
 import { useLocale } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
 import { formatMoneyCompact } from "~/lib/money";
@@ -22,6 +24,9 @@ import { typo } from "./typeScale";
 
 export interface LastGameRecapProps {
   eventId: string;
+  eventTitle?: string;
+  eventLocation?: string;
+  journeyEnabled?: boolean;
   status: PostGameStatus;
   /** Full card (true) or one-line strip (false) — the same card, animated between the two. */
   expanded: boolean;
@@ -79,6 +84,7 @@ const fadeIn = {
  */
 export function LastGameRecap(p: LastGameRecapProps) {
   const { locale, t } = useLocale();
+  const [matchCardOpen, setMatchCardOpen] = useState(false);
   const { eventId, status, expanded, tasks, role, onOptimistic, onRollback, onCompleted } = p;
   const [openPanel, setOpenPanel] = useState<Panel | null>(p.autoOpenScore ? "score" : null);
   const [restore, setRestore] = useState<Restore | null>(null);
@@ -311,6 +317,17 @@ export function LastGameRecap(p: LastGameRecapProps) {
                 <span aria-hidden>{t("recapMvpResult", { name: winners.join(", ") })}</span>
               </Box>
             )}
+            {p.journeyEnabled && hasScore && (
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<ShareIcon />}
+                onClick={() => setMatchCardOpen(true)}
+                sx={{ mt: 1, minHeight: 44 }}
+              >
+                {t("matchCardShare")}
+              </Button>
+            )}
           </Box>
         )}
       </Box>
@@ -338,6 +355,20 @@ export function LastGameRecap(p: LastGameRecapProps) {
           />
         </Box>
       </Box>
+      {p.journeyEnabled && hasScore && (
+        <MatchCardDialog
+          open={matchCardOpen}
+          onClose={() => setMatchCardOpen(false)}
+          eventId={eventId}
+          eventTitle={p.eventTitle}
+          eventLocation={p.eventLocation}
+          dateLabel={p.dateLabel}
+          teamOneName={status.teamOneName}
+          teamTwoName={status.teamTwoName}
+          scoreOne={status.scoreOne}
+          scoreTwo={status.scoreTwo}
+        />
+      )}
     </Box>
   );
 }
