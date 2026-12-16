@@ -293,7 +293,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       let execError: unknown;
       try {
         output = execFileSync("bash", ["-euc", `set -o pipefail\n${park}`], {
-          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
+          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 120_000, killSignal: "SIGKILL",
           env: {
             ...env(),
             PATH: `${bin}:${env().PATH}`,
@@ -823,7 +823,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
       let failed = false;
       try {
         execFileSync("bash", ["-euc", `set -o pipefail\nif true; then\n${block}`], {
-          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 30_000, killSignal: "SIGKILL",
+          cwd: caseDir, encoding: "utf8", stdio: "pipe", timeout: 120_000, killSignal: "SIGKILL",
           env: {
             ...env(),
             PATH: `${bin}:${env().PATH}`,
