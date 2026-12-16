@@ -1039,8 +1039,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       const fixDoc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as unknown as {
         jobs: Record<string, { if?: string }>;
       };
-      expect(squeeze(fixDoc.jobs.kick?.if)).toContain("vars.FACTORY_PAUSED != 'true'");
-      expect(squeeze(fixDoc.jobs.kick?.if)).toContain("always() && !cancelled()");
+      expect(squeeze(fixDoc.jobs.kick?.if), "kick job paused/event predicate is exact").toBe(
+        "always() && !cancelled() && vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != '' && (needs.pick.outputs.pr != '' || (github.event_name == 'pull_request_review' && contains(github.event.review.body, '<!-- factory:findings -->')) || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && (contains(github.event.comment.body, '<!-- factory:findings -->') || (github.event.comment.user.type != 'Bot' && vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))) || (github.event_name == 'check_suite' && github.event.check_suite.conclusion == 'failure' && startsWith(github.event.check_suite.head_branch, 'factory/') && github.event.check_suite.pull_requests[0] != null) )",
+      );
       expect(squeeze(fixDoc.jobs.ledger?.if)).toBe(
         "vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != '' && inputs.pr != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
       );

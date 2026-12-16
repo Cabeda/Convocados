@@ -1209,6 +1209,18 @@ if (args[0] === "pr" && args[1] === "view") {
       FACTORY_ATTEMPTS_PER_TASK: "${{ vars.FACTORY_ATTEMPTS_PER_TASK }}",
     });
     const packageStep = workflow.jobs.round.steps.find((step: { name?: string }) => step.name === "Package the round");
+    {
+      const steps = workflow.jobs.round.steps;
+      const indexOf = (step: unknown) => steps.indexOf(step);
+      const refundToken = steps.find((s: { id?: string }) => s.id === "refund-token");
+      const ordered = [
+        agentStep, refundToken, refundStep, validationStep, packageStep,
+      ].map(indexOf);
+      expect(ordered.every(index => index >= 0), "all outcome-dependent steps exist").toBe(true);
+      for (let i = 1; i < ordered.length; i++) {
+        expect(ordered[i - 1], `outcome-dependent step ${i - 1} precedes ${i}`).toBeLessThan(ordered[i]);
+      }
+    }
     expect(packageStep.env?.AGENT_OUTCOME).toBe("${{ steps.agent.outcome }}");
     expect(packageStep.if).toBe("always()");
     expect(packageStep.run).toContain('branch="${{ needs.ledger.outputs.branch }}"');
@@ -1376,7 +1388,7 @@ exit 0
       writeFileSync(path.join(bin, "git"), `#!/bin/sh
 printf '%s\\n' "git $*" >> "$CALLS"
 case "$1" in
-  fetch) exit 0 ;;
+  fetch) if [ ! -f .factory-handoff/round.bundle ]; then echo "missing round.bundle" >&2; exit 1; fi; exit 0 ;;
   rev-list)
     if [ "$2" = "--count" ] && [ "$3" = "origin/$BRANCH..$BRANCH" ]; then echo "$AHEAD_COUNT";
     elif [ "$3" = "$BRANCH..origin/$BRANCH" ]; then echo "9";
@@ -1435,6 +1447,7 @@ esac
         .toContain("node scripts/factory/round-publication.ts publish-body");
       expect(bodyOnly.calls).toContain("gh pr comment 11 --repo owner/repo --body-file .factory-handoff/reply.md");
       expect(bodyOnly.calls).not.toContain("git push origin");
+      expect(bodyOnly.calls, "a body-only round has no bundle to fetch").not.toContain("git fetch");
       expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).not.toContain("Pushed");
       expect(bodyOnly.calls).not.toContain("retire");
       const refused = execute("main", "1", ["round.bundle"]);
@@ -1628,6 +1641,7 @@ case "$*" in
   *) exit 0 ;;
 esac
 `, { mode: 0o755 });
+      writeFileSync(path.join(bin, "git"), "#!/bin/sh\nprintf '%s\\n' \"git $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
       const log = path.join(caseDir, "calls");
       writeFileSync(log, "");
       const result = spawnSync("bash", ["-euc", slice], {
@@ -1636,7 +1650,7 @@ esac
           ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log,
           HANDOFF_DIR: ".factory-handoff", ROUND_RESULT: "failure", PR: "11",
           GITHUB_REPOSITORY: "owner/repo", GITHUB_SERVER_URL: "https://github.com",
-          GITHUB_RUN_ID: "1", GITHUB_OUTPUT: path.join(caseDir, "out"),
+          GITHUB_RUN_ID: "1", GITHUB_OUTPUT: path.join(caseDir, "out"), BRANCH: "factory/7-fix",
         },
       });
       expect(result.status, "failing gh pr comment fails the step").not.toBe(0);
@@ -1649,7 +1663,9 @@ esac
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
     const runText = String(step.run);
-    const slice = runText.slice(runText.indexOf("set -euo pipefail"), runText.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]'));
+    // Execute the whole publish step so deleting the generic branch's `exit 0`
+    // falls through to publish/push/reply and fails the assertions below.
+    const slice = runText.slice(runText.indexOf("set -euo pipefail"));
     const caseDir = mkdtempSync(path.join(tmpdir(), "factory-generic-stop-"));
     try {
       const bin = path.join(caseDir, "bin");
