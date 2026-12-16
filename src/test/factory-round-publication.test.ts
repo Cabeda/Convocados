@@ -1329,6 +1329,16 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
       }
       const recordStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Record the round attempt");
       expect(recordStep?.if).toBe("vars.FACTORY_PAUSED != 'true'");
+      expect(recordStep?.env).toEqual({
+        GH_TOKEN: "${{ github.token }}",
+        PR: "${{ needs.ledger.outputs.pr }}",
+        FACTORY_ATTEMPT_REASON: "${{ needs.ledger.outputs.reason }}",
+        FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",
+        FACTORY_ATTEMPTS_PER_TASK: "${{ vars.FACTORY_ATTEMPTS_PER_TASK }}",
+      });
+      const roundSteps = workflow.jobs.round.steps;
+      expect(roundSteps.indexOf(recordStep), "spend is recorded before the agent runs")
+        .toBeLessThan(roundSteps.findIndex((s: { name?: string }) => s.name === "Answer the findings"));
       for (const [setExit, expected] of [["0", 0], ["1", 0], ["2", 2]] as const) {
         writeFileSync(budgetLog, "");
         const result = spawnSync("bash", ["-euc", String(recordStep?.run ?? "")], {
@@ -1350,6 +1360,19 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
         const calls = readFileSync(budgetLog, "utf8");
         expect(calls).toContain("three fix rounds are spent");
         expect(calls).not.toContain("--set");
+      }
+      {
+        writeFileSync(budgetLog, "");
+        const output = path.join(caseDir, "out-spent-comment-fails");
+        writeFileSync(output, "");
+        writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 1\n", { mode: 0o755 });
+        const result = spawnSync("bash", ["-euc", String(step.run)], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "1" },
+        });
+        expect(result.status, "failing spent comment fails the step").not.toBe(0);
+        expect(readFileSync(output, "utf8")).not.toContain("run=false");
+        writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
       }
       {
         writeFileSync(budgetLog, "");

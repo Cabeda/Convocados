@@ -965,6 +965,29 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
       expect(runtimeAt === -1 || verifyAt < runtimeAt, `${jobName} verifies before running decisions`).toBe(true);
     }
+    {
+      const dir = mkdtempSync(join(tmpdir(), "factory-pin-verify-"));
+      try {
+        const runtime = join(dir, ".factory-runtime");
+        mkdirSync(runtime, { recursive: true });
+        const verifyRun = String(
+          (decisionsDoc.jobs.pick?.steps ?? []).find(step => typeof step.run === "string" && step.run.includes("rev-parse HEAD"))?.run ?? "",
+        );
+        expect(verifyRun).toContain("exit 1");
+        const { execFileSync: runGit, spawnSync: runShell } = await import("node:child_process");
+        runGit("git", ["init", "-q", "-b", "main", runtime]);
+        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"]);
+        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
+        const runWithPin = (pin: string) => runShell("bash", ["-euc", verifyRun], {
+          cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
+        });
+        expect(runWithPin("").status, "unset pin fails closed").not.toBe(0);
+        expect(runWithPin("b".repeat(40)).status, "mismatched pin fails closed").not.toBe(0);
+        expect(runWithPin(realHead).status, "matching pin passes").toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
     // The wake step must see the paused var (wake.sh no-ops on it), and the
     // complete step must re-check it: wake.sh exits 0 when paused, so without
     // the conjunct a pause flipped in after pick strips factory:resume-pending
