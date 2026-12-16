@@ -1014,6 +1014,21 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         rmSync(dir, { recursive: true, force: true });
       }
     }
+    {
+      const mergeDoc = parse(readFileSync(join(workflowsDir, "factory-merge.yml"), "utf8")) as unknown as {
+        jobs: { merge: { if?: string } };
+      };
+      expect(squeeze(mergeDoc.jobs.merge.if), "merge job paused conjunct is exact")
+        .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != ''");
+      const fixDoc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as unknown as {
+        jobs: Record<string, { if?: string }>;
+      };
+      expect(squeeze(fixDoc.jobs.kick?.if)).toContain("vars.FACTORY_PAUSED != 'true'");
+      expect(squeeze(fixDoc.jobs.kick?.if)).toContain("always() && !cancelled()");
+      expect(squeeze(fixDoc.jobs.ledger?.if)).toBe(
+        "vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != '' && inputs.pr != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
+      );
+    }
     // Mutating janitor/automerge/sweep steps re-check paused at step time.
     const guardOf = (file: string, stepName: string) => {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {

@@ -1573,6 +1573,24 @@ process.exit(0);
     }
   });
 
+  it("publishes when closing references are merely reordered or duplicated, and refuses oversized bodies", () => {
+    const previous = `${body()}Fixes #9\nCloses #7\n`;
+    writeFileSync(path.join(dir, "pr-body.md"), `${body()}Closes #7\nFixes #9\nCloses #7\n`);
+    const calls: string[][] = [];
+    const run = (_command: string, args: string[]) => {
+      calls.push(args);
+      return args[1] === "view" ? JSON.stringify({ body: previous, headRefOid: target.head }) : "";
+    };
+    repairBody(dir, target, run, true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(["pr", "edit", "11", "--repo", target.repository, "--body-file", path.join(dir, "pr-body.md")]);
+
+    writeFileSync(path.join(dir, "pr-body.md"), "x".repeat(60_001));
+    const oversizedRun = vi.fn(() => JSON.stringify({ body: previous, headRefOid: target.head }));
+    expect(() => repairBody(dir, target, oversizedRun, true)).toThrow(/bounded|regular/);
+    expect(oversizedRun).not.toHaveBeenCalled();
+  });
+
   it("rejects bodies missing any required section", () => {
     for (const section of ["Summary", "Evidence", "Merge Danger"]) {
       writeFileSync(path.join(dir, "pr-body.md"), body().replace(`## ${section}`, "## Other"));

@@ -59,6 +59,7 @@ describe("housekeeping rules", () => {
     expect(sweeperPr(issue)).toBe(90);
     expect(closableSweeperIssues([issue], [{ number: 90, state: "MERGED" }])).toHaveLength(1);
     expect(sweeperPr({ number: 12, title: "no marker", body: "" })).toBeNull();
+    expect(sweeperPr({ number: 14, title: "[Sweeper] PR #91 stuck", body: "<!-- sweeper-pr: 90 -->\n\nEvidence…" })).toBe(90);
   });
 
   it("marks a Change needs-human only when the rounds are spent and it is refused", () => {
@@ -118,10 +119,11 @@ if (args[0] === "api") {
 if (args[0] === "pr" && args[1] === "list") {
   const open = args.includes("open");
   const labels = process.env.LABELS_JSON ? JSON.parse(process.env.LABELS_JSON) : [];
-  console.log(open ? JSON.stringify([{
+  const changes = process.env.OPEN_PRS ? JSON.parse(process.env.OPEN_PRS) : [{
     number: 10, reviewDecision: process.env.REVIEW_DECISION || "CHANGES_REQUESTED", labels,
     mergeStateStatus: process.env.MERGE_STATE || "DIRTY", headRefName: "factory/10-thing",
-  }]) : (process.env.ALL_PRS || "[]"));
+  }];
+  console.log(open ? JSON.stringify(changes) : (process.env.ALL_PRS || "[]"));
   process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "view") {
@@ -301,6 +303,18 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
 
       const viewFail = run(5, { FAIL_VIEW_FIRST: "1" });
       expect(viewFail).not.toContain("--add-label");
+      const twoPrs = run(5, {
+        OPEN_PRS: JSON.stringify([
+          { number: 10, reviewDecision: "CHANGES_REQUESTED", labels: [], mergeStateStatus: "CLEAN", headRefName: "factory/10-thing" },
+          { number: 11, reviewDecision: "CHANGES_REQUESTED", labels: [], mergeStateStatus: "CLEAN", headRefName: "factory/11-other" },
+        ]),
+        FAIL_VIEW_FIRST: "1",
+      });
+      expect(twoPrs).toContain("--add-label");
+
+      const listCalls = run(0).split("\n").filter(line => line.startsWith("["));
+      expect(listCalls).toContain('["pr","list","--repo","owner/repo","--state","all","--limit","200","--json","headRefName,state,isCrossRepository"]');
+      expect(listCalls).toContain('["pr","list","--repo","owner/repo","--state","open","--limit","100","--json","number,reviewDecision,labels,mergeStateStatus,headRefName"]');
 
       const key = "test-key";
       const head = "a".repeat(40);

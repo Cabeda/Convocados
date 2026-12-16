@@ -1422,6 +1422,38 @@ describe("owner decision controller CLI", () => {
     } finally { scheduled.cleanup(); }
   });
 
+  it("does not count the renewal comment itself as scheduled spend", () => {
+    const pin = "a".repeat(40);
+    const retired = { body: `<!-- factory:technical-retry:400:${pin}:${"f".repeat(16)} -->\n<!-- factory:budget-build:${pin} -->\nRetrying technical failure ${"f".repeat(16)} on runtime ${pin}. 10/10 attempts used.`, login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id: 150 };
+    const retries = [0, 1].map(index => ({
+      body: `<!-- factory:technical-retry:${410 + index}:${pin}:${String(index + 1).padStart(16, "0")} -->\nRetrying technical failure on runtime ${pin}.`,
+      login: roleLogin("janitor"), created_at: "2026-12-05T10:04:00Z", id: 160 + index,
+    }));
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [retired, ...retries], runtimeSha: pin, attemptsPerTask: 3,
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("recognises an already-scheduled retry posted in the same second as the hold", () => {
+    const fingerprint = failureFingerprint(blockNotice("technical", loadConfig().owner));
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked", "factory:resume-pending"],
+      extraComments: [{
+        body: `<!-- factory:technical-retry:501:unknown:${fingerprint} -->\nRetrying technical failure ${fingerprint} on runtime unknown. 1/10 attempts used.`,
+        login: roleLogin("janitor"), created_at: "2026-12-05T10:00:00Z", id: 900,
+      }],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect(f.state().comments["7"].filter(c => c.body.includes("factory:technical-retry:501:"))).toHaveLength(1);
+      expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {
