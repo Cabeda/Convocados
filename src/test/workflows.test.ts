@@ -1046,6 +1046,39 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         "vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != '' && inputs.pr != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
       );
     }
+    // Every job that materializes the runtime verifies its materialized HEAD
+    // against the stamped pin before any consumer runs; the copy is identical
+    // and must not be weakened with continue-on-error.
+    {
+      let materializingJobs = 0;
+      const globalRuns = new Set<string>();
+      for (const file of workflowFiles) {
+        const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+          jobs?: Record<string, { steps?: Array<{ name?: string; uses?: string; run?: string; env?: Record<string, unknown>; if?: string; "continue-on-error"?: unknown }> }>;
+        };
+        for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+          const steps = job.steps ?? [];
+          const runtimeAt = steps.findIndex(step => typeof step.uses === "string" && step.uses.includes("Cabeda/mordecai/.github/actions/factory-runtime@"));
+          if (runtimeAt === -1) continue;
+          materializingJobs += 1;
+          const verifyAt = steps.findIndex(step => typeof step.run === "string" && step.run.includes("git -C .factory-runtime rev-parse HEAD"));
+          expect(verifyAt, `${file} ${jobName} verifies the materialized pin`).toBeGreaterThan(runtimeAt);
+          expect(steps[verifyAt]?.["continue-on-error"], `${file} ${jobName} verify cannot be softened`).not.toBe(true);
+          expect(steps[verifyAt]?.if, `${file} ${jobName} verify has no skip condition`).toBeUndefined();
+          expect(steps[verifyAt]?.env?.FACTORY_RUNTIME_SHA, `${file} ${jobName} verify binds the pin var`)
+            .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
+          expect(String(steps[verifyAt]?.run ?? ""), `${file} ${jobName} verify fails closed`).toContain("exit 1");
+          const consumerAt = steps.findIndex((step, index) => index > runtimeAt && index !== verifyAt &&
+            ((typeof step.run === "string" && /(scripts\/factory|\.factory-runtime)/.test(step.run)) ||
+             JSON.stringify(step).includes("scripts/factory")));
+          expect(consumerAt === -1 || verifyAt < consumerAt, `${file} ${jobName} verifies before its consumer`)
+            .toBe(true);
+          globalRuns.add(String(steps[verifyAt]?.run ?? ""));
+        }
+      }
+      expect(materializingJobs, "every materializing job was checked").toBe(52);
+      expect(globalRuns.size, "every verify copy is identical").toBe(1);
+    }
     // Mutating janitor/automerge/sweep steps re-check paused at step time.
     const guardOf = (file: string, stepName: string) => {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
@@ -1955,3 +1988,4 @@ describe("repair is a round of the fix loop, not a workflow of its own", () => {
     expect(references, "the output scan matched the expected population").toBeGreaterThan(20);
   });
 });
+

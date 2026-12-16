@@ -38,6 +38,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -61,6 +72,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -96,6 +118,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -131,6 +164,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -153,6 +197,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -218,6 +273,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -268,6 +334,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -309,6 +386,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -352,6 +440,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -402,6 +501,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -461,6 +571,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -482,6 +603,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -533,6 +665,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -593,6 +736,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - name: Check results
         env:
           NEEDS: ${{ toJSON(needs) }}

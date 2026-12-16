@@ -59,6 +59,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -96,6 +107,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -159,6 +181,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -200,7 +233,7 @@ jobs:
       # a silent green skip that the picker re-offers forever; surface it and
       # label the Issue blocked so admission stops offering it until resume.
       - name: Surface a refused attempt on the Issue
-        if: vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'
+        if: vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outcome == 'success' && steps.reserve.outputs.run == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
@@ -256,6 +289,7 @@ jobs:
     outputs:
       base: ${{ steps.candidate.outputs.base }}
       packaged: ${{ steps.package.outputs.packaged }}
+      agent-outcome: ${{ steps.agent.outcome }}
     steps:
       - name: Check the pause switch
         run: |
@@ -276,6 +310,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -426,6 +471,50 @@ jobs:
           path: ${{ runner.temp }}/factory-handoff/
           retention-days: 7
 
+  # A pause that lands after admit reserved the attempt but before the agent
+  # ran leaves no work delivered; refusing to refund would burn the Issue's
+  # attempt for a round that never executed. This job is independent of the
+  # paused guards so it still runs when the factory job was skipped or the
+  # agent step was skipped mid-job.
+  refund:
+    needs: [admit, factory]
+    if: >-
+      always() &&
+      needs.admit.outputs.run == 'true' &&
+      (needs.factory.result == 'skipped' || needs.factory.outputs.agent-outcome == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Refund the unused reservation and remove its marker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          marker="<!-- factory:issue-attempt:${ISSUE}:${RUN_ID}:${RUN_ATTEMPT} -->"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/comments" > "$RUNNER_TEMP/comments.json"
+          ids="$(MARKER="$marker" node -e '
+            const fs = require("node:fs");
+            const pages = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            for (const page of pages) for (const comment of page) {
+              const login = String(comment.user?.login ?? "").toLowerCase().replace(/\[bot\]$/, "");
+              if (comment.body === process.env.MARKER && login === "github-actions") console.log(comment.id);
+            }
+          ' "$RUNNER_TEMP/comments.json")"
+          if [ -z "$ids" ]; then
+            echo "::error title=Attempt refund::reservation marker for #${ISSUE} run ${RUN_ID}:${RUN_ATTEMPT} not found"
+            exit 1
+          fi
+          while read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/issues/comments/${id}"
+          done <<< "$ids"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->
+          The factory paused before the agent ran; the unused issue-attempt reservation is refunded."
+
   validate:
     needs: factory
     if: needs.factory.outputs.packaged == 'true'
@@ -447,6 +536,17 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         with:
           name: factory-handoff

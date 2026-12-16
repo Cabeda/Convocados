@@ -179,6 +179,61 @@ describe("delivery runs after the work, with a fresh token", () => {
       .toBe("vars.FACTORY_PAUSED != 'true' && steps.reserve.outputs.run == 'true'");
     expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
     expect(admit?.outputs?.run).toBe("${{ steps.reserve.outputs.run }}");
+    // A pause that skips the agent after a successful reservation must refund
+    // the unused attempt instead of leaving the Issue with a burned attempt.
+    const refund = jobs().refund;
+    expect(refund, "factory-issue.yml must have a refund job").toBeDefined();
+    expect(refund?.needs).toEqual(["admit", "factory"]);
+    const refundIf = String(refund?.if ?? "").replace(/\s+/g, " ").trim();
+    expect(refundIf).toContain("always()");
+    expect(refundIf).toContain("needs.admit.outputs.run == 'true'");
+    expect(refundIf).toContain("needs.factory.result == 'skipped'");
+    expect(refundIf).toContain("needs.factory.outputs.agent-outcome == 'skipped'");
+    expect(jobs().factory?.outputs?.["agent-outcome"]).toBe("${{ steps.agent.outcome }}");
+    const refundStep = (refund?.steps ?? []).find((s) => s.name === "Refund the unused reservation and remove its marker");
+    const refundScript = String(refundStep?.run ?? "");
+    expect(refundScript).toContain("factory:issue-attempt:");
+    expect(refundScript).toContain("--method DELETE");
+    expect(refundScript).toContain("factory:attempt-refund");
+    expect(refundStep?.env?.GH_TOKEN).toBe("${{ github.token }}");
+
+    // Execute the refund step: exactly this run's reservation marker is
+    // deleted and the refund audit comment is posted.
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-issue-refund-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      const log = path.join(dir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (args.includes("--paginate")) {
+  console.log(JSON.stringify([[
+    { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
+    { id: 43, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "visitor" } },
+    { id: 44, body: "unrelated", user: { login: "github-actions[bot]" } },
+  ]]));
+}
+`, { mode: 0o755 });
+      const result = spawnSync("/bin/bash", ["-euc", refundScript], {
+        encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+          RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: dir,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(log, "utf8");
+      expect(calls).toContain('["api","--method","DELETE","repos/owner/repo/issues/comments/42"]');
+      expect(calls).not.toContain("comments/43");
+      expect(calls).not.toContain("comments/44");
+      expect(calls).toContain("factory:attempt-refund");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("surfaces a refused attempt on the Issue instead of stranding it green", () => {
@@ -188,7 +243,25 @@ describe("delivery runs after the work, with a fresh token", () => {
     const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
     expect(deferral).toBeDefined();
     expect(String(deferral?.if ?? "").replace(/\s+/g, " ").trim())
-      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'");
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outcome == 'success' && steps.reserve.outputs.run == 'false'");
+    // Composed pause flip: reserve skipped (pause true at that step) then pause
+    // lifted before deferral evaluates leaves empty outputs; the deferral must
+    // not treat that as a refusal and label the Issue blocked.
+    const runsDeferral = (ctx: { paused: string; admitRun: string; reserveOutcome: string; reserveRun: string }) =>
+      String(deferral?.if ?? "").replace(/\s+/g, " ").trim().split(" && ").every(part => {
+        const m = part.match(/^(vars\.FACTORY_PAUSED|steps\.(admit|reserve)\.(outputs\.run|outcome))\s*(==|!=)\s*'([^']*)'$/);
+        expect(m, `simple conjunct: ${part}`).toBeTruthy();
+        const actual = m![1] === "vars.FACTORY_PAUSED" ? ctx.paused
+          : m![2] === "admit" ? ctx.admitRun
+          : m![3] === "outcome" ? ctx.reserveOutcome : ctx.reserveRun;
+        return m![4] === "==" ? actual === m![5] : actual !== m![5];
+      });
+    expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "skipped", reserveRun: "" }),
+      "paused reserve skip is not a refusal").toBe(false);
+    expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "failure", reserveRun: "" }),
+      "crashed reserve is not a budget refusal").toBe(false);
+    expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "success", reserveRun: "false" }),
+      "an actual refusal still surfaces").toBe(true);
     expect(deferral?.env?.BLOCKED_LABEL, "deferral binds the configured blocked label")
       .toBe("${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}");
     const script = String(deferral?.run ?? "");
