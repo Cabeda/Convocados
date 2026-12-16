@@ -156,10 +156,12 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(validate?.needs).toBe("factory");
     expect(String(validate?.if ?? "")).toContain("needs.factory.outputs.packaged == 'true'");
     expect(JSON.stringify(validate?.steps ?? [])).toContain("Run Gate 1 on the candidate");
-    expect(deliver.if).toContain("always()");
-    // An admission skip must be a no-op: without this gate, delivery found no
-    // handoff and labelled the Issue Blocked, taking it out of the queue.
-    expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
+    // Pause must skip the whole deliver job, not just the publication step:
+    // otherwise a paused run still downloads the handoff and mints a
+    // write-scoped installation token before the publish step skips.
+    expect((deliver.if ?? "").replace(/\s+/g, " ").trim()).toBe(
+      "always() && !cancelled() && needs.admit.outputs.run == 'true' && vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != ''",
+    );
     expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921");
   });
 
@@ -185,10 +187,20 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(refund, "factory-issue.yml must have a refund job").toBeDefined();
     expect(refund?.needs).toEqual(["admit", "factory"]);
     const refundIf = String(refund?.if ?? "").replace(/\s+/g, " ").trim();
-    expect(refundIf).toContain("always()");
-    expect(refundIf).toContain("needs.admit.outputs.run == 'true'");
-    expect(refundIf).toContain("needs.factory.result == 'skipped'");
-    expect(refundIf).toContain("needs.factory.outputs.agent-outcome == 'skipped'");
+    expect(refundIf, "refund condition matches both skip shapes with OR, not AND").toBe(
+      "always() && needs.admit.outputs.run == 'true' && (needs.factory.result == 'skipped' || needs.factory.outputs.agent-outcome == 'skipped')",
+    );
+    const refundRuns = (state: { admitRun: string; factoryResult: string; agentOutcome: string }) =>
+      (refundIf.match(/needs\.admit\.outputs\.run == 'true'/) !== null && state.admitRun === "true") &&
+      (refundIf.includes("||")
+        ? (state.factoryResult === "skipped" || state.agentOutcome === "skipped")
+        : state.factoryResult === "skipped" && state.agentOutcome === "skipped");
+    expect(refundRuns({ admitRun: "true", factoryResult: "skipped", agentOutcome: "" }),
+      "factory job skipped by pause still refunds").toBe(true);
+    expect(refundRuns({ admitRun: "true", factoryResult: "success", agentOutcome: "skipped" }),
+      "agent step skipped mid-job still refunds").toBe(true);
+    expect(refundRuns({ admitRun: "true", factoryResult: "success", agentOutcome: "success" })).toBe(false);
+    expect(refundRuns({ admitRun: "", factoryResult: "skipped", agentOutcome: "" })).toBe(false);
     expect(jobs().factory?.outputs?.["agent-outcome"]).toBe("${{ steps.agent.outcome }}");
     const refundStep = (refund?.steps ?? []).find((s) => s.name === "Refund the unused reservation and remove its marker");
     const refundScript = String(refundStep?.run ?? "");
@@ -210,11 +222,12 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 if (args.includes("--paginate")) {
-  console.log(JSON.stringify([[
+  const pages = [[
     { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
     { id: 43, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "visitor" } },
     { id: 44, body: "unrelated", user: { login: "github-actions[bot]" } },
-  ]]));
+  ]];
+  console.log(JSON.stringify(args.includes("--slurp") ? pages : pages.flat()));
 }
 `, { mode: 0o755 });
       const result = spawnSync("/bin/bash", ["-euc", refundScript], {
@@ -227,6 +240,8 @@ if (args.includes("--paginate")) {
       });
       expect(result.status, result.stderr).toBe(0);
       const calls = readFileSync(log, "utf8");
+      const callsList = calls.trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+      expect(callsList).toContainEqual(["api", "--paginate", "--slurp", "repos/owner/repo/issues/7/comments"]);
       expect(calls).toContain('["api","--method","DELETE","repos/owner/repo/issues/comments/42"]');
       expect(calls).not.toContain("comments/43");
       expect(calls).not.toContain("comments/44");
