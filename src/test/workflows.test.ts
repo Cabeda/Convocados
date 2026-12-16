@@ -683,7 +683,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(run("Is this head still current?")).toContain("headRefOid");
     expect(run("Is this head still current?")).toContain("set -euo pipefail");
     const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
-    expect(review?.if ?? "").toContain("steps.current.outputs.current");
+    expect(String(review?.if ?? "").replace(/\s+/g, " ").trim(), "reviewer agent re-checks paused at step time")
+      .toBe("vars.FACTORY_PAUSED != 'true' && (github.event_name != 'pull_request' || steps.current.outputs.current == 'true')");
 
     // The pre-run skip leaves no body, so the marker must be written by the
     // guard itself — otherwise the signing step exits at its missing-body check
@@ -692,6 +693,15 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // A push during the agent step must drop the post rather than sign the
     // newer head with a review of the older tree, and must not fail the check.
     const published = reviewer().jobs?.publish?.steps ?? [];
+    const publishJob = reviewer().jobs?.publish as unknown as { if?: string } | undefined;
+    expect(String(publishJob?.if ?? "").replace(/\s+/g, " ").trim(), "publish job re-checks paused")
+      .toBe("always() && vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''");
+    const signStep = published.find((s) => s.name === "Sign and post the review") as unknown as { if?: string } | undefined;
+    expect(String(signStep?.if ?? "").replace(/\s+/g, " ").trim(), "sign step re-checks paused at step time")
+      .toBe("always() && vars.FACTORY_PAUSED != 'true'");
+    const checkStep = published.find((s) => s.name === "Publish current-head review check") as unknown as { if?: string } | undefined;
+    expect(String(checkStep?.if ?? "").replace(/\s+/g, " ").trim(), "publish-check step re-checks paused at step time")
+      .toBe("always() && vars.FACTORY_PAUSED != 'true' && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''");
     const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
     expect(sign).toContain("superseded");
     expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -s "$body" ]'));
@@ -1019,10 +1029,13 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     }
     {
       const mergeDoc = parse(readFileSync(join(workflowsDir, "factory-merge.yml"), "utf8")) as unknown as {
-        jobs: { merge: { if?: string } };
+        jobs: { merge: { if?: string; steps?: Array<{ name?: string; if?: string }> } };
       };
       expect(squeeze(mergeDoc.jobs.merge.if), "merge job paused conjunct is exact")
         .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != ''");
+      const mergeStep = (mergeDoc.jobs.merge.steps ?? []).find(s => s.name === "Merge the eligible Changes");
+      expect(squeeze(mergeStep?.if), "merge step re-checks paused at step time")
+        .toBe("vars.FACTORY_PAUSED != 'true'");
       const fixDoc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as unknown as {
         jobs: Record<string, { if?: string }>;
       };

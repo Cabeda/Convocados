@@ -59,6 +59,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","pull_requests":"write","issues":"read"}'
       - name: Merge the eligible Changes
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           # Verifies the Reviewer's signature. The Fixer's job never has it, so

@@ -503,7 +503,7 @@ jobs:
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."
       - name: Verify the completed integration
         id: validation
-        if: vars.FACTORY_PAUSED != 'true'
+        if: vars.FACTORY_PAUSED != 'true' && steps.agent.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}

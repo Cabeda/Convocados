@@ -386,7 +386,7 @@ jobs:
           name: factory-lenses
           path: .factory-lenses
       - name: Review the Change
-        if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
+        if: vars.FACTORY_PAUSED != 'true' && (github.event_name != 'pull_request' || steps.current.outputs.current == 'true')
         timeout-minutes: 60
         continue-on-error: true
         env:
@@ -465,7 +465,7 @@ jobs:
 
   publish:
     needs: [pick, reviewer]
-    if: always() && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''
+    if: always() && vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -506,7 +506,7 @@ jobs:
         # The agent writes the body; this step signs the head with the App key,
         # appends both markers, and posts. The Fixer's job never holds the key,
         # so a prompt-injected Fixer cannot write an approval the gate accepts.
-        if: always()
+        if: always() && vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
           APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
@@ -651,7 +651,7 @@ jobs:
           fi
 
       - name: Publish current-head review check
-        if: always() && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''
+        if: always() && vars.FACTORY_PAUSED != 'true' && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
           EXPECTED_HEAD: ${{ needs.reviewer.outputs.expected }}

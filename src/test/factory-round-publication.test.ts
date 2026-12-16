@@ -1062,7 +1062,8 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(workflow.jobs.recheck.if).toBe("vars.FACTORY_PAUSED != 'true' && needs.push.outputs.recheck == 'true'");
     expect(squeeze(workflow.jobs.round.if)).toBe("vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'");
     const validationStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "validation");
-    expect(validationStep?.if, "validation re-checks paused after an agent skip").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(validationStep?.if, "validation requires a completed agent and re-checks paused")
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.agent.outcome == 'success'");
     const refundStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Refund the round when the agent was paused out");
     expect(String(refundStep?.if ?? "").replace(/\s+/g, " ").trim())
       .toBe("vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'");
