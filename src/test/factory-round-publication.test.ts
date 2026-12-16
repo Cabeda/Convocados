@@ -1073,6 +1073,10 @@ if (args[0] === "pr" && args[1] === "view") {
     const validationStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "validation");
     expect(validationStep?.if, "validation re-checks paused; agent failure fails it inside the run")
       .toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(validationStep?.env, "validation carries its auth and ledger state").toEqual({
+      GH_TOKEN: "${{ steps.app-token.outputs.token }}",
+      REPAIR_STATE: "${{ needs.ledger.outputs.state }}",
+    });
     expect(String(validationStep?.run ?? ""), "a failed agent fails validation rather than skipping it")
       .toContain('test "${{ steps.agent.outcome }}" = success');
     {
@@ -1119,6 +1123,46 @@ if (args[0] === "pr" && args[1] === "view") {
       PR: "${{ needs.ledger.outputs.pr }}",
     });
     expect(refundStep?.run).toContain("factory:attempt-refund");
+    {
+      const refundDir = mkdtempSync(path.join(tmpdir(), "factory-round-refund-"));
+      try {
+        const bin = path.join(refundDir, "bin");
+        mkdirSync(bin);
+        const log = path.join(refundDir, "calls");
+        writeFileSync(log, "");
+        writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(process.env.CALLS, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.env.FAIL_GH) process.exit(1);
+`, { mode: 0o755 });
+        const refundResult = spawnSync("/bin/bash", ["-euc", String(refundStep?.run ?? "")], {
+          encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+            GH_TOKEN: "fixture", PR: "11", GITHUB_REPOSITORY: "owner/repo",
+          },
+        });
+        expect(refundResult.status, refundResult.stderr).toBe(0);
+        const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+        const comment = calls.find(args => args[0] === "pr" && args[1] === "comment");
+        expect(comment, "refund posts a PR comment through gh").toBeDefined();
+        expect(comment).toContain("11");
+        expect(comment).toContain("--repo");
+        expect(comment).toContain("owner/repo");
+        expect(comment).toContain("--body");
+        expect(comment?.some(arg => arg.includes("<!-- factory:attempt-refund -->"))).toBe(true);
+        const failedRefund = spawnSync("/bin/bash", ["-euc", String(refundStep?.run ?? "")], {
+          encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, FAIL_GH: "1",
+            GH_TOKEN: "fixture", PR: "11", GITHUB_REPOSITORY: "owner/repo",
+          },
+        });
+        expect(failedRefund.status, "a failed refund comment fails the step").not.toBe(0);
+      } finally {
+        rmSync(refundDir, { recursive: true, force: true });
+      }
+    }
     for (const mintId of ["record-token", "refund-token"]) {
       const mint = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === mintId);
       const consumer = mintId === "record-token"
