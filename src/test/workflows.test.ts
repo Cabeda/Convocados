@@ -1291,13 +1291,13 @@ if (args[2] === "fetch") {
           },
         });
         if (!options.failFetch) expect(result.status, result.stderr).toBe(0);
-        const fetchs = existsSync(calls)
+        const fetches = existsSync(calls)
           ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[])
           : [];
         const markerPath = join(dir, ".factory-runtime/.mordecai-ref");
         return {
           status: result.status,
-          fetchs,
+          fetches,
           marker: existsSync(markerPath) ? readFileSync(markerPath, "utf8") : null,
           sentinel: existsSync(join(dir, ".factory-runtime/STALE-SENTINEL")),
         };
@@ -1307,21 +1307,21 @@ if (args[2] === "fetch") {
     };
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const matching = run(script, MORDECAI_PIN);
-      expect(matching.fetchs, `${script} matching ref`).toEqual([]);
+      expect(matching.fetches, `${script} matching ref`).toEqual([]);
       expect(matching.marker, `${script} matching marker`).toBe(MORDECAI_PIN);
       expect(matching.sentinel, `${script} matching tree kept`).toBe(true);
       const stale = run(script, "v1.15.0");
-      expect(stale.fetchs, `${script} stale fetch`).toHaveLength(1);
-      expect(stale.fetchs[0]).toEqual(expect.arrayContaining(["fetch", "--depth", "1", MORDECAI_PIN]));
+      expect(stale.fetches, `${script} stale fetch`).toHaveLength(1);
+      expect(stale.fetches[0]).toEqual(expect.arrayContaining(["fetch", "--depth", "1", MORDECAI_PIN]));
       expect(stale.marker, `${script} stale marker`).toBe(MORDECAI_PIN);
       expect(stale.sentinel, `${script} stale tree removed before fetch`).toBe(false);
       const missing = run(script, null);
-      expect(missing.fetchs, `${script} missing fetch`).toHaveLength(1);
+      expect(missing.fetches, `${script} missing fetch`).toHaveLength(1);
       expect(missing.marker, `${script} missing marker`).toBe(MORDECAI_PIN);
       expect(missing.sentinel, `${script} missing sentinel`).toBe(false);
       const failed = run(script, "v1.15.0", { failFetch: true });
       expect(failed.status, `${script} failing fetch exits nonzero`).not.toBe(0);
-      expect(failed.fetchs, `${script} failing fetch attempted`).toHaveLength(1);
+      expect(failed.fetches, `${script} failing fetch attempted`).toHaveLength(1);
       expect(failed.marker, `${script} marker does not advance on fetch failure`).not.toBe(MORDECAI_PIN);
       expect(failed.sentinel, `${script} stale sentinel after failed fetch`).toBe(false);
     }
