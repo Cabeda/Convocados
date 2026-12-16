@@ -1065,12 +1065,18 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(validationStep?.if, "validation re-checks paused after an agent skip").toBe("vars.FACTORY_PAUSED != 'true'");
     const refundStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Refund the round when the agent was paused out");
     expect(String(refundStep?.if ?? "").replace(/\s+/g, " ").trim())
-      .toBe("vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped'");
+      .toBe("vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'");
     expect(refundStep?.env).toEqual({
-      GH_TOKEN: "${{ github.token }}",
+      GH_TOKEN: "${{ steps.refund-token.outputs.token }}",
       PR: "${{ needs.ledger.outputs.pr }}",
     });
     expect(refundStep?.run).toContain("factory:attempt-refund");
+    for (const mintId of ["record-token", "refund-token"]) {
+      const mint = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === mintId);
+      expect(JSON.parse(String(mint?.with?.permissions ?? "{}")), `${mintId} is scoped to PR writes`)
+        .toEqual({ pull_requests: "write" });
+      expect(mint?.with?.role).toBe("${{ needs.ledger.outputs.role || 'repairer' }}");
+    }
     const roundStepsNow = workflow.jobs.round.steps;
     const recordIdx = roundStepsNow.findIndex((s: { name?: string }) => s.name === "Record the round attempt");
     expect(recordIdx, "record runs after integrate and runtime materialization")
@@ -1352,7 +1358,7 @@ esac
       const recordStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Record the round attempt");
       expect(recordStep?.if).toBe("vars.FACTORY_PAUSED != 'true'");
       expect(recordStep?.env).toEqual({
-        GH_TOKEN: "${{ github.token }}",
+        GH_TOKEN: "${{ steps.record-token.outputs.token }}",
         PR: "${{ needs.ledger.outputs.pr }}",
         FACTORY_ATTEMPT_REASON: "${{ needs.ledger.outputs.reason }}",
         FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",

@@ -387,10 +387,23 @@ jobs:
       # Record the spend only now that checkout and the runtime are in place
       # and this job's paused re-check has passed: a pause flipped during
       # setup must not burn a counted round that never runs.
+      # attempt.ts records the spend with a PR comment, which needs
+      # pull_requests: write; the job token below is read-only for the agent.
+      - name: Mint a scoped token to record the round
+        id: record-token
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        with:
+          role: ${{ needs.ledger.outputs.role || 'repairer' }}
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"pull_requests":"write"}'
       - name: Record the round attempt
+        id: record
         if: vars.FACTORY_PAUSED != 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.record-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
           FACTORY_ATTEMPT_REASON: ${{ needs.ledger.outputs.reason }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
@@ -471,10 +484,20 @@ jobs:
             from it, parks this Change, and the factory resumes on its own when that Issue closes.
         run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
+      - name: Mint a scoped token to refund the round
+        id: refund-token
+        if: vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
+        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        with:
+          role: ${{ needs.ledger.outputs.role || 'repairer' }}
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"pull_requests":"write"}'
       - name: Refund the round when the agent was paused out
-        if: vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped'
+        if: vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.refund-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
         run: |
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."

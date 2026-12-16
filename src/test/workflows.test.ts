@@ -827,12 +827,12 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(pinCount, "the pin scans matched the expected population of pins").toBe(68);
+    expect(pinCount, "the pin scans matched the expected population of pins").toBe(70);
     // Per-action populations: swapping factory-runtime <-> factory-token on a
     // step must fail even though the extracted-name expectation would pass.
     const allRaw = workflowFiles.map(file => readFileSync(join(workflowsDir, file), "utf8")).join("\n");
     expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(52);
-    expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(16);
+    expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(18);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
       expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([PIN_TAG]);
@@ -1002,7 +1002,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         mkdirSync(runtime, { recursive: true });
         const { execFileSync: runGit, spawnSync: runShell2 } = await import("node:child_process");
         runGit("git", ["init", "-q", "-b", "main", runtime]);
-        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
+        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
         const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
         const runDeliverPin = (pin: string) => runShell2("bash", ["-euc", verifyRun], {
           cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
@@ -1045,7 +1045,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         expect(verifyRun).toContain("exit 1");
         const { execFileSync: runGit, spawnSync: runShell } = await import("node:child_process");
         runGit("git", ["init", "-q", "-b", "main", runtime]);
-        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
+        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
         const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
         const runWithPin = (pin: string) => runShell("bash", ["-euc", verifyRun], {
           cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
