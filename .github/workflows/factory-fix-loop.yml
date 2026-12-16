@@ -790,7 +790,17 @@ jobs:
               const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
               console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")));
             ')"
-            if [ "$kind" = "technical" ] && timeout 30s node scripts/factory/attempt.ts "$PR" review > /dev/null; then
+            if [ "$kind" = "technical" ]; then
+              set +e
+              timeout 30s node scripts/factory/attempt.ts "$PR" review > /dev/null
+              attempt_check=$?
+              set -e
+              if [ "$attempt_check" -ge 2 ]; then
+                echo "::error title=Attempt ledger::the round budget could not be read; refusing to escalate a transient ledger failure"
+                exit "$attempt_check"
+              fi
+            fi
+            if [ "$kind" = "technical" ] && [ "${attempt_check:-1}" -eq 0 ]; then
               {
                 echo "<!-- factory:retry -->"
                 echo "**Round failed mechanically; retrying.** It did not finish, so nothing was published and the review is unanswered. The Attempt it spent is recorded; the next scheduled round picks the Change up again."

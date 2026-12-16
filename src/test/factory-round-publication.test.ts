@@ -742,7 +742,7 @@ if (args[0] === "pr" && args[1] === "view") {
     repairBody(dir, target, run, true);
     expect(run.mock.calls[1][1]).toContain("--body-file");
   });
-  const retryCase = (options: { kind?: string; attemptFails?: boolean; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean; hangEdit?: boolean; hangView?: boolean; hangKind?: boolean; hangNotice?: boolean; hangAttempt?: boolean; omitReply?: boolean }) => {
+  const retryCase = (options: { kind?: string; attemptFails?: boolean; attemptExit?: number; failView?: boolean; failComment?: boolean; failEdit?: boolean; hangComment?: boolean; hangEdit?: boolean; hangView?: boolean; hangKind?: boolean; hangNotice?: boolean; hangAttempt?: boolean; omitReply?: boolean }) => {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const publish = workflow.jobs.push.steps.find((step: { run?: string }) => step.run?.includes("round-publication.ts publish-body")).run;
     const start = publish.indexOf("# What failed decides who answers it");
@@ -791,6 +791,7 @@ fs.appendFileSync(process.env.RETRY_CALLS, JSON.stringify({ node: args }) + "\\n
 const code = args.join(" ");
 if (args.some(arg => arg.endsWith("attempt.ts"))) {
   if (process.env.RETRY_HANG_ATTEMPT) setTimeout(() => {}, 5000);
+  else if (process.env.RETRY_ATTEMPT_EXIT) process.exit(Number(process.env.RETRY_ATTEMPT_EXIT));
   else process.exit(process.env.RETRY_ATTEMPT_FAILS ? 1 : 0);
 }
 else if (code.includes("writeFileSync") && code.includes("blockKind")) {
@@ -829,6 +830,7 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
             HANDOFF_DIR: ".factory-handoff", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
             RETRY_CALLS: calls, RETRY_KIND: options.kind ?? "technical",
             ...(options.attemptFails ? { RETRY_ATTEMPT_FAILS: "1" } : {}),
+            ...(options.attemptExit !== undefined ? { RETRY_ATTEMPT_EXIT: String(options.attemptExit) } : {}),
             ...(options.failView ? { RETRY_FAIL_VIEW: "1" } : {}),
             ...(options.failComment ? { RETRY_FAIL_COMMENT: "1" } : {}),
             ...(options.failEdit ? { RETRY_FAIL_EDIT: "1" } : {}),
@@ -942,10 +944,16 @@ child.on("exit", (code, signal) => { clearTimeout(timer); process.exit(code ?? (
     expect(noticeHang.timeouts.some(timeout => timeout[0] === "30s" && timeout[1] === "node" &&
       timeout.some(arg => String(arg).includes("blockNotice("))), "the notice node is time-bounded").toBe(true);
 
+    // A hung or crashing ledger read (timeout 124 / exit 2) is not evidence
+    // the budget is exhausted: fail loudly instead of holding the Change.
     const attemptHang = retryCase({ kind: "technical", hangAttempt: true });
-    expect(attemptHang.failed).toBe(false);
-    expect(attemptHang.comment).toContain("<!-- factory:block:technical -->");
-    expect(attemptHang.labels).toEqual(["needs-human"]);
+    expect(attemptHang.failed).toBe(true);
+    expect(attemptHang.comments).toHaveLength(0);
+    expect(attemptHang.labels).toEqual([]);
+    const ledgerDown = retryCase({ kind: "technical", attemptExit: 2 });
+    expect(ledgerDown.failed).toBe(true);
+    expect(ledgerDown.comments).toHaveLength(0);
+    expect(ledgerDown.labels).toEqual([]);
 
     const viewHang = retryCase({ kind: "decision", hangView: true });
     expect(viewHang.failed).toBe(false);
