@@ -509,8 +509,10 @@ jobs:
   # round's workspace is in the path of the token.
   push:
     needs: [ledger, round]
+    # Re-check paused at publication time: a pause flipped during the round
+    # must not push, comment or label from this job.
     if: >-
-      always() &&
+      always() && vars.FACTORY_PAUSED != 'true' &&
       needs.ledger.outputs.run == 'true'
     # Set when the round published a new description without moving the head.
     # The recheck job starts the review that the missing push event would have.

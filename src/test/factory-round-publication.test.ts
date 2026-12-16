@@ -1057,7 +1057,7 @@ if (args[0] === "pr" && args[1] === "view") {
     const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
     const squeeze = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
     const push = workflow.jobs.push;
-    expect(squeeze(push.if)).toBe("always() && needs.ledger.outputs.run == 'true'");
+    expect(squeeze(push.if)).toBe("always() && vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'");
     expect(push.outputs?.recheck).toBe("${{ steps.publish.outputs.recheck }}");
     expect(workflow.jobs.recheck.if).toBe("needs.push.outputs.recheck == 'true'");
     const publish = push.steps.find((step: { id?: string }) => step.id === "publish");
