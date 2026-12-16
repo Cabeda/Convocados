@@ -173,8 +173,8 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
         const commentAt = spent.indexOf('"pr","comment"');
         const labelAt = spent.indexOf("--add-label");
         expect(commentAt, "needs-human explanation posts").toBeGreaterThan(-1);
-        expect(labelAt, "label edit precedes the explanation comment").toBeGreaterThan(-1);
-        expect(labelAt).toBeLessThan(commentAt);
+        expect(labelAt, "label edit follows the explanation comment").toBeGreaterThan(-1);
+        expect(commentAt).toBeLessThan(labelAt);
       }
       {
         writeFileSync(log, "");

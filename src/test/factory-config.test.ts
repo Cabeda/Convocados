@@ -259,10 +259,11 @@ else process.stdout.write("[]");
     const dir = mkdtempSync(join(tmpdir(), "factory-doctor-config-"));
     try {
       const configPath = join(dir, "factory.yaml");
-      writeFileSync(configPath, readFileSync("factory.yaml", "utf8").replace("mergeTwoWayDoors: true", "mergeTwoWayDoors: false"));
+      writeFileSync(configPath, readFileSync("factory.yaml", "utf8"));
       const rules = [
+        { type: "deletion" },
+        { type: "non_fast_forward" },
         { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
-        { type: "update" },
         { type: "required_status_checks", parameters: { required_status_checks: [
           { context: "CI", integration_id: 15368 },
           { context: "Factory Review", integration_id: 123 },
@@ -328,8 +329,26 @@ else process.stdout.write("[]");
       : rule);
     expect(setupProblems(bootstrap, wrongReviewContext, 123))
       .toContainEqual(expect.stringContaining("Require Factory Review from the configured Reviewer App"));
-    expect(setupProblems({ ...bootstrap, autonomy: { mergeTwoWayDoors: true } }, valid, 123))
-      .toContainEqual(expect.stringContaining("Bootstrap requires manual merges"));
+    expect(setupProblems({ ...bootstrap, autonomy: { mergeTwoWayDoors: true } }, valid, 123)).toEqual([]);
+    // Steady-state policy: the checked-in config enables two-way-door merges,
+    // and live rulesets protect with deletion + non_fast_forward instead of an
+    // update rule. Setup must pass on that real shape.
+    const { loadConfig } = await import("../../scripts/factory/config.mjs");
+    const liveRules = [
+      { type: "deletion" },
+      { type: "non_fast_forward" },
+      { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+      { type: "required_status_checks", parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } },
+      { type: "code_scanning" },
+    ];
+    const checkedIn = loadConfig();
+    expect(checkedIn.autonomy?.mergeTwoWayDoors).toBe(true);
+    expect(setupProblems(checkedIn, liveRules, 123)).toEqual([]);
+    expect(setupProblems(checkedIn, liveRules.filter(rule => rule.type !== "non_fast_forward"), 123))
+      .toContainEqual(expect.stringContaining("restrict default branch updates"));
     expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 0 } }, valid, 123))
       .toContainEqual(expect.stringContaining("at least one active change"));
     expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 1.5 } }, valid, 123))
@@ -395,7 +414,6 @@ else process.stdout.write("[]");
     try {
       const configPath = join(dir, "factory.yaml");
       const configText = readFileSync("factory.yaml", "utf8")
-        .replace("mergeTwoWayDoors: true", "mergeTwoWayDoors: false")
         .replace(
           "  implementer:\n    permissions:\n      contents: write\n      pull_requests: write\n      issues: write",
           "  implementer:\n    permissions:\n      contents: write\n      pull_requests: write\n      issues: write\n      discussions: write",

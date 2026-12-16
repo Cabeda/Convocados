@@ -16,6 +16,7 @@ describe("owner decision authorisation", () => {
     expect(result).toHaveLength(2);
     expect(result[0]).toBe(attempt);
   });
+
   it("counts attempts and refunds under bare and app-prefixed writer logins, windowed by resume", () => {
     const janitor = roleLogin("janitor").replace(/\[bot\]$/, "");
     const attempt = { body: "factory: attempt <review> (1/10)" };

@@ -167,6 +167,12 @@ else { process.stderr.write("unexpected " + args.join(" ") + "\\n"); process.exi
       const todayCall = accepted.calls.find(args => args.some(arg => arg.includes("/issues/comments?")));
       expect(todayCall?.some(arg => arg.includes(`since=${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`))).toBe(true);
 
+      history = [{ id: 1, body: `visitor ${"x".repeat(1_200_000)}`, user: { login: "visitor" } }];
+      const large = run();
+      expect(large.result.status, large.result.stderr).toBe(0);
+      expect(large.output).toBe("run=true\n");
+      expect(large.calls.some(args => args.includes("POST"))).toBe(true);
+
       history = Array.from({ length: 10 }, (_, index) => ({
         id: index + 1, body: `<!-- factory:issue-attempt:59:1:${index + 1} -->`, user: { login: "github-actions[bot]" },
       }));

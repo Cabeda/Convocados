@@ -1454,6 +1454,19 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("does not resume pending work from a malformed publisher ack", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:resume-pending"],
+      presetEvents: [{ id: 501, event: "labeled", label: { name: "needs-human" }, created_at: "2026-12-05T10:00:00Z" }],
+      extraComments: [{
+        body: "<!-- factory:unblocked: -->\nMalformed.", login: "github-actions[bot]", created_at: "2026-12-05T10:01:00Z",
+      }],
+    });
+    try {
+      expect(f.run("7", "pending")).toContain("resumed=false");
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {

@@ -108,9 +108,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -219,9 +219,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -325,9 +325,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -345,7 +345,7 @@ jobs:
       - name: Mint a scoped token to record the round
         id: record-token
         if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -398,7 +398,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -492,7 +492,7 @@ jobs:
         # record and agent); no current paused flag needed, and none would be
         # reachable if a single static paused value gated the record step too.
         if: steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
-        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -600,9 +600,9 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -611,7 +611,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}

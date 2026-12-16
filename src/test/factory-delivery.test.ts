@@ -160,11 +160,11 @@ describe("delivery runs after the work, with a fresh token", () => {
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847");
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921");
   });
 
   it("reserves the attempt before claiming the lease, and gates the run on it", () => {
-    // Mordecai v1.21.0's admission --claim rejects a run with no reservation
+    // Mordecai v1.22.0's admission --claim rejects a run with no reservation
     // marker ("attempt not reserved", exit 65), so without this step every
     // admitted run dies before the factory job starts.
     const admit = jobs().admit;

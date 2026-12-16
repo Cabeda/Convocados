@@ -78,9 +78,9 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       # admission.ts is TypeScript run by node directly: the picker needs the
       # same Node 24 the other jobs pin, not whatever the image ships.
       - uses: actions/setup-node@v7
@@ -101,7 +101,7 @@ jobs:
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
 
-  # Report-only liveness (Mordecai #74, runtime v1.21.0): runs even when the
+  # Report-only liveness (Mordecai #74, runtime v1.22.0): runs even when the
   # wake path is disabled or paused, so a stranded ready queue reads as a
   # named reason + owner action in the run summary instead of a skipped job.
   # Dispatches nothing, mints nothing; admission --pick is the same read the
@@ -125,9 +125,9 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -193,9 +193,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.21.0
+          ref: v1.22.0
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -212,7 +212,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
