@@ -274,7 +274,7 @@ jobs:
 
       - name: Check the round budget
         id: budget
-        if: steps.resolve.outputs.pr != ''
+        if: vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.resolve.outputs.pr }}
@@ -308,7 +308,7 @@ jobs:
   # shaped by the Change, so it holds no scope to write anything anywhere.
   round:
     needs: ledger
-    if: needs.ledger.outputs.run == 'true'
+    if: vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'
     runs-on: ubuntu-latest
     # The action requires a write-capable token — it configures git, opens a
     # tracking comment, and pushes the branch itself when the tree is dirty —
@@ -387,6 +387,7 @@ jobs:
 
       - name: Answer the findings
         id: agent
+        if: vars.FACTORY_PAUSED != 'true'
         timeout-minutes: 45
         continue-on-error: true
         env:
@@ -804,7 +805,7 @@ jobs:
   # of widening the App token that pushes code.
   recheck:
     needs: [ledger, push]
-    if: needs.push.outputs.recheck == 'true'
+    if: vars.FACTORY_PAUSED != 'true' && needs.push.outputs.recheck == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: write

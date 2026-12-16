@@ -33,6 +33,7 @@ interface Job {
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
     run?: string;
+    "continue-on-error"?: boolean;
   }>;
 }
 
@@ -242,7 +243,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     try {
       const bin = path.join(dir, "bin");
       mkdirSync(bin);
-      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s' \"$FAKE_RESERVE_OUTPUT\"\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s' \"$FAKE_RESERVE_OUTPUT\"\nif [ -n \"$FAIL_RESERVE\" ]; then exit 1; fi\n", { mode: 0o755 });
       writeFileSync(path.join(bin, "gh"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 if [ "$2" = "comment" ] && [ -n "$FAIL_COMMENT" ]; then exit 1; fi
@@ -269,6 +270,17 @@ if [ "$2" = "comment" ] && [ -n "$FAIL_COMMENT" ]; then exit 1; fi
         });
         expect(deferralResult.status, deferralResult.stderr).toBe(0);
         expect(readFileSync(calls, "utf8")).toContain(reason);
+      }
+      {
+        const output = path.join(dir, "output");
+        writeFileSync(output, "");
+        const failedReserve = spawnSync("bash", ["-e", "-c", String(reserve?.run ?? "")], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output, FAIL_RESERVE: "1" },
+        });
+        expect(failedReserve.status, "a thrown reservation fails loudly").not.toBe(0);
+        expect(readFileSync(output, "utf8")).not.toContain("reason=");
+        expect(reserve?.["continue-on-error"], "reserve step must not swallow a thrown reservation").not.toBe(true);
       }
       const calls = path.join(dir, "calls");
       writeFileSync(calls, "");

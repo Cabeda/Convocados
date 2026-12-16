@@ -1059,7 +1059,12 @@ if (args[0] === "pr" && args[1] === "view") {
     const push = workflow.jobs.push;
     expect(squeeze(push.if)).toBe("always() && vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'");
     expect(push.outputs?.recheck).toBe("${{ steps.publish.outputs.recheck }}");
-    expect(workflow.jobs.recheck.if).toBe("needs.push.outputs.recheck == 'true'");
+    expect(workflow.jobs.recheck.if).toBe("vars.FACTORY_PAUSED != 'true' && needs.push.outputs.recheck == 'true'");
+    expect(squeeze(workflow.jobs.round.if)).toBe("vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'");
+    const budgetStep = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
+    expect(squeeze(budgetStep.if)).toBe("vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''");
+    const agentStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "agent");
+    expect(agentStep?.if).toBe("vars.FACTORY_PAUSED != 'true'");
     const publish = push.steps.find((step: { id?: string }) => step.id === "publish");
     expect(publish.if, "publish step re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
     expect(publish.env).toEqual({
@@ -1176,11 +1181,12 @@ if (args[0] === "pr" && args[1] === "view") {
       writeFileSync(path.join(bin, "git"), `#!/bin/sh
 printf '%s\\n' "git $*" >> "$CALLS"
 if [ "$1" = "rev-list" ]; then echo "$AHEAD_COUNT"; fi
+if [ "$1" = "push" ] && [ -n "$FAIL_PUSH" ]; then exit 1; fi
 exit 0
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\n", { mode: 0o755 });
       writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"node $*\" >> \"$CALLS\"\n", { mode: 0o755 });
-      const execute = (branch: string, ahead: string, bundle: boolean) => {
+      const execute = (branch: string, ahead: string, bundle: boolean, extraEnv: Record<string, string> = {}) => {
         writeFileSync(log, "");
         if (bundle) writeFileSync(path.join(handoff, "round.bundle"), "x");
         else rmSync(path.join(handoff, "round.bundle"), { force: true });
@@ -1190,7 +1196,7 @@ exit 0
           cwd: caseDir, encoding: "utf8",
           env: {
             ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, BRANCH: branch,
-            HANDOFF_DIR: ".factory-handoff", AHEAD_COUNT: ahead,
+            HANDOFF_DIR: ".factory-handoff", AHEAD_COUNT: ahead, ...extraEnv,
           },
         });
         return { result, calls: readFileSync(log, "utf8") };
@@ -1209,6 +1215,9 @@ exit 0
       const noBundle = execute("factory/7-fix", "1", false);
       expect(noBundle.result.status, noBundle.result.stderr).toBe(0);
       expect(noBundle.calls).not.toContain("git push origin");
+      const failedPush = execute("factory/7-fix", "1", true, { FAIL_PUSH: "1" });
+      expect(failedPush.result.status, "a failing push fails the publish step").not.toBe(0);
+      expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).not.toContain("Pushed factory/7-fix.");
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
@@ -1237,13 +1246,13 @@ case "$1" in
     if [ "$2" = "--count" ] && [ "$3" = "origin/$BRANCH..$BRANCH" ]; then echo "$AHEAD_COUNT";
     elif [ "$3" = "$BRANCH..origin/$BRANCH" ]; then echo "9";
     else echo "unexpected rev-list args: $*" >&2; exit 1; fi ;;
-  push) exit 0 ;;
+  push) if [ -n "$FAIL_PUSH" ]; then exit 1; fi; exit 0 ;;
   *) exit 0 ;;
 esac
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
       writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"node $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
-      const execute = (branch: string, ahead: string, files: string[]) => {
+      const execute = (branch: string, ahead: string, files: string[], extraEnv: Record<string, string> = {}) => {
         rmSync(handoff, { recursive: true, force: true });
         mkdirSync(handoff, { recursive: true });
         writeFileSync(path.join(handoff, "reply.md"), "round reply\n");
@@ -1256,7 +1265,7 @@ esac
           env: {
             ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, BRANCH: branch,
             HANDOFF_DIR: ".factory-handoff", PR: "11", GITHUB_REPO: "owner/repo", GITHUB_REPOSITORY: "owner/repo",
-            GITHUB_OUTPUT: output, AHEAD_COUNT: ahead,
+            GITHUB_OUTPUT: output, AHEAD_COUNT: ahead, ...extraEnv,
           },
         });
         return { result, calls: readFileSync(log, "utf8"), output: readFileSync(output, "utf8") };
