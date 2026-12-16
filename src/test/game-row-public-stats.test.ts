@@ -16,10 +16,20 @@ vi.mock("~/lib/auth.helpers.server", () => ({
   checkEventAdmin: vi.fn(),
 }));
 
+vi.mock("~/lib/gameOccurrences.server", async () => {
+  const actual = await vi.importActual<any>("~/lib/gameOccurrences.server");
+  return {
+    ...actual,
+    playedGameOccurrences: vi.fn(actual.playedGameOccurrences),
+  };
+});
+
 import { getSession } from "~/lib/auth.helpers.server";
+import { playedGameOccurrences } from "~/lib/gameOccurrences.server";
 import { GET as getUserStats } from "~/pages/api/users/[id]/stats";
 
 const mockGetSession = vi.mocked(getSession);
+const mockPlayedGameOccurrences = vi.mocked(playedGameOccurrences);
 
 const DAY = 86_400_000;
 
@@ -46,6 +56,110 @@ async function seedRating(eventId: string, userId: string, name: string) {
   return prisma.playerRating.create({
     data: { eventId, userId, name, rating: 1200, gamesPlayed: 1, wins: 1, draws: 0, losses: 0 },
   });
+}
+
+/**
+ * One played Game occurrence (Game and history at the same instant, the
+ * Game the event's current game) whose durable roster disagrees with its
+ * frozen snapshot, plus one PlayerRating for the user.
+ */
+async function seedSimpleGameEvent(opts: {
+  title: string;
+  ownerId: string;
+  linkedUserId: string;
+  linkedName: string;
+  rosterNames: string[];
+  snapshotTeams: Array<[string, string[]]>;
+  ratingName: string;
+  ratingUserId: string | null;
+  rating?: number;
+  legacyPlayerName?: string;
+}) {
+  const at = new Date(Date.now() - 2 * 3_600_000);
+  const event = await prisma.event.create({
+    data: { title: opts.title, location: "Pitch", dateTime: at, maxPlayers: 10, ownerId: opts.ownerId },
+  });
+  for (const name of opts.rosterNames) {
+    await seedEventPlayer(event.id, name, name === opts.linkedName ? opts.linkedUserId : null);
+  }
+  const game = await prisma.game.create({
+    data: {
+      eventId: event.id, dateTime: at, status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+    },
+  });
+  const eps = await prisma.eventPlayer.findMany({ where: { eventId: event.id } });
+  for (const [order, name] of opts.rosterNames.entries()) {
+    const ep = eps.find((e) => e.name === name)!;
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order, team: "A" } });
+  }
+  await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+  await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: at, status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+      teamsSnapshot: snapshot(opts.snapshotTeams),
+    },
+  });
+  if (opts.legacyPlayerName) {
+    await prisma.player.create({
+      data: { eventId: event.id, name: opts.legacyPlayerName, userId: opts.linkedUserId, order: 0 },
+    });
+  }
+  await prisma.playerRating.create({
+    data: {
+      eventId: event.id, userId: opts.ratingUserId, name: opts.ratingName,
+      rating: opts.rating ?? 1200, gamesPlayed: 1, wins: 1, draws: 0, losses: 0,
+    },
+  });
+  return event;
+}
+
+/** The proven re-timed shape: an older Bob-only snapshot occurrence, then a
+ * Game re-timed a day before its history whose roster names Rita. */
+async function seedRetimedEvent(userId: string, rating: number) {
+  const base = Date.now();
+  const event = await prisma.event.create({
+    data: {
+      title: "Public re-timed multi", location: "Pitch",
+      dateTime: new Date(base + 7 * DAY), maxPlayers: 10, ownerId: userId,
+    },
+  });
+  const ritaEp = await seedEventPlayer(event.id, "Real Rita", userId);
+  const bobEp = await seedEventPlayer(event.id, "Bob");
+  await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: new Date(base - 14 * DAY), status: "played",
+      teamOneName: "A", teamTwoName: "B",
+      teamsSnapshot: snapshot([["A", ["Bob"]], ["B", []]]),
+      createdAt: new Date(base - 13 * DAY),
+    },
+  });
+  const game = await prisma.game.create({
+    data: {
+      eventId: event.id, dateTime: new Date(base - 8 * DAY), status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+      createdAt: new Date(base - 12 * DAY),
+    },
+  });
+  await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+  await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+  await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: new Date(base - 7 * DAY), status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+      teamsSnapshot: snapshot([["A", ["Ghost Gary"]], ["B", ["Bob"]]]),
+      createdAt: new Date(base - 11 * DAY),
+    },
+  });
+  const current = await prisma.game.create({
+    data: { eventId: event.id, dateTime: new Date(base + 7 * DAY), createdAt: new Date(base - 5 * DAY) },
+  });
+  await prisma.event.update({ where: { id: event.id }, data: { currentGameId: current.id } });
+  await prisma.playerRating.create({
+    data: { eventId: event.id, userId, name: "Real Rita", rating, gamesPlayed: 1, wins: 1, draws: 0, losses: 0 },
+  });
+  return event;
 }
 
 async function callStats(userId: string) {
@@ -275,5 +389,164 @@ describe("public stats read Game rows (#2176 slice)", () => {
 
     expect(body.events).toHaveLength(1);
     expect(body.events[0].attendance).toBeNull();
+  });
+
+  it("credits a legacy case-variant spelling (rating Sam, roster SAM) like /api/me/stats", async () => {
+    const sam = await seedUser("sam-public-case", "Sam Profile");
+    await seedSimpleGameEvent({
+      title: "Public case variant", ownerId: sam.id, linkedUserId: sam.id, linkedName: "SAM",
+      rosterNames: ["SAM", "Bob"],
+      snapshotTeams: [["A", ["Ghost Gary"]], ["B", ["Bob"]]],
+      ratingName: "Sam", ratingUserId: sam.id,
+    });
+
+    const body = await callStats(sam.id);
+
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+  });
+
+  it("prefers the exact spelling over a distinct case-variant namesake", async () => {
+    const sam = await seedUser("sam-public-exact", "Sam Profile");
+    const base = Date.now();
+    const event = await prisma.event.create({
+      data: {
+        title: "Public exact spelling", location: "Pitch",
+        dateTime: new Date(base + 7 * DAY), maxPlayers: 10, ownerId: sam.id,
+      },
+    });
+    await seedEventPlayer(event.id, "Sam", sam.id);
+    const bigSamEp = await seedEventPlayer(event.id, "SAM");
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+    // Older pre-Game occurrence: exact "Sam" only.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 14 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B",
+        teamsSnapshot: snapshot([["A", ["Sam"]], ["B", ["Bob"]]]),
+        createdAt: new Date(base - 13 * DAY),
+      },
+    });
+    // Latest occurrence: distinct "SAM" only, in the durable roster.
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 8 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        createdAt: new Date(base - 12 * DAY),
+      },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bigSamEp.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 7 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Ghost Gary"]], ["B", ["Bob"]]]),
+        createdAt: new Date(base - 11 * DAY),
+      },
+    });
+    const current = await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(base + 7 * DAY), createdAt: new Date(base - 5 * DAY) },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: current.id } });
+    await seedRating(event.id, sam.id, "Sam");
+
+    const body = await callStats(sam.id);
+
+    // Exact "Sam": played the older game, missed the latest (streak 0).
+    // The distinct "SAM" streaks at 1 — a case-insensitive first match
+    // could credit the wrong namesake.
+    expect(body.events[0].attendance).toMatchObject({
+      gamesPlayed: 1, totalGames: 2, currentStreak: 0,
+    });
+  });
+
+  it("credits nobody when only an ambiguous case-variant fallback exists", async () => {
+    const sam = await seedUser("sam-public-ambiguous", "Sam Profile");
+    await seedSimpleGameEvent({
+      title: "Public ambiguous case", ownerId: sam.id, linkedUserId: sam.id, linkedName: "Sam",
+      rosterNames: ["Sam", "SAM", "Bob"],
+      snapshotTeams: [["A", ["Ghost Gary"]], ["B", ["Bob"]]],
+      ratingName: "sam", ratingUserId: sam.id,
+    });
+
+    const body = await callStats(sam.id);
+
+    // Rating "sam" matches neither "Sam" nor "SAM" exactly, and the
+    // normalised fallback matches two distinct players — guessing
+    // would credit a namesake.
+    expect(body.events[0].attendance).toBeNull();
+  });
+
+  it("blanks only the event whose seam read fails, keeping the other event intact", async () => {
+    const rita = await seedUser("rita-public-failure", "Real Rita");
+    const good = await seedSimpleGameEvent({
+      title: "Public good event", ownerId: rita.id, linkedUserId: rita.id, linkedName: "Real Rita",
+      rosterNames: ["Real Rita", "Bob"],
+      snapshotTeams: [["A", ["Ghost Gary"]], ["B", ["Bob"]]],
+      ratingName: "Real Rita", ratingUserId: rita.id,
+    });
+    const bad = await seedSimpleGameEvent({
+      title: "Public bad event", ownerId: rita.id, linkedUserId: rita.id, linkedName: "Real Rita",
+      rosterNames: ["Real Rita", "Bob"],
+      // The frozen snapshot names her: a snapshot fallback on failure
+      // would (wrongly) credit this event.
+      snapshotTeams: [["A", ["Real Rita"]], ["B", ["Bob"]]],
+      ratingName: "Real Rita", ratingUserId: rita.id,
+    });
+
+    const actualPlayed = mockPlayedGameOccurrences.getMockImplementation();
+    mockPlayedGameOccurrences.mockImplementation(async (eid: string) => {
+      if (eid === bad.id) throw new Error("seam read failed for one event");
+      return actualPlayed!(eid);
+    });
+    try {
+      const body = await callStats(rita.id);
+      const byEvent = new Map<string, any>(body.events.map((e: any) => [e.eventId, e]));
+      expect(byEvent.size).toBe(2);
+      expect(byEvent.get(bad.id).attendance).toBeNull();
+      expect(byEvent.get(good.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+    } finally {
+      if (actualPlayed) mockPlayedGameOccurrences.mockImplementation(actualPlayed);
+    }
+  });
+
+  it("serves each rated event its own Game-backed attendance, keyed by eventId", async () => {
+    const rita = await seedUser("rita-public-multi", "Real Rita");
+    // Low-rated event first in insertion order (userId-linked rating):
+    // Rita 1 of 2 (older Bob-only occurrence + re-timed Game).
+    const low = await seedRetimedEvent(rita.id, 1000);
+    // High-rated event discovered later via the legacy Player-name path
+    // (rating without userId), so the rating-sorted output reverses the
+    // seam-call order: Rita 1 of 1 here.
+    const high = await seedSimpleGameEvent({
+      title: "Public multi high", ownerId: rita.id, linkedUserId: rita.id, linkedName: "Real Rita",
+      rosterNames: ["Real Rita", "Bob"],
+      snapshotTeams: [["A", ["Ghost Gary"]], ["B", ["Bob"]]],
+      ratingName: "Real Rita", ratingUserId: null, rating: 2000, legacyPlayerName: "Real Rita",
+    });
+
+    const body = await callStats(rita.id);
+
+    expect(body.events).toHaveLength(2);
+    expect(body.events[0].eventId).toBe(high.id);
+    const byEvent = new Map<string, any>(body.events.map((e: any) => [e.eventId, e]));
+    expect(byEvent.get(low.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 2 });
+    expect(byEvent.get(high.id).attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+  });
+
+  it("credits the per-event rating nickname, not the profile name", async () => {
+    const rita = await seedUser("rita-public-nickname", "Real Rita");
+    await seedSimpleGameEvent({
+      title: "Public nickname", ownerId: rita.id, linkedUserId: rita.id, linkedName: "Rita Nick",
+      rosterNames: ["Rita Nick", "Bob"],
+      snapshotTeams: [["A", ["Ghost Gary"]], ["B", ["Bob"]]],
+      ratingName: "Rita Nick", ratingUserId: rita.id,
+    });
+
+    const body = await callStats(rita.id);
+
+    // The roster and rating name her "Rita Nick" in this group; the
+    // profile name "Real Rita" appears nowhere in the occurrence.
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
   });
 });
