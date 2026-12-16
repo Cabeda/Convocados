@@ -328,6 +328,14 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         with:
           ref: v1.21.0
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
       # Record the spend from trusted default-branch code before any Change
       # branch checkout or setup step: the Attempt must advance even when
       # setup fails, and branch-controlled files must never touch the
@@ -382,14 +390,6 @@ jobs:
           git config user.name "convocarados-factory[bot]"
           git config user.email "convocarados-factory[bot]@users.noreply.github.com"
 
-      - uses: pnpm/action-setup@v6
-        with:
-          run_install: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile --prefer-offline
       - name: Generate Prisma client
         run: pnpm prisma generate

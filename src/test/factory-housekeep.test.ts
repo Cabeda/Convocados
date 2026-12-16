@@ -64,6 +64,7 @@ describe("housekeeping rules", () => {
 
   it("marks a Change needs-human only when the rounds are spent and it is refused", () => {
     expect(roundsSpent(change({ attempts: 3 }))).toBe(true);
+    expect(roundsSpent(change({ attempts: 4 })), "attempts above the budget still count as spent").toBe(true);
     expect(roundsSpent(change({ attempts: 2 }))).toBe(false);
     expect(roundsSpent(change({ attempts: 9, reviewDecision: "APPROVED" }))).toBe(false);
     expect(roundsSpent(change({ attempts: 3, reviewDecision: "REVIEW_REQUIRED" }))).toBe(false);
@@ -167,6 +168,7 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       const spent = run(5);
       expect(spent).toContain("--add-label");
       expect(spent).toContain("needs-human");
+      expect(run(6, { FACTORY_ATTEMPTS_PER_TASK: "5" }), "over-budget attempts still label needs-human").toContain("--add-label");
       {
         const commentAt = spent.indexOf('"pr","comment"');
         const labelAt = spent.indexOf("--add-label");

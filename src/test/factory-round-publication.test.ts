@@ -1076,11 +1076,37 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(String(validationStep?.run ?? ""), "a failed agent fails validation rather than skipping it")
       .toContain('test "${{ steps.agent.outcome }}" = success');
     {
+      // Execute the validation step with a valid handoff and stubbed gate:
+      // outcome failure must fail before Gate 1 is invoked; success passes.
       const failDir = mkdtempSync(path.join(tmpdir(), "factory-validation-agent-"));
       try {
-        const failedRun = String(validationStep?.run ?? "").replace("${{ steps.agent.outcome }}", "failure");
-        const result = spawnSync("bash", ["-euc", failedRun], { cwd: failDir, encoding: "utf8", env: env() });
-        expect(result.status, "agent failure fails the validation step").not.toBe(0);
+        mkdirSync(path.join(failDir, ".factory-handoff"));
+        mkdirSync(path.join(failDir, "bin"));
+        mkdirSync(path.join(failDir, "scripts/factory"), { recursive: true });
+        for (const file of ["scripts/factory/round-publication.ts", "scripts/check-pr-closing-keyword.mjs"]) {
+          copyFileSync(path.join(root, file), path.join(failDir, file));
+        }
+        const validBody = "## Summary\nRepair\n## Evidence\nRegression test\n## Merge Danger\nTwo-way\nCloses #7\n";
+        writeFileSync(path.join(failDir, ".factory-handoff/pr-body.md"), validBody);
+        writeFileSync(path.join(failDir, ".factory-handoff/status"), "review\n");
+        writeFileSync(path.join(failDir, "bin/gh"), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify({ body: validBody, headRefOid: "a".repeat(40) })}\nJSON\n`, { mode: 0o700 });
+        writeFileSync(path.join(failDir, "bin/git"), "#!/bin/sh\ncase \"$*\" in *--quiet*) exit 0;; esac\nexit 0\n", { mode: 0o700 });
+        const gateLog = path.join(failDir, "gate-calls");
+        writeFileSync(path.join(failDir, "bin/bash"), `#!/bin/sh\nprintf '%s ' "$@" > "${gateLog}"\nexit 0\n`, { mode: 0o700 });
+        writeFileSync(gateLog, "");
+        const runValidation = (outcome: string) => spawnSync("/bin/bash", ["-euc", String(validationStep?.run ?? "").replaceAll("${{ steps.agent.outcome }}", outcome)], {
+          cwd: failDir, encoding: "utf8",
+          env: {
+            ...env(), PATH: `${path.join(failDir, "bin")}:${env().PATH}`,
+            REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head: "a".repeat(40) }),
+          },
+        });
+        const failed = runValidation("failure");
+        expect(failed.status, "agent failure fails the validation step").not.toBe(0);
+        expect(readFileSync(gateLog, "utf8"), "failed agent never reaches Gate 1").toBe("");
+        const passed = runValidation("success");
+        expect(passed.status, passed.stderr).toBe(0);
+        expect(readFileSync(gateLog, "utf8")).toContain("scripts/factory/gate.sh --base main");
       } finally {
         rmSync(failDir, { recursive: true, force: true });
       }
@@ -1114,7 +1140,9 @@ if (args[0] === "pr" && args[1] === "view") {
     const installAt = roundStepsNow.findIndex((s: { run?: string }) => s.run?.includes("pnpm install"));
     expect(recordIdx, "record runs after runtime materialization").toBeGreaterThan(runtimeAt);
     expect(recordIdx, "record runs before the Change branch is checked out").toBeLessThan(checkoutChangeAt);
-    expect(recordIdx, "record runs before setup so a pre-record failure still advances the Attempt").toBeLessThan(installAt);
+    expect(recordIdx, "record runs before dependency install so a pre-record failure still advances the Attempt").toBeLessThan(installAt);
+    expect(roundStepsNow.findIndex((s: { uses?: string }) => s.uses?.startsWith("actions/setup-node")),
+      "Node 24 is selected before the record step runs TypeScript runtime code").toBeLessThan(recordIdx);
     expect(roundStepsNow.findIndex((s: { id?: string }) => s.id === "record-token"),
       "the write-scoped record token is minted before the Change checkout").toBeLessThan(checkoutChangeAt);
     const recordRun = String(roundStepsNow.find((s: { id?: string }) => s.id === "record")?.run ?? "");
