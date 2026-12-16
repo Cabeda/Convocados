@@ -284,10 +284,11 @@ jobs:
         run: |
           set -euo pipefail
           set +e
-          node scripts/factory/attempt.ts "$PR" review
+          check_output="$(node scripts/factory/attempt.ts "$PR" review 2>&1)"
           check=$?
           set -e
-          if [ "$check" -eq 1 ]; then
+          printf '%s\n' "$check_output"
+          if [ "$check" -eq 1 ] && printf '%s' "$check_output" | grep -q "budget spent"; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body \
               "factory: three fix rounds are spent. The findings that remain are a disagreement for Cabeda, not another round."
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -326,32 +327,6 @@ jobs:
       - uses: Cabeda/mordecai/.github/actions/factory-runtime@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         with:
           ref: v1.21.0
-      # Record the spend only now that checkout and the runtime are in place
-      # and this job's paused re-check has passed: a pause flipped during
-      # setup must not burn a counted round that never runs.
-      - name: Record the round attempt
-        if: vars.FACTORY_PAUSED != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ needs.ledger.outputs.pr }}
-          FACTORY_ATTEMPT_REASON: ${{ needs.ledger.outputs.reason }}
-          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
-          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
-        run: |
-          set -euo pipefail
-          # Exit 1 means this round spent the budget — honest, and the round still
-          # runs. Exit 2 means the Attempt could not be written, and the round
-          # must not: an unrecorded round leaves the count at zero, so the same
-          # Change is picked forever and the three-round handoff never fires.
-          # `|| true` here masked both, which is what made the budget a fiction.
-          set +e
-          node scripts/factory/attempt.ts "$PR" review --set
-          spent=$?
-          set -e
-          if [ "$spent" -ne 0 ] && [ "$spent" -ne 1 ]; then
-            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
-            exit "$spent"
-          fi
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -409,6 +384,37 @@ jobs:
             test -n "$(git diff --name-only --diff-filter=U)"
           fi
 
+      # Record the spend only now that checkout and the runtime are in place
+      # and this job's paused re-check has passed: a pause flipped during
+      # setup must not burn a counted round that never runs.
+      - name: Record the round attempt
+        if: vars.FACTORY_PAUSED != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+          FACTORY_ATTEMPT_REASON: ${{ needs.ledger.outputs.reason }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
+        run: |
+          set -euo pipefail
+          # Exit 1 means this round spent the budget — honest, and the round still
+          # runs. Exit 2 means the Attempt could not be written, and the round
+          # must not: an unrecorded round leaves the count at zero, so the same
+          # Change is picked forever and the three-round handoff never fires.
+          # `|| true` here masked both, which is what made the budget a fiction.
+          set +e
+          record_output="$(node scripts/factory/attempt.ts "$PR" review --set 2>&1)"
+          spent=$?
+          set -e
+          printf '%s\n' "$record_output"
+          if [ "$spent" -eq 1 ] && ! printf '%s' "$record_output" | grep -q "recorded"; then
+            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
+            exit "$spent"
+          fi
+          if [ "$spent" -ne 0 ] && [ "$spent" -ne 1 ]; then
+            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
+            exit "$spent"
+          fi
       - name: Answer the findings
         id: agent
         if: vars.FACTORY_PAUSED != 'true'
@@ -465,8 +471,16 @@ jobs:
             from it, parks this Change, and the factory resumes on its own when that Issue closes.
         run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
+      - name: Refund the round when the agent was paused out
+        if: vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."
       - name: Verify the completed integration
         id: validation
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}

@@ -66,6 +66,7 @@ jobs:
         run: node scripts/factory/opencode-permissions.mjs sweeper
 
       - name: Sweep the open Changes
+        if: vars.FACTORY_PAUSED != 'true'
         timeout-minutes: 20
         continue-on-error: true
         env:

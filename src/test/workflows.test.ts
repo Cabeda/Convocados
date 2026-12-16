@@ -955,15 +955,53 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // Every decisions job fails closed when the materialized runtime HEAD
     // disagrees with the stamped pin variable (or it is unset): code and
     // marker revision must come from one source.
+    const verifyRuns = new Set<string>();
     for (const jobName of ["pick", "triage", "decide", "wake"]) {
       const steps = decisionsDoc.jobs[jobName]?.steps ?? [];
       const verifyAt = steps.findIndex(step => step.run?.includes("git -C .factory-runtime rev-parse HEAD"));
-      const runtimeAt = steps.findIndex(step => typeof step.run === "string" && step.run.includes("decisions.ts"));
+      const consumerAt = steps.findIndex(step => typeof step.run === "string" &&
+        (step.run.includes("decisions.ts") || step.run.includes("triage.ts")));
       expect(verifyAt, `${jobName} verifies the materialized pin`).toBeGreaterThan(-1);
       expect(steps[verifyAt]?.run).toContain('exit 1');
       expect(steps[verifyAt]?.env?.FACTORY_RUNTIME_SHA, `${jobName} verify step binds the pin var`)
         .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
-      expect(runtimeAt === -1 || verifyAt < runtimeAt, `${jobName} verifies before running decisions`).toBe(true);
+      expect(consumerAt === -1 || verifyAt < consumerAt, `${jobName} verifies before its consumer step`).toBe(true);
+      verifyRuns.add(String(steps[verifyAt]?.run ?? ""));
+    }
+    expect(verifyRuns.size, "all four verify copies are identical").toBe(1);
+    // Deliver jobs (live and dormant) verify before deliver.ts stamps markers.
+    for (const file of ["factory-issue.yml", "factory-fix.yml"]) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+        jobs: Record<string, { steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
+      };
+      const deliverJob = Object.values(doc.jobs).find(job =>
+        (job.steps ?? []).some(step => step.run === "node scripts/factory/deliver.ts"));
+      const dSteps = deliverJob?.steps ?? [];
+      const dVerify = dSteps.findIndex(step => step.run?.includes("git -C .factory-runtime rev-parse HEAD"));
+      const dDeliver = dSteps.findIndex(step => step.run === "node scripts/factory/deliver.ts");
+      expect(dVerify, `${file} deliver job verifies the pin`).toBeGreaterThan(-1);
+      expect(dVerify).toBeLessThan(dDeliver);
+      expect(String(dSteps[dVerify]?.run ?? "")).toContain("exit 1");
+    }
+    // Mutating janitor/automerge/sweep steps re-check paused at step time.
+    const guardOf = (file: string, stepName: string) => {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+        jobs: Record<string, { steps?: Array<{ name?: string; if?: string; run?: string }> }>;
+      };
+      for (const job of Object.values(doc.jobs)) {
+        const step = (job.steps ?? []).find(s => s.name === stepName);
+        if (step) return step;
+      }
+      return undefined;
+    };
+    for (const [file, name] of [
+      ["factory-janitor.yml", "Nudge Blocked Issues that have waited seven days"],
+      ["factory-janitor.yml", "Reconcile queue state"],
+      ["factory-janitor.yml", "Housekeeping"],
+      ["factory-automerge.yml", "Arm auto-merge on eligible dependency bumps"],
+      ["factory-sweep.yml", "Sweep the open Changes"],
+    ] as const) {
+      expect(guardOf(file, name)?.if, `${file} ${name} step-time paused guard`).toBe("vars.FACTORY_PAUSED != 'true'");
     }
     {
       const dir = mkdtempSync(join(tmpdir(), "factory-pin-verify-"));

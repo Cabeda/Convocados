@@ -220,6 +220,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","pull_requests":"write","issues":"write"}'
       - name: Nudge Blocked Issues that have waited seven days
+        if: vars.FACTORY_PAUSED != 'true'
         # Arithmetic, not judgement, so it is a script with a test and not a line
         # of the agent's prompt: the agent posted "no human in 7 days" after one.
         env:
@@ -232,6 +233,7 @@ jobs:
       # behind main. Each is a deterministic rule, so it is a script rather than
       # a paragraph in a prompt (and it runs even when the agent step fails).
       - name: Reconcile queue state
+        if: vars.FACTORY_PAUSED != 'true'
         continue-on-error: true
         timeout-minutes: 10
         env:
@@ -245,6 +247,7 @@ jobs:
         run: node scripts/factory/opencode-permissions.mjs janitor
 
       - name: Housekeeping
+        if: vars.FACTORY_PAUSED != 'true'
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
         timeout-minutes: 15

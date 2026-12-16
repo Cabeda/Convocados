@@ -1061,6 +1061,11 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(push.outputs?.recheck).toBe("${{ steps.publish.outputs.recheck }}");
     expect(workflow.jobs.recheck.if).toBe("vars.FACTORY_PAUSED != 'true' && needs.push.outputs.recheck == 'true'");
     expect(squeeze(workflow.jobs.round.if)).toBe("vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'");
+    const validationStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "validation");
+    expect(validationStep?.if, "validation re-checks paused after an agent skip").toBe("vars.FACTORY_PAUSED != 'true'");
+    const refundStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Refund the round when the agent was paused out");
+    expect(refundStep?.if).toContain("steps.agent.outcome == 'skipped'");
+    expect(refundStep?.run).toContain("factory:attempt-refund");
     const budgetStep = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
     expect(squeeze(budgetStep.if)).toBe("vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''");
     const agentStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "agent");
@@ -1311,7 +1316,14 @@ esac
       mkdirSync(bin);
       writeFileSync(path.join(bin, "node"), `#!/bin/sh
 printf '%s\\n' "node $*" >> "$CALLS"
-case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
+case "$*" in
+  *"--set"*)
+    if [ "$SET_EXIT" = "1" ] && [ -n "$SPENT_LINE" ]; then echo "Change 11: Attempt 3 recorded (budget 3) — budget spent"; fi
+    exit "$SET_EXIT" ;;
+  *)
+    if [ "$CHECK_EXIT" = "1" ] && [ -n "$SPENT_LINE" ]; then echo "Change 11: 3 of 3 Attempts used — budget spent"; fi
+    exit "$CHECK_EXIT" ;;
+esac
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
       const budgetLog = path.join(caseDir, "budget-calls");
@@ -1343,9 +1355,18 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
         writeFileSync(budgetLog, "");
         const result = spawnSync("bash", ["-euc", String(recordStep?.run ?? "")], {
           cwd: caseDir, encoding: "utf8",
-          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(caseDir, "out-record"), SET_EXIT: setExit, CALLS: budgetLog, CHECK_EXIT: "0" },
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(caseDir, "out-record"), SET_EXIT: setExit, SPENT_LINE: "1", CALLS: budgetLog, CHECK_EXIT: "0" },
         });
         expect(result.status, `record set exit ${setExit}`).toBe(expected);
+        expect(readFileSync(budgetLog, "utf8")).toContain("node scripts/factory/attempt.ts 11 review --set");
+      }
+      {
+        writeFileSync(budgetLog, "");
+        const result = spawnSync("bash", ["-euc", String(recordStep?.run ?? "")], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(caseDir, "out-record"), SET_EXIT: "1", CALLS: budgetLog, CHECK_EXIT: "0" },
+        });
+        expect(result.status, "crashing record --set (no recorded line) fails loudly").toBe(1);
       }
       {
         writeFileSync(budgetLog, "");
@@ -1353,7 +1374,7 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
         writeFileSync(output, "");
         const result = spawnSync("bash", ["-euc", String(step.run)], {
           cwd: caseDir, encoding: "utf8",
-          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "1" },
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", SPENT_LINE: "1", CALLS: budgetLog, CHECK_EXIT: "1" },
         });
         expect(result.status, result.stderr).toBe(0);
         expect(readFileSync(output, "utf8")).toBe("run=false\n");
@@ -1368,11 +1389,23 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
         writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 1\n", { mode: 0o755 });
         const result = spawnSync("bash", ["-euc", String(step.run)], {
           cwd: caseDir, encoding: "utf8",
-          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "1" },
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", SPENT_LINE: "1", CALLS: budgetLog, CHECK_EXIT: "1" },
         });
         expect(result.status, "failing spent comment fails the step").not.toBe(0);
         expect(readFileSync(output, "utf8")).not.toContain("run=false");
         writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
+      }
+      {
+        writeFileSync(budgetLog, "");
+        const output = path.join(caseDir, "out-crash1");
+        writeFileSync(output, "");
+        const crashed = spawnSync("bash", ["-euc", String(step.run)], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "1" },
+        });
+        expect(crashed.status, "crashing check (exit 1, no spent line) fails loudly").toBe(1);
+        expect(readFileSync(output, "utf8")).toBe("");
+        expect(readFileSync(budgetLog, "utf8")).not.toContain("three fix rounds are spent");
       }
       {
         writeFileSync(budgetLog, "");

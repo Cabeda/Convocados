@@ -97,6 +97,7 @@ jobs:
       # resolves through pnpm's hidden hoist. Node 24 strips the types itself,
       # and this matches scripts/factory/attempt.ts.
       - name: Arm auto-merge on eligible dependency bumps
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
