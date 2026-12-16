@@ -24,6 +24,7 @@ import DashboardIcon from "@mui/icons-material/Dashboard";
 import PersonIcon from "@mui/icons-material/Person";
 import AdminPanelSettingsIcon from "@mui/icons-material/AdminPanelSettings";
 import FlagIcon from "@mui/icons-material/Flag";
+import ScienceIcon from "@mui/icons-material/Science";
 import { useThemeMode } from "./ThemeModeProvider";
 import { useLocale } from "~/lib/useT";
 import type { Locale } from "~/lib/i18n";
@@ -489,6 +490,10 @@ export const ResponsiveLayout: React.FC<{ children: React.ReactNode }> = ({ chil
                   <MenuItem component="a" href="/dashboard" onClick={() => setUserAnchor(null)}>
                     <ListItemIcon><DashboardIcon fontSize="small" /></ListItemIcon>
                     <ListItemText>{t("myGames")}</ListItemText>
+                  </MenuItem>
+                  <MenuItem component="a" href="/settings/labs" onClick={() => setUserAnchor(null)}>
+                    <ListItemIcon><ScienceIcon fontSize="small" /></ListItemIcon>
+                    <ListItemText>{t("labFeaturesTitle")}</ListItemText>
                   </MenuItem>
                   {isAdminUser && (
                     <MenuItem component="a" href="/admin" onClick={() => setUserAnchor(null)}>

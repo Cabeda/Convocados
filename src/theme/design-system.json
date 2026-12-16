@@ -222,6 +222,10 @@
         "source": "src/pages/public.astro"
       },
       {
+        "route": "/settings/labs",
+        "source": "src/pages/settings/labs.astro"
+      },
+      {
         "route": "/settings/notifications",
         "source": "src/pages/settings/notifications.astro"
       },
@@ -317,6 +321,7 @@
       "src/components/InvitationsSection.tsx",
       "src/components/InvitePage.tsx",
       "src/components/KnowPlayerCard.tsx",
+      "src/components/LabFeaturesPage.tsx",
       "src/components/LandingPage.tsx",
       "src/components/LeaderboardTables.tsx",
       "src/components/LeafletMap.tsx",
