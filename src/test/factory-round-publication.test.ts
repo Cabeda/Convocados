@@ -1064,8 +1064,18 @@ if (args[0] === "pr" && args[1] === "view") {
     const validationStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "validation");
     expect(validationStep?.if, "validation re-checks paused after an agent skip").toBe("vars.FACTORY_PAUSED != 'true'");
     const refundStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Refund the round when the agent was paused out");
-    expect(refundStep?.if).toContain("steps.agent.outcome == 'skipped'");
+    expect(String(refundStep?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped'");
+    expect(refundStep?.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      PR: "${{ needs.ledger.outputs.pr }}",
+    });
     expect(refundStep?.run).toContain("factory:attempt-refund");
+    const roundStepsNow = workflow.jobs.round.steps;
+    const recordIdx = roundStepsNow.findIndex((s: { name?: string }) => s.name === "Record the round attempt");
+    expect(recordIdx, "record runs after integrate and runtime materialization")
+      .toBeGreaterThan(roundStepsNow.findIndex((s: { name?: string }) => s.name === "Integrate the current base"));
+    expect(recordIdx).toBeGreaterThan(roundStepsNow.findIndex((s: { uses?: string }) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime")));
     const budgetStep = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
     expect(squeeze(budgetStep.if)).toBe("vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''");
     const agentStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "agent");
@@ -1357,7 +1367,7 @@ esac
           cwd: caseDir, encoding: "utf8",
           env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(caseDir, "out-record"), SET_EXIT: setExit, SPENT_LINE: "1", CALLS: budgetLog, CHECK_EXIT: "0" },
         });
-        expect(result.status, `record set exit ${setExit}`).toBe(expected);
+        expect(result.status, `record set exit ${setExit}: stdout=${JSON.stringify(result.stdout)} stderr=${JSON.stringify(result.stderr)}`).toBe(expected);
         expect(readFileSync(budgetLog, "utf8")).toContain("node scripts/factory/attempt.ts 11 review --set");
       }
       {

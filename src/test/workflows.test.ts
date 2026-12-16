@@ -969,7 +969,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       verifyRuns.add(String(steps[verifyAt]?.run ?? ""));
     }
     expect(verifyRuns.size, "all four verify copies are identical").toBe(1);
-    // Deliver jobs (live and dormant) verify before deliver.ts stamps markers.
+    // Deliver jobs (live and dormant) verify before deliver.ts stamps markers,
+    // with copies identical to the decisions verify step.
     for (const file of ["factory-issue.yml", "factory-fix.yml"]) {
       const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
         jobs: Record<string, { steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
@@ -982,6 +983,36 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       expect(dVerify, `${file} deliver job verifies the pin`).toBeGreaterThan(-1);
       expect(dVerify).toBeLessThan(dDeliver);
       expect(String(dSteps[dVerify]?.run ?? "")).toContain("exit 1");
+      expect(dSteps[dVerify]?.env?.FACTORY_RUNTIME_SHA, `${file} deliver verify binds the pin var`)
+        .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
+      expect(String(dSteps[dVerify]?.run ?? ""), `${file} deliver verify copy matches decisions copies`)
+        .toBe([...verifyRuns][0]);
+    }
+    {
+      // Execute one deliver verify copy in a fixture repo: unset/mismatch fail, match passes.
+      const doc = parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as unknown as {
+        jobs: Record<string, { steps?: Array<{ run?: string }> }>;
+      };
+      const deliverJob = Object.values(doc.jobs).find(job =>
+        (job.steps ?? []).some(step => step.run === "node scripts/factory/deliver.ts"));
+      const verifyRun = String((deliverJob?.steps ?? []).find(step => step.run?.includes("rev-parse HEAD"))?.run ?? "");
+      const dir = mkdtempSync(join(tmpdir(), "factory-deliver-verify-"));
+      try {
+        const runtime = join(dir, ".factory-runtime");
+        mkdirSync(runtime, { recursive: true });
+        const { execFileSync: runGit, spawnSync: runShell2 } = await import("node:child_process");
+        runGit("git", ["init", "-q", "-b", "main", runtime]);
+        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"]);
+        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
+        const runDeliverPin = (pin: string) => runShell2("bash", ["-euc", verifyRun], {
+          cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
+        });
+        expect(runDeliverPin("").status, "deliver verify unset pin fails closed").not.toBe(0);
+        expect(runDeliverPin("b".repeat(40)).status, "deliver verify mismatch fails closed").not.toBe(0);
+        expect(runDeliverPin(realHead).status, "deliver verify match passes").toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
     // Mutating janitor/automerge/sweep steps re-check paused at step time.
     const guardOf = (file: string, stepName: string) => {
@@ -1057,6 +1088,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(gateStep?.env?.OWNER_TOKEN, "preflight checks FACTORY_PAT").toBe("${{ secrets.FACTORY_PAT }}");
     expect(String(gateStep?.run ?? ""), "preflight gives the owner an actionable message").toContain("FACTORY_PAT secret with repository administration read");
     expect(setupDoc.jobs.doctor.steps.indexOf(gateStep!), "owner-token preflight runs before doctor")
+      .toBeLessThan(setupDoc.jobs.doctor.steps.indexOf(doctorStep!));
+    const mintAt = setupDoc.jobs.doctor.steps.findIndex(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"));
+    expect(mintAt, "doctor matrix mints a token before the doctor step runs")
       .toBeLessThan(setupDoc.jobs.doctor.steps.indexOf(doctorStep!));
     const { spawnSync } = await import("node:child_process");
     const runGate = (token: string) => spawnSync("bash", ["-e", "-c", String(gateStep?.run ?? "")], {
