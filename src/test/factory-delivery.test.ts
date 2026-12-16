@@ -154,13 +154,21 @@ describe("delivery runs after the work, with a fresh token", () => {
     // it, delivery could publish a commit Gate 1 never ran on.
     const validate = jobs().validate;
     expect(validate?.needs).toBe("factory");
-    expect(String(validate?.if ?? "")).toContain("needs.factory.outputs.packaged == 'true'");
     expect(JSON.stringify(validate?.steps ?? [])).toContain("Run Gate 1 on the candidate");
     expect(deliver.if).toContain("always()");
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
     expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921");
+  });
+
+  it("validates a successful package when dispatch skips intake", () => {
+    // The explicit status check replaces the implicit success() across the
+    // dependency chain. The direct factory result and package still gate work.
+    const validate = jobs().validate;
+    expect(validate?.if?.replace(/\s+/g, " ").trim()).toBe(
+      "!cancelled() && needs.factory.result == 'success' && needs.factory.outputs.packaged == 'true'",
+    );
   });
 
   it("reserves the attempt before claiming the lease, and gates the run on it", () => {
