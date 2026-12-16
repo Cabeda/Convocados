@@ -1265,6 +1265,11 @@ esac
       expect(ahead.result.status, ahead.result.stderr).toBe(0);
       expect(ahead.output).toBe("");
       expect(ahead.calls).toContain("git push origin factory/7-fix");
+      expect(ahead.calls).toContain("node scripts/factory/round-publication.ts publish-body");
+      const noBody = execute("factory/7-fix", "1", ["round.bundle", "validated"]);
+      expect(noBody.result.status, noBody.result.stderr).toBe(0);
+      expect(noBody.calls).toContain("git push origin factory/7-fix");
+      expect(noBody.calls).not.toContain("publish-body");
       expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).toContain("Pushed factory/7-fix.");
       const equal = execute("factory/7-fix", "0", ["round.bundle"]);
       expect(equal.result.status, equal.result.stderr).toBe(0);
@@ -1276,6 +1281,111 @@ esac
       const refused = execute("main", "1", ["round.bundle"]);
       expect(refused.result.status).toBe(1);
       expect(refused.calls).not.toContain("git push origin");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("executes the budget step around attempt --set exit codes", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-budget-step-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "node"), `#!/bin/sh
+case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit 0 ;; esac
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      for (const [setExit, expected] of [["0", 0], ["1", 0], ["2", 2]] as const) {
+        const output = path.join(caseDir, `out-${setExit}`);
+        writeFileSync(output, "");
+        const result = spawnSync("bash", ["-euc", String(step.run)], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: setExit },
+        });
+        expect(result.status, `set exit ${setExit}`).toBe(expected);
+        if (expected === 0) expect(readFileSync(output, "utf8")).toContain("run=true");
+      }
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolve step stands down for a human branch", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "resolve");
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-resolve-human-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(caseDir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\necho human/topic\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const output = path.join(caseDir, "out");
+      writeFileSync(output, "");
+      const result = spawnSync("bash", ["-euc", String(step.run)], {
+        cwd: caseDir, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, GITHUB_OUTPUT: output,
+          GITHUB_REPOSITORY: "owner/repo", DISPATCH_PR: "77", KICKED: "false",
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(`${result.stdout}\n${result.stderr}`).toContain("human branch belongs to a human");
+      expect(readFileSync(output, "utf8")).toBe("");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("publish preamble restores set -e so later failures fail the step", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const runText = String(step.run);
+    const start = runText.indexOf("set -euo pipefail");
+    const end = runText.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]', start);
+    const slice = runText.slice(start, end);
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-preamble-e-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const handoff = path.join(caseDir, ".factory-handoff");
+      mkdirSync(handoff, { recursive: true });
+      writeFileSync(path.join(handoff, "status"), "blocked\n");
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+const args = process.argv.slice(2);
+const code = args.join(" ");
+if (args.some(arg => arg.endsWith("repair-state.ts"))) process.exit(0);
+if (code.includes("blockNotice(")) {
+  const fs = require("node:fs");
+  fs.writeFileSync(process.env.HANDOFF_DIR + "/decision.md", "<!-- factory:block:decision -->\\nnotice\\n");
+  process.exit(0);
+}
+if (code.includes("blockKind")) { process.stdout.write("decision"); process.exit(0); }
+process.exit(0);
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh
+printf '%s\\n' "gh $*" >> "$CALLS"
+case "$*" in
+  *"pr view"*) echo "head abc1234, mergeable=MERGEABLE"; exit 0 ;;
+  *"pr comment"*) exit 1 ;;
+  *) exit 0 ;;
+esac
+`, { mode: 0o755 });
+      const log = path.join(caseDir, "calls");
+      writeFileSync(log, "");
+      const result = spawnSync("bash", ["-euc", slice], {
+        cwd: caseDir, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+          HANDOFF_DIR: ".factory-handoff", ROUND_RESULT: "failure", PR: "11",
+          GITHUB_REPOSITORY: "owner/repo", GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_RUN_ID: "1", GITHUB_OUTPUT: path.join(caseDir, "out"),
+        },
+      });
+      expect(result.status, "failing gh pr comment fails the step").not.toBe(0);
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }

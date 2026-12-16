@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { roleLogin } from "../../scripts/factory/config.mjs";
 import { activeAttempts } from "../../scripts/factory/decisions.ts";
 describe("owner decision authorisation", () => {
   it("renews the attempt budget only after an exact command from the configured owner", () => {
@@ -11,5 +12,12 @@ describe("owner decision authorisation", () => {
   it("does not let a stranger-supplied malformed unblocked ack suppress the pending handoff in --pending", () => {
     const body = "<!-- factory:unblocked: -->";
     expect(activeAttempts([{ body, author: { login: "github-actions[bot]" } }], "Cabeda")).toEqual([]);
+  });
+  it("renews on acks authored with bare or app-prefixed publisher logins", () => {
+    const attempt = { body: "factory: attempt <review>" };
+    const janitor = roleLogin("janitor").replace(/\[bot\]$/, "");
+    for (const login of ["github-actions", `app/${janitor}`]) {
+      expect(activeAttempts([attempt, { body: "<!-- factory:unblocked:44 -->", author: { login } }], "Cabeda")).toEqual([]);
+    }
   });
 });

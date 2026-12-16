@@ -80,6 +80,32 @@ describe("issue attempt ledger", () => {
     expect(issueBudget("59", record, owner, { attemptsPerTask: 10, issuesPerDay: 100 }, [quoted], [], janitor)).toBeNull();
   });
 
+  it("reserve CLI fails fast without run context before any gh call", () => {
+    const dir = mkdtempSync(join(tmpdir(), "factory-attempt-context-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const callsPath = join(dir, "calls");
+      writeFileSync(callsPath, "");
+      writeFileSync(join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\n", { mode: 0o755 });
+      const baseEnv = { PATH: `${bin}:${process.env.PATH}`, CALLS: callsPath, GITHUB_REPOSITORY: "owner/repo" };
+      for (const extra of [
+        { ISSUE: "59", GITHUB_OUTPUT: join(dir, "out") },
+        { ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2" },
+      ]) {
+        writeFileSync(callsPath, "");
+        const result = spawnSync(process.execPath, ["scripts/factory/issue-attempt.ts"], {
+          cwd: process.cwd(), encoding: "utf8", env: { ...baseEnv, ...extra },
+        });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain("Missing attempt context");
+        expect(readFileSync(callsPath, "utf8")).toBe("");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reserve CLI posts the reservation, emits run=true and uses the UTC day and janitor window", () => {
     const dir = mkdtempSync(join(tmpdir(), "factory-attempt-cli-"));
     try {
