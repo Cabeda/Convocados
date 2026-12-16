@@ -326,6 +326,7 @@ jobs:
 
       - name: Implement the ready issue
         id: agent
+        if: vars.FACTORY_PAUSED != 'true'
         timeout-minutes: 45
         continue-on-error: true
         env:

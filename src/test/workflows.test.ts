@@ -922,7 +922,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(25);
+    expect(checked, "the parity scan matched the expected step population").toBe(26);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
@@ -952,6 +952,19 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const triageSteps = decisionsDoc.jobs.triage?.steps ?? [];
     const triageStep = triageSteps.find(step => typeof step.run === "string" && step.run.includes("scripts/factory/triage.ts"));
     expect(squeeze(triageStep?.if), "triage offers step paused guard").toBe("vars.FACTORY_PAUSED != 'true'");
+    // Every decisions job fails closed when the materialized runtime HEAD
+    // disagrees with the stamped pin variable (or it is unset): code and
+    // marker revision must come from one source.
+    for (const jobName of ["pick", "triage", "decide", "wake"]) {
+      const steps = decisionsDoc.jobs[jobName]?.steps ?? [];
+      const verifyAt = steps.findIndex(step => step.run?.includes("git -C .factory-runtime rev-parse HEAD"));
+      const runtimeAt = steps.findIndex(step => typeof step.run === "string" && step.run.includes("decisions.ts"));
+      expect(verifyAt, `${jobName} verifies the materialized pin`).toBeGreaterThan(-1);
+      expect(steps[verifyAt]?.run).toContain('exit 1');
+      expect(steps[verifyAt]?.env?.FACTORY_RUNTIME_SHA, `${jobName} verify step binds the pin var`)
+        .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
+      expect(runtimeAt === -1 || verifyAt < runtimeAt, `${jobName} verifies before running decisions`).toBe(true);
+    }
     // The wake step must see the paused var (wake.sh no-ops on it), and the
     // complete step must re-check it: wake.sh exits 0 when paused, so without
     // the conjunct a pause flipped in after pick strips factory:resume-pending

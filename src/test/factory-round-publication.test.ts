@@ -1315,16 +1315,27 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
 `, { mode: 0o755 });
       writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
       const budgetLog = path.join(caseDir, "budget-calls");
-      for (const [setExit, expected] of [["0", 0], ["1", 0], ["2", 2]] as const) {
-        const output = path.join(caseDir, `out-${setExit}`);
+      {
+        const output = path.join(caseDir, "out-open");
         writeFileSync(output, "");
         writeFileSync(budgetLog, "");
         const result = spawnSync("bash", ["-euc", String(step.run)], {
           cwd: caseDir, encoding: "utf8",
-          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: setExit, CALLS: budgetLog, CHECK_EXIT: "0" },
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "0" },
         });
-        expect(result.status, `set exit ${setExit}`).toBe(expected);
-        if (expected === 0) expect(readFileSync(output, "utf8")).toContain("run=true");
+        expect(result.status, result.stderr).toBe(0);
+        expect(readFileSync(output, "utf8")).toContain("run=true");
+        expect(readFileSync(budgetLog, "utf8")).not.toContain("--set");
+      }
+      const recordStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Record the round attempt");
+      expect(recordStep?.if).toBe("vars.FACTORY_PAUSED != 'true'");
+      for (const [setExit, expected] of [["0", 0], ["1", 0], ["2", 2]] as const) {
+        writeFileSync(budgetLog, "");
+        const result = spawnSync("bash", ["-euc", String(recordStep?.run ?? "")], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(caseDir, "out-record"), SET_EXIT: setExit, CALLS: budgetLog, CHECK_EXIT: "0" },
+        });
+        expect(result.status, `record set exit ${setExit}`).toBe(expected);
       }
       {
         writeFileSync(budgetLog, "");
