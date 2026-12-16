@@ -102,22 +102,33 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 const all = args.join(" ");
-if (args[0] === "issue" && args[1] === "list") { console.log("[]"); process.exit(0); }
-if (args[0] === "api" && args.includes("--method")) process.exit(0);
+if (args[0] === "issue" && args[1] === "list") { console.log(process.env.ISSUES_JSON || "[]"); process.exit(0); }
+if (args[0] === "api" && args.includes("--method")) {
+  if (process.env.FAIL_MUTATION) process.exit(1);
+  process.exit(0);
+}
 if (args[0] === "api") {
+  if (process.env.FAIL_REFS) process.exit(1);
   if (!(args.includes("--paginate") && args.includes("--slurp"))) { process.stderr.write("missing flags\\n"); process.exit(1); }
   console.log(all.includes("matching-refs") ? (process.env.REFS_JSON || "[[]]") : "[[]]");
   process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "list") {
   const open = args.includes("open");
+  const labels = process.env.LABELS_JSON ? JSON.parse(process.env.LABELS_JSON) : [];
   console.log(open ? JSON.stringify([{
-    number: 10, reviewDecision: process.env.REVIEW_DECISION || "CHANGES_REQUESTED", labels: [],
+    number: 10, reviewDecision: process.env.REVIEW_DECISION || "CHANGES_REQUESTED", labels,
     mergeStateStatus: process.env.MERGE_STATE || "DIRTY", headRefName: "factory/10-thing",
   }]) : (process.env.ALL_PRS || "[]"));
   process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "view") {
+  if (process.env.FAIL_VIEW_SWEEPER && args[2] === "90") process.exit(1);
+  if (process.env.FAIL_VIEW_FIRST && args[2] === "10") process.exit(1);
+  if (args.includes("state")) {
+    console.log(JSON.stringify({ state: process.env.PULL_STATE || "OPEN" }));
+    process.exit(0);
+  }
   const attempts = Number(process.env.ATTEMPTS || "0");
   console.log(JSON.stringify({
     headRefOid: "a".repeat(40),
@@ -129,9 +140,9 @@ if (args[0] === "pr" && args[1] === "view") {
 if ((args[0] === "pr" && /edit|comment|update-branch/.test(args[1])) || args[0] === "issue") process.exit(0);
 process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
 `, { mode: 0o755 });
-      const run = (attempts: number, extraEnv: Record<string, string> = {}) => {
+      const run = (attempts: number, extraEnv: Record<string, string> = {}, args: string[] = []) => {
         writeFileSync(log, "");
-        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts", ...args], {
           cwd: process.cwd(), encoding: "utf8",
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: String(attempts),
@@ -139,7 +150,7 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
           },
         });
         expect(result.status, result.stderr).toBe(0);
-        return readFileSync(log, "utf8");
+        return `${readFileSync(log, "utf8")}\n${result.stdout}`;
       };
       expect(run(4)).not.toContain("--add-label");
       const spent = run(5);
@@ -158,6 +169,63 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
         ALL_PRS: JSON.stringify([{ headRefName: "factory/10-thing", state: "OPEN", isCrossRepository: false }]),
       });
       expect(live).not.toContain("DELETE");
+
+      const sweeper = run(0, {
+        ISSUES_JSON: JSON.stringify([
+          { number: 11, title: "[Sweeper] PR #90 stuck: red for 2 days", body: "" },
+          { number: 12, title: "[Sweeper] PR #91 stuck: no activity", body: "" },
+        ]),
+        PULL_STATE: "MERGED",
+        LABELS_JSON: JSON.stringify([{ name: "needs-human" }]),
+      });
+      expect(sweeper).toContain("Closing: pull request #90");
+      expect(sweeper).not.toContain("--add-label");
+      const failedLookup = run(0, {
+        ISSUES_JSON: JSON.stringify([{ number: 11, title: "[Sweeper] PR #90 stuck: red for 2 days", body: "" }]),
+        FAIL_VIEW_SWEEPER: "1",
+      });
+      expect(failedLookup).not.toContain("Closing: pull request #90");
+
+      const behind = run(0, { MERGE_STATE: "BEHIND", REVIEW_DECISION: "APPROVED" });
+      expect(behind).toContain("update-branch");
+
+      const dry = run(5, { REFS_JSON: refs, ALL_PRS: merged }, ["--dry-run"]);
+      expect(dry).toContain("would run:");
+      expect(dry).not.toContain('"--method","DELETE"');
+      expect(dry).not.toContain('"--add-label"');
+
+      const failedMutation = (() => {
+        writeFileSync(log, "");
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: "5",
+            FAIL_MUTATION: "1", GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+            REFS_JSON: refs, ALL_PRS: merged,
+          },
+        });
+        expect(result.status).toBe(1);
+        return readFileSync(log, "utf8");
+      })();
+      expect(failedMutation).toContain("DELETE");
+
+      const refsFail = (() => {
+        writeFileSync(log, "");
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: "5",
+            FAIL_REFS: "1", GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+          },
+        });
+        return { status: result.status, output: `${readFileSync(log, "utf8")}\n${result.stdout}${result.stderr}` };
+      })();
+      expect(refsFail.status).toBe(1);
+      expect(refsFail.output).toContain("--add-label");
+      expect(refsFail.output).toContain("branch cleanup:");
+
+      const viewFail = run(5, { FAIL_VIEW_FIRST: "1" });
+      expect(viewFail).not.toContain("--add-label");
 
       const key = "test-key";
       const head = "a".repeat(40);

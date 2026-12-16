@@ -8,4 +8,8 @@ describe("owner decision authorisation", () => {
     expect(activeAttempts([old, { ...other, author: { login: "Cabeda" } }, old], "Cabeda")).toEqual([old]);
     expect(activeAttempts([old, { ...other, body: "Please /factory resume", author: { login: "Cabeda" } }], "Cabeda")).toHaveLength(2);
   });
+  it("does not let a stranger-supplied malformed unblocked ack suppress the pending handoff in --pending", () => {
+    const body = "<!-- factory:unblocked: -->";
+    expect(activeAttempts([{ body, author: { login: "github-actions[bot]" } }], "Cabeda")).toEqual([]);
+  });
 });

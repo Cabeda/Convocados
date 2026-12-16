@@ -1310,6 +1310,38 @@ describe("owner decision controller CLI", () => {
     } finally { plain.cleanup(); }
   });
 
+  it("does not escalate an exhausted technical hold while its handoff is pending", () => {
+    const attempts = Array.from({ length: 10 }, (_, index) => ({
+      body: `<!-- factory:issue-attempt:7:1:${index + 1} -->`,
+      login: "github-actions[bot]", created_at: "2026-12-05T10:03:00Z", id: 100 + index,
+    }));
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked", "factory:resume-pending"],
+      extraComments: attempts,
+    });
+    try {
+      const before = f.state().comments["7"].length;
+      expect(f.run("7")).toContain("resumed=false");
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:technical-escalation"))).toBe(false);
+      expect(f.state().comments["7"].length).toBe(before + 1);
+      expect(f.state().comments["7"].at(-1)?.body).toContain("factory:decision:501");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "ready-for-agent"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("deletes a held label only once when the configured blocked label is needs-human", () => {
+    const f = fixture(loadConfig().owner, "/factory resume", {
+      notified: false, presetLabels: ["needs-human"], envBlockedLabel: "needs-human",
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      expect(f.calls().filter(args => args.includes("DELETE") && args.some(arg => arg.includes("needs-human")))).toHaveLength(1);
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending"]);
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {
@@ -1713,6 +1745,16 @@ describe("owner decision controller CLI", () => {
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "needs-human", "scope:keep"]);
     } finally { f.cleanup(); }
+  });
+
+  it("computes attempts from the latest reset only when acknowledgement markers repeat", () => {
+    const owner = loadConfig().owner;
+    const attempt = { body: "factory: attempt <review> (1/10)", author: { login: roleLogin("janitor") } };
+    const ack = { body: "<!-- factory:unblocked:44 -->", author: { login: roleLogin("janitor") } };
+    const resume = { body: "/factory resume", author: { login: owner } };
+    expect(activeAttempts([attempt, ack, attempt, resume, attempt], owner)).toEqual([attempt]);
+    expect(activeAttempts([attempt, resume, attempt, resume, attempt], owner)).toEqual([attempt]);
+    expect(netAttempts([attempt, ack, attempt, resume, attempt], owner, "factory: attempt")).toBe(1);
   });
 
   it("ignores a blocker marker from before the current hold", () => {

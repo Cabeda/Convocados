@@ -339,6 +339,8 @@ else process.stdout.write("[]");
     expect(setupProblems(singleBot, lastPush, 123))
       .toContainEqual(expect.stringContaining("Single-bot operation requires native approval count zero"));
 
+    expect(setupProblems({ ...bootstrap, roles: { implementer: { permissions: { discussions: "admin" } }, reviewer: { identity: "reviewer" } }, feedback: { reportFactoryDefects: true } }, valid, 123))
+      .toEqual([]);
     const feedbackConfig = {
       ...bootstrap,
       roles: { implementer: { permissions: { discussions: "read" } }, reviewer: { identity: "reviewer" } },
