@@ -21,9 +21,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@18d48cfff3e0f8e5f562acba4d41659ec98e4895
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: 18d48cfff3e0f8e5f562acba4d41659ec98e4895
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
       # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin

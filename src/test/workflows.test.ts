@@ -782,7 +782,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     }
   });
 
-  const MORDECAI_PIN = "18d48cfff3e0f8e5f562acba4d41659ec98e4895";
+  const MORDECAI_PIN = "b23021c7f6d531aa623688044f2c4faa34de308f";
 
   it("every Mordecai action pin is the same immutable revision (no mixed-version jobs)", () => {
     const ACTIONS = ["factory-runtime", "factory-token"];

@@ -13,7 +13,7 @@ SCRIPTS_DIR="$(dirname "$0")"
 # scripts through the symlinks, which dangle until .factory-runtime exists.
 # Presence is not version: .mordecai-ref records what was cloned, and a pin
 # bump re-materializes instead of silently running the old runtime.
-MORDECAI_REF=18d48cfff3e0f8e5f562acba4d41659ec98e4895
+MORDECAI_REF=b23021c7f6d531aa623688044f2c4faa34de308f
 current_ref=""
 if [ -f .factory-runtime/.mordecai-ref ]; then
   current_ref=$(cat .factory-runtime/.mordecai-ref)
