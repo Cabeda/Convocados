@@ -120,6 +120,17 @@ class ModelsTest {
     }
 
     @Test
+    fun `decodes suggestAddGames on post-game status and defaults it to false when absent`() {
+        val flagged = json.decodeFromString<PostGameStatus>("""{"suggestAddGames":true}""")
+        assertEquals(true, flagged.suggestAddGames)
+        val unflagged = json.decodeFromString<PostGameStatus>("""{"suggestAddGames":false}""")
+        assertEquals(false, unflagged.suggestAddGames)
+        // An older server never sends it: the recap prompt stays hidden rather than erroring.
+        val older = json.decodeFromString<PostGameStatus>("""{"gameEnded":true}""")
+        assertEquals(false, older.suggestAddGames)
+    }
+
+    @Test
     fun `defaults seasonRank to null when absent`() {
         val status = json.decodeFromString<PostGameStatus>("""{"gameEnded":true}""")
         assertNull(status.seasonRank)

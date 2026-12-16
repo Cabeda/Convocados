@@ -481,6 +481,23 @@ class EventDetailViewModel @Inject constructor(
         viewModelScope.launch { settingsStore.markRecapSeen(key) }
     }
 
+    /** #2381: when the growth prompt was last dismissed (the shared 30-day cooldown Home also reads). */
+    val addGamesPromptDismissedUntil: StateFlow<Long> = settingsStore.addGamesPromptDismissedUntil
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    // Dismissed this session: hidden at once, before the persisted cooldown lands (#1166 pattern).
+    private val _addGamesPromptDismissedSession = MutableStateFlow(false)
+    val addGamesPromptDismissedSession: StateFlow<Boolean> = _addGamesPromptDismissedSession
+
+    fun dismissAddGamesPrompt() {
+        _addGamesPromptDismissedSession.value = true
+        viewModelScope.launch {
+            settingsStore.setAddGamesPromptDismissedUntil(
+                System.currentTimeMillis() + SettingsStore.ADD_GAMES_PROMPT_COOLDOWN_MS,
+            )
+        }
+    }
+
     /** "I've paid": tell the collector the viewer sent their share (settlement self-report), then re-read the status. */
     fun selfReportPaid(eventId: String, gameId: String, eventPlayerId: String, failureMessage: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
@@ -1858,6 +1875,7 @@ fun EventDetailScreen(
                                     eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
                                     viewModel = viewModel,
                                     onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
+                                    onAddGame = onPlanAnother,
                                     onShownChange = { recapVisible = it },
                                     onPayRowShown = { payRowShown = it },
                                     highlightPay = payHighlight,

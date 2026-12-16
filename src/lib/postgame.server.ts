@@ -13,6 +13,7 @@ import { findViewerName, isNameInList, normalizeName } from "./snapshotParticipa
 import { isLinkedOnLiveRoster, viewerRosterNames } from "./viewerIdentity.server";
 import { resolvePaymentDetails } from "./paymentDetailsResolve.server";
 import type { PaymentMethod } from "./paymentMethods";
+import { shouldSuggestAddGames } from "./addGamesPrompt.server";
 
 /**
  * Shared post-game wrap-up status computation.
@@ -86,6 +87,12 @@ export interface PostGameStatusPayload {
    * game: the pay row opens it or copies it. A visitor learns only that there are some. Left out of a `light` read.
    */
   payerPaymentMethods?: PaymentMethod[];
+  /**
+   * Whether the recap may offer the growth prompt (#2381): the same answer Home
+   * gives (`shouldSuggestAddGames`). It cannot change while the page is open, so
+   * a `light` read leaves it out and the client keeps the one it was given.
+   */
+  suggestAddGames?: boolean;
 }
 
 export interface PostGameStatusOptions {
@@ -165,6 +172,7 @@ export async function computePostGameStatus(
       rankStanding: null, viewerPaymentSettled: false,
       isRecurring: event.isRecurring ?? false,
       lastGameDateTime: null, viewerTeam: null, viewerNames: [], lastGamePlayerCount: null, payerHasPaymentDetails: false,
+      suggestAddGames: false,
     };
   }
   const hasScore = !!(latestHistory && latestHistory.scoreOne !== null && latestHistory.scoreTwo !== null);
@@ -476,12 +484,14 @@ export async function computePostGameStatus(
 
   // Whether the collector has somewhere to send money to: drives the card's "How to pay" link.
   // Static for a page visit, so the poll skips the lookup.
-  let staticFields: { viewerNames?: string[]; payerHasPaymentDetails?: boolean; payerPaymentMethods?: PaymentMethod[] } = {};
+  let staticFields: { viewerNames?: string[]; payerHasPaymentDetails?: boolean; payerPaymentMethods?: PaymentMethod[]; suggestAddGames?: boolean } = {};
   if (!light) {
     const methods = await collectorPaymentMethods(event.id, wrapUpSettlement);
     staticFields = {
       viewerNames,
       payerHasPaymentDetails: methods.length > 0,
+      // The growth-prompt answer Home gives (#2381), signed-in viewers only.
+      suggestAddGames: session?.user ? await shouldSuggestAddGames(session.user.id) : false,
       // Only people in the game get the details themselves (the cost route gates them the same way).
       ...(isParticipant && methods.length > 0 ? { payerPaymentMethods: methods } : {}),
     };

@@ -235,6 +235,35 @@ fun scoreSummary(i: ScoreSummaryInput, words: RecapWords): String {
 fun stripOutcome(viewerTeam: Int?, outcome: String): String? = if (viewerTeam != null) outcome else null
 
 /**
+ * The delight moment (#2381), mirroring the web `isDelightfulRankMovement`:
+ * this Game counted, and it lifted the viewer — a tier-up, or an overtake in
+ * the table (a better shared Place than without this Game). A Place of 0
+ * (a server that predates Places) never counts as an overtake.
+ */
+fun recapDelightMoment(counted: Boolean, tierBefore: Int, tierAfter: Int, place: Int, placeBefore: Int?): Boolean =
+    counted && (tierAfter > tierBefore || (placeBefore != null && place in 1 until placeBefore))
+
+data class RecapAddGamesPromptInput(
+    /** The card is expanded (the prompt lives inside it, so a collapsed strip never shows it). */
+    val expanded: Boolean,
+    val role: RecapRole,
+    /** The server's Home answer (`suggestAddGames`): proof of another group, or owns nothing. */
+    val suggestAddGames: Boolean,
+    /** [recapDelightMoment] for this Game. */
+    val delight: Boolean,
+    /** Epoch ms until which a dismissal hides the prompt everywhere (the shared 30-day cooldown). */
+    val dismissedUntilMs: Long,
+    val nowMs: Long,
+    /** Dismissed this session: hidden at once, before the persisted cooldown lands. */
+    val dismissedThisSession: Boolean,
+)
+
+/** Whether the recap shows the growth prompt: only at the delight moment, only to a player the server flagged, and never inside the cooldown. */
+fun recapAddGamesPromptVisible(i: RecapAddGamesPromptInput): Boolean =
+    i.expanded && i.role == RecapRole.Played && i.suggestAddGames && i.delight &&
+        !i.dismissedThisSession && i.nowMs > i.dismissedUntilMs
+
+/**
  * The text the recap's share action sends to the group chat: the score line
  * first, then the season payout line — but only once the score exists, so a
  * scoreless game never claims points it has not paid yet. Mirrors the web

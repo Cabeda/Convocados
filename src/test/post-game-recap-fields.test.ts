@@ -97,6 +97,40 @@ describe("post-game-status: recap fields", () => {
     const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
     expect(json.lastGameDateTime).toBeNull();
     expect(json.viewerTeam).toBeNull();
+    expect(json.suggestAddGames).toBe(false);
+  });
+
+  it("suggests adding games with Home's answer (#2381): a player who owns nothing, but not an owner-only viewer or a signed-out one", async () => {
+    const event = await seedLastGame();
+    mockCheckOwnership.mockResolvedValue(null as any);
+
+    // Signed out: never suggested.
+    expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).suggestAddGames).toBe(false);
+
+    // Ana played this game (snapshot) and owns no active event: Home would suggest.
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana", name: "Ana" } } as any);
+    expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).suggestAddGames).toBe(true);
+
+    // The same viewer now owns this (their only) active event and plays nowhere else: not suggested.
+    await prisma.user.create({ data: { id: "u-owner-ana", name: "Ana", email: "u-owner-ana@example.com", emailVerified: true } });
+    await prisma.event.update({ where: { id: event.id }, data: { ownerId: "u-owner-ana" } });
+    mockGetSession.mockResolvedValue({ user: { id: "u-owner-ana", name: "Ana" } } as any);
+    expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).suggestAddGames).toBe(false);
+  });
+
+  it("suggests adding games for a linked player of someone else's game, matching Home's played-elsewhere rule", async () => {
+    const event = await seedLastGame();
+    await prisma.user.create({ data: { id: "u-owner-other", name: "Owner", email: "u-owner-other@example.com", emailVerified: true } });
+    await prisma.user.create({ data: { id: "u-player", name: "Player", email: "u-player@example.com", emailVerified: true } });
+    await prisma.event.update({ where: { id: event.id }, data: { ownerId: "u-owner-other" } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: "u-player" } });
+    await prisma.event.create({
+      data: { title: "Mine too", location: "P", dateTime: new Date(Date.now() + 86_400_000), ownerId: "u-player" },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: "u-player", name: "Player" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    // Owns an active event, but also plays in someone else's: still suggested, exactly like Home.
+    expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).suggestAddGames).toBe(true);
   });
 
   it("treats an ended one-off with no history row as a last game (kickoff = event date)", async () => {

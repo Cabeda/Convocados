@@ -4,6 +4,7 @@ import {
   TIE_BREAK_KEYS,
   TIE_BREAK_ORDER,
   describeSeasonScale,
+  isDelightfulRankMovement,
   outcomeForSide,
   rankPointsForOutcome,
   tierBands,
@@ -51,6 +52,19 @@ describe("rankExplainer — plain data for the explainer (ADR 0058)", () => {
       ["Master", 14, null],
     ]);
     expect(bands.map((b) => b.share)).toEqual([0, 0.1, 0.2, 0.32, 0.45, 0.6]);
+  });
+
+  it("names the delight moment (#2381): a counted tier-up or overtake, and nothing else", () => {
+    const moved = { counted: true, tierBefore: 2, tierAfter: 2, place: 2, placeBefore: 3 };
+    expect(isDelightfulRankMovement({ ...moved, tierAfter: 3 })).toBe(true); // tier-up
+    expect(isDelightfulRankMovement(moved)).toBe(true); // overtake: Place 3 → 2
+    expect(isDelightfulRankMovement({ ...moved, placeBefore: 2 })).toBe(false); // same Place, same tier
+    expect(isDelightfulRankMovement({ ...moved, place: 4 })).toBe(false); // fell back
+    expect(isDelightfulRankMovement({ ...moved, placeBefore: null })).toBe(false); // was not in the table
+    expect(isDelightfulRankMovement({ ...moved, place: 0, placeBefore: 3 })).toBe(false); // a Place-less old server
+    expect(isDelightfulRankMovement({ ...moved, counted: false, tierAfter: 5 })).toBe(false); // not counted yet
+    expect(isDelightfulRankMovement(null)).toBe(false);
+    expect(isDelightfulRankMovement(undefined)).toBe(false);
   });
 
   it("explains the scale: expected games, the maximum RP and the bands", () => {

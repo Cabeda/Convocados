@@ -7,6 +7,7 @@ import {
   addScoreDeepLinkTarget, isSetsScoringSport, nextRecapBoundary, pendingTaskCount, recapPhase, recapTasks, scoreSummary, type RecapRole,
 } from "~/lib/eventStory";
 import { applyOptimistic, usePostGameStatus, type Optimistic, type PostGameStatus } from "./postGameStatus";
+import { isDelightfulRankMovement } from "~/lib/rankExplainer";
 import { LastGameRecap } from "./LastGameRecap";
 import { RecapReminder } from "./RecapReminder";
 import { RecapScoreReminder } from "./RecapScoreReminder";
@@ -211,6 +212,7 @@ export function EventRecap(p: EventRecapProps) {
           activeSeason={p.activeSeason} rankingOn={p.rankingOn} canViewRanking={p.canManage}
           onOptimistic={onOptimistic} onRollback={onRollback} onCompleted={() => setJustCompleted(true)}
           autoOpenScore={p.deepLinkAction === "add-score" && addScoreTarget === "inline"} highlightPay={p.deepLinkAction === "pay"}
+          showAddGamesPrompt={role === "played" && status.suggestAddGames === true && isDelightfulRankMovement(status.seasonRank)}
         />
       )}
     </Stack>

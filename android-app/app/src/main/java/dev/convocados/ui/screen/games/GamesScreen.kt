@@ -46,6 +46,7 @@ import dev.convocados.data.api.HomeRosterAdd
 import dev.convocados.data.api.ProfileEvent
 import dev.convocados.data.api.PublicEvent
 import dev.convocados.data.api.UpNextGame
+import dev.convocados.data.datastore.SettingsStore
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.RecentlyViewedEvent
 import dev.convocados.designsystem.MatchDayTokens
@@ -173,7 +174,7 @@ class GamesViewModel @Inject constructor(
         _addGamesDismissedSession.value = true
         viewModelScope.launch {
             settingsStore.setAddGamesPromptDismissedUntil(
-                System.currentTimeMillis() + ADD_GAMES_PROMPT_COOLDOWN_MS,
+                System.currentTimeMillis() + SettingsStore.ADD_GAMES_PROMPT_COOLDOWN_MS,
             )
         }
     }
@@ -241,10 +242,6 @@ class GamesViewModel @Inject constructor(
     }
 
     fun shareUrl(eventId: String): String = "${tokenStore.getServerUrl()}/events/$eventId"
-
-    companion object {
-        private const val ADD_GAMES_PROMPT_COOLDOWN_MS = 30L * 24 * 60 * 60 * 1000
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -891,11 +888,11 @@ private fun UpNextCard(game: UpNextGame, onClick: () -> Unit) {
     }
 }
 
-/** Ticket #1166: growth prompt nudging players to add their other games. */
+/** Ticket #1166: growth prompt nudging players to add their other games. Also shown in the post-game recap (#2381). */
 @Composable
-private fun AddGamesPromptCard(onAdd: () -> Unit, onDismiss: () -> Unit) {
+internal fun AddGamesPromptCard(onAdd: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         shape = MaterialTheme.shapes.large,
     ) {

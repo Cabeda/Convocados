@@ -143,6 +143,11 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         context.dataStore.edit { it[ADD_GAMES_PROMPT_DISMISSED_UNTIL_KEY] = epochMs }
     }
 
+    companion object {
+        /** How long dismissing the growth prompt hides it on every surface (Home and the recap). */
+        const val ADD_GAMES_PROMPT_COOLDOWN_MS = 30L * 24 * 60 * 60 * 1000
+    }
+
     // Invitations inbox: direct roster adds the viewer has acknowledged. Stored
     // as a comma-joined Event-id set, mirroring the web's localStorage flag.
     private val ROSTER_ADDS_ACKED_KEY = stringPreferencesKey("roster_adds_acked")

@@ -974,7 +974,7 @@ export const openApiSpec = {
         tags: ["Events"],
         parameters: [
           eventIdParam,
-          { name: "poll", in: "query", required: false, schema: { type: "string", enum: ["1"] }, description: "The page's 15 s refresh: omits viewerNames and payerHasPaymentDetails, which do not change while the page is open" },
+          { name: "poll", in: "query", required: false, schema: { type: "string", enum: ["1"] }, description: "The page's 15 s refresh: omits viewerNames, payerHasPaymentDetails and suggestAddGames, which do not change while the page is open" },
         ],
         responses: { "200": { description: "Post-game status" } },
       },

@@ -29,6 +29,7 @@ import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.UserProfile
 import dev.convocados.ui.screen.event.EventDetailViewModel
 import dev.convocados.ui.screen.event.EventScreenState
+import dev.convocados.ui.screen.games.AddGamesPromptCard
 import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
@@ -67,6 +68,8 @@ fun EventRecap(
     onOpenRanking: () -> Unit,
     onOpenHistory: () -> Unit,
     onViewSeason: (String) -> Unit,
+    /** "Add a game" from the recap growth prompt (#2381): plan another game. */
+    onAddGame: () -> Unit = {},
     onShownChange: (Boolean) -> Unit = {},
     /** The recap is showing the viewer's own pay row: `?action=pay` lands there instead of opening a dialog. */
     onPayRowShown: (Boolean) -> Unit = {},
@@ -85,6 +88,8 @@ fun EventRecap(
     val pg = state.postGame
     val seenSet by viewModel.seenRecaps.collectAsStateWithLifecycle()
     val dismissedRanks by viewModel.dismissedRankReveals.collectAsStateWithLifecycle()
+    val addGamesDismissedUntil by viewModel.addGamesPromptDismissedUntil.collectAsStateWithLifecycle()
+    val addGamesDismissedSession by viewModel.addGamesPromptDismissedSession.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val res = context.resources
@@ -188,6 +193,16 @@ fun EventRecap(
 
     val dismissKey = pg.latestHistoryId ?: pg.rankStanding?.seasonId ?: pg.seasonRank?.seasonId ?: ""
     val rankVisible = dismissKey.isNotEmpty() && dismissKey !in dismissedRanks && (pg.seasonRank?.counted == true || pg.rankStanding != null)
+    // The growth prompt at the delight moment (#2381): right after the rank reveal,
+    // only when this Game lifted the viewer and the server flagged them (Home's answer).
+    val showAddGamesPrompt = recapAddGamesPromptVisible(
+        RecapAddGamesPromptInput(
+            expanded = expanded, role = role, suggestAddGames = pg.suggestAddGames,
+            delight = pg.seasonRank?.let { recapDelightMoment(it.counted, it.tierBefore, it.tierAfter, it.place, it.placeBefore) } ?: false,
+            dismissedUntilMs = addGamesDismissedUntil, nowMs = System.currentTimeMillis(),
+            dismissedThisSession = addGamesDismissedSession,
+        ),
+    )
     val serverUrl = remember { viewModel.serverUrl() }
     // The Ranking row follows the live Season: open it when there is one; otherwise the
     // Skill Rating page, only for the owner/admin it answers; otherwise no row at all.
@@ -261,6 +276,13 @@ fun EventRecap(
                     },
                     onViewSeason = { if (seasonId.isNotEmpty()) onViewSeason(seasonId) },
                     onDismiss = { viewModel.dismissRankReveal(dismissKey) },
+                )
+            }
+            if (showAddGamesPrompt) {
+                AddGamesPromptCard(
+                    onAdd = onAddGame,
+                    onDismiss = { viewModel.dismissAddGamesPrompt() },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).testTag("recap-add-games-prompt"),
                 )
             }
         },

@@ -86,6 +86,7 @@ describe("post-game-status poll: the static fields are computed once, not every 
     expect(mockResolveDetails).toHaveBeenCalledTimes(1);
     expect(json.viewerNames).toEqual(expect.arrayContaining(["anab99", "Ana"]));
     expect(json.payerHasPaymentDetails).toBe(true);
+    expect(json.suggestAddGames).toBe(true);
   });
 
   it("a poll after it runs neither name query nor the payment-details resolver", async () => {
@@ -114,6 +115,7 @@ describe("post-game-status poll: the static fields are computed once, not every 
 
     expect(poll).not.toHaveProperty("viewerNames");
     expect(poll).not.toHaveProperty("payerHasPaymentDetails");
+    expect(poll).not.toHaveProperty("suggestAddGames");
     // Viewer-scoped answers still come out right (they need the names, which the server remembered).
     expect(poll.isPlayer).toBe(true);
     expect(poll.viewerTeam).toBe(0);

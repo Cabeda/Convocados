@@ -7,12 +7,14 @@ const DISMISS_KEY = "add_games_prompt_dismissed_at";
 const COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 /**
- * Home growth prompt (ticket #1166): nudges players who play in games they
- * don't own to add their *other* games too. Dismissible with a 30-day
- * cooldown, mirroring PushPromptBanner's dismiss-and-cool-down pattern.
- * Renders only for a signed-in user the server flagged (`suggestAddGames`).
+ * Growth prompt (ticket #1166, recap #2381): nudges players who play in games
+ * they don't own to add their *other* games too. Dismissible with a 30-day
+ * cooldown shared by every surface, mirroring PushPromptBanner's
+ * dismiss-and-cool-down pattern. Renders only for a signed-in user the server
+ * flagged (`suggestAddGames`). Home opens the create dialog via `onAdd`; the
+ * event page has no dialog, so the recap links home via `href`.
  */
-export function AddGamesPrompt({ onAdd }: { onAdd: () => void }) {
+export function AddGamesPrompt({ onAdd, href }: { onAdd?: () => void; href?: string }) {
   const t = useT();
   const [dismissed, setDismissed] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -37,9 +39,15 @@ export function AddGamesPrompt({ onAdd }: { onAdd: () => void }) {
       icon={<GroupAddIcon />}
       action={
         <>
-          <Button color="inherit" size="small" onClick={onAdd}>
-            {t("addGamesCta")}
-          </Button>
+          {href ? (
+            <Button color="inherit" size="small" component="a" href={href}>
+              {t("addGamesCta")}
+            </Button>
+          ) : (
+            <Button color="inherit" size="small" onClick={onAdd}>
+              {t("addGamesCta")}
+            </Button>
+          )}
           <Button color="inherit" size="small" onClick={handleDismiss}>
             {t("dismiss")}
           </Button>

@@ -98,6 +98,30 @@ class EventDetailViewModelTest {
     }
 
     @Test
+    fun `dismissing the recap add-games prompt hides it for the session and persists the shared cooldown`() = runTest {
+        every { settingsStore.addGamesPromptDismissedUntil } returns flowOf(0L)
+        coEvery { settingsStore.setAddGamesPromptDismissedUntil(any()) } returns Unit
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        advanceUntilIdle()
+        assertFalse(viewModel.addGamesPromptDismissedSession.value)
+
+        val before = System.currentTimeMillis()
+        viewModel.dismissAddGamesPrompt()
+        // Hidden at once, before the persisted write lands.
+        assertTrue(viewModel.addGamesPromptDismissedSession.value)
+        advanceUntilIdle()
+
+        val persisted = slot<Long>()
+        coVerify { settingsStore.setAddGamesPromptDismissedUntil(capture(persisted)) }
+        val cooldown = dev.convocados.data.datastore.SettingsStore.ADD_GAMES_PROMPT_COOLDOWN_MS
+        assertTrue(
+            "persisted ${persisted.captured}, expected about now + $cooldown",
+            persisted.captured in (before + cooldown - 1_000)..(before + cooldown + 1_000),
+        )
+    }
+
+    @Test
     fun `an admin fetches team ratings even when elo is hidden in teams`() = runTest {
         val hiddenEvent = mockEvent.copy(
             eloEnabled = true,

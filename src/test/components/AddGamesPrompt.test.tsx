@@ -20,6 +20,12 @@ describe("AddGamesPrompt", () => {
     expect(screen.getByRole("button", { name: /Add a game/i })).toBeInTheDocument();
   });
 
+  it("renders the CTA as a link to href when given (the recap, which has no create dialog)", () => {
+    renderWithTheme(<AddGamesPrompt href="/" />);
+    expect(screen.getByRole("link", { name: /Add a game/i })).toHaveAttribute("href", "/");
+    expect(screen.queryByRole("button", { name: /Add a game/i })).toBeNull();
+  });
+
   it("calls onAdd when the CTA is clicked", () => {
     const onAdd = vi.fn();
     renderWithTheme(<AddGamesPrompt onAdd={onAdd} />);

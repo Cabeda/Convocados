@@ -550,6 +550,8 @@ data class PostGameStatus(
     val payerHasPaymentDetails: Boolean? = null,
     /** How the collector can be paid, for someone in the game: only what they chose to share. */
     val payerPaymentMethods: List<PaymentMethod> = emptyList(),
+    /** Whether the recap may offer the growth prompt (#2381): the same answer Home gives. False from an older server. */
+    val suggestAddGames: Boolean = false,
 )
 
 /** One way to pay the collector (phone, MB Way, Revolut tag or link, cash, other). Mirrors `PaymentMethod` on the web. */

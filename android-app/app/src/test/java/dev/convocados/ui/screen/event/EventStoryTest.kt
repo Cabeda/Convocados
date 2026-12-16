@@ -234,6 +234,41 @@ class EventStoryTest {
         assertNull(stripOutcome(null, "Shadow Foxes won"))
     }
 
+    // ── recapDelightMoment / recapAddGamesPromptVisible (#2381) ───────────────
+    private fun delight(
+        counted: Boolean = true, tierBefore: Int = 2, tierAfter: Int = 2, place: Int = 2, placeBefore: Int? = 3,
+    ) = recapDelightMoment(counted, tierBefore, tierAfter, place, placeBefore)
+
+    @Test fun `the delight moment is a counted tier-up or overtake, and nothing else`() {
+        assertTrue(delight(tierAfter = 3))
+        assertTrue(delight()) // Place 3 → 2, same tier
+        assertTrue(!delight(placeBefore = 2))
+        assertTrue(!delight(place = 4))
+        assertTrue(!delight(placeBefore = null))
+        assertTrue(!delight(place = 0)) // a Place-less older server
+        assertTrue(!delight(counted = false, tierAfter = 5))
+    }
+
+    private fun promptVisible(
+        expanded: Boolean = true, role: RecapRole = RecapRole.Played, suggestAddGames: Boolean = true,
+        delight: Boolean = true, dismissedUntilMs: Long = 0L, nowMs: Long = 1_000L, dismissedThisSession: Boolean = false,
+    ) = recapAddGamesPromptVisible(
+        RecapAddGamesPromptInput(expanded, role, suggestAddGames, delight, dismissedUntilMs, nowMs, dismissedThisSession),
+    )
+
+    @Test fun `the recap growth prompt shows only expanded, for a flagged player at the delight moment, outside the cooldown`() {
+        assertTrue(promptVisible())
+        assertTrue(!promptVisible(expanded = false))
+        assertTrue(!promptVisible(role = RecapRole.SignedOut))
+        assertTrue(!promptVisible(role = RecapRole.Absent))
+        assertTrue(!promptVisible(suggestAddGames = false)) // an older server defaults to false
+        assertTrue(!promptVisible(delight = false))
+        assertTrue(!promptVisible(dismissedThisSession = true))
+        assertTrue(!promptVisible(dismissedUntilMs = 1_001L)) // still inside the 30-day cooldown
+        assertTrue(!promptVisible(dismissedUntilMs = 1_000L)) // the cooldown ends after this instant
+        assertTrue(promptVisible(dismissedUntilMs = 999L)) // cooldown elapsed: may return
+    }
+
     // ── buildResultShareText ──────────────────────────────────────────────────
     @Test fun `share text carries the score, the season line and the url`() {
         assertEquals(

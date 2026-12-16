@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
@@ -531,5 +531,45 @@ describe("LastGameRecap — share the result", () => {
   it("hides the share tile while the game has no score", () => {
     show({ status: missing, tasks: [] });
     expect(screen.queryByTestId("recap-share-result")).not.toBeInTheDocument();
+  });
+});
+
+describe("LastGameRecap — growth prompt at the delight moment (#2381)", () => {
+  const DISMISS_KEY = "add_games_prompt_dismissed_at";
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("shows the prompt inside the expanded card, linking home to add a game", () => {
+    show({ showAddGamesPrompt: true, tasks: [] });
+    const prompt = screen.getByTestId("recap-add-games-prompt");
+    expect(within(prompt).getByText(/Add your other games/i)).toBeInTheDocument();
+    expect(within(prompt).getByRole("link", { name: /Add a game/i })).toHaveAttribute("href", "/");
+  });
+
+  it("shows nothing by default, and nothing while the card is a collapsed strip", () => {
+    show({ tasks: [] });
+    expect(screen.queryByText(/Add your other games/i)).toBeNull();
+    cleanup();
+    show({ showAddGamesPrompt: true, expanded: false, tasks: [] });
+    expect(screen.queryByRole("link", { name: /Add a game/i })).toBeNull();
+  });
+
+  it("dismissing in the recap writes the shared Home cooldown, so a remount stays hidden until it expires", () => {
+    show({ showAddGamesPrompt: true, tasks: [] });
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss/i }));
+    expect(screen.queryByText(/Add your other games/i)).toBeNull();
+    expect(localStorage.getItem(DISMISS_KEY)).toBeTruthy();
+
+    cleanup();
+    show({ showAddGamesPrompt: true, tasks: [] });
+    expect(screen.queryByText(/Add your other games/i)).toBeNull();
+
+    // The same key Home reads: once the 30 days pass, the prompt may return.
+    localStorage.setItem(DISMISS_KEY, String(Date.now() - 31 * 24 * 60 * 60 * 1000));
+    cleanup();
+    show({ showAddGamesPrompt: true, tasks: [] });
+    expect(screen.getByText(/Add your other games/i)).toBeInTheDocument();
   });
 });

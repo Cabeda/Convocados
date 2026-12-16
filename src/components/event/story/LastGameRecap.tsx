@@ -7,6 +7,7 @@ import { apiRequest } from "~/lib/api/client";
 import { formatMoneyCompact } from "~/lib/money";
 import { pendingTaskCount, type RecapRole, type RecapTask } from "~/lib/eventStory";
 import { SignInButton } from "../../SignInButton";
+import { AddGamesPrompt } from "../../AddGamesPrompt";
 import type { Optimistic, PostGameStatus } from "./postGameStatus";
 import { Scoreboard } from "./Scoreboard";
 import { PayVia } from "./PayVia";
@@ -55,6 +56,8 @@ export interface LastGameRecapProps {
   autoOpenScore?: boolean;
   /** Scroll to the pay row and pulse it once (the `?action=pay` deep link). */
   highlightPay?: boolean;
+  /** The growth prompt at the delight moment (#2381): this Game lifted the viewer and the server suggested adding games. */
+  showAddGamesPrompt?: boolean;
 }
 
 type Panel = "score" | "mvp";
@@ -320,6 +323,11 @@ export function LastGameRecap(p: LastGameRecapProps) {
         sx={{ display: "grid", gridTemplateRows: expanded ? "1fr" : "0fr", opacity: expanded ? 1 : 0, ...motion("grid-template-rows, opacity") }}
       >
         <Box sx={{ overflow: "clip", minHeight: 0 }}>
+          {p.showAddGamesPrompt && (
+            <Box sx={{ px: 2, pt: 1.5 }} data-testid="recap-add-games-prompt">
+              <AddGamesPrompt href="/" />
+            </Box>
+          )}
           {rows}
           {showAllDoneRow && <RecapTaskRow done title={t("recapAllDone")} />}
           {role === "signedOut" && (

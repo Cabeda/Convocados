@@ -99,6 +99,20 @@ export interface SeasonRankStanding {
   crew: ViewerCrewStanding | null;
 }
 
+/**
+ * The delight moment (#2381): this Game counted, and it lifted the viewer —
+ * a tier-up, or an overtake in the table (a better shared Place than without
+ * this Game). The growth prompt rides on this moment in the recap. A Place
+ * of 0 (a server that predates Places) never counts as an overtake.
+ */
+export function isDelightfulRankMovement(
+  move: Pick<SeasonRankMovement, "counted" | "tierBefore" | "tierAfter" | "place" | "placeBefore"> | null | undefined,
+): boolean {
+  if (!move?.counted) return false;
+  if (move.tierAfter > move.tierBefore) return true;
+  return move.placeBefore !== null && move.place >= 1 && move.place < move.placeBefore;
+}
+
 export interface RankExplainerHrefParams {
   seasonId?: string | null;
   /** The viewer's RP after the game. Sent as `rank`; `after` is accepted too. */

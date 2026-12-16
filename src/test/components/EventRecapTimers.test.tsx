@@ -92,12 +92,12 @@ describe("usePostGameStatus polling", () => {
 });
 
 describe("usePostGameStatus: static fields ride on the page load, the poll only carries what changes", () => {
-  const seeded: PostGameStatus = { ...base, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true };
+  const seeded: PostGameStatus = { ...base, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true, suggestAddGames: true };
   let urls: string[];
   /** What the server sends: a poll leaves the static fields out (see post-game-status `?poll=1`). */
   const serve = () => vi.stubGlobal("fetch", vi.fn((url: string) => {
     urls.push(url);
-    const { viewerNames: _names, payerHasPaymentDetails: _details, ...dynamic } = live;
+    const { viewerNames: _names, payerHasPaymentDetails: _details, suggestAddGames: _suggest, ...dynamic } = live;
     return Promise.resolve({ ok: true, status: 200, headers, json: async () => (url.includes("poll=1") ? dynamic : live) });
   }));
   beforeEach(() => { urls = []; live = { ...seeded }; serve(); });
@@ -120,17 +120,17 @@ describe("usePostGameStatus: static fields ride on the page load, the poll only 
     const { result } = renderHook(() => usePostGameStatus("e1", seeded));
     live = { ...seeded, scoreOne: 7, hasPendingPastPayments: true };
     await advance(15_000);
-    expect(result.current.status).toMatchObject({ scoreOne: 7, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true });
+    expect(result.current.status).toMatchObject({ scoreOne: 7, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true, suggestAddGames: true });
     await advance(15_000);
-    expect(result.current.status).toMatchObject({ viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true });
+    expect(result.current.status).toMatchObject({ viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true, suggestAddGames: true });
   });
 
   it("a read the viewer asked for (after an action) is the full answer and replaces the static fields", async () => {
     const { result } = renderHook(() => usePostGameStatus("e1", seeded));
-    live = { ...seeded, viewerNames: ["anab99", "Ana", "Zed"], payerHasPaymentDetails: false };
+    live = { ...seeded, viewerNames: ["anab99", "Ana", "Zed"], payerHasPaymentDetails: false, suggestAddGames: false };
     await act(async () => { await result.current.refresh(); });
     expect(urls[0]).not.toContain("poll=1");
-    expect(result.current.status).toMatchObject({ viewerNames: ["anab99", "Ana", "Zed"], payerHasPaymentDetails: false });
+    expect(result.current.status).toMatchObject({ viewerNames: ["anab99", "Ana", "Zed"], payerHasPaymentDetails: false, suggestAddGames: false });
   });
 
   it("the very first read of a page that was not seeded is a full one", async () => {
@@ -243,6 +243,52 @@ describe("EventRecap skeleton", () => {
     );
     expect(screen.queryByTestId("recap-skeleton")).toBeNull();
     expect(screen.getByTestId("last-game-recap")).toBeInTheDocument();
+  });
+});
+
+describe("EventRecap — growth prompt at the delight moment (#2381)", () => {
+  const moved = (over = {}) => ({
+    seasonId: "s1", seasonName: "Spring", counted: true, delta: 3, before: 9, after: 12,
+    tierBefore: 2, tierAfter: 2, provisional: false as const, gamesThisSeason: 5,
+    edges: [0, 3, 6, 10, 14, 18], place: 2, placeBefore: 3, ...over,
+  });
+  const mount = (status: PostGameStatus) => renderWithTheme(
+    <EventRecap eventId="e1" initialStatus={status} viewerName="Ana" isAuthenticated canManage={false} isRecurring
+      nextKickoff={hours(72)} timezone="UTC" deepLinkAction={null} />,
+  );
+
+  it("shows after a tier-up, and after an overtake with no tier-up", () => {
+    mount({ ...base, suggestAddGames: true, seasonRank: moved({ tierAfter: 3 }) });
+    expect(screen.getByTestId("recap-add-games-prompt")).toBeInTheDocument();
+    cleanup();
+    mount({ ...base, suggestAddGames: true, seasonRank: moved() }); // Place 3 → 2, same tier
+    expect(screen.getByTestId("recap-add-games-prompt")).toBeInTheDocument();
+  });
+
+  it("stays hidden without a delight: same tier and Place, or a game that did not count", () => {
+    mount({ ...base, suggestAddGames: true, seasonRank: moved({ placeBefore: 2 }) });
+    expect(screen.queryByTestId("recap-add-games-prompt")).toBeNull();
+    cleanup();
+    mount({ ...base, suggestAddGames: true, seasonRank: moved({ counted: false, tierAfter: 5, delta: 0 }) });
+    expect(screen.queryByTestId("recap-add-games-prompt")).toBeNull();
+    cleanup();
+    mount({ ...base, suggestAddGames: true, seasonRank: null });
+    expect(screen.queryByTestId("recap-add-games-prompt")).toBeNull();
+  });
+
+  it("stays hidden when the server does not suggest adding games, or the viewer is signed out", () => {
+    mount({ ...base, suggestAddGames: false, seasonRank: moved({ tierAfter: 3 }) });
+    expect(screen.queryByTestId("recap-add-games-prompt")).toBeNull();
+    cleanup();
+    mount({ ...base, seasonRank: moved({ tierAfter: 3 }) }); // an older server: no flag at all
+    expect(screen.queryByTestId("recap-add-games-prompt")).toBeNull();
+    cleanup();
+    renderWithTheme(
+      <EventRecap eventId="e1" initialStatus={{ ...base, suggestAddGames: true, seasonRank: moved({ tierAfter: 3 }) }}
+        viewerName={null} isAuthenticated={false} canManage={false} isRecurring
+        nextKickoff={hours(72)} timezone="UTC" deepLinkAction={null} />,
+    );
+    expect(screen.queryByTestId("recap-add-games-prompt")).toBeNull();
   });
 });
 

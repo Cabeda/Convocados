@@ -6,6 +6,7 @@ import { authenticateRequest } from "../../../lib/authenticate.server";
 import { getRosterCapacity } from "../../../lib/roster.server";
 import { findDiscoverableUpcomingEvents } from "../../../lib/discoverableEvents.server";
 import { computeHomeActions } from "../../../lib/homeActions.server";
+import { shouldSuggestAddGames } from "../../../lib/addGamesPrompt.server";
 import { gamePhase } from "../../../lib/gameStatus";
 import { persistGamePhase } from "../../../lib/gameStatus.server";
 
@@ -244,17 +245,7 @@ export const GET: APIRoute = async ({ request }) => {
 
   // Growth prompt (#1166): the viewer plays in an Event they don't own (proof
   // of other groups), or owns no active events at all. Cheap checks.
-  const [playedElsewhere, ownedActive] = await Promise.all([
-    prisma.event.count({
-      where: {
-        archivedAt: null,
-        ownerId: { not: userId },
-        eventPlayers: { some: { userId } },
-      },
-    }),
-    prisma.event.count({ where: { archivedAt: null, ownerId: userId } }),
-  ]);
-  const suggestAddGames = playedElsewhere > 0 || ownedActive === 0;
+  const suggestAddGames = await shouldSuggestAddGames(userId);
 
   return Response.json({ upNext, discover, actions, suggestAddGames, invitations, rosterAdds });
 };
