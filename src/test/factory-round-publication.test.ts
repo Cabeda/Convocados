@@ -141,6 +141,24 @@ describe("repair publication follows validated work", () => {
     writeFileSync(path.join(dir, "pr-body.md"), bare);
     expect(() => repairBody(dir, target, bareBody, true)).not.toThrow();
   });
+
+  it("normalises same-repo closing references case-insensitively for a mixed-case repository", () => {
+    const mixedTarget = { ...target, repository: "Other-Owner/Consumer" };
+    const sections = "## Summary\nSlice\n## Evidence\nOutput\n## Merge Danger\nTwo-way\n";
+    const bare = `${sections}Closes #7\n`;
+    const bareBody = (_command: string, _args: string[]) => JSON.stringify({ body: bare, headRefOid: target.head });
+    for (const [previous, label] of [
+      [`${sections}Closes Other-Owner/Consumer#7\n`, "mixed-case qualified ref"],
+      [`${sections}Closes other-owner/consumer#7\n`, "lowercased qualified ref"],
+      [`${sections}Closes OTHER-OWNER/CONSUMER#7\n`, "uppercased qualified ref"],
+    ] as const) {
+      writeFileSync(path.join(dir, "pr-body.md"), bare);
+      const previousRun = (_command: string, _args: string[]) => JSON.stringify({ body: previous, headRefOid: target.head });
+      expect(() => repairBody(dir, mixedTarget, previousRun, true), `${label} normalises to #7`).not.toThrow();
+      writeFileSync(path.join(dir, "pr-body.md"), previous);
+      expect(() => repairBody(dir, mixedTarget, bareBody, true), `${label} equals bare #7`).not.toThrow();
+    }
+  });
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;
@@ -1184,7 +1202,10 @@ if (process.env.FAIL_GH) process.exit(1);
         expect(comment).toContain("--repo");
         expect(comment).toContain("owner/repo");
         expect(comment).toContain("--body");
-        expect(comment?.some(arg => arg.includes("<!-- factory:attempt-refund -->"))).toBe(true);
+        expect(comment).toEqual([
+          "pr", "comment", "11", "--repo", "owner/repo", "--body",
+          "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work.",
+        ]);
         const failedRefund = spawnSync("/bin/bash", ["-euc", String(refundStep?.run ?? "")], {
           encoding: "utf8",
           env: {

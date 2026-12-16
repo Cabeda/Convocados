@@ -264,6 +264,11 @@ if (args.includes("--paginate")) {
       expect(calls).not.toContain("comments/44");
       expect(calls, "only the exact reservation marker is deleted, not a bot comment quoting it").not.toContain("comments/45");
       expect(calls).toContain("factory:attempt-refund");
+      const audit = callsList.find(args => args[0] === "issue" && args[1] === "comment");
+      expect(audit, "the audit comment goes to this Issue with the exact body").toEqual([
+        "issue", "comment", "7", "--repo", "owner/repo", "--body",
+        "<!-- factory:attempt-refund -->\nThe agent did not run for this reservation; the unused issue-attempt reservation is refunded.",
+      ]);
 
       // No matching marker is a loud failure: never report a refund without
       // deleting the reservation marker.
@@ -346,6 +351,68 @@ if (process.argv.slice(2).some(arg => arg.endsWith("admission.ts"))) {
       }
     } finally {
       rmSync(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it("releases only this run's live lease through the real admission CLI", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "factory-lease-release-"));
+    try {
+      const bin = path.join(root, "bin");
+      mkdirSync(bin);
+      const callsPath = path.join(root, "calls");
+      const leaseAt = new Date().toISOString();
+      writeFileSync(callsPath, "");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (args[0] === "issue" && args[1] === "list") {
+  console.log(JSON.stringify([{
+    number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [{ name: "ready-for-agent" }],
+    comments: [{
+      body: "<!-- factory:lease:99:" + process.env.LEASE_AT + " -->",
+      createdAt: process.env.LEASE_AT, author: { login: "github-actions[bot]" },
+    }],
+  }]));
+} else if (args[0] === "pr" && args[1] === "list") {
+  console.log("[]");
+} else if (args[0] === "issue" && args[1] === "comment") {
+  console.log("commented");
+} else {
+  process.exit(71);
+}
+`, { mode: 0o755 });
+      const runRelease = (runId: string, target: string) => spawnSync(process.execPath, [
+        path.join(process.cwd(), "scripts/factory/admission.ts"), "--release", ...(target ? [target] : []),
+      ], {
+        cwd: process.cwd(), encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: callsPath, LEASE_AT: leaseAt,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: runId,
+        },
+      });
+      const own = runRelease("99", "7");
+      expect(own.status, own.stderr).toBe(0);
+      const ownCalls = readFileSync(callsPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      expect(ownCalls.find(args => args[0] === "issue" && args[1] === "comment")).toEqual([
+        "issue", "comment", "7", "--body",
+        "<!-- factory:lease:released:1970-01-01T00:00:00.000Z -->\nfactory: released",
+        "--repo", "owner/repo",
+      ]);
+
+      writeFileSync(callsPath, "");
+      const other = runRelease("100", "7");
+      expect(other.status, other.stderr).toBe(0);
+      const otherCalls = readFileSync(callsPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      expect(otherCalls.some(args => args[0] === "issue" && args[1] === "comment"),
+        "another run may not release this lease").toBe(false);
+
+      writeFileSync(callsPath, "");
+      const missing = runRelease("99", "");
+      expect(missing.status, "missing target exits 64").toBe(64);
+      expect(missing.stderr).toContain("--release");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
