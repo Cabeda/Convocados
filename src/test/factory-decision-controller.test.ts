@@ -1375,6 +1375,53 @@ describe("owner decision controller CLI", () => {
     expect(refunds).toBe(0);
   });
 
+  it("finds pending-only handoffs in the scheduled sweep, not only targeted runs", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:resume-pending"],
+      extraComments: [{
+        body: "<!-- factory:unblocked:44 -->\nBlocker closed.", login: "github-actions[bot]", created_at: "2026-12-05T10:01:00Z",
+      }],
+    });
+    try {
+      expect(f.run("", true)).toContain("targets=[7,8]");
+      expect(f.run("")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []))
+        .toEqual(["factory:resume-pending"]);
+    } finally { f.cleanup(); }
+
+    const scheduled = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["factory:resume-pending"],
+      extraComments: [{
+        body: "<!-- factory:technical-retry:501:unknown:0123456789abcdef -->\nRetrying technical failure.",
+        login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id: 900,
+      }],
+    });
+    try {
+      expect(scheduled.run("", true)).toContain("targets=[7,8]");
+    } finally { scheduled.cleanup(); }
+  });
+
+  it("does not report a pending-mode resume while a hold remains", () => {
+    const decision = fixture(loadConfig().owner, "/factory resume", {
+      notified: false, presetLabels: ["factory:blocked", "factory:resume-pending"],
+    });
+    try {
+      expect(decision.run("7", "pending")).toContain("resumed=false");
+    } finally { decision.cleanup(); }
+
+    const fingerprint = failureFingerprint(blockNotice("technical", loadConfig().owner));
+    const scheduled = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["factory:blocked", "factory:resume-pending"],
+      extraComments: [{
+        body: `<!-- factory:technical-retry:501:unknown:${fingerprint} -->\nRetrying technical failure ${fingerprint}.`,
+        login: roleLogin("janitor"), created_at: "2026-12-05T10:03:00Z", id: 900,
+      }],
+    });
+    try {
+      expect(scheduled.run("7", "pending")).toContain("resumed=false");
+    } finally { scheduled.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {

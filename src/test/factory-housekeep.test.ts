@@ -206,6 +206,7 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
         LABELS_JSON: JSON.stringify([{ name: "needs-human" }]),
       });
       expect(sweeper).toContain("Closing: pull request #90");
+      expect(sweeper).toContain('["issue","list","--repo","owner/repo","--state","open","--label","factory:explored","--limit","100","--json","number,title,body"]');
       expect(sweeper).not.toContain("--add-label");
       const sweeperCalls = sweeper.trim().split("\n").filter(line => line.startsWith("[")).map(line => JSON.parse(line) as string[]);
       const commentAt = sweeperCalls.findIndex(args => args[0] === "issue" && args[1] === "comment");

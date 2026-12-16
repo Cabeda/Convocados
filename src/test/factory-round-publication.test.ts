@@ -1279,6 +1279,13 @@ esac
       expect(noBody.result.status, noBody.result.stderr).toBe(0);
       expect(noBody.calls).toContain("git push origin factory/7-fix");
       expect(noBody.calls).not.toContain("publish-body");
+      const noValidated = execute("factory/7-fix", "1", ["round.bundle", "pr-body.md"]);
+      expect(noValidated.result.status, noValidated.result.stderr).toBe(0);
+      expect(noValidated.calls).toContain("git push origin factory/7-fix");
+      expect(noValidated.calls).not.toContain("publish-body");
+      expect(ahead.calls).toContain('git fetch .factory-handoff/round.bundle +refs/heads/factory/7-fix:refs/heads/factory/7-fix');
+      expect(ahead.calls.indexOf("gh auth setup-git")).toBeGreaterThan(-1);
+      expect(ahead.calls.indexOf("gh auth setup-git")).toBeLessThan(ahead.calls.indexOf("git push origin"));
       expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).toContain("Pushed factory/7-fix.");
       const equal = execute("factory/7-fix", "0", ["round.bundle"]);
       expect(equal.result.status, equal.result.stderr).toBe(0);
@@ -1303,18 +1310,35 @@ esac
       const bin = path.join(caseDir, "bin");
       mkdirSync(bin);
       writeFileSync(path.join(bin, "node"), `#!/bin/sh
-case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit 0 ;; esac
+printf '%s\\n' "node $*" >> "$CALLS"
+case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
 `, { mode: 0o755 });
-      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
+      const budgetLog = path.join(caseDir, "budget-calls");
       for (const [setExit, expected] of [["0", 0], ["1", 0], ["2", 2]] as const) {
         const output = path.join(caseDir, `out-${setExit}`);
         writeFileSync(output, "");
+        writeFileSync(budgetLog, "");
         const result = spawnSync("bash", ["-euc", String(step.run)], {
           cwd: caseDir, encoding: "utf8",
-          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: setExit },
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: setExit, CALLS: budgetLog, CHECK_EXIT: "0" },
         });
         expect(result.status, `set exit ${setExit}`).toBe(expected);
         if (expected === 0) expect(readFileSync(output, "utf8")).toContain("run=true");
+      }
+      {
+        writeFileSync(budgetLog, "");
+        const output = path.join(caseDir, "out-exhausted");
+        writeFileSync(output, "");
+        const result = spawnSync("bash", ["-euc", String(step.run)], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "1" },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(readFileSync(output, "utf8")).toBe("run=false\n");
+        const calls = readFileSync(budgetLog, "utf8");
+        expect(calls).toContain("three fix rounds are spent");
+        expect(calls).not.toContain("--set");
       }
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
