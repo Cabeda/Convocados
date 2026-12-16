@@ -2014,6 +2014,13 @@ statsGoals: "Tore",
   paAskNobody: "Bitte den Organisator, das nächste zu planen.",
   paNowEvery: "Jetzt jeden {day}",
   paFailed: "Konnte nicht wöchentlich gemacht werden. Versuche es erneut.",
+  yourGroups: "Deine Gruppen",
+  anotherGroup: "Weitere Gruppe",
+  anotherGroupBody: "Du spielst mit einer anderen Crew? Starte ihren Spielplan — wir füllen vor, was wir wissen.",
+  startTheirSheet: "Spielplan starten",
+  prefilledSheetHint: "Gleiches Setup, andere Crew. Wir haben vorbefüllt, was wir wissen — ändere alles.",
+  groupYoureIn: "Du bist dabei",
+  groupInvitePending: "Einladung ausstehend",
   skipToContent: "Zum Inhalt springen",
 };
 

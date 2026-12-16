@@ -22,9 +22,10 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { PushPromptBanner } from "./PushPromptBanner";
 import { AddGamesPrompt } from "./AddGamesPrompt";
-import CreateEventForm from "./CreateEventForm";
+import CreateEventForm, { type CreateEventPrefill } from "./CreateEventForm";
 import { InvitationsSection, type HomeInvitation, type HomeRosterAdd } from "./InvitationsSection";
 import { useT } from "~/lib/useT";
+import { useFeatureFlags } from "~/lib/useFeatureFlags";
 import { useSession } from "~/lib/auth.client";
 import { apiRequest } from "~/lib/api/client";
 import { useCountdown } from "./event/useCountdown";
@@ -54,6 +55,8 @@ interface UpNextGame {
   isRecurring: boolean;
   recurrenceRule?: string | null;
   status: string;
+  relation?: "organizer" | "admin" | "player";
+  playerState?: "in" | "out" | "pending";
 }
 
 interface DiscoverGame {
@@ -299,6 +302,17 @@ export default function HomePage() {
   const [loadingFollowed, setLoadingFollowed] = useState(false);
   const [managedSuggestions, setManagedSuggestions] = useState<ManagedGameSuggestions[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [createPrefill, setCreatePrefill] = useState<CreateEventPrefill | undefined>(undefined);
+  const flags = useFeatureFlags();
+  const openCreate = (prefill?: CreateEventPrefill) => {
+    setCreatePrefill(prefill);
+    setCreateOpen(true);
+  };
+  const closeCreate = () => {
+    setCreateOpen(false);
+    setCreatePrefill(undefined);
+  };
 
   const fetchHome = useCallback(async () => {
     return (await apiRequest("GET /api/me/home")) as HomeData;
@@ -337,6 +351,7 @@ export default function HomePage() {
     const [homeData, gamesData] = await Promise.all([fetchHome(), fetchGames()]);
     setHome(homeData);
     setGames(gamesData);
+    setNow(Date.now());
     setManagedSuggestions(await fetchManagedSuggestions(gamesData.owned, gamesData.admin ?? []));
   }, [fetchHome, fetchGames, fetchManagedSuggestions]);
 
@@ -356,6 +371,7 @@ export default function HomePage() {
 
     const poll = () => {
       if (document.visibilityState === "hidden") return;
+      setNow(Date.now());
       fetchHome().then(setHome).catch(() => {});
       fetchGames().then((data) => {
         setGames(data);
@@ -420,9 +436,7 @@ export default function HomePage() {
   };
 
   // #136: high-intent = any non-archived game the user is involved in starts
-  // within HIGH_INTENT_HOURS. Snapshot "now" once per render so the calc is
-  // stable and the lint rule against Date.now() in render does not fire.
-  const [now] = React.useState(() => Date.now());
+  // within HIGH_INTENT_HOURS.
   const involved = games ? [...games.owned, ...games.admin, ...games.followed] : [];
   const highIntent = involved.some((g) => {
     const hoursUntil = (new Date(g.dateTime).getTime() - now) / (60 * 60 * 1000);
@@ -468,7 +482,51 @@ export default function HomePage() {
   const rosterAdds = home?.rosterAdds ?? [];
   const allArchived = [...(games?.archivedOwned ?? []), ...(games?.archivedAdmin ?? [])];
   const hasActive = !!games && (games.owned.length > 0 || games.admin.length > 0 || games.followed.length > 0);
-  const nothingToShow = !homeLoading && upNext.length === 0 && discover.length === 0
+  const groupItems = (() => {
+    type Relation = "player" | "organizer" | "admin";
+    const ownedIds = new Set((games?.owned ?? []).map((game) => game.id));
+    const adminIds = new Set((games?.admin ?? []).map((game) => game.id));
+    const byId = new Map<string, {
+      id: string; title: string; location: string; dateTime: string; timezone?: string;
+      sport: string; maxPlayers: number; playerCount: number; relation: Relation; status?: string;
+      playerState?: "in" | "out" | "pending";
+    }>();
+    const add = (game: GameSummary | UpNextGame, relation: Relation) => {
+      if (byId.has(game.id)) return;
+      byId.set(game.id, {
+        id: game.id,
+        title: game.title,
+        location: game.location,
+        dateTime: game.dateTime,
+        timezone: game.timezone,
+        sport: game.sport,
+        maxPlayers: game.maxPlayers,
+        playerCount: game.playerCount,
+        relation,
+        status: "status" in game ? game.status : undefined,
+        playerState: "playerState" in game ? game.playerState : undefined,
+      });
+    };
+    for (const game of upNext) {
+      if (game.status === "cancelled") continue;
+      if (new Date(game.dateTime).getTime() < now && game.status !== "in_progress") continue;
+      add(game, game.relation ?? (ownedIds.has(game.id) ? "organizer" : adminIds.has(game.id) ? "admin" : "player"));
+    }
+    const addUpcoming = (items: GameSummary[], relation: Relation) => {
+      for (const game of items) {
+        if (new Date(game.dateTime).getTime() < now) continue;
+        if (game.currentGameStatus === "cancelled") continue;
+        add(game, relation);
+      }
+    };
+    addUpcoming(games?.owned ?? [], "organizer");
+    addUpcoming(games?.admin ?? [], "admin");
+    return [...byId.values()].sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+  })();
+  const anotherGroupPrefill: CreateEventPrefill | undefined = groupItems[0]
+    ? { sport: groupItems[0].sport, maxPlayers: groupItems[0].maxPlayers, location: groupItems[0].location }
+    : undefined;
+  const nothingToShow = !homeLoading && !flags.playerHome && upNext.length === 0 && discover.length === 0
     && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0;
 
   return (
@@ -481,7 +539,7 @@ export default function HomePage() {
               <Button
                 variant="contained"
                 startIcon={<AddCircleOutlineIcon />}
-                onClick={() => setCreateOpen(true)}
+                onClick={() => openCreate()}
                 sx={{ borderRadius: 2, flexShrink: 0 }}
               >
                 {t("createGame")}
@@ -493,10 +551,65 @@ export default function HomePage() {
               highIntent={hasActive && highIntent}
             />
 
-            {home?.suggestAddGames && <AddGamesPrompt onAdd={() => setCreateOpen(true)} />}
+            {!flags.playerHome && home?.suggestAddGames && <AddGamesPrompt onAdd={() => openCreate()} />}
 
             {/* Invitations inbox — the most time-sensitive thing on Home. */}
             <InvitationsSection invitations={invitations} rosterAdds={rosterAdds} locale={locale} />
+
+            {flags.playerHome && home && games && (
+              <Box data-testid="groups-shelf">
+                <Typography variant="h6" fontWeight={600} gutterBottom>{t("yourGroups")}</Typography>
+                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.5 }}>
+                  {groupItems.map((game) => (
+                    <Paper key={game.id} data-testid={`group-card-${game.id}`} variant="outlined" sx={{ p: 2, borderRadius: 2, display: "flex", flexDirection: "column", gap: 1 }}>
+                      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                        <Typography variant="subtitle2" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>{game.title}</Typography>
+                        <Chip
+                          label={game.relation === "organizer"
+                            ? t("ownedGames")
+                            : game.relation === "admin"
+                              ? t("adminGames")
+                              : game.playerState === "out"
+                                ? t("ngYoureOut")
+                                : game.playerState === "pending"
+                                  ? t("groupInvitePending")
+                                  : t("groupYoureIn")}
+                          size="small"
+                          color="primary"
+                          variant="outlined"
+                        />
+                      </Box>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography variant="body2" color="text.secondary">
+                          {formatKickoff(new Date(game.dateTime), locale, game.timezone ?? "UTC")}
+                        </Typography>
+                        {game.status === "in_progress" && <Chip label={t("liveNow")} size="small" color="error" />}
+                      </Box>
+                      <Typography variant="body2" color="text.secondary">{game.location || t("noLocationSet")}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t(getSportPreset(game.sport).labelKey as Parameters<typeof t>[0])} · {game.playerCount}/{game.maxPlayers}
+                      </Typography>
+                      <Button size="small" variant="outlined" href={`/events/${game.id}`} sx={{ alignSelf: "flex-start", minHeight: 48 }}>
+                        {t("openGame")}
+                      </Button>
+                    </Paper>
+                  ))}
+                  <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, borderStyle: "dashed", display: "flex", flexDirection: "column", gap: 1 }}>
+                    <Typography variant="subtitle2" fontWeight={700}>{t("anotherGroup")}</Typography>
+                    <Typography variant="body2" color="text.secondary">{t("anotherGroupBody")}</Typography>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      startIcon={<AddCircleOutlineIcon />}
+                      onClick={() => openCreate(anotherGroupPrefill)}
+                      sx={{ alignSelf: "flex-start", minHeight: 48 }}
+                    >
+                      {t("startTheirSheet")}
+                    </Button>
+                  </Paper>
+                </Box>
+              </Box>
+            )}
 
             {(homeLoading || isLoading) && !home ? (
               <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
@@ -511,26 +624,28 @@ export default function HomePage() {
                   {t("noDiscoverGames")}
                 </Typography>
                 <Stack direction="row" spacing={2} sx={{ justifyContent: "center" }}>
-                  <Button variant="contained" onClick={() => setCreateOpen(true)}>{t("createGame")}</Button>
+                  <Button variant="contained" onClick={() => openCreate()}>{t("createGame")}</Button>
                   <Button variant="outlined" href="/public">{t("browseAllPublicGames")}</Button>
                 </Stack>
               </Paper>
             ) : (
               <>
-                {/* Up next — games the user plays or organizes */}
-                <Box>
-                  <Typography variant="h6" fontWeight={600} gutterBottom>
-                    {t("upNext")}
-                  </Typography>
-                  {upNext.length > 0 ? (
-                    <Stack spacing={1.5}>
-                      <FeaturedGameCard game={upNext[0]} locale={locale} t={t} />
-                      {upNext.slice(1).map((game) => <UpNextCard key={game.id} game={game} locale={locale} t={t} />)}
-                    </Stack>
-                  ) : (
-                    <Alert severity="info">{t("noUpcomingGames")}</Alert>
-                  )}
-                </Box>
+                {/* Up next — replaced by the player groups shelf when playerHome is on */}
+                {!flags.playerHome && (
+                  <Box>
+                    <Typography variant="h6" fontWeight={600} gutterBottom>
+                      {t("upNext")}
+                    </Typography>
+                    {upNext.length > 0 ? (
+                      <Stack spacing={1.5}>
+                        <FeaturedGameCard game={upNext[0]} locale={locale} t={t} />
+                        {upNext.slice(1).map((game) => <UpNextCard key={game.id} game={game} locale={locale} t={t} />)}
+                      </Stack>
+                    ) : (
+                      <Alert severity="info">{t("noUpcomingGames")}</Alert>
+                    )}
+                  </Box>
+                )}
 
                 {/* Needs you — the viewer's own actionable items */}
                 {actions.length > 0 && (
@@ -686,10 +801,16 @@ export default function HomePage() {
           </Stack>
         </Container>
 
-        <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="md" fullWidth>
+        <Dialog open={createOpen} onClose={closeCreate} maxWidth="md" fullWidth>
           <DialogTitle>{t("createGame")}</DialogTitle>
           <DialogContent>
-            <CreateEventForm bare quick />
+            {createPrefill && <Alert severity="info" sx={{ mb: 2 }}>{t("prefilledSheetHint")}</Alert>}
+            <CreateEventForm
+              key={createPrefill ? `${createPrefill.sport ?? ""}-${createPrefill.maxPlayers ?? ""}-${createPrefill.location ?? ""}` : "blank"}
+              bare
+              quick
+              prefill={createPrefill}
+            />
           </DialogContent>
         </Dialog>
       </ResponsiveLayout>

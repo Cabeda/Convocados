@@ -141,13 +141,16 @@ const suggestionPayload = (names: string[]) => ({
 const ok = (body: unknown) =>
   Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: async () => body });
 
-function buildFetch(home: unknown = homePayload) {
+function buildFetch(home: unknown = homePayload, flags: Record<string, boolean> = {}, gamesData: unknown = gamesPayload) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/feature-flags")) {
+      return ok({ flags });
+    }
     if (url.startsWith("/api/me/home")) {
       return ok(home);
     }
     if (url.startsWith("/api/me/games")) {
-      return ok(gamesPayload);
+      return ok(gamesData);
     }
     const match = /^\/api\/events\/([^/]+)\/suggestions$/.exec(url);
     if (match) {
@@ -340,5 +343,181 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
       expect(screen.getByText("No upcoming games yet.")).toBeInTheDocument();
     });
     expect(screen.getAllByText("Create a Game").length).toBeGreaterThan(0);
+  });
+
+  it("keeps the legacy Add your other games prompt when playerHome is off", async () => {
+    buildFetch({ ...homePayload, suggestAddGames: true });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText("Add your other games")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Your groups")).not.toBeInTheDocument();
+  });
+
+  it("shows only upcoming involved groups, labels relationships, and pre-fills from the nearest group", async () => {
+    const future = (days: number) => new Date(now + days * DAY).toISOString();
+    const ownedFuture = { id: "evt-owned", title: "Owned Future", location: "Owned Venue", dateTime: future(1), timezone: "UTC", sport: "padel", maxPlayers: 8, playerCount: 2 };
+    const joinedFuture = { ...upNext[0], id: "evt-joined", title: "Tuesday Futsal", location: "Central Park", dateTime: future(2), sport: "football-5v5", maxPlayers: 12, playerCount: 7 };
+    const adminFuture = { id: "evt-admin", title: "Admin Future", location: "Admin Court", dateTime: future(3), timezone: "UTC", sport: "basketball", maxPlayers: 10, playerCount: 1 };
+    const cancelledFuture = { ...ownedFuture, id: "evt-cancelled", title: "Cancelled Future", location: "Cancelled Venue", dateTime: future(0.5), currentGameStatus: "cancelled" };
+    const pastOwned = { ...ownedFuture, id: "evt-past", title: "Past Owned", location: "Old Venue", dateTime: future(-5) };
+    const followedOnly = { ...ownedFuture, id: "evt-followed", title: "Followed Only", location: "Followed Court", dateTime: future(0.5) };
+    buildFetch(
+      { ...homePayload, upNext: [joinedFuture, ownedFuture], suggestAddGames: true },
+      { playerHome: true },
+      { ...gamesPayload, owned: [cancelledFuture, pastOwned, ownedFuture], admin: [adminFuture], followed: [followedOnly] },
+    );
+    renderWithTheme(<HomePage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Your groups")).toBeInTheDocument();
+    });
+    const shelf = screen.getByTestId("groups-shelf");
+    expect(screen.queryByText("Add your other games")).not.toBeInTheDocument();
+    expect(screen.queryByText("Up next")).not.toBeInTheDocument();
+    expect(within(shelf).queryByText("Past Owned")).not.toBeInTheDocument();
+    expect(within(shelf).queryByText("Followed Only")).not.toBeInTheDocument();
+    expect(within(shelf).queryByText("Cancelled Future")).not.toBeInTheDocument();
+    expect(within(shelf).getAllByTestId(/^group-card-/).map((card) => card.getAttribute("data-testid"))).toEqual([
+      "group-card-evt-owned", "group-card-evt-joined", "group-card-evt-admin",
+    ]);
+    expect(within(within(shelf).getByTestId("group-card-evt-owned")).getByRole("link", { name: "Open game" })).toHaveAttribute("href", "/events/evt-owned");
+    expect(within(within(shelf).getByTestId("group-card-evt-owned")).getByText("My Games")).toBeInTheDocument();
+    expect(within(within(shelf).getByTestId("group-card-evt-joined")).getByText("You're in")).toBeInTheDocument();
+    expect(within(within(shelf).getByTestId("group-card-evt-admin")).getByText("Games I Admin")).toBeInTheDocument();
+    expect(within(shelf).getAllByText("Owned Future")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
+    expect(screen.getByText("Same setup, different crew. We pre-filled what we know — change anything.")).toBeVisible();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(8);
+    expect(within(dialog).getByLabelText(/Location/i)).toHaveValue("Owned Venue");
+    expect(within(dialog).getAllByText(/Padel/).length).toBeGreaterThan(0);
+  });
+
+  it("does not claim a prefill when the player has no groups", async () => {
+    const emptyGames = { ...gamesPayload, owned: [], admin: [], followed: [] };
+    buildFetch({ upNext: [], discover: [], actions: [], suggestAddGames: false }, { playerHome: true }, emptyGames);
+    renderWithTheme(<HomePage />);
+
+    await waitFor(() => expect(screen.getByText("Your groups")).toBeInTheDocument());
+    expect(screen.queryByText("No upcoming games yet.")).not.toBeInTheDocument();
+    expect(screen.getByText("Manage my games")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(screen.queryByText("Same setup, different crew. We pre-filled what we know — change anything.")).not.toBeInTheDocument();
+  });
+
+  it("pre-fills from a joined-only upcoming group and shows Live now", async () => {
+    const joined = {
+      ...upNext[0],
+      id: "evt-joined-only",
+      title: "Joined Crew",
+      location: "Joined Venue",
+      dateTime: new Date(now + 2 * DAY).toISOString(),
+      sport: "padel",
+      maxPlayers: 6,
+      status: "in_progress",
+      relation: "player" as const,
+    };
+    buildFetch(
+      { ...homePayload, upNext: [joined], discover: [], actions: [], suggestAddGames: false },
+      { playerHome: true },
+      { ...gamesPayload, owned: [], admin: [], followed: [] },
+    );
+    renderWithTheme(<HomePage />);
+
+    await waitFor(() => expect(screen.getByTestId("group-card-evt-joined-only")).toBeInTheDocument());
+    const card = screen.getByTestId("group-card-evt-joined-only");
+    expect(within(card).getByText("You're in")).toBeInTheDocument();
+    expect(within(card).getByText("Live now")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
+    expect(screen.getByText("Same setup, different crew. We pre-filled what we know — change anything.")).toBeVisible();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(6);
+    expect(within(dialog).getByLabelText(/Location/i)).toHaveValue("Joined Venue");
+    expect(within(dialog).getAllByText(/Padel/).length).toBeGreaterThan(0);
+  });
+
+  it("does not label declined RSVPs or pending invites as You're in", async () => {
+    const declined = { ...upNext[0], id: "evt-declined", title: "Declined Crew", relation: "player" as const, playerState: "out" as const };
+    const pending = { ...upNext[1], id: "evt-pending", title: "Pending Crew", relation: "player" as const, playerState: "pending" as const };
+    buildFetch({ ...homePayload, upNext: [declined, pending], discover: [], actions: [], suggestAddGames: false }, { playerHome: true }, { ...gamesPayload, owned: [], admin: [], followed: [] });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => expect(screen.getByTestId("group-card-evt-declined")).toBeInTheDocument());
+    expect(within(screen.getByTestId("group-card-evt-declined")).getByText("You're out")).toBeInTheDocument();
+    expect(within(screen.getByTestId("group-card-evt-declined")).queryByText("You're in")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("group-card-evt-pending")).getByText("Invite pending")).toBeInTheDocument();
+    expect(within(screen.getByTestId("group-card-evt-pending")).queryByText("You're in")).not.toBeInTheDocument();
+  });
+
+  it("drops an owned group and changes the prefill source once the game has ended", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    try {
+      const first = { ...upNext[0], id: "evt-first", title: "First Crew", location: "First Venue", dateTime: new Date(now + DAY).toISOString(), sport: "padel", maxPlayers: 6 };
+      const second = { ...upNext[1], id: "evt-second", title: "Second Crew", location: "Second Venue", dateTime: new Date(now + 2 * DAY).toISOString(), sport: "football-5v5", maxPlayers: 10 };
+      buildFetch({ ...homePayload, upNext: [first, second], discover: [], actions: [], suggestAddGames: false }, { playerHome: true }, { ...gamesPayload, owned: [], admin: [], followed: [] });
+      renderWithTheme(<HomePage />);
+      await waitFor(() => expect(screen.getByTestId("group-card-evt-first")).toBeInTheDocument());
+      expect(within(screen.getByTestId("group-card-evt-first")).getByRole("link", { name: "Open game" })).toHaveAttribute("href", "/events/evt-first");
+
+      vi.setSystemTime(now + 1.5 * DAY);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor(() => expect(screen.queryByTestId("group-card-evt-first")).not.toBeInTheDocument());
+      expect(screen.getByTestId("group-card-evt-second")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Start their sheet" }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(10);
+      expect(within(dialog).getByLabelText(/Location/i)).toHaveValue("Second Venue");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps normal Create a Game blank when playerHome is on", async () => {
+    const nearest = { ...upNext[0], id: "evt-nearest", title: "Nearest Crew", location: "Nearest Venue", dateTime: new Date(now + DAY).toISOString(), sport: "padel", maxPlayers: 6 };
+    buildFetch({ ...homePayload, upNext: [nearest], discover: [], actions: [], suggestAddGames: false }, { playerHome: true }, { ...gamesPayload, owned: [], admin: [], followed: [] });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => expect(screen.getByTestId("group-card-evt-nearest")).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole("button", { name: "Create a Game" })[0]);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("Same setup, different crew. We pre-filled what we know — change anything.")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(10);
+    expect(within(dialog).getByLabelText(/Location/i)).toHaveValue("");
+    expect(within(dialog).getAllByText(/Football 5v5/).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the empty-state Create CTA blank when playerHome is off", async () => {
+    buildFetch({ upNext: [], discover: [], actions: [] });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => expect(screen.getByText("No upcoming games yet.")).toBeInTheDocument());
+    const createButtons = screen.getAllByRole("button", { name: "Create a Game" });
+    fireEvent.click(createButtons[createButtons.length - 1]);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("Same setup, different crew. We pre-filled what we know — change anything.")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("spinbutton", { name: "Max players" })).toHaveValue(10);
+    expect(within(dialog).getByLabelText(/Location/i)).toHaveValue("");
+  });
+
+  it("uses the upNext relation when the paginated owned list omits the event", async () => {
+    const ownedBeyondPage = {
+      ...upNext[1],
+      id: "evt-owned-beyond",
+      title: "Owned Beyond Page",
+      dateTime: new Date(now + DAY).toISOString(),
+      relation: "organizer" as const,
+    };
+    buildFetch(
+      { ...homePayload, upNext: [ownedBeyondPage], discover: [], actions: [], suggestAddGames: false },
+      { playerHome: true },
+      { ...gamesPayload, owned: [], admin: [], followed: [] },
+    );
+    renderWithTheme(<HomePage />);
+    await waitFor(() => expect(screen.getByTestId("group-card-evt-owned-beyond")).toBeInTheDocument());
+    const card = screen.getByTestId("group-card-evt-owned-beyond");
+    expect(within(card).getByText("My Games")).toBeInTheDocument();
+    expect(within(card).queryByText("You're in")).not.toBeInTheDocument();
   });
 });

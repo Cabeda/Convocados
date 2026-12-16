@@ -122,9 +122,37 @@ describe("GET /api/me/home", () => {
     await prisma.eventAdmin.create({ data: { eventId: admin.id, userId: user.id } });
     const res = await GET(ctx());
     const body = await res.json();
-    const titles = body.upNext.map((g: { title: string }) => g.title);
-    expect(titles).toContain("Playing");
-    expect(titles).toContain("Adminning");
+    const byTitle = new Map(body.upNext.map((g: { title: string; relation: string }) => [g.title, g]));
+    expect(byTitle.get("Playing")).toMatchObject({ relation: "player" });
+    expect(byTitle.get("Adminning")).toMatchObject({ relation: "admin" });
+  });
+
+  it("reports declined RSVP and pending invitation player state", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const declined = await seedEvent({ title: "Declined", status: "upcoming" });
+    const declinedGame = await prisma.game.findFirstOrThrow({ where: { eventId: declined.id } });
+    const declinedPlayer = await prisma.eventPlayer.create({ data: { eventId: declined.id, name: "Home User", userId: user.id } });
+    await prisma.rsvp.create({ data: { eventPlayerId: declinedPlayer.id, gameId: declinedGame.id, status: "no", respondedAt: new Date() } });
+
+    const pending = await seedEvent({ title: "Pending", status: "upcoming" });
+    const pendingGame = await prisma.game.findFirstOrThrow({ where: { eventId: pending.id } });
+    const pendingPlayer = await prisma.eventPlayer.create({ data: { eventId: pending.id, name: "Home User", userId: user.id } });
+    await prisma.gameParticipant.create({ data: { gameId: pendingGame.id, eventPlayerId: pendingPlayer.id, status: "pending" } });
+
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext.find((g: { title: string }) => g.title === "Declined")).toMatchObject({ relation: "player", playerState: "out" });
+    expect(body.upNext.find((g: { title: string }) => g.title === "Pending")).toMatchObject({ relation: "player", playerState: "pending" });
+  });
+
+  it("returns organizer relation for owned upcoming events", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    await seedEvent({ title: "My Owned", ownerId: user.id });
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext.find((g: { title: string }) => g.title === "My Owned")).toMatchObject({ relation: "organizer" });
   });
 
   it("excludes past events and events the user is not involved in", async () => {

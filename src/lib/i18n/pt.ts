@@ -2062,6 +2062,13 @@ statsGoals: "Golos",
   paAskNobody: "Pede a quem organiza para marcar o próximo.",
   paNowEvery: "Agora repete todas as semanas · {day}",
   paFailed: "Não foi possível torná-lo semanal. Tenta outra vez.",
+  yourGroups: "Os teus grupos",
+  anotherGroup: "Outro grupo",
+  anotherGroupBody: "Jogas com outra equipa? Cria a ficha deles — pré-preenchemos o que sabemos.",
+  startTheirSheet: "Criar a ficha deles",
+  prefilledSheetHint: "Mesmo formato, outra equipa. Pré-preenchemos o que sabemos — muda o que quiseres.",
+  groupYoureIn: "Estás dentro",
+  groupInvitePending: "Convite pendente",
   skipToContent: "Saltar para o conteúdo",
 };
 
