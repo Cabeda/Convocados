@@ -1213,6 +1213,70 @@ exit 0
     }
   });
 
+  it("executes the publish success path for bundle, body-only and refused-branch cases", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const runText = String(step.run);
+    const slice = runText.slice(runText.indexOf('case "$BRANCH" in'));
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-publish-success-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(caseDir, "calls");
+      const handoff = path.join(caseDir, ".factory-handoff");
+      mkdirSync(handoff, { recursive: true });
+      const scriptDir = path.join(caseDir, "scripts/factory");
+      mkdirSync(scriptDir, { recursive: true });
+      writeFileSync(path.join(scriptDir, "retire-stray-round-prs.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "git"), `#!/bin/sh
+printf '%s\\n' "git $*" >> "$CALLS"
+case "$1" in
+  fetch) exit 0 ;;
+  rev-list) echo "$AHEAD_COUNT" ;;
+  push) exit 0 ;;
+  *) exit 0 ;;
+esac
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"node $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
+      const execute = (branch: string, ahead: string, files: string[]) => {
+        rmSync(handoff, { recursive: true, force: true });
+        mkdirSync(handoff, { recursive: true });
+        writeFileSync(path.join(handoff, "reply.md"), "round reply\n");
+        for (const file of files) writeFileSync(path.join(handoff, file), "x\n");
+        writeFileSync(log, "");
+        const output = path.join(caseDir, `out-${branch.replaceAll("/", "-")}-${ahead}-${files.join("-")}`);
+        writeFileSync(output, "");
+        const result = spawnSync("bash", ["-euc", `set -euo pipefail\n${slice}`], {
+          cwd: caseDir, encoding: "utf8",
+          env: {
+            ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, BRANCH: branch,
+            HANDOFF_DIR: ".factory-handoff", PR: "11", GITHUB_REPO: "owner/repo", GITHUB_REPOSITORY: "owner/repo",
+            GITHUB_OUTPUT: output, AHEAD_COUNT: ahead,
+          },
+        });
+        return { result, calls: readFileSync(log, "utf8"), output: readFileSync(output, "utf8") };
+      };
+      const ahead = execute("factory/7-fix", "1", ["round.bundle", "validated", "pr-body.md"]);
+      expect(ahead.result.status, ahead.result.stderr).toBe(0);
+      expect(ahead.output).toBe("");
+      expect(ahead.calls).toContain("git push origin factory/7-fix");
+      expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).toContain("Pushed factory/7-fix.");
+      const equal = execute("factory/7-fix", "0", ["round.bundle"]);
+      expect(equal.result.status, equal.result.stderr).toBe(0);
+      expect(equal.calls).not.toContain("git push origin");
+      const bodyOnly = execute("factory/7-fix", "0", ["validated", "pr-body.md"]);
+      expect(bodyOnly.result.status, bodyOnly.result.stderr).toBe(0);
+      expect(bodyOnly.output).toBe("recheck=true\n");
+      expect(bodyOnly.calls).not.toContain("git push origin");
+      const refused = execute("main", "1", ["round.bundle"]);
+      expect(refused.result.status).toBe(1);
+      expect(refused.calls).not.toContain("git push origin");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects bodies missing any required section", () => {
     for (const section of ["Summary", "Evidence", "Merge Danger"]) {
       writeFileSync(path.join(dir, "pr-body.md"), body().replace(`## ${section}`, "## Other"));

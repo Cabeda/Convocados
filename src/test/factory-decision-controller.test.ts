@@ -97,8 +97,9 @@ if (args.includes('DELETE')) {
     if (!prIssue?.pull_request) { process.stderr.write('HTTP 404 not a pull request\\n'); process.exit(1); }
     result = { head: { sha: 'a'.repeat(40) }, base: { ref: 'main' }, mergeable: 'MERGEABLE' };
   } else if (endpoint.includes('issues?')) {
+    if (!endpoint.includes('state=open')) { process.stderr.write('400 missing state=open\\n'); process.exit(1); }
     const label = decodeURIComponent(endpoint.match(/labels=([^&]+)/)[1]);
-    result = state.issues.filter(issue => issue.labels.some(item => item.name === label));
+    result = state.issues.filter(issue => issue.state === 'open' && issue.labels.some(item => item.name === label));
   } else if (endpoint.includes('/comments?')) result = state.comments[number];
   else if (endpoint.includes('/events?')) result = ${JSON.stringify(events)};
   else {
@@ -1356,6 +1357,22 @@ describe("owner decision controller CLI", () => {
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "factory:resume-pending"]);
     } finally { f.cleanup(); }
+  });
+
+  it("does not retry without a labeled hold event and keeps attempts clamped at zero", () => {
+    const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"], presetEvents: [],
+    });
+    try {
+      f.run("7");
+      expect(f.state().comments["7"].some(c => c.body.includes("technical-retry:undefined"))).toBe(false);
+      expect(f.state().comments["7"].some(c => c.body.includes("Retrying technical failure"))).toBe(false);
+    } finally { f.cleanup(); }
+    const refunds = netAttempts([
+      { body: "<!-- factory:attempt-refund -->", author: { login: "convocarados-factory[bot]" } },
+      { body: "<!-- factory:attempt-refund -->", author: { login: "convocarados-factory[bot]" } },
+    ], loadConfig().owner, "factory: attempt");
+    expect(refunds).toBe(0);
   });
 
   it("refuses --complete without a target before any mutation", () => {

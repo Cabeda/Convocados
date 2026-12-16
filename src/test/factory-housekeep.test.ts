@@ -70,6 +70,7 @@ describe("housekeeping rules", () => {
 
   it("updates only agent Changes that are merely behind", () => {
     expect(behindBase(change({ mergeStateStatus: "BEHIND" }))).toBe(true);
+    expect(behindBase(change({ mergeStateStatus: "BEHIND", headRefName: "opencode/fix-x" }))).toBe(true);
     expect(behindBase(change({ mergeStateStatus: "BEHIND", headRefName: "human/topic" }))).toBe(false);
     expect(behindBase(change({ mergeStateStatus: "DIRTY" }))).toBe(false);
   });
@@ -163,6 +164,25 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       const spent = run(5);
       expect(spent).toContain("--add-label");
       expect(spent).toContain("needs-human");
+      {
+        const commentAt = spent.indexOf('"pr","comment"');
+        const labelAt = spent.indexOf("--add-label");
+        expect(commentAt, "needs-human explanation posts").toBeGreaterThan(-1);
+        expect(labelAt, "label edit precedes the explanation comment").toBeGreaterThan(-1);
+        expect(labelAt).toBeLessThan(commentAt);
+      }
+      {
+        writeFileSync(log, "");
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: "5",
+            FAIL_PR_MUTATION: "1", GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+          },
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("needs-human #10");
+      }
       expect(run(5, { MERGE_STATE: "DIRTY", REVIEW_DECISION: "REVIEW_REQUIRED" })).toContain("--add-label");
 
       const refs = JSON.stringify([[{ ref: "refs/heads/factory/10-thing" }]]);
