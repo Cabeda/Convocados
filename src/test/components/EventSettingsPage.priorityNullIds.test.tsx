@@ -78,6 +78,7 @@ function routeFetch(calls: FetchCall[]) {
     if (href.includes("/priority")) return Response.json(priorityPayload);
     if (href.endsWith("/api/events/evt-1")) return Response.json(baseEvent);
     if (href.includes("/access/invites")) return Response.json([]);
+    if (href.includes("/access/bans")) return Response.json([]);
     if (href.includes("/admins")) return Response.json([]);
     if (href.includes("/access")) return Response.json({ hasPassword: false });
     return Response.json([]);

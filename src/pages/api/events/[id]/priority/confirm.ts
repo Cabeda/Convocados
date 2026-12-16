@@ -6,6 +6,7 @@ import { confirmSpot } from "../../../../../lib/priority.server";
 import { grantActiveSpot } from "../../../../../lib/game.server";
 import { upsertEventPlayerForRoster } from "../../../../../lib/rosterCore.server";
 import { finishRosterAdd } from "../../../../../lib/teamFormation.server";
+import { isBannedFromEvent } from "../../../../../lib/eventAuthz.server";
 
 /** POST — player confirms their priority spot */
 export const POST: APIRoute = async ({ params, request }) => {
@@ -20,6 +21,10 @@ export const POST: APIRoute = async ({ params, request }) => {
     select: { id: true, dateTime: true, currentGameId: true, maxPlayers: true },
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  if (await isBannedFromEvent(event.id, session.user.id)) {
+    return Response.json({ error: "This account is banned from this event.", code: "EVENT_BANNED" }, { status: 403 });
+  }
 
   const result = await confirmSpot(event.id, session.user.id, event.dateTime);
   if (!result) return Response.json({ error: "No pending confirmation found." }, { status: 404 });

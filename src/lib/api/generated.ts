@@ -491,6 +491,28 @@ export interface ApiOperations {
       userId: string;
     };
   };
+  "GET /api/events/{id}/access/bans": {
+    params: {
+      id: string;
+    };
+  };
+  "POST /api/events/{id}/access/bans": {
+    params: {
+      id: string;
+    };
+    body: {
+      email?: string;
+      userId?: string;
+    };
+  };
+  "DELETE /api/events/{id}/access/bans": {
+    params: {
+      id: string;
+    };
+    body: {
+      userId: string;
+    };
+  };
   "POST /api/events/{id}/access/verify": {
     params: {
       id: string;

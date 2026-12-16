@@ -909,6 +909,28 @@ export const openApiSpec = {
         responses: { "200": { description: "Invite removed" }, ...errorResponses },
       },
     },
+    "/api/events/{id}/access/bans": {
+      get: {
+        summary: "List users banned from the event by its owner",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        responses: { "200": { description: "Bans" }, ...errorResponses },
+      },
+      post: {
+        summary: "Ban a user from the event by email or user ID (owner only; also removes them from the roster)",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { email: { type: "string" }, userId: { type: "string" } } } } } },
+        responses: { "201": { description: "User banned" }, ...errorResponses },
+      },
+      delete: {
+        summary: "Lift a user's ban from the event (owner only)",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["userId"], properties: { userId: { type: "string" } } } } } },
+        responses: { "200": { description: "Ban removed" }, ...errorResponses },
+      },
+    },
     "/api/events/{id}/access/verify": {
       post: {
         summary: "Verify event password",

@@ -367,6 +367,24 @@ export async function applyRosterChange(input: ApplyRosterChangeInput): Promise<
     }
   }
 
+  // Owner ban: a banned account cannot (re)join this Event in any guise —
+  // self-join, added by email/userId, auto-linked by name, or a banned
+  // signed-in actor adding a roster row. The owner can never be a ban
+  // subject (the bans route rejects banning the owner), so an owner's add
+  // of someone else is only blocked when that someone is banned.
+  const banSubjects = [...new Set(
+    [linkedUserId, resolvedUser?.id, session?.user?.id].filter((id): id is string => !!id),
+  )];
+  if (banSubjects.length > 0) {
+    const banned = await prisma.eventBan.findFirst({
+      where: { eventId, userId: { in: banSubjects } },
+      select: { id: true },
+    });
+    if (banned) {
+      return { status: 403, body: { error: "This account is banned from this event.", code: "EVENT_BANNED" } };
+    }
+  }
+
   let pendingSelfInviteEventPlayerId: string | null = null;
   if (linkToAccount === true && session?.user?.id && event.currentGameId) {
     const pendingSelfInvites = await prisma.playerInvite.findMany({
