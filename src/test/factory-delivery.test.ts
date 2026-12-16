@@ -252,6 +252,7 @@ if (args.includes("--paginate")) {
           { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
           { id: 43, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "visitor" } },
           { id: 44, body: "unrelated", user: { login: "github-actions[bot]" } },
+          { id: 45, body: "quoted <!-- factory:issue-attempt:7:99:1 --> in a longer comment", user: { login: "github-actions[bot]" } },
         ],
       ]);
       expect(multipage.status, multipage.stderr).toBe(0);
@@ -261,6 +262,7 @@ if (args.includes("--paginate")) {
       expect(calls).toContain('["api","--method","DELETE","repos/owner/repo/issues/comments/42"]');
       expect(calls).not.toContain("comments/43");
       expect(calls).not.toContain("comments/44");
+      expect(calls, "only the exact reservation marker is deleted, not a bot comment quoting it").not.toContain("comments/45");
       expect(calls).toContain("factory:attempt-refund");
 
       // No matching marker is a loud failure: never report a refund without

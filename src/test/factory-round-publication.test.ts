@@ -123,6 +123,24 @@ describe("repair publication follows validated work", () => {
     const run2 = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: body(), headRefOid: target.head }));
     expect(() => repairBody(dir, target, run2, true)).toThrow();
   });
+  it("preserves cross-repo closing references and normalises only same-repo qualification", () => {
+    const sections = "## Summary\nSlice\n## Evidence\nOutput\n## Merge Danger\nTwo-way\n";
+    const ownQualified = `${sections}Closes ${target.repository}#7\n`;
+    const bare = `${sections}Closes #7\n`;
+    writeFileSync(path.join(dir, "pr-body.md"), bare);
+    const crossRepo = (_command: string, _args: string[]) =>
+      JSON.stringify({ body: `${sections}Closes other/repo#7\n`, headRefOid: target.head });
+    expect(() => repairBody(dir, target, crossRepo, true),
+      "dropping a cross-repo closing reference must throw").toThrow();
+    writeFileSync(path.join(dir, "pr-body.md"), `${sections}Closes other/repo#7\n`);
+    expect(() => repairBody(dir, target, crossRepo, true)).not.toThrow();
+    writeFileSync(path.join(dir, "pr-body.md"), ownQualified);
+    const bareBody = (_command: string, _args: string[]) => JSON.stringify({ body: bare, headRefOid: target.head });
+    expect(() => repairBody(dir, target, bareBody, true),
+      "same-repo qualified #N normalises to bare #N").not.toThrow();
+    writeFileSync(path.join(dir, "pr-body.md"), bare);
+    expect(() => repairBody(dir, target, bareBody, true)).not.toThrow();
+  });
   const parkCase = (options: {
     labels?: string[]; failView?: boolean; viewFailures?: number; hangView?: boolean; failList?: boolean; failEditOnce?: boolean; listFailures?: number; failCreateOnceLanded?: boolean;
     failWaiting?: boolean; failComment?: boolean; failCreateAlways?: boolean; failEditAlways?: boolean; expectFailure?: boolean;

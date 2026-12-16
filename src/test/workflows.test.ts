@@ -1975,17 +1975,52 @@ describe("repair is a round of the fix loop, not a workflow of its own", () => {
 
   it("every needs.<job>.outputs.<name> reference resolves to a declared job output", () => {
     let references = 0;
+    let outputSteps = 0;
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
-      const doc = parse(raw) as { jobs?: Record<string, { outputs?: Record<string, string> }> };
+      const doc = parse(raw) as {
+        jobs?: Record<string, { outputs?: Record<string, string>; steps?: Array<{ id?: string }> }>;
+      };
       for (const match of raw.matchAll(/needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)/g)) {
         references += 1;
         const [, jobName, output] = match;
         const declared = doc.jobs?.[jobName]?.outputs?.[output];
         expect(declared, `${file}: needs.${jobName}.outputs.${output} must be declared`).toBeDefined();
       }
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const stepIds = new Set((job.steps ?? []).flatMap(step => step.id ? [step.id] : []));
+        for (const [outputName, expr] of Object.entries(job.outputs ?? {})) {
+          expect(typeof expr, `${file}: ${jobName}.outputs.${outputName} must be a step expression`).toBe("string");
+          for (const match of String(expr).matchAll(/steps\.([A-Za-z0-9_-]+)\.(?:outputs|outcome)/g)) {
+            outputSteps += 1;
+            expect(stepIds.has(match[1]),
+              `${file}: ${jobName}.outputs.${outputName} references missing step id ${match[1]}`).toBe(true);
+          }
+        }
+      }
     }
     expect(references, "the output scan matched the expected population").toBeGreaterThan(20);
+    expect(outputSteps, "every job output resolves to a real step").toBeGreaterThan(10);
+  });
+
+  it("pins the reviewer expected and ledger outputs to their source steps", () => {
+    const reviewer = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
+      jobs?: Record<string, { outputs?: Record<string, string> }>;
+    };
+    expect(reviewer.jobs?.reviewer?.outputs, "reviewer publishes the expected head").toEqual({
+      expected: "${{ steps.current.outputs.expected }}",
+    });
+    const loop = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      jobs?: Record<string, { outputs?: Record<string, string> }>;
+    };
+    expect(loop.jobs?.ledger?.outputs, "ledger outputs come from resolve, snapshot and budget").toEqual({
+      pr: "${{ steps.resolve.outputs.pr }}",
+      branch: "${{ steps.resolve.outputs.branch }}",
+      role: "${{ steps.resolve.outputs.role }}",
+      state: "${{ steps.snapshot.outputs.state }}",
+      run: "${{ steps.budget.outputs.run }}",
+      reason: "${{ steps.resolve.outputs.reason }}",
+    });
   });
 });
 
