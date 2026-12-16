@@ -2073,6 +2073,29 @@ export const openApiSpec = {
         responses: { "200": { description: "Up next + Discover" }, "401": { description: "Unauthorized" } },
       },
     },
+    "/api/me/lab-features": {
+      get: {
+        summary: "List per-user lab feature preferences and their effective state",
+        tags: ["Users"],
+        responses: { "200": { description: "Lab feature flags" }, ...errorResponses },
+      },
+      put: {
+        summary: "Toggle a lab feature for the signed-in user",
+        tags: ["Users"],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: {
+            type: "object",
+            required: ["name", "enabled"],
+            properties: {
+              name: { type: "string", enum: ["playerHome"] },
+              enabled: { type: "boolean" },
+            },
+          } } },
+        },
+        responses: { "200": { description: "Lab feature flag updated" }, ...errorResponses },
+      },
+    },
     "/api/me/follows": {
       post: {
         summary: "Unfollow an event for the current user",

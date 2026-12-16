@@ -9,6 +9,13 @@ export interface FeatureFlagInfo {
   updatedBy: string | null;
 }
 
+export interface LabFeatureFlagInfo {
+  name: FeatureFlag;
+  enabled: boolean;
+  userEnabled: boolean;
+  globalEnabled: boolean;
+}
+
 export function isFeatureFlagName(value: unknown): value is FeatureFlag {
   return typeof value === "string" && (FEATURE_FLAG_NAMES as readonly string[]).includes(value);
 }

@@ -62,6 +62,7 @@ model User {
   crewProposalInvitesSent  CrewProposalInvite[] @relation("CrewProposalInviteSender")
   claimedCrewProposalInvites CrewProposalInvite[] @relation("CrewProposalInviteClaimer")
   standingTeamMemberships StandingTeamMember[]
+  featureFlags            UserFeatureFlag[]
 }
 
 model Session {
@@ -1008,6 +1009,17 @@ model FeatureFlag {
   enabled   Boolean  @default(false)
   updatedBy String?
   updatedAt DateTime @updatedAt
+}
+
+model UserFeatureFlag {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, name])
+  @@index([userId])
 }
 
 // ── Event activity log ────────────────────────────────────────────────────────

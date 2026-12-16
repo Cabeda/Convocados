@@ -1261,6 +1261,13 @@ export interface ApiOperations {
     };
   };
   "GET /api/me/home": Record<string, never>;
+  "GET /api/me/lab-features": Record<string, never>;
+  "PUT /api/me/lab-features": {
+    body: {
+      name: "playerHome";
+      enabled: boolean;
+    };
+  };
   "POST /api/me/follows": {
     body: {
       eventId: string;

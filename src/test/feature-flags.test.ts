@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { GET as getFeatureFlags } from "~/pages/api/feature-flags";
 import { isFeatureFlagName, resolveFeatureFlags } from "~/lib/featureFlags";
-import { getFeatureFlags as readFeatureFlags, listFeatureFlags, setFeatureFlag } from "~/lib/featureFlags.server";
+import { getFeatureFlags as readFeatureFlags, listFeatureFlags, setFeatureFlag, setUserLabFeature } from "~/lib/featureFlags.server";
 
 beforeEach(async () => {
+  await prisma.userFeatureFlag.deleteMany();
   await prisma.featureFlag.deleteMany();
+  await prisma.user.deleteMany({ where: { id: "flags-lab-user" } });
 });
 
 describe("feature flags", () => {
@@ -30,6 +32,25 @@ describe("feature flags", () => {
     await prisma.featureFlag.create({ data: { name: "playerHome", enabled: true, updatedBy: "admin-1" } });
     const enabled = await getFeatureFlags({} as never);
     await expect(enabled.json()).resolves.toEqual({ flags: { playerHome: true } });
+  });
+
+  it("lets one user opt in without changing the global state", async () => {
+    await prisma.user.create({
+      data: { id: "flags-lab-user", name: "Lab User", email: "flags-lab@test.com", emailVerified: true },
+    });
+    await setUserLabFeature("flags-lab-user", "playerHome", true);
+    expect(await readFeatureFlags("flags-lab-user")).toEqual({ playerHome: true });
+    expect(await readFeatureFlags()).toEqual({ playerHome: false });
+    expect(await readFeatureFlags("someone-else")).toEqual({ playerHome: false });
+  });
+
+  it("keeps a flag on when an admin enables it globally", async () => {
+    await prisma.user.create({
+      data: { id: "flags-lab-user", name: "Lab User", email: "flags-lab@test.com", emailVerified: true },
+    });
+    await setFeatureFlag("playerHome", true, "admin-1");
+    await setUserLabFeature("flags-lab-user", "playerHome", false);
+    expect(await readFeatureFlags("flags-lab-user")).toEqual({ playerHome: true });
   });
 
   it("lists and toggles flags with audit metadata", async () => {
