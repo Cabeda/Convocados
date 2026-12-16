@@ -1672,6 +1672,18 @@ statsGoals: "Goals",
   landingOpenSource: "Open source · Free forever",
   supportUs: "Support us",
 
+  // Landing fairness demo (#2380)
+  landingDemoTitle: "Try it: are your teams fair?",
+  landingDemoIntro: "Pick 10 names and their skill, tap once. We compare a random split with a balanced one, priced with the same ratings.",
+  landingDemoNameLabel: "Name of player {n}",
+  landingDemoSkillLabel: "Skill of {name}",
+  landingDemoSkill: "Skill {skill}",
+  landingDemoTap: "Show the fair teams",
+  landingDemoRandomDelta: "Random split Δ {delta} pts",
+  landingDemoBalancedDelta: "Balanced split Δ {delta} pts",
+  landingDemoDeltaNote: "Δ is the distance from a 50% win chance. Random averages all 126 possible 5v5 splits; balanced is the draw Convocados makes.",
+  landingDemoNeedNames: "Give all 10 players different names, then tap once.",
+
   // Play Store listing
   landingBetaButton: "Get the Android app",
   betaBannerTitle: "Convocados on Google Play",

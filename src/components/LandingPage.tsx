@@ -12,6 +12,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import CreateEventForm from "./CreateEventForm";
 import AppsSection from "./AppsSection";
+import LandingFairnessDemo from "./LandingFairnessDemo";
 import { useT } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
 
@@ -141,6 +142,9 @@ export default function LandingPage() {
         }}>
           <CreateEventForm bare />
         </Box>
+      </Box>
+      <Box sx={{ maxWidth: 1200, mx: "auto", width: "100%", px: isMobile ? 2 : 4, pb: 3 }}>
+        <LandingFairnessDemo />
       </Box>
       <AppsSection />
     </Stack>

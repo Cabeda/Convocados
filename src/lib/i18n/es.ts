@@ -1617,6 +1617,18 @@ statsGoals: "Goles",
   landingOpenSource: "Open source · Gratis para siempre",
   supportUs: "Apóyanos",
 
+  // Landing fairness demo (#2380)
+  landingDemoTitle: "Pruébalo: ¿son justos tus equipos?",
+  landingDemoIntro: "Elige 10 nombres y su nivel, toca una vez. Comparamos un reparto aleatorio con uno equilibrado usando las mismas puntuaciones.",
+  landingDemoNameLabel: "Nombre del jugador {n}",
+  landingDemoSkillLabel: "Nivel de {name}",
+  landingDemoSkill: "Nivel {skill}",
+  landingDemoTap: "Mostrar los equipos justos",
+  landingDemoRandomDelta: "Reparto aleatorio Δ {delta} pts",
+  landingDemoBalancedDelta: "Reparto equilibrado Δ {delta} pts",
+  landingDemoDeltaNote: "Δ es la distancia a un 50 % de probabilidad de victoria. El aleatorio promedia los 126 repartos 5 contra 5 posibles; el equilibrado es el sorteo que hace Convocados.",
+  landingDemoNeedNames: "Pon 10 nombres distintos a todos los jugadores y toca una vez.",
+
   // Play Store listing
   landingBetaButton: "Consigue la app Android",
   betaBannerTitle: "Convocados en Google Play",

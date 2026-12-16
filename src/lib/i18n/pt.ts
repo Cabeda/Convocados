@@ -1665,6 +1665,18 @@ statsGoals: "Golos",
   landingOpenSource: "Open source · Grátis para sempre",
   supportUs: "Apoia-nos",
 
+  // Landing fairness demo (#2380)
+  landingDemoTitle: "Experimenta: as tuas equipas são justas?",
+  landingDemoIntro: "Escolhe 10 nomes e o nível deles, toca uma vez. Comparamos uma divisão aleatória com uma equilibrada usando as mesmas classificações.",
+  landingDemoNameLabel: "Nome do jogador {n}",
+  landingDemoSkillLabel: "Nível de {name}",
+  landingDemoSkill: "Nível {skill}",
+  landingDemoTap: "Mostrar equipas justas",
+  landingDemoRandomDelta: "Divisão aleatória Δ {delta} pts",
+  landingDemoBalancedDelta: "Divisão equilibrada Δ {delta} pts",
+  landingDemoDeltaNote: "Δ é a distância de uma probabilidade de vitória de 50%. A divisão aleatória é a média das 126 divisões 5 contra 5 possíveis; a equilibrada é o sorteio que o Convocados faz.",
+  landingDemoNeedNames: "Dá 10 nomes diferentes a todos os jogadores e toca uma vez.",
+
   // Play Store listing
   landingBetaButton: "Obter a app Android",
   betaBannerTitle: "Convocados na Google Play",

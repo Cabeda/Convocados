@@ -92,6 +92,10 @@ teams:
   capabilities:
     randomize: { web: true, android: true, wearos: false }
     balanced-randomize: { web: true, android: true, wearos: false }
+    # Landing fairness demo (#2380): web ships the interactive demo on `/`. Android has the
+    # pure FairnessDemoLogic port and its tests; the login-screen UI is pending Roborazzi
+    # golden re-recording (LoginContent is deliberately untouched in that change).
+    landing-fairness-demo: { web: true, android: false, wearos: false }
     manual-drag-assign: { web: true, android: true, wearos: false }
     view-teams: { web: true, android: true, wearos: true }
     field-view: { web: true, android: true, wearos: false }

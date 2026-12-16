@@ -1617,6 +1617,18 @@ statsGoals: "Tore",
   landingOpenSource: "Open Source · Für immer kostenlos",
   supportUs: "Unterstütze uns",
 
+  // Landing fairness demo (#2380)
+  landingDemoTitle: "Probier es aus: Sind deine Teams fair?",
+  landingDemoIntro: "Wähle 10 Namen und ihre Stärke und tippe einmal. Wir vergleichen einen zufälligen Split mit einem ausgeglichenen, mit denselben Bewertungen.",
+  landingDemoNameLabel: "Name von Spieler {n}",
+  landingDemoSkillLabel: "Stärke von {name}",
+  landingDemoSkill: "Stärke {skill}",
+  landingDemoTap: "Faire Teams anzeigen",
+  landingDemoRandomDelta: "Zufälliger Split Δ {delta} Pkt.",
+  landingDemoBalancedDelta: "Ausgeglichener Split Δ {delta} Pkt.",
+  landingDemoDeltaNote: "Δ ist der Abstand zu einer 50%-Siegchance. Zufällig mittelt alle 126 möglichen 5-gegen-5-Splits; ausgeglichen ist der Zug, den Convocados macht.",
+  landingDemoNeedNames: "Gib allen 10 Spielern unterschiedliche Namen und tippe dann einmal.",
+
   // Play Store listing
   landingBetaButton: "Android-App holen",
   betaBannerTitle: "Convocados bei Google Play",

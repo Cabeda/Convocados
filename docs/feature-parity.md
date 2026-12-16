@@ -94,6 +94,7 @@
 |------------|:---:|:-------:|:-------:|
 | Randomize | ✅ | ✅ | ❌ |
 | Balanced Randomize | ✅ | ✅ | ❌ |
+| Landing Fairness Demo | ✅ | ❌ | ❌ |
 | Manual Drag Assign | ✅ | ✅ | ❌ |
 | View Teams | ✅ | ✅ | ✅ |
 | Field View | ✅ | ✅ | ❌ |

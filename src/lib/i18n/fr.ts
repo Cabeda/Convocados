@@ -1617,6 +1617,18 @@ statsGoals: "Buts",
   landingOpenSource: "Open source · Gratuit pour toujours",
   supportUs: "Soutenez-nous",
 
+  // Landing fairness demo (#2380)
+  landingDemoTitle: "Essaie : tes équipes sont-elles justes ?",
+  landingDemoIntro: "Choisis 10 noms et leur niveau, touche une fois. Nous comparons un tirage aléatoire à un tirage équilibré avec les mêmes notes.",
+  landingDemoNameLabel: "Nom du joueur {n}",
+  landingDemoSkillLabel: "Niveau de {name}",
+  landingDemoSkill: "Niveau {skill}",
+  landingDemoTap: "Afficher des équipes justes",
+  landingDemoRandomDelta: "Tirage aléatoire Δ {delta} pts",
+  landingDemoBalancedDelta: "Tirage équilibré Δ {delta} pts",
+  landingDemoDeltaNote: "Δ est l'écart par rapport à 50 % de chances de victoire. Le tirage aléatoire fait la moyenne des 126 répartitions 5 contre 5 possibles ; le tirage équilibré est celui que fait Convocados.",
+  landingDemoNeedNames: "Donne 10 noms différents aux joueurs, puis touche une fois.",
+
   // Play Store listing
   landingBetaButton: "Obtenir l'appli Android",
   betaBannerTitle: "Convocados sur Google Play",

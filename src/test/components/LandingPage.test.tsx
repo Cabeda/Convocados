@@ -24,6 +24,12 @@ describe("LandingPage Play Store CTA", () => {
     }
   });
 
+  it("shows the fairness demo proof before signup", () => {
+    renderWithTheme(<LandingPage />);
+    expect(screen.getByRole("heading", { name: /are your teams fair/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Show the fair teams/i })).toBeInTheDocument();
+  });
+
   it("renders the apps banner with a heading and body", () => {
     renderWithTheme(<LandingPage />);
     expect(screen.getByRole("heading", { name: /Convocados on Google Play/i })).toBeInTheDocument();

@@ -1617,6 +1617,18 @@ statsGoals: "Goal",
   landingOpenSource: "Open source · Gratis per sempre",
   supportUs: "Sostienici",
 
+  // Landing fairness demo (#2380)
+  landingDemoTitle: "Provalo: le tue squadre sono eque?",
+  landingDemoIntro: "Scegli 10 nomi e il loro livello, tocca una volta. Confrontiamo una divisione casuale con una equilibrata usando le stesse valutazioni.",
+  landingDemoNameLabel: "Nome del giocatore {n}",
+  landingDemoSkillLabel: "Livello di {name}",
+  landingDemoSkill: "Livello {skill}",
+  landingDemoTap: "Mostra le squadre eque",
+  landingDemoRandomDelta: "Divisione casuale Δ {delta} pt",
+  landingDemoBalancedDelta: "Divisione equilibrata Δ {delta} pt",
+  landingDemoDeltaNote: "Δ è la distanza dal 50% di probabilità di vittoria. La divisione casuale è la media di tutte le 126 possibili divisioni 5 contro 5; quella equilibrata è la scelta di Convocados.",
+  landingDemoNeedNames: "Dai 10 nomi diversi a tutti i giocatori e tocca una volta.",
+
   // Play Store listing
   landingBetaButton: "Scarica l'app Android",
   betaBannerTitle: "Convocados su Google Play",
