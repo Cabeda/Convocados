@@ -635,7 +635,16 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const gh = await prisma.gameHistory.findFirst({ where: { eventId: event.id, dateTime: dt } });
     expect(gh).toBeTruthy();
-    expect(gh!.teamsSnapshot).not.toBeNull();
+    // #2341: the materialised row carries no frozen snapshot; the drawn teams
+    // landed on the Game and the response serves them from there.
+    expect(gh!.teamsSnapshot).toBeNull();
+    expect(body.teamsSnapshot).toContain("Alice");
+    const participants = await prisma.gameParticipant.findMany({
+      where: { gameId: game.id, team: { not: null } },
+      include: { eventPlayer: true },
+      orderBy: { eventPlayer: { name: "asc" } },
+    });
+    expect(participants.map((p) => `${p.team}:${p.eventPlayer.name}`)).toEqual(["A:Alice", "B:Bob"]);
   });
 
   it("PATCH on a played live Game id captures the EventCost payments snapshot", async () => {

@@ -7,6 +7,7 @@ import { seedGamePayer, syncGamePayments } from "./settlement.server";
 import { applyAutoConfirm } from "./autoConfirm.server";
 import { gamePhase } from "./gameStatus";
 import { syncCurrentGamePhase } from "./gameStatus.server";
+import { applyTeamsSnapshotToGame } from "./gameDualWrite.server";
 import { createLogger } from "./logger.server";
 
 const log = createLogger("advanceOccurrence");
@@ -214,7 +215,8 @@ export async function advanceOccurrenceTx(
  * `nextResetAt` compare-and-swap guarantees exactly one snapshot per
  * occurrence regardless of which trigger fires first.
  *
- * On win: snapshot teams+payments into GameHistory, roll the Game pointer
+ * On win: land the teams on the outgoing Game (#2341 — the history row keeps
+ * only the payments snapshot), roll the Game pointer
  * (ADR 0016), reset per-occurrence flags/state, re-arm reminders, then fire
  * game_reset webhook + priority/auto-confirm side effects (non-blocking).
  * Archived events are frozen: never advanced, never re-armed.
@@ -291,45 +293,57 @@ export async function advanceDueRecurringEvent(
   });
   // Only fill a snapshot a first save left blank; never overwrite a result it already recorded.
   const snapshotBlank = !!existingSnapshot && existingSnapshot.scoreOne === null && existingSnapshot.scoreTwo === null && existingSnapshot.scoreSets === null;
-  await prisma.$transaction([
-    ...(existingSnapshot
-      ? [
-          ...(liveScore && snapshotBlank
-            ? [prisma.gameHistory.update({ where: { id: existingSnapshot.id }, data: liveScore })]
-            : []),
-        ]
-      : [
-          prisma.gameHistory.create({
-            data: {
-              eventId: event.id,
-              dateTime: event.dateTime,
-              teamOneName: event.teamOneName,
-              teamTwoName: event.teamTwoName,
-              teamsSnapshot,
-              paymentsSnapshot,
-              ...(liveScore ?? {}),
-            },
-          }),
-        ]),
+  await prisma.$transaction(async (tx) => {
+    // #2341: the outgoing Game is the canonical lineup, so land the draw on it
+    // (inside this transaction, before the member clear below) instead of
+    // freezing a second copy into the history row. A draw that only ever
+    // reached teamResults lands here for the last time.
+    if (oldGameId && event.teamResults.length > 0) {
+      await applyTeamsSnapshotToGame(
+        { id: oldGameId, eventId: event.id, dateTime: event.dateTime },
+        teamsSnapshot,
+        tx,
+      );
+    }
+    if (existingSnapshot) {
+      if (liveScore && snapshotBlank) {
+        await tx.gameHistory.update({ where: { id: existingSnapshot.id }, data: liveScore });
+      }
+      // The synced Game now owns the lineup; a frozen copy a first save left
+      // on this row would only disagree with it from here on.
+      if (oldGameId && event.teamResults.length > 0) {
+        await tx.gameHistory.update({ where: { id: existingSnapshot.id }, data: { teamsSnapshot: null } });
+      }
+    } else {
+      await tx.gameHistory.create({
+        data: {
+          eventId: event.id,
+          dateTime: event.dateTime,
+          teamOneName: event.teamOneName,
+          teamTwoName: event.teamTwoName,
+          paymentsSnapshot,
+          ...(liveScore ?? {}),
+        },
+      });
+    }
     // Clear per-occurrence payments (PlayerPayment is still current-game-scoped until GamePayment migration)
-    ...(eventCost
-      ? [
-          prisma.playerPayment.deleteMany({ where: { eventCostId: eventCost.id } }),
-          prisma.eventCost.update({
-            where: { id: eventCost.id },
-            data: { tempPaymentMethods: null, tempPaymentDetails: null },
-          }),
-        ]
-      : []),
-    // Clear team members for the new game (teams are snapshotted in GameHistory above)
-    ...event.teamResults.map((tr) =>
-      prisma.teamMember.deleteMany({ where: { teamResultId: tr.id } }),
-    ),
+    if (eventCost) {
+      await tx.playerPayment.deleteMany({ where: { eventCostId: eventCost.id } });
+      await tx.eventCost.update({
+        where: { id: eventCost.id },
+        data: { tempPaymentMethods: null, tempPaymentDetails: null },
+      });
+    }
+    // Clear team members for the new game (the draw landed on the outgoing
+    // Game above, #2341)
+    for (const tr of event.teamResults) {
+      await tx.teamMember.deleteMany({ where: { teamResultId: tr.id } });
+    }
     // ReminderLog is keyed per Event/type, not per occurrence. Without this
     // delete the new Game inherits the old one's "already sent" rows and every
     // reminder channel stays muted for the rest of the series.
-    prisma.reminderLog.deleteMany({ where: { eventId: event.id } }),
-    prisma.event.update({
+    await tx.reminderLog.deleteMany({ where: { eventId: event.id } });
+    await tx.event.update({
       where: { id: event.id },
       data: {
         dateTime: newDateTime,
@@ -339,8 +353,8 @@ export async function advanceDueRecurringEvent(
         recruitment24hSent: false,
         fewSpotsLeftNotified: false,
       },
-    }),
-  ]);
+    });
+  });
 
   // Re-arm reminders for the new occurrence (awaited: callers — notably the
   // cron sweep — must not report success before jobs exist again).

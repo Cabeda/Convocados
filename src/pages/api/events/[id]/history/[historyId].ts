@@ -411,8 +411,18 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   /** Make the row if it is still to be made (idempotent), writing `patch` into it in the same step. */
   const ensureEntry = async (patch: HistoryPatch = {}) => {
     if (!lazyGame || !entry) return;
-    const { id: _id, createdAt: _createdAt, ...snap } = entry;
-    const { row, created } = await createHistoryOnce(params.id ?? "", { ...snap, ...patch });
+    const { id: _id, createdAt: _createdAt, teamsSnapshot: snapTeams, ...snap } = entry;
+    const { teamsSnapshot: _patchTeams, ...patchWithoutTeams } = patch;
+    // #2341: a lazy first save has a Game (the lazy one), so the reconstructed
+    // lineup lands on it — the one writer — and the history row is created
+    // with a null snapshot instead of a second frozen copy.
+    if (snapTeams) {
+      await applyTeamsSnapshotToGame(
+        { id: lazyGame.id, eventId: params.id ?? "", dateTime: lazyGame.dateTime },
+        snapTeams,
+      );
+    }
+    const { row, created } = await createHistoryOnce(params.id ?? "", { ...snap, teamsSnapshot: null, ...patchWithoutTeams });
     if (!created) before = row; // another save made it first: this one edits theirs
     entry = row;
     historyId = row.id;
@@ -723,7 +733,11 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     ...(scoreTwo !== undefined && { scoreTwo: isNaN(scoreTwo as number) ? null : scoreTwo }),
     ...(scoreSetsProvided && { scoreSets }),
     ...(clearStructuredScore && { scoreSets: null }),
-    ...(teamsSnapshot !== undefined && { teamsSnapshot }),
+    // #2341: with a mirror Game the lineup edit lands only on the Game (in the
+    // transaction below) and any frozen snapshot residue is cleared here, so
+    // the two stores cannot diverge. Without a Game (pre-backfill occurrence)
+    // the snapshot is the only store there is, so it still receives the edit.
+    ...(teamsSnapshot !== undefined && (mirrorGame ? { teamsSnapshot: null } : { teamsSnapshot })),
     ...(paymentsSnapshot !== undefined && { paymentsSnapshot }),
   };
 
@@ -759,7 +773,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     if (teamsSnapshot !== undefined) {
       await applyTeamsSnapshotToGame(
         { id: mirrorGame.id, eventId: params.id ?? "", dateTime: entryAfter.dateTime },
-        entryAfter.teamsSnapshot,
+        teamsSnapshot,
         tx,
       );
       // Keep the durable payment roll aligned with the lineup this edit just
@@ -800,7 +814,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     });
     if (eventCost) {
       try {
-        const newTeams = JSON.parse(updated.teamsSnapshot ?? "[]") as Array<{ players: Array<{ name: string }> }>;
+        const newTeams = JSON.parse(teamsSnapshot ?? updated.teamsSnapshot ?? "[]") as Array<{ players: Array<{ name: string }> }>;
         const newPlayerNames = newTeams.flatMap((t) => t.players.map((p) => p.name));
         // Per-player share = total / required playing slots (maxPlayers), NOT
         // the roster size in the new teams — the per-player price is fixed.
@@ -981,7 +995,8 @@ export const DELETE: APIRoute = async ({ params, request }) => {
     });
     if (game && game.status === "played") {
       const snap = await buildSnapshotForGame(params.id ?? "", game);
-      entry = await prisma.gameHistory.create({ data: snap });
+      // Transient row, deleted below; never persisted with a lineup (#2341).
+      entry = await prisma.gameHistory.create({ data: { ...snap, teamsSnapshot: null } });
       deleteHistoryId = entry.id;
     }
   }

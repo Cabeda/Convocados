@@ -749,6 +749,13 @@ describe("MCP write tools — set_score", () => {
         ]),
       },
     });
+    // #2341: ELO credits the canonical Game lineup. Seed it agreeing with the
+    // snapshot above (the Game createEvent made at the same dateTime).
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id, dateTime: event.dateTime } });
+    for (const [name, team] of [["Alice", "Ninjas"], ["Bob", "Gunas"]] as const) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: 0, team, status: "active" } });
+    }
     mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
     const res = await POST(ctx(callTool("convocados_set_score", { eventId: event.id, scoreOne: 3, scoreTwo: 1 })));
     expect(res.status).toBe(200);

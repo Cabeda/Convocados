@@ -696,7 +696,12 @@ describe("password-locked Event mutations (#1727)", () => {
     const row = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: event.id } });
     expect(row.scoreOne).toBe(3);
     expect(row.scoreTwo).toBe(1);
-    expect(row.teamsSnapshot).toContain("other");
+    // #2341: no frozen snapshot is stored; "other" landed on the Game's roll.
+    expect(row.teamsSnapshot).toBeNull();
+    const other = await prisma.gameParticipant.findFirst({
+      where: { gameId: game.id, eventPlayer: { name: "other" } },
+    });
+    expect(other!.team).toBe("Ninjas");
   });
 
   it("refuses a renamed outsider on the live game's first save and lets the linked player save it", async () => {

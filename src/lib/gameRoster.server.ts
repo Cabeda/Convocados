@@ -505,8 +505,8 @@ export async function servedTeamsSnapshot(
   return map.get("occurrence") ?? null;
 }
 
-/** The two sides from durable participants; null when teams were not drawn. */
-function lineupFromGame(row: {
+/** The two sides from durable participants; null when teams were not drawn. Exported for the lineup parity check (#2341). */
+export function lineupFromGame(row: {
   teamOneName: string | null;
   teamTwoName: string | null;
   participants: Array<{ team: string | null; eventPlayer: { name: string } }>;

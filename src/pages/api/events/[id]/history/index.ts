@@ -555,7 +555,8 @@ export const POST: APIRoute = async ({ params, request }) => {
         scoreOne: parsedScoreOne,
         scoreTwo: parsedScoreTwo,
         scoreSets: parsedScoreSets ? JSON.stringify(parsedScoreSets) : null,
-        teamsSnapshot: JSON.stringify(teamsSnapshot),
+        // #2341: the just-created Game (same id) is the canonical lineup; the
+        // frozen snapshot column is not written any more.
         status: "played",
         source: "historical",
         eloProcessed: false,
@@ -567,7 +568,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   // unified backfill shape.
   await applyTeamsSnapshotToGame(
     { id: history.id, eventId: params.id ?? "", dateTime: history.dateTime },
-    history.teamsSnapshot,
+    JSON.stringify(teamsSnapshot),
   );
 
   const actor = session.user.name ?? session.user.email ?? "Unknown";
@@ -588,7 +589,9 @@ export const POST: APIRoute = async ({ params, request }) => {
       scoringType,
       teamOneName: history.teamOneName,
       teamTwoName: history.teamTwoName,
-      teamsSnapshot: history.teamsSnapshot,
+      // Served shape, not the stored column (null since #2341): the lineup
+      // just applied to the Game.
+      teamsSnapshot: JSON.stringify(teamsSnapshot),
       createdAt: history.createdAt.toISOString(),
       source: history.source,
       eloProcessed: history.eloProcessed,

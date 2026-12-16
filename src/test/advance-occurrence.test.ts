@@ -156,6 +156,51 @@ describe("advanceDueRecurringEvent", () => {
     expect(await prisma.gameHistory.count({ where: { eventId: seeded.id } })).toBe(1);
   });
 
+  it("lands the draw on the outgoing Game and stores no teams snapshot on the history row (#2341)", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    const red = await prisma.teamResult.create({ data: { name: "Reds", eventId: seeded.id } });
+    await prisma.teamMember.create({ data: { name: "Alice", order: 0, teamResultId: red.id } });
+    const blue = await prisma.teamResult.create({ data: { name: "Blues", eventId: seeded.id } });
+    await prisma.teamMember.create({ data: { name: "Bob", order: 0, teamResultId: blue.id } });
+
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
+
+    const history = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: seeded.id } });
+    expect(history.teamsSnapshot).toBeNull();
+    const participants = await prisma.gameParticipant.findMany({
+      where: { gameId: game.id, team: { not: null } },
+      include: { eventPlayer: true },
+      orderBy: { order: "asc" },
+    });
+    expect(participants.map((p) => `${p.team}:${p.eventPlayer.name}`)).toEqual([
+      "Reds:Alice", "Blues:Bob",
+    ]);
+    const oldGame = await prisma.game.findUniqueOrThrow({ where: { id: game.id } });
+    expect(oldGame.teamOneName).toBe("Reds");
+    expect(oldGame.teamTwoName).toBe("Blues");
+  });
+
+  it("clears a first-save frozen snapshot on the existing history row once the Game owns the lineup (#2341)", async () => {
+    const { event: seeded, game } = await seedRecurring();
+    const red = await prisma.teamResult.create({ data: { name: "Reds", eventId: seeded.id } });
+    await prisma.teamMember.create({ data: { name: "Alice", order: 0, teamResultId: red.id } });
+    const blue = await prisma.teamResult.create({ data: { name: "Blues", eventId: seeded.id } });
+    await prisma.teamMember.create({ data: { name: "Bob", order: 0, teamResultId: blue.id } });
+    const existing = await prisma.gameHistory.create({
+      data: {
+        eventId: seeded.id, dateTime: seeded.dateTime, teamOneName: "Reds", teamTwoName: "Blues",
+        teamsSnapshot: JSON.stringify([{ team: "Reds", players: [{ name: "Stale", order: 0 }] }, { team: "Blues", players: [{ name: "Bob", order: 0 }] }]),
+      },
+    });
+
+    expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");
+
+    const history = await prisma.gameHistory.findUniqueOrThrow({ where: { id: existing.id } });
+    expect(history.teamsSnapshot).toBeNull();
+    expect(await prisma.gameHistory.count({ where: { eventId: seeded.id } })).toBe(1);
+    expect(await prisma.gameParticipant.count({ where: { gameId: game.id, team: { not: null } } })).toBe(2);
+  });
+
   it("re-arms the few-spots nudge on the new occurrence", async () => {
     const { event: seeded } = await seedRecurring();
     expect(await advanceDueRecurringEvent((await load(seeded.id))!)).toBe("advanced");

@@ -1,6 +1,6 @@
 import { prisma } from "~/lib/db.server";
 
-type Db = Pick<typeof prisma, "game" | "gameHistory" | "gameParticipant" | "eventPlayer" | "gamePayment">;
+type Db = Pick<typeof prisma, "game" | "gameParticipant" | "eventPlayer" | "gamePayment">;
 
 type SnapshotTeam = {
   team?: string;
@@ -60,9 +60,13 @@ export async function resolveMirrorGame(
 
 /**
  * Write a teamsSnapshot onto its occurrence Game: durable team names +
- * formations, GameParticipant team/slot/order (upsert like the unified
- * backfill, then clear stale assignments no longer in the snapshot), and any
- * already-materialized GameHistory row for the same occurrence.
+ * formations and GameParticipant team/slot/order (upsert like the unified
+ * backfill, then clear stale assignments no longer in the snapshot).
+ *
+ * This is the ONLY lineup writer (#2341): the Game and its participants are
+ * canonical, and `GameHistory.teamsSnapshot` is legacy residue that runtime
+ * code no longer writes — served lineups are derived from the Game
+ * (`teamsSnapshotFromGame`), so a second copy could only diverge from it.
  */
 export async function applyTeamsSnapshotToGame(
   game: { id: string; eventId: string; dateTime: Date },
@@ -130,23 +134,12 @@ export async function applyTeamsSnapshotToGame(
     },
     data: { team: null, slot: null },
   });
-
-  if (teamOne?.team || teamTwo?.team) {
-    await db.gameHistory.updateMany({
-      where: { eventId: game.eventId, dateTime: game.dateTime },
-      data: {
-        teamsSnapshot: rawSnapshot ?? undefined,
-        ...(teamOne?.team ? { teamOneName: teamOne.team } : {}),
-        ...(teamTwo?.team ? { teamTwoName: teamTwo.team } : {}),
-      },
-    });
-  }
 }
 
 /**
- * Dual-write a fresh teamResult draw (teams PUT/PATCH, randomize) onto the
+ * Write a fresh teamResult draw (teams PUT/PATCH, randomize) onto the
  * occurrence Game: rebuild the canonical snapshot shape from teamResults and
- * apply it.
+ * apply it. (Name kept for call-site stability; it no longer dual-writes.)
  */
 export async function syncGameFromTeamResults(
   game: { id: string; eventId: string; dateTime: Date },

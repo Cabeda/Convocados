@@ -32,6 +32,7 @@ import { setEventCost } from "../eventCost.server";
 import { claimPlayer as claimPlayerFn } from "../claimPlayer.server";
 import { applyNoShowTransition } from "../priority.server";
 import { lineupLocked, LINEUP_LOCKED_MESSAGE } from "../lineupLock.server";
+import { loadReplayLineup } from "../gameRoster.server";
 
 /**
  * MCP write tools (V1.5). All mutations reuse the same server-side libs as
@@ -236,8 +237,8 @@ async function randomizeTeams(args: Record<string, unknown>, ctx: AuthContext) {
   // Same side effects as POST /randomize, in the same order, so an agent-drawn
   // occurrence is indistinguishable from an organiser-drawn one (#1286): the
   // activity-log row, then the draw landed on the occurrence Game (team
-  // names/formations, GameParticipant team/slot, GameHistory snapshot —
-  // ADR 0016), then the payment rows for who owes what.
+  // names/formations, GameParticipant team/slot — #2341; no frozen snapshot
+  // copy), then the payment rows for who owes what.
   await logEvent(eventId, "teams_randomized", null, ctx.userId, { balanced, playerCount: players.length });
 
   if (event.currentGameId) {
@@ -328,9 +329,17 @@ async function setScore(args: Record<string, unknown>, ctx: AuthContext) {
     data: { scoreOne, scoreTwo },
   });
 
-  if (updated.status === "played" && updated.teamsSnapshot && !updated.eloProcessed) {
+  if (updated.status === "played" && !updated.eloProcessed) {
     try {
-      await processGame(eventId, updated.id, JSON.parse(updated.teamsSnapshot), scoreOne, scoreTwo);
+      // #2341: credit the canonical Game lineup (snapshot only pre-Game), the
+      // same resolution the history PATCH uses — never the raw frozen copy.
+      const lineup = await loadReplayLineup(eventId, { id: updated.id, dateTime: updated.dateTime });
+      if (lineup) {
+        await processGame(eventId, updated.id, lineup.map(({ name: team, players }) => ({
+          team,
+          players: players.map((player, order) => ({ name: player, order })),
+        })), scoreOne, scoreTwo);
+      }
     } catch {
       // ELO processing is best-effort — never fail the score save for it.
     }

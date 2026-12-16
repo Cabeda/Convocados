@@ -125,25 +125,35 @@ describe("POST /api/watch/events without teams (#846)", () => {
     expect(count).toBe(1);
   });
 
-  it("still snapshots the teams when teamResults ARE assigned", async () => {
+  it("lands the assigned teams on the current Game and stores no snapshot (#2341)", async () => {
     const owner = await seedUser("owner-1");
     const event = await seedEventWithNoTeams(owner.id);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: event.dateTime, status: "upcoming" },
+    });
     await prisma.event.update({
       where: { id: event.id },
-      data: { teamOneName: "Red", teamTwoName: "Blue" },
+      data: { teamOneName: "Red", teamTwoName: "Blue", currentGameId: game.id },
     });
-    await prisma.teamResult.createMany({
-      data: [
-        { name: "Red", eventId: event.id },
-        { name: "Blue", eventId: event.id },
-      ],
+    await prisma.teamResult.create({
+      data: { name: "Red", eventId: event.id, members: { create: [{ name: "Alice", order: 0 }] } },
+    });
+    await prisma.teamResult.create({
+      data: { name: "Blue", eventId: event.id, members: { create: [{ name: "Bob", order: 0 }] } },
     });
 
     await POST(ctx({ eventId: event.id }));
 
     const history = await prisma.gameHistory.findFirst({ where: { eventId: event.id } });
     expect(history!.teamOneName).toBe("Red");
-    expect(history!.teamsSnapshot).not.toBeNull();
-    expect(history!.teamsSnapshot).toContain("Red");
+    expect(history!.teamsSnapshot).toBeNull();
+    const participants = await prisma.gameParticipant.findMany({
+      where: { gameId: game.id },
+      include: { eventPlayer: true },
+      orderBy: { order: "asc" },
+    });
+    expect(participants.map((p) => `${p.team}:${p.eventPlayer.name}`)).toEqual([
+      "Red:Alice", "Blue:Bob",
+    ]);
   });
 });

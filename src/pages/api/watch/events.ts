@@ -4,6 +4,7 @@ import { getSession, checkOwnership, checkEventAdmin } from "../../../lib/auth.h
 import { getScoringType, parseScoreSets } from "../../../lib/scoring";
 import { checkAccess } from "../../../lib/eventAccess";
 import { hasValidInviteToken } from "../../../lib/invite.server";
+import { syncGameFromTeamResults } from "../../../lib/gameDualWrite.server";
 
 /** How many minutes before/after the event dateTime we consider it "happening now" */
 const HAPPENING_WINDOW_MS = 90 * 60 * 1000; // 90 minutes
@@ -80,19 +81,17 @@ export const POST: APIRoute = async ({ request }) => {
     });
   }
 
-  // Create a new history record. teamsSnapshot is null when the event has no
+  // Create a new history record. teamsSnapshot stays null (#2341); when the event has no
   // teamResults yet (watch can start scoring without teams) — an empty-array
   // snapshot is still truthy and would trip the ELO/processGame "needs teams"
   // guards downstream.
-  const teamsSnapshot = event.teamResults.length
-    ? JSON.stringify(
-        event.teamResults.map((tr) => ({
-          team: tr.name,
-          formation: tr.formation,
-          players: tr.members.map((m) => ({ name: m.name, order: m.order, slot: m.slot })),
-        }))
-      )
-    : null;
+  // #2341: the current Game is the canonical lineup. If the draw only reached
+  // teamResults so far, land it on the Game now; the history row below is
+  // created with a null teamsSnapshot.
+  if (event.currentGameId && event.teamResults.length > 0) {
+    const game = await prisma.game.findUnique({ where: { id: event.currentGameId } });
+    if (game) await syncGameFromTeamResults(game, event.teamResults);
+  }
 
   const history = await prisma.gameHistory.create({
     data: {
@@ -100,7 +99,6 @@ export const POST: APIRoute = async ({ request }) => {
       dateTime: event.dateTime,
       teamOneName: event.teamOneName || "Team 1",
       teamTwoName: event.teamTwoName || "Team 2",
-      teamsSnapshot,
     },
   });
 

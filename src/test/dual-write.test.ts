@@ -283,6 +283,42 @@ describe("history PATCH dual-write to Game", () => {
     expect(active.map((r) => r.playerName)).toEqual(["Alice", "Bob", "Cara", "Dan"]);
   });
 
+  it("a teams edit lands only on the Game and clears the frozen snapshot residue (#2341)", async () => {
+    const event = await seedEvent({ maxPlayers: 4 });
+    const game = await seedGame(event.id, { status: "played" });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await seedRoster(event.id, game.id, ["Alice", "Bob", "Cara", "Dan"]);
+    const opening = [
+      { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
+      { team: "Blues", players: [{ name: "Cara", order: 0 }, { name: "Dan", order: 1 }] },
+    ];
+    const history = await seedHistory(event.id, {
+      id: game.id,
+      dateTime: game.dateTime,
+      teamsSnapshot: JSON.stringify(opening),
+    });
+
+    const swapped = [
+      { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Cara", order: 1 }] },
+      { team: "Blues", players: [{ name: "Bob", order: 0 }, { name: "Dan", order: 1 }] },
+    ];
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: swapped }));
+    expect(res.status).toBe(200);
+
+    // The stored snapshot is gone (served reads derive it from the Game)…
+    const stored = await prisma.gameHistory.findUniqueOrThrow({ where: { id: history.id } });
+    expect(stored.teamsSnapshot).toBeNull();
+    // …the Game carries the edit…
+    const cara = await prisma.gameParticipant.findFirst({
+      where: { gameId: game.id, eventPlayer: { name: "Cara" } },
+    });
+    expect(cara!.team).toBe("Reds");
+    // …and the response serves the new sides without resurrecting the residue.
+    const body = await res.json();
+    const served = JSON.parse(body.teamsSnapshot) as Array<{ players: Array<{ name: string }> }>;
+    expect(served[0].players.map((p) => p.name)).toEqual(["Alice", "Cara"]);
+  });
+
   it("posts a per_game_share debit when a teams edit revives a player on a played game", async () => {
     // #1724: a played game re-syncs GamePayment rows on a teams edit, but the
     // ledger charge was skipped for played games. A revived/added player then
@@ -639,7 +675,7 @@ describe("historical POST dual-write to Game", () => {
 // ── teams PUT / randomize → GameParticipant + Game ──────────────────────────
 
 describe("teams assignment dual-write to Game", () => {
-  it("PUT teams syncs GameParticipant team/slot, Game formations, and a materialized GameHistory snapshot", async () => {
+  it("PUT teams syncs GameParticipant team/slot and Game formations — and writes no GameHistory snapshot (#2341)", async () => {
     const event = await seedEvent({ maxPlayers: 4, sport: "football-11v11" });
     const game = await seedGame(event.id, { status: "upcoming" });
     await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
@@ -674,9 +710,10 @@ describe("teams assignment dual-write to Game", () => {
 
     const history = await prisma.gameHistory.findUnique({ where: { id: game.id } });
     expect(history).not.toBeNull();
-    const snapshot = JSON.parse(history!.teamsSnapshot!);
-    expect(snapshot[0].team).toBe("Lions");
-    expect(snapshot[1].team).toBe("Tigers");
+    // The seeded frozen snapshot is residue the draw no longer writes: it must
+    // stay exactly as seeded (served lineups derive from the Game above).
+    expect(history!.teamsSnapshot).not.toContain("Lions");
+    expect(history!.teamsSnapshot).toContain("Reds");
   });
 
   it("keeps the GameParticipant queue order when a teams snapshot carries per-team orders", async () => {
