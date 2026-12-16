@@ -321,6 +321,32 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("retries a matching technical hold after an owner resume even when a pre-reset retry exists", () => {
+    const report = technicalBlockNotice(loadConfig().owner, "Delivery failed.", "unknown");
+    const fingerprint = failureFingerprint("Delivery failed.");
+    const f = fixture(roleLogin("repairer"), report, {
+      notified: false,
+      presetLabels: ["ready-for-agent", "factory:blocked"],
+      extraComments: [
+        {
+          body: `<!-- factory:technical-retry:400:unknown:${fingerprint} -->\nRetrying technical failure ${fingerprint} on runtime unknown. 1/10 attempts used.`,
+          login: roleLogin("janitor"), created_at: "2026-12-05T09:50:00Z", id: 150,
+        },
+        {
+          body: "/factory resume", login: loadConfig().owner,
+          created_at: "2026-12-05T09:58:00Z", id: 200,
+        },
+      ],
+    });
+    try {
+      expect(f.run("7")).toContain("resumed=true");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes(`factory:technical-retry:501:unknown:${fingerprint} -->`)),
+        "the renewed budget schedules a new retry").toBe(true);
+      expect(bodies.some(body => body.includes("factory:technical-escalation:501:")),
+        "a pre-resume retry does not escalate the renewed window").toBe(false);
+    } finally { f.cleanup(); }
+  });
   it("does not duplicate the technical-retry comment when one is already scheduled", () => {
     const fingerprint = failureFingerprint(blockNotice("technical", loadConfig().owner));
     const f = fixture(roleLogin("repairer"), blockNotice("technical", loadConfig().owner), {
@@ -1776,6 +1802,18 @@ describe("owner decision controller CLI", () => {
       f.run("7", "complete");
       expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
         .toEqual(["factory:blocked", "factory:resume-pending", "needs-human", "scope:keep"]);
+    } finally { f.cleanup(); }
+  });
+
+  it("preserves the pending handoff when completing with only needs-human holding it", () => {
+    const f = fixture("convocados-factory[bot]", "parked", {
+      notified: false, presetLabels: ["needs-human", "factory:resume-pending"],
+    });
+    try {
+      expect(f.run("7", "complete")).toContain("resumed=false");
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:resume-pending", "needs-human"]);
+      expect(f.calls().some(args => args.includes("DELETE"))).toBe(false);
     } finally { f.cleanup(); }
   });
 

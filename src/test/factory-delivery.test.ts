@@ -155,10 +155,12 @@ describe("delivery runs after the work, with a fresh token", () => {
     const validate = jobs().validate;
     expect(validate?.needs).toBe("factory");
     expect(JSON.stringify(validate?.steps ?? [])).toContain("Run Gate 1 on the candidate");
-    expect(deliver.if).toContain("always()");
-    // An admission skip must be a no-op: without this gate, delivery found no
-    // handoff and labelled the Issue Blocked, taking it out of the queue.
-    expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
+    // Pause must skip the whole deliver job, not just the publication step:
+    // otherwise a paused run still downloads the handoff and mints a
+    // write-scoped installation token before the publish step skips.
+    expect((deliver.if ?? "").replace(/\s+/g, " ").trim()).toBe(
+      "always() && !cancelled() && needs.admit.outputs.run == 'true' && vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != ''",
+    );
     expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921");
   });
 
@@ -192,21 +194,39 @@ describe("delivery runs after the work, with a fresh token", () => {
     const refund = jobs().refund;
     expect(refund, "factory-issue.yml must have a refund job").toBeDefined();
     expect(refund?.needs).toEqual(["admit", "factory"]);
+    expect(refund?.permissions, "refund job can delete the reservation, post the refund and release the lease").toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
     const refundIf = String(refund?.if ?? "").replace(/\s+/g, " ").trim();
-    expect(refundIf).toContain("always()");
-    expect(refundIf).toContain("needs.admit.outputs.run == 'true'");
-    expect(refundIf).toContain("needs.factory.result == 'skipped'");
-    expect(refundIf).toContain("needs.factory.outputs.agent-outcome == 'skipped'");
+    expect(refundIf, "refund condition matches both skip shapes with OR, not AND").toBe(
+      "always() && needs.admit.outputs.run == 'true' && (needs.factory.result == 'skipped' || needs.factory.outputs.agent-outcome == 'skipped')",
+    );
+    const refundRuns = (state: { admitRun: string; factoryResult: string; agentOutcome: string }) =>
+      (refundIf.match(/needs\.admit\.outputs\.run == 'true'/) !== null && state.admitRun === "true") &&
+      (refundIf.includes("||")
+        ? (state.factoryResult === "skipped" || state.agentOutcome === "skipped")
+        : state.factoryResult === "skipped" && state.agentOutcome === "skipped");
+    expect(refundRuns({ admitRun: "true", factoryResult: "skipped", agentOutcome: "" }),
+      "factory job skipped by pause still refunds").toBe(true);
+    expect(refundRuns({ admitRun: "true", factoryResult: "success", agentOutcome: "skipped" }),
+      "agent step skipped mid-job still refunds").toBe(true);
+    expect(refundRuns({ admitRun: "true", factoryResult: "success", agentOutcome: "success" })).toBe(false);
+    expect(refundRuns({ admitRun: "", factoryResult: "skipped", agentOutcome: "" })).toBe(false);
     expect(jobs().factory?.outputs?.["agent-outcome"]).toBe("${{ steps.agent.outcome }}");
     const refundStep = (refund?.steps ?? []).find((s) => s.name === "Refund the unused reservation and remove its marker");
     const refundScript = String(refundStep?.run ?? "");
+    expect(refundStep?.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      ISSUE: "${{ github.event.issue.number || inputs.issue }}",
+      RUN_ID: "${{ github.run_id }}",
+      RUN_ATTEMPT: "${{ github.run_attempt }}",
+    });
     expect(refundScript).toContain("factory:issue-attempt:");
     expect(refundScript).toContain("--method DELETE");
     expect(refundScript).toContain("factory:attempt-refund");
-    expect(refundStep?.env?.GH_TOKEN).toBe("${{ github.token }}");
+    expect(refundScript, "refund comment is truthful for every skip, not only pause").not.toContain("The factory paused before the agent ran");
 
-    // Execute the refund step: exactly this run's reservation marker is
-    // deleted and the refund audit comment is posted.
+    // Execute the refund step against a multi-page comment list: the marker
+    // can sit on a later page on a busy Issue, and exactly this run's marker
+    // is deleted while the refund audit comment is posted.
     const dir = mkdtempSync(path.join(tmpdir(), "factory-issue-refund-"));
     try {
       const bin = path.join(dir, "bin");
@@ -218,29 +238,230 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
 if (args.includes("--paginate")) {
-  console.log(JSON.stringify([[
-    { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
-    { id: 43, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "visitor" } },
-    { id: 44, body: "unrelated", user: { login: "github-actions[bot]" } },
-  ]]));
+  const pages = JSON.parse(process.env.PAGES_JSON);
+  console.log(JSON.stringify(args.includes("--slurp") ? pages : pages.flat()));
 }
 `, { mode: 0o755 });
-      const result = spawnSync("/bin/bash", ["-euc", refundScript], {
-        encoding: "utf8",
-        env: {
-          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log,
-          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
-          RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: dir,
-        },
-      });
-      expect(result.status, result.stderr).toBe(0);
+      const runRefund = (pages: unknown) => {
+        writeFileSync(log, "");
+        writeFileSync(path.join(bin, "pages.json"), "");
+        return spawnSync("/bin/bash", ["-euc", refundScript], {
+          encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+            PAGES_JSON: JSON.stringify(pages), GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+            RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: dir,
+          },
+        });
+      };
+      const multipage = runRefund([
+        [{ id: 41, body: "old comment", user: { login: "visitor" } }],
+        [
+          { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
+          { id: 43, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "visitor" } },
+          { id: 44, body: "unrelated", user: { login: "github-actions[bot]" } },
+          { id: 45, body: "quoted <!-- factory:issue-attempt:7:99:1 --> in a longer comment", user: { login: "github-actions[bot]" } },
+        ],
+      ]);
+      expect(multipage.status, multipage.stderr).toBe(0);
       const calls = readFileSync(log, "utf8");
+      const callsList = calls.trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+      expect(callsList).toContainEqual(["api", "--paginate", "--slurp", "repos/owner/repo/issues/7/comments"]);
       expect(calls).toContain('["api","--method","DELETE","repos/owner/repo/issues/comments/42"]');
       expect(calls).not.toContain("comments/43");
       expect(calls).not.toContain("comments/44");
+      expect(calls, "only the exact reservation marker is deleted, not a bot comment quoting it").not.toContain("comments/45");
       expect(calls).toContain("factory:attempt-refund");
+      const audit = callsList.find(args => args[0] === "issue" && args[1] === "comment");
+      expect(audit, "the audit comment goes to this Issue with the exact body").toEqual([
+        "issue", "comment", "7", "--repo", "owner/repo", "--body",
+        "<!-- factory:attempt-refund -->\nThe agent did not run for this reservation; the unused issue-attempt reservation is refunded.",
+      ]);
+
+      // No matching marker is a loud failure: never report a refund without
+      // deleting the reservation marker.
+      const missing = runRefund([[{ id: 44, body: "unrelated", user: { login: "github-actions[bot]" } }]]);
+      expect(missing.status, "missing reservation marker fails the refund").not.toBe(0);
+      const missingCalls = readFileSync(log, "utf8");
+      expect(missingCalls).not.toContain("DELETE");
+      expect(missingCalls).not.toContain("factory:attempt-refund");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+    const verifyStep = (refund?.steps ?? []).find((s) => s.name === "Verify the materialized runtime matches the stamped pin" && s.id === "verify");
+    expect(verifyStep?.id, "verify exposes its outcome to fence the release").toBe("verify");
+    const releaseStep = (refund?.steps ?? []).find((s) => s.name === "Release the lease this run took without working");
+    expect(releaseStep?.if, "release runs after refund failures but never after a failed pin verify")
+      .toBe("always() && steps.verify.outcome == 'success'");
+    expect(releaseStep?.env, "release carries auth and the lease/admission inputs").toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      ISSUE: "${{ github.event.issue.number || inputs.issue }}",
+      FACTORY_READY_LABEL: "${{ vars.FACTORY_READY_LABEL }}",
+      FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",
+      FACTORY_LEASE_TTL_HOURS: "${{ vars.FACTORY_LEASE_TTL_HOURS }}",
+    });
+    expect(String(releaseStep?.run ?? "")).toBe('node scripts/factory/admission.ts --release "$ISSUE"');
+    expect(refund?.steps?.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@")), "release materializes the runtime").toBe(true);
+
+    // Execute the job's two shell steps in order after a refund failure: a
+    // transient DELETE failure (or zero marker match) must still release the
+    // lease, because `always()` on the release step is what keeps it reachable.
+    const jobDir = mkdtempSync(path.join(tmpdir(), "factory-refund-job-"));
+    try {
+      const bin = path.join(jobDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(jobDir, "calls");
+      const released = path.join(jobDir, "released");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (process.env.FAIL_DELETE && args.includes("DELETE")) process.exit(1);
+if (args.includes("--paginate")) console.log(JSON.stringify(process.env.NO_MATCH ? [[]] : [[
+  { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
+]]));
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args.includes("-e")) {
+  if (!process.env.NO_MATCH) console.log("42");
+} else if (args.some(arg => arg.endsWith("admission.ts"))) {
+  fs.writeFileSync(process.env.RELEASED, "released\\n");
+}
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "git"), `#!/bin/sh
+echo ${"a".repeat(40)}
+`, { mode: 0o755 });
+      const runStep = (run: string) => spawnSync("/bin/bash", ["-euc", run], {
+        cwd: jobDir, encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, RELEASED: released,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+          RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: jobDir,
+        },
+      });
+      const releaseExpression = String(releaseStep?.if ?? "").replace(/\s+/g, " ").trim();
+      const releaseRunsAfter = (verifyOutcome: string) =>
+        releaseExpression.includes("always()") &&
+        (!releaseExpression.includes("steps.verify.outcome == 'success'") || verifyOutcome === "success");
+      for (const [name, flags] of [
+        ["injected DELETE failure", { FAIL_DELETE: "1" }],
+        ["zero marker match", { NO_MATCH: "1" }],
+      ] as const) {
+        rmSync(released, { force: true });
+        writeFileSync(log, "");
+        const env = { ...flags };
+        const refundRun = spawnSync("/bin/bash", ["-euc", refundScript], {
+          cwd: jobDir, encoding: "utf8",
+          env: {
+            ...process.env, ...env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, RELEASED: released,
+            GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+            RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: jobDir,
+          },
+        });
+        expect(refundRun.status, `${name}: refund fails before release`).not.toBe(0);
+        const refundCalls = readFileSync(log, "utf8");
+        const refundOutput = `${refundRun.stdout}${refundRun.stderr}`;
+        if (flags.FAIL_DELETE) {
+          expect(refundOutput, "DELETE failure reaches the DELETE call").not.toContain("not found");
+          expect(refundCalls).toContain("DELETE");
+        } else {
+          expect(refundOutput, "zero-match fails at the marker guard").toContain("not found");
+          expect(refundCalls).not.toContain("DELETE");
+        }
+        // GitHub's implicit success() skips the release when its predecessor
+        // failed; only an explicit always() ANDed with the verify outcome keeps
+        // the release reachable here without outrunning a pin mismatch.
+        expect(releaseRunsAfter("success"), `${name}: release condition survives refund failure`).toBe(true);
+        const releaseRun = runStep(String(releaseStep?.run ?? ""));
+        expect(releaseRun.status, releaseRun.stderr).toBe(0);
+        expect(readFileSync(released, "utf8"), `${name}: lease released`).toBe("released\n");
+      }
+
+      // Composed sequence: a failed pin verify must not stamp a release marker.
+      rmSync(released, { force: true });
+      writeFileSync(log, "");
+      const verifyRun = spawnSync("/bin/bash", ["-euc", String(verifyStep?.run ?? "")], {
+        cwd: jobDir, encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, RELEASED: released,
+          FACTORY_RUNTIME_SHA: "b".repeat(40),
+        },
+      });
+      expect(verifyRun.status, "mismatched runtime pin fails verify").not.toBe(0);
+      // Refund has no if: its implicit success() skips on a failed verify. The
+      // release's always() is ANDed with verify success, so it skips too.
+      expect(refundStep?.if).toBeUndefined();
+      expect(releaseRunsAfter(verifyRun.status === 0 ? "success" : "failure"),
+        "a failed verify never releases the lease").toBe(false);
+      expect(() => readFileSync(released)).toThrow();
+      expect(readFileSync(log, "utf8")).toBe("");
+    } finally {
+      rmSync(jobDir, { recursive: true, force: true });
+    }
+  });
+
+  it("releases only this run's live lease through the real admission CLI", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "factory-lease-release-"));
+    try {
+      const bin = path.join(root, "bin");
+      mkdirSync(bin);
+      const callsPath = path.join(root, "calls");
+      const leaseAt = new Date().toISOString();
+      writeFileSync(callsPath, "");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (args[0] === "issue" && args[1] === "list") {
+  console.log(JSON.stringify([{
+    number: 7, createdAt: "2026-12-01T00:00:00Z", labels: [{ name: "ready-for-agent" }],
+    comments: [{
+      body: "<!-- factory:lease:99:" + process.env.LEASE_AT + " -->",
+      createdAt: process.env.LEASE_AT, author: { login: "github-actions[bot]" },
+    }],
+  }]));
+} else if (args[0] === "pr" && args[1] === "list") {
+  console.log("[]");
+} else if (args[0] === "issue" && args[1] === "comment") {
+  console.log("commented");
+} else {
+  process.exit(71);
+}
+`, { mode: 0o755 });
+      const runRelease = (runId: string, target: string) => spawnSync(process.execPath, [
+        path.join(process.cwd(), "scripts/factory/admission.ts"), "--release", ...(target ? [target] : []),
+      ], {
+        cwd: process.cwd(), encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: callsPath, LEASE_AT: leaseAt,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: runId,
+        },
+      });
+      const own = runRelease("99", "7");
+      expect(own.status, own.stderr).toBe(0);
+      const ownCalls = readFileSync(callsPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      expect(ownCalls.find(args => args[0] === "issue" && args[1] === "comment")).toEqual([
+        "issue", "comment", "7", "--body",
+        "<!-- factory:lease:released:1970-01-01T00:00:00.000Z -->\nfactory: released",
+        "--repo", "owner/repo",
+      ]);
+
+      writeFileSync(callsPath, "");
+      const other = runRelease("100", "7");
+      expect(other.status, other.stderr).toBe(0);
+      const otherCalls = readFileSync(callsPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      expect(otherCalls.some(args => args[0] === "issue" && args[1] === "comment"),
+        "another run may not release this lease").toBe(false);
+
+      writeFileSync(callsPath, "");
+      const missing = runRelease("99", "");
+      expect(missing.status, "missing target exits 64").toBe(64);
+      expect(missing.stderr).toContain("--release");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -270,8 +491,12 @@ if (args.includes("--paginate")) {
       "crashed reserve is not a budget refusal").toBe(false);
     expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "success", reserveRun: "false" }),
       "an actual refusal still surfaces").toBe(true);
-    expect(deferral?.env?.BLOCKED_LABEL, "deferral binds the configured blocked label")
-      .toBe("${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}");
+    expect(deferral?.env, "deferral carries auth and target context").toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      ISSUE: "${{ github.event.issue.number || inputs.issue }}",
+      BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}",
+      REASON: "${{ steps.reserve.outputs.reason }}",
+    });
     const script = String(deferral?.run ?? "");
     expect(script).toContain("gh issue comment");
     expect(script).toContain("gh issue edit");

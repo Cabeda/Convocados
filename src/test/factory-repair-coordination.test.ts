@@ -35,11 +35,37 @@ describe("repair routing before the PR lock", () => {
     });
     expect(result.status).toBe(1);
   });
+  it.each([["CONFLICTING", "integrator"], ["MERGEABLE", "repairer"]])("maps %s mergeability to role=%s", (mergeable, role) => {
+    const root = mkdtempSync(join(tmpdir(), "repair-role-"));
+    try {
+      mkdirSync(join(root, "bin"));
+      writeFileSync(join(root, "bin/gh"), `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes("--json") && args.includes("headRefName")) console.log("factory/77-repair");
+else if (args.includes("--json") && args.includes("mergeable")) console.log(${JSON.stringify(mergeable)});
+else process.exit(71);
+`, { mode: 0o700 });
+      const step = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "resolve");
+      const result = spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { ...process.env,
+        PATH: `${join(root, "bin")}:${process.env.PATH}`, DISPATCH_PR: "77", KICKED: "false",
+        GITHUB_OUTPUT: join(root, "out"), GITHUB_REPOSITORY: "o/r" } });
+      expect(result.status, result.stderr).toBe(0);
+      const out = readFileSync(join(root, "out"), "utf8");
+      expect(out).toContain(`role=${role}\n`);
+      expect(out).toContain("pr=77\n");
+      expect(out).toContain("branch=factory/77-repair\n");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it.each(["", "head aaaa: PR Links Issue [github-actions/PR Hygiene]: FAILURE https://github.com/o/r/actions/runs/7"])("revalidates and carries the current kick reason %j into the budget step", reason => {
     const root = mkdtempSync(join(tmpdir(), "repair-reason-"));
     try {
       mkdirSync(join(root, "bin"));
-      writeFileSync(join(root, "bin/node"), '#!/bin/sh\nprintf "%s\\n" "$REASON"\n', { mode: 0o700 });
+      writeFileSync(join(root, "bin/node"), `#!/bin/sh
+[ "$1" = "scripts/factory/next-fix.ts" ] || exit 72
+[ "$2" = "--reason" ] || exit 73
+[ -z "\${GITHUB_OUTPUT:-}" ] || exit 74
+printf "%s\\n" "$REASON"
+`, { mode: 0o700 });
       writeFileSync(join(root, "bin/gh"), '#!/bin/sh\ncase "$*" in *headRefName*) echo factory/77-repair;; *mergeable*) echo MERGEABLE;; *) exit 71;; esac\n', { mode: 0o700 });
       const step = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "resolve");
       const result = spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { ...process.env,

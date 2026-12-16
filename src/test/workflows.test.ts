@@ -837,11 +837,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(pinCount, "the pin scans matched the expected population of pins").toBe(70);
+    expect(pinCount, "the pin scans matched the expected population of pins").toBe(71);
     // Per-action populations: swapping factory-runtime <-> factory-token on a
     // step must fail even though the extracted-name expectation would pass.
     const allRaw = workflowFiles.map(file => readFileSync(join(workflowsDir, file), "utf8")).join("\n");
-    expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(52);
+    expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(53);
     expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(18);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
@@ -932,7 +932,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(26);
+    expect(checked, "the parity scan matched the expected step population").toBe(27);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
@@ -1076,7 +1076,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           globalRuns.add(String(steps[verifyAt]?.run ?? ""));
         }
       }
-      expect(materializingJobs, "every materializing job was checked").toBe(52);
+      expect(materializingJobs, "every materializing job was checked").toBe(53);
       expect(globalRuns.size, "every verify copy is identical").toBe(1);
     }
     // Mutating janitor/automerge/sweep steps re-check paused at step time.
@@ -1602,6 +1602,7 @@ describe("only the events the agent action supports reach a round", () => {
     const run = (loop().jobs?.ledger?.steps ?? []).map((s) => s.run ?? "").join("\n");
     expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR"');
     expect(run).toContain('[ "$KICKED" = "true" ]');
+    expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT=\'\' node scripts/factory/next-fix.ts --reason');
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {
@@ -1975,17 +1976,93 @@ describe("repair is a round of the fix loop, not a workflow of its own", () => {
 
   it("every needs.<job>.outputs.<name> reference resolves to a declared job output", () => {
     let references = 0;
+    let outputSteps = 0;
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
-      const doc = parse(raw) as { jobs?: Record<string, { outputs?: Record<string, string> }> };
+      const doc = parse(raw) as {
+        jobs?: Record<string, { outputs?: Record<string, string>; steps?: Array<{ id?: string }> }>;
+      };
       for (const match of raw.matchAll(/needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)/g)) {
         references += 1;
         const [, jobName, output] = match;
         const declared = doc.jobs?.[jobName]?.outputs?.[output];
         expect(declared, `${file}: needs.${jobName}.outputs.${output} must be declared`).toBeDefined();
       }
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const stepIds = new Set((job.steps ?? []).flatMap(step => step.id ? [step.id] : []));
+        for (const [outputName, expr] of Object.entries(job.outputs ?? {})) {
+          expect(typeof expr, `${file}: ${jobName}.outputs.${outputName} must be a step expression`).toBe("string");
+          for (const match of String(expr).matchAll(/steps\.([A-Za-z0-9_-]+)\.(?:outputs|outcome)/g)) {
+            outputSteps += 1;
+            expect(stepIds.has(match[1]),
+              `${file}: ${jobName}.outputs.${outputName} references missing step id ${match[1]}`).toBe(true);
+          }
+        }
+      }
     }
     expect(references, "the output scan matched the expected population").toBeGreaterThan(20);
+    expect(outputSteps, "every job output resolves to a real step").toBeGreaterThan(10);
+  });
+
+  it("pins the reviewer expected and ledger outputs to their source steps", () => {
+    const reviewer = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
+      jobs?: Record<string, { outputs?: Record<string, string> }>;
+    };
+    expect(reviewer.jobs?.reviewer?.outputs, "reviewer publishes the expected head").toEqual({
+      expected: "${{ steps.current.outputs.expected }}",
+    });
+    const loop = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      jobs?: Record<string, { outputs?: Record<string, string> }>;
+    };
+    expect(loop.jobs?.ledger?.outputs, "ledger outputs come from resolve, snapshot and budget").toEqual({
+      pr: "${{ steps.resolve.outputs.pr }}",
+      branch: "${{ steps.resolve.outputs.branch }}",
+      role: "${{ steps.resolve.outputs.role }}",
+      state: "${{ steps.snapshot.outputs.state }}",
+      run: "${{ steps.budget.outputs.run }}",
+      reason: "${{ steps.resolve.outputs.reason }}",
+    });
   });
 });
 
+describe("paused mid-job mints no write credentials", () => {
+  const load = (file: string) => parse(readFileSync(join(workflowsDir, file), "utf8")) as {
+    jobs: Record<string, { permissions?: Record<string, string>; steps?: Array<{ id?: string; name?: string; if?: string }> }>;
+  };
+  it("guards every write-scoped token mint and the daily publisher at step time", () => {
+    expect(load("factory-issue.yml").jobs.deliver.steps?.find(s => s.id === "app-token")?.if,
+      "issue delivery mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(load("factory-fix-loop.yml").jobs.push.steps?.find(s => s.id === "push-token")?.if,
+      "round push mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(load("factory-reviewer.yml").jobs.publish.steps?.find(s => s.id === "publisher")?.if,
+      "review publishing mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    for (const job of ["triage", "decide"]) {
+      expect(load("factory-decisions.yml").jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
+        `${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    for (const [file, job] of [
+      ["factory-janitor.yml", "janitor"],
+      ["factory-merge.yml", "merge"],
+      ["factory-automerge.yml", "automerge"],
+      ["factory-sweep.yml", "sweeper"],
+    ] as const) {
+      expect(load(file).jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
+        `${file} ${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    const daily = load("factory-daily.yml").jobs.publish;
+    expect(daily.steps?.find(s => s.id === "app-token")?.if,
+      "daily mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(daily.steps?.find(s => s.name === "Validate, publish and promote")?.if,
+      "daily publish re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
+  });
+
+  it("grants the reviewer picker checks: read for candidate check-run lookups", () => {
+    expect(load("factory-reviewer.yml").jobs.pick?.permissions,
+      "next-review.ts lists check runs when FACTORY_REVIEW_APP_ID is set").toEqual({
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+      checks: "read",
+    });
+  });
+});
