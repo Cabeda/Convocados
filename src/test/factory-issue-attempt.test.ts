@@ -92,6 +92,7 @@ describe("issue attempt ledger", () => {
       for (const extra of [
         { ISSUE: "59", GITHUB_OUTPUT: join(dir, "out") },
         { ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2" },
+        { GITHUB_REPOSITORY: "", ISSUE: "59", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2", GITHUB_OUTPUT: join(dir, "out") },
       ]) {
         writeFileSync(callsPath, "");
         const result = spawnSync(process.execPath, ["scripts/factory/issue-attempt.ts"], {

@@ -106,6 +106,7 @@ const all = args.join(" ");
 if (args[0] === "issue" && args[1] === "list") { console.log(process.env.ISSUES_JSON || "[]"); process.exit(0); }
 if (args[0] === "api" && args.includes("--method")) {
   if (process.env.FAIL_MUTATION) process.exit(1);
+  if (process.env.FAIL_FIRST_DELETE && args.some(arg => arg.endsWith("factory/10-thing"))) process.exit(1);
   process.exit(0);
 }
 if (args[0] === "api") {
@@ -241,6 +242,27 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
         return readFileSync(log, "utf8");
       })();
       expect(failedMutation).toContain("DELETE");
+
+      const twoBranches = (() => {
+        writeFileSync(log, "");
+        const twoRefs = JSON.stringify([[{ ref: "refs/heads/factory/10-thing" }, { ref: "refs/heads/factory/11-other" }]]);
+        const twoPrs = JSON.stringify([
+          { headRefName: "factory/10-thing", state: "MERGED", isCrossRepository: false },
+          { headRefName: "factory/11-other", state: "MERGED", isCrossRepository: false },
+        ]);
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: "0",
+            FAIL_FIRST_DELETE: "1", REFS_JSON: twoRefs, ALL_PRS: twoPrs,
+            GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+          },
+        });
+        expect(result.status).toBe(1);
+        return readFileSync(log, "utf8");
+      })();
+      expect(twoBranches).toContain("factory/10-thing");
+      expect(twoBranches).toContain("factory/11-other");
 
       const refsFail = (() => {
         writeFileSync(log, "");

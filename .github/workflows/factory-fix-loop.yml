@@ -283,11 +283,19 @@ jobs:
           FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: |
           set -euo pipefail
-          if ! node scripts/factory/attempt.ts "$PR" review; then
+          set +e
+          node scripts/factory/attempt.ts "$PR" review
+          check=$?
+          set -e
+          if [ "$check" -eq 1 ]; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body \
               "factory: three fix rounds are spent. The findings that remain are a disagreement for Cabeda, not another round."
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ "$check" -ne 0 ]; then
+            echo "::error title=Attempt ledger::the round budget could not be read; refusing to run an unrecorded round"
+            exit "$check"
           fi
           # Exit 1 means this round spent the budget — honest, and the round still
           # runs. Exit 2 means the Attempt could not be written, and the round

@@ -1340,6 +1340,20 @@ case "$*" in *"--set"*) exit "$SET_EXIT" ;; *) exit "$CHECK_EXIT" ;; esac
         expect(calls).toContain("three fix rounds are spent");
         expect(calls).not.toContain("--set");
       }
+      {
+        writeFileSync(budgetLog, "");
+        const output = path.join(caseDir, "out-broken");
+        writeFileSync(output, "");
+        const result = spawnSync("bash", ["-euc", String(step.run)], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, PR: "11", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: output, SET_EXIT: "0", CALLS: budgetLog, CHECK_EXIT: "2" },
+        });
+        expect(result.status, "unreadable ledger fails the step").toBe(2);
+        expect(readFileSync(output, "utf8")).toBe("");
+        const calls = readFileSync(budgetLog, "utf8");
+        expect(calls).not.toContain("three fix rounds are spent");
+        expect(calls).not.toContain("--set");
+      }
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
@@ -1419,6 +1433,58 @@ esac
         },
       });
       expect(result.status, "failing gh pr comment fails the step").not.toBe(0);
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("failed generic round stops after its decision comment without publishing or pushing", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const runText = String(step.run);
+    const slice = runText.slice(runText.indexOf("set -euo pipefail"), runText.indexOf('if [ ! -f "$HANDOFF_DIR/reply.md" ]'));
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-generic-stop-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(caseDir, "calls");
+      const handoff = path.join(caseDir, ".factory-handoff");
+      mkdirSync(handoff, { recursive: true });
+      writeFileSync(path.join(handoff, "reply.md"), "round reply\n");
+      writeFileSync(path.join(handoff, "round.bundle"), "x");
+      writeFileSync(path.join(handoff, "validated"), "validated\n");
+      writeFileSync(path.join(handoff, "pr-body.md"), "body\n");
+      writeFileSync(path.join(bin, "node"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify({ node: args }) + "\\n");
+const code = args.join(" ");
+if (args.some(arg => arg.endsWith("repair-state.ts"))) process.exit(0);
+if (code.includes("blockNotice(")) {
+  fs.writeFileSync(process.env.HANDOFF_DIR + "/decision.md", "<!-- factory:block:decision -->\\nnotice\\n");
+  process.exit(0);
+}
+if (code.includes("blockKind")) { process.stdout.write("decision"); process.exit(0); }
+process.exit(0);
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\ncase \"$*\" in *\"pr view\"*) echo 'head abc1234, mergeable=MERGEABLE' ;; esac\nexit 0\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "git"), "#!/bin/sh\nprintf '%s\\n' \"git $*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
+      writeFileSync(log, "");
+      const result = spawnSync("bash", ["-euc", slice.replaceAll("timeout 30s ", "")], {
+        cwd: caseDir, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+          HANDOFF_DIR: ".factory-handoff", ROUND_RESULT: "failure", PR: "11", BRANCH: "factory/7-fix",
+          GITHUB_REPOSITORY: "owner/repo", GITHUB_REPOSITORY_OWNER: "owner",
+          GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+          GITHUB_OUTPUT: path.join(caseDir, "out"),
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(log, "utf8");
+      expect(calls.match(/gh pr comment/g)).toHaveLength(1);
+      expect(calls).not.toContain("publish-body");
+      expect(calls).not.toContain("git push");
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
     }
