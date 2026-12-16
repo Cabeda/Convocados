@@ -106,6 +106,37 @@ describe("the work job cannot outlive its credential", () => {
 });
 
 describe("delivery runs after the work, with a fresh token", () => {
+  it("passes --force only on workflow_dispatch", () => {
+    const steps = jobs().admit?.steps ?? [];
+    const admit = steps.find((s) => s.id === "admit");
+    const script = String(admit?.run ?? "");
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-admit-force-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      const log = path.join(dir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\n", { mode: 0o755 });
+      for (const eventName of ["workflow_dispatch", "issues"]) {
+        writeFileSync(log, "");
+        writeFileSync(path.join(dir, "out"), "");
+        const rendered = script.replaceAll("${{ github.event_name }}", eventName);
+        const result = spawnSync("bash", ["-e", "-c", rendered], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ISSUE_NUMBER: "2271", GITHUB_OUTPUT: path.join(dir, "out") },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        const calls = readFileSync(log, "utf8");
+        expect(calls, eventName).toContain("--issue");
+        expect(calls, eventName).toContain("2271");
+        if (eventName === "workflow_dispatch") expect(calls).toContain("--force");
+        else expect(calls).not.toContain("--force");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("admits only the label that queues work", () => {
     const admit = jobs().admit;
     expect(admit, "factory-issue.yml must have an admit job").toBeDefined();
@@ -212,7 +243,10 @@ describe("delivery runs after the work, with a fresh token", () => {
       const bin = path.join(dir, "bin");
       mkdirSync(bin);
       writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s' \"$FAKE_RESERVE_OUTPUT\"\n", { mode: 0o755 });
-      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$CALLS"
+if [ "$2" = "comment" ] && [ -n "$FAIL_COMMENT" ]; then exit 1; fi
+`, { mode: 0o755 });
       for (const reason of ["Issue attempt budget exhausted", "Daily issue budget exhausted", "Attempt already reserved"]) {
         const output = path.join(dir, "output");
         const calls = path.join(dir, "calls");
@@ -236,6 +270,19 @@ describe("delivery runs after the work, with a fresh token", () => {
         expect(deferralResult.status, deferralResult.stderr).toBe(0);
         expect(readFileSync(calls, "utf8")).toContain(reason);
       }
+      const calls = path.join(dir, "calls");
+      writeFileSync(calls, "");
+      const failed = spawnSync("bash", ["-e", "-c", String(deferral?.run ?? "")], {
+        encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: calls, FAIL_COMMENT: "1",
+          ISSUE: "2271", BLOCKED_LABEL: "factory:blocked", REASON: "Issue attempt budget exhausted",
+        },
+      });
+      expect(failed.status).not.toBe(0);
+      const order = readFileSync(calls, "utf8").split("\n").filter(Boolean);
+      expect(order.some(line => line.includes("issue comment"))).toBe(true);
+      expect(order.some(line => line.includes("--add-label"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

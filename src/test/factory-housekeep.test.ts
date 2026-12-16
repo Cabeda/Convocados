@@ -137,7 +137,14 @@ if (args[0] === "pr" && args[1] === "view") {
   }));
   process.exit(0);
 }
-if ((args[0] === "pr" && /edit|comment|update-branch/.test(args[1])) || args[0] === "issue") process.exit(0);
+if (args[0] === "pr" && /edit|comment|update-branch/.test(args[1])) {
+  if (process.env.FAIL_PR_MUTATION) process.exit(1);
+  process.exit(0);
+}
+if (args[0] === "issue") {
+  if (process.env.FAIL_CLOSE && args[1] === "close") process.exit(1);
+  process.exit(0);
+}
 process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
 `, { mode: 0o755 });
       const run = (attempts: number, extraEnv: Record<string, string> = {}, args: string[] = []) => {
@@ -180,6 +187,11 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       });
       expect(sweeper).toContain("Closing: pull request #90");
       expect(sweeper).not.toContain("--add-label");
+      const sweeperCalls = sweeper.trim().split("\n").filter(line => line.startsWith("[")).map(line => JSON.parse(line) as string[]);
+      const commentAt = sweeperCalls.findIndex(args => args[0] === "issue" && args[1] === "comment");
+      const closeAt = sweeperCalls.findIndex(args => args[0] === "issue" && args[1] === "close");
+      expect(commentAt).toBeGreaterThan(-1);
+      expect(closeAt).toBeGreaterThan(commentAt);
       const failedLookup = run(0, {
         ISSUES_JSON: JSON.stringify([{ number: 11, title: "[Sweeper] PR #90 stuck: red for 2 days", body: "" }]),
         FAIL_VIEW_SWEEPER: "1",
@@ -223,6 +235,26 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       expect(refsFail.status).toBe(1);
       expect(refsFail.output).toContain("--add-label");
       expect(refsFail.output).toContain("branch cleanup:");
+
+      const spentSkip = run(5, { LABELS_JSON: JSON.stringify([{ name: "needs-human" }]) });
+      expect(spentSkip).not.toContain("--add-label");
+      expect(spentSkip).not.toContain("Needs a human");
+
+      const failedClose = (() => {
+        writeFileSync(log, "");
+        const result = spawnSync(process.execPath, ["scripts/factory/housekeep.ts"], {
+          cwd: process.cwd(), encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ATTEMPTS: "5",
+            FAIL_CLOSE: "1", PULL_STATE: "MERGED",
+            ISSUES_JSON: JSON.stringify([{ number: 11, title: "[Sweeper] PR #90 stuck: red for 2 days", body: "" }]),
+            GITHUB_REPOSITORY: "owner/repo", FACTORY_ATTEMPTS_PER_TASK: "5",
+          },
+        });
+        expect(result.status).toBe(1);
+        return `${readFileSync(log, "utf8")}\n${result.stdout}`;
+      })();
+      expect(failedClose).toContain("--add-label");
 
       const viewFail = run(5, { FAIL_VIEW_FIRST: "1" });
       expect(viewFail).not.toContain("--add-label");

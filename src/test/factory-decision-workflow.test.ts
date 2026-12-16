@@ -16,7 +16,7 @@ describe("owner decisions run outside advisory housekeeping", () => {
     steps: Array<{ id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> }>;
   };
   const workflow = () => parse(readFileSync(path.join(root, ".github/workflows/factory-decisions.yml"), "utf8")) as {
-    on: { issue_comment: { types?: string[] }; pull_request_target: { types?: string[] }; issues: { types?: string[] }; schedule?: Array<{ cron: string }> };
+    on: { issue_comment: { types?: string[] }; pull_request_target: { types?: string[] }; issues: { types?: string[] }; schedule?: Array<{ cron: string }>; workflow_dispatch: { inputs: { issue: { required: boolean } } } };
     jobs: Record<string, Job>;
   };
 
@@ -26,6 +26,7 @@ describe("owner decisions run outside advisory housekeeping", () => {
     expect(doc.on.pull_request_target.types).toEqual(["labeled"]);
     expect(doc.on.issues.types).toEqual(["labeled"]);
     expect(doc.on.schedule?.[0]?.cron).toBe("2,17,32,47 * * * *");
+    expect(doc.on.workflow_dispatch.inputs.issue.required).toBe(false);
     expect(doc.jobs.decide.needs).toBe("pick");
     expect(doc.jobs.decide.concurrency?.group).toContain("matrix.issue");
     expect(JSON.stringify(doc.jobs)).not.toMatch(/opencode|prisma|pnpm/);

@@ -1342,6 +1342,22 @@ describe("owner decision controller CLI", () => {
     } finally { f.cleanup(); }
   });
 
+  it("stays parked when a pending Change's ack predates a deleted blocker", () => {
+    const f = fixture("stranger", "Not a resume", {
+      notified: false, presetLabels: ["factory:blocked", "factory:resume-pending"], blockerIssueState: "deleted",
+      extraComments: [
+        { body: "<!-- factory:blocked-by:#44 -->\nParked.", login: "convocarados-factory[bot]", created_at: "2026-12-05T09:59:58Z" },
+        { body: "<!-- factory:unblocked:44 -->\nAck.", login: "github-actions[bot]", created_at: "2026-12-05T10:01:00Z" },
+      ],
+    });
+    try {
+      f.run("7");
+      expect(f.state().comments["7"].some(c => c.body.includes("factory:decision:"))).toBe(false);
+      expect((f.state().issues.find(i => i.number === 7)?.labels.map(label => label.name) ?? []).sort())
+        .toEqual(["factory:blocked", "factory:resume-pending"]);
+    } finally { f.cleanup(); }
+  });
+
   it("refuses --complete without a target before any mutation", () => {
     const f = fixture();
     try {

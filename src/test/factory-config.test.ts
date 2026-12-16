@@ -332,6 +332,8 @@ else process.stdout.write("[]");
       .toContainEqual(expect.stringContaining("Bootstrap requires manual merges"));
     expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 0 } }, valid, 123))
       .toContainEqual(expect.stringContaining("at least one active change"));
+    expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 1.5 } }, valid, 123))
+      .toContainEqual(expect.stringContaining("at least one active change"));
     const singleBot = { ...bootstrap, roles: { implementer: {}, reviewer: {} } };
     const lastPush = valid.map(rule => rule.type === "pull_request"
       ? { ...rule, parameters: { required_approving_review_count: 0, require_last_push_approval: true } }

@@ -78,6 +78,16 @@ describe("repair publication follows validated work", () => {
   it.each([null, "cache/file", ["../app.ts"], ["/tmp/file"], [".git/config"], ["a\\b"], ["x\ny"]])("rejects unsafe configuration %j before invoking Git", paths => {
     const run = vi.fn(); expect(() => cleanGenerated(paths, "origin/main", run)).toThrow(); expect(run).not.toHaveBeenCalled();
   });
+  it("no-ops for an empty generated-path list without invoking Git", () => {
+    const run = vi.fn(); expect(() => cleanGenerated([], "origin/main", run)).not.toThrow(); expect(run).not.toHaveBeenCalled();
+  });
+  it("refuses a repair body that adds a closing reference the previous body lacked", () => {
+    const bare = "## Summary\nSlice\n## Evidence\nOutput\n## Merge Danger\nTwo-way\n";
+    writeFileSync(path.join(dir, "pr-body.md"), body());
+    const run = vi.fn((_command: string, _args: string[]) => JSON.stringify({ body: bare, headRefOid: target.head }));
+    expect(() => repairBody(dir, target, run, true)).toThrow();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   it("requires tracked base files and rejects symlinks", () => {
     checkout(); const run = (_command: string, args: string[]) => git(...args);
     expect(() => cleanGenerated(["missing.ts"], "origin/main", run)).toThrow("tracked");
@@ -1119,6 +1129,89 @@ if (args[0] === "pr" && args[1] === "view") {
       rmSync(caseDir, { recursive: true, force: true });
     }
   });
+  it("push preamble propagates repair-state errors and stands down on a superseded round", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const run = String(step.run);
+    const preamble = run.slice(run.indexOf("set -euo pipefail"), run.indexOf('if [ "$ROUND_RESULT" != "success" ]'));
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-preamble-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(caseDir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\nexit ${REPAIR_EXIT:-0}\n", { mode: 0o755 });
+      for (const [exitCode, expected] of [["0", 0], ["10", 0], ["2", 2]] as const) {
+        writeFileSync(log, "");
+        const result = spawnSync("bash", ["-euc", `${preamble}\necho PROCEEDED`], {
+          cwd: caseDir, encoding: "utf8",
+          env: { ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, REPAIR_EXIT: exitCode },
+        });
+        expect(result.status, `exit ${exitCode}`).toBe(expected);
+        if (expected === 0 && exitCode === "0") expect(result.stdout).toContain("PROCEEDED");
+        if (exitCode === "10") expect(result.stdout).not.toContain("PROCEEDED");
+      }
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("pushes an ahead bundle and sets pushed=1, and refuses a non-factory branch", () => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const step = workflow.jobs.push.steps.find((current: { run?: string }) => current.run?.includes("round-publication.ts publish-body"));
+    const run = String(step.run);
+    const branchGuard = run.slice(run.indexOf('case "$BRANCH" in'), run.indexOf("# Publish the body"));
+    const bundleBlock = run.slice(run.indexOf("pushed=0"), run.indexOf('if [ "$pushed" = "0" ]'));
+    const caseDir = mkdtempSync(path.join(tmpdir(), "factory-push-block-"));
+    try {
+      const bin = path.join(caseDir, "bin");
+      mkdirSync(bin);
+      const log = path.join(caseDir, "calls");
+      const scriptDir = path.join(caseDir, "scripts/factory");
+      mkdirSync(scriptDir, { recursive: true });
+      const handoff = path.join(caseDir, ".factory-handoff");
+      mkdirSync(handoff, { recursive: true });
+      writeFileSync(path.join(scriptDir, "retire-stray-round-prs.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "git"), `#!/bin/sh
+printf '%s\\n' "git $*" >> "$CALLS"
+if [ "$1" = "rev-list" ]; then echo "$AHEAD_COUNT"; fi
+exit 0
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' \"gh $*\" >> \"$CALLS\"\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"node $*\" >> \"$CALLS\"\n", { mode: 0o755 });
+      const execute = (branch: string, ahead: string, bundle: boolean) => {
+        writeFileSync(log, "");
+        if (bundle) writeFileSync(path.join(handoff, "round.bundle"), "x");
+        else rmSync(path.join(handoff, "round.bundle"), { force: true });
+        writeFileSync(path.join(handoff, "reply.md"), "round reply\n");
+        const script = `set -euo pipefail\n${branchGuard}\n${bundleBlock}\n`;
+        const result = spawnSync("bash", ["-euc", script], {
+          cwd: caseDir, encoding: "utf8",
+          env: {
+            ...env(), PATH: `${bin}:${process.env.PATH}`, CALLS: log, BRANCH: branch,
+            HANDOFF_DIR: ".factory-handoff", AHEAD_COUNT: ahead,
+          },
+        });
+        return { result, calls: readFileSync(log, "utf8") };
+      };
+      const refused = execute("main", "1", true);
+      expect(refused.result.status).toBe(1);
+      expect(refused.result.stderr).toContain("Refusing a branch that is not factory/*: main");
+      expect(refused.calls).not.toContain("push origin");
+      const ahead = execute("factory/7-fix", "1", true);
+      expect(ahead.result.status, ahead.result.stderr).toBe(0);
+      expect(ahead.calls).toContain("git push origin factory/7-fix");
+      const equal = execute("factory/7-fix", "0", true);
+      expect(equal.result.status, equal.result.stderr).toBe(0);
+      expect(equal.calls).not.toContain("git push origin");
+      const noBundle = execute("factory/7-fix", "1", false);
+      expect(noBundle.result.status, noBundle.result.stderr).toBe(0);
+      expect(noBundle.calls).not.toContain("git push origin");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects bodies missing any required section", () => {
     for (const section of ["Summary", "Evidence", "Merge Danger"]) {
       writeFileSync(path.join(dir, "pr-body.md"), body().replace(`## ${section}`, "## Other"));
