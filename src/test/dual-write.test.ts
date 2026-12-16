@@ -196,7 +196,7 @@ describe("history PATCH dual-write to Game", () => {
       { team: "Azure", formation: "3-5-2", players: [{ name: "Bob", order: 0, slot: 0 }, { name: "Cara", order: 1, slot: 2 }] },
     ];
 
-    const res = await PATCH(ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }));
+    const res = await PATCH(ctx({ id: event.id, historyId: game.id }, { teams: snapshot }));
     expect(res.status).toBe(200);
 
     const updated = await prisma.game.findUnique({ where: { id: game.id } });
@@ -229,7 +229,7 @@ describe("history PATCH dual-write to Game", () => {
       { playerName: "Bob", amount: 12.5, status: "pending" },
     ];
 
-    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { paymentsSnapshot: payments }));
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { payments }));
     expect(res.status).toBe(200);
 
     const alicePay = await prisma.gamePayment.findFirst({
@@ -273,7 +273,7 @@ describe("history PATCH dual-write to Game", () => {
     });
     expect(await prisma.gamePayment.count({ where: { gameId: game.id, archivedAt: null } })).toBe(2);
 
-    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: snapshot }));
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: snapshot }));
     expect(res.status).toBe(200);
 
     const active = await prisma.gamePayment.findMany({
@@ -330,7 +330,7 @@ describe("history PATCH dual-write to Game", () => {
       { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
       { team: "Blues", players: [{ name: "Cara", order: 0 }, { name: "Dan", order: 1 }] },
     ];
-    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: restored }));
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: restored }));
     expect(res.status).toBe(200);
 
     const caraRow = await prisma.gamePayment.findMany({ where: { gameId: game.id, eventPlayerId: caraId, archivedAt: null } });
@@ -372,7 +372,7 @@ describe("history PATCH dual-write to Game", () => {
     expect(await getGateBalance(event.id, "Cara")).toBe(5);
 
     // A second edit re-posts nothing: the ledgerKey keeps the debit idempotent.
-    const again = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: restored }));
+    const again = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: restored }));
     expect(again.status).toBe(200);
     expect(await prisma.walletTransaction.count({
       where: { eventId: event.id, reason: "per_game_share", direction: "debit", eventInstanceId: game.id, userId: caraUserId },
@@ -405,7 +405,7 @@ describe("history PATCH dual-write to Game", () => {
       data: { gameId: game.id, eventPlayerId: bobId, playerName: "Bob", amount: 5, status: "pending" },
     });
 
-    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: snapshot }));
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: snapshot }));
     expect(res.status).toBe(200);
 
     expect(await prisma.walletTransaction.count({
@@ -461,7 +461,7 @@ describe("history PATCH dual-write to Game", () => {
       { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
       { team: "Blues", players: [{ name: "Cara", order: 0 }] },
     ];
-    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: withCara }));
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: withCara }));
     expect(res.status).toBe(200);
 
     expect(await prisma.walletTransaction.count({
@@ -518,7 +518,7 @@ describe("history PATCH dual-write to Game", () => {
       { team: "Reds", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
       { team: "Blues", players: [] as { name: string; order: number }[] },
     ];
-    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: withoutCara }));
+    const res = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: withoutCara }));
     expect(res.status).toBe(200);
 
     expect(await prisma.gamePayment.count({ where: { gameId: game.id, eventPlayerId: caraId, archivedAt: null } })).toBe(0);
@@ -541,13 +541,13 @@ describe("history PATCH dual-write to Game", () => {
     expect(await getGateBalance(event.id, "Cara")).toBe(0);
 
     // A repeated edit changes nothing: the reconciliation sees a zero net charge.
-    const again = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: withoutCara }));
+    const again = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: withoutCara }));
     expect(again.status).toBe(200);
     expect(await prisma.walletTransaction.count({
       where: { eventId: event.id, eventInstanceId: game.id, reason: "cost_adjustment", userId: caraUserId },
     })).toBe(1);
     // Re-adding the player reverses the credit, so the share is owed again.
-    const restored = await PATCH(ctx({ id: event.id, historyId: history.id }, { teamsSnapshot: opening }));
+    const restored = await PATCH(ctx({ id: event.id, historyId: history.id }, { teams: opening }));
     expect(restored.status).toBe(200);
     expect(await prisma.walletTransaction.count({
       where: { eventId: event.id, eventInstanceId: game.id, reason: "cost_adjustment", userId: caraUserId },
@@ -562,7 +562,7 @@ describe("history PATCH dual-write to Game", () => {
 describe("historical POST dual-write to Game", () => {
   it("creates a Game (source=historical) sharing the history id", async () => {
     const event = await seedEvent();
-    const teamsSnapshot = [
+    const teams = [
       { team: "Reds", formation: "4-4-2", players: [{ name: "Alice", order: 0 }, { name: "Bob", order: 1 }] },
       { team: "Blues", formation: "4-4-2", players: [{ name: "Cara", order: 0 }, { name: "Dan", order: 1 }] },
     ];
@@ -576,7 +576,7 @@ describe("historical POST dual-write to Game", () => {
           teamTwoName: "Blues",
           scoreOne: 2,
           scoreTwo: 2,
-          teamsSnapshot,
+          teams,
         },
         "POST",
       ),
@@ -600,7 +600,7 @@ describe("historical POST dual-write to Game", () => {
 
   it("creates GameParticipant rows from teamsSnapshot", async () => {
     const event = await seedEvent();
-    const teamsSnapshot = [
+    const teams = [
       { team: "Reds", players: [{ name: "Alice", order: 0, slot: 0 }, { name: "Bob", order: 1, slot: 1 }] },
       { team: "Blues", players: [{ name: "Cara", order: 0, slot: 0 }, { name: "Dan", order: 1, slot: 1 }] },
     ];
@@ -614,7 +614,7 @@ describe("historical POST dual-write to Game", () => {
           teamTwoName: "Blues",
           scoreOne: 1,
           scoreTwo: 0,
-          teamsSnapshot,
+          teams,
         },
         "POST",
       ),

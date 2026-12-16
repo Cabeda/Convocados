@@ -1536,10 +1536,10 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
       { team: "A", players: [{ name: "Alice", order: 0 }, { name: "Charlie", order: 1 }] },
       { team: "B", players: [{ name: "Bob", order: 0 }] },
     ];
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teamsSnapshot: newTeams }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teams: newTeams }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.teamsSnapshot).toBeDefined();
+    expect(body.teams).toBeDefined();
   });
 
   it("allows participant to edit payments (settled-game wrap-up)", async () => {
@@ -1554,11 +1554,11 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     ];
     const history = await seedHistory(id, { teamsSnapshot: JSON.stringify(teams) });
     const res = await patchHistory(patchCtx({ id, historyId: history.id }, {
-      paymentsSnapshot: [{ playerName: "Alice", amount: 10, status: "paid" }],
+      payments: [{ playerName: "Alice", amount: 10, status: "paid" }],
     }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.paymentsSnapshot).toBeDefined();
+    expect(body.payments).toBeDefined();
   });
 
   it("allows participant on the payment roll (no teams snapshot) to edit score", async () => {
@@ -1568,7 +1568,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     const id = await seedEvent({ ownerId: owner.id });
     // Only a payment roll exists — no teams were ever assigned. This mirrors the
     // reported bug: the banner shows the player via the payment roll, but score
-    // editing was gated to teamsSnapshot-only participants.
+    // editing was gated to snapshot-only participants.
     const history = await seedHistory(id, {
       teamsSnapshot: null,
       paymentsSnapshot: JSON.stringify([{ playerName: "Luis Lopes", amount: 10, status: "pending" }]),
@@ -1597,7 +1597,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     ];
     const history = await seedHistory(id, { teamsSnapshot: JSON.stringify(teams) });
     const res = await patchHistory(patchCtx({ id, historyId: history.id }, {
-      paymentsSnapshot: [{ playerName: "Alice", amount: 10, status: "paid" }],
+      payments: [{ playerName: "Alice", amount: 10, status: "paid" }],
     }));
     expect(res.status).toBe(403);
     const body = await res.json();
@@ -1617,10 +1617,10 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
       { team: "A", players: [{ name: "Alice", order: 0 }, { name: "Charlie", order: 1 }] },
       { team: "B", players: [{ name: "Bob", order: 0 }] },
     ];
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teamsSnapshot: newTeams }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teams: newTeams }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    const parsed = JSON.parse(body.teamsSnapshot);
+    const parsed = body.teams as Array<{ players: unknown[] }>;
     expect(parsed[0].players).toHaveLength(2);
   });
 
@@ -1651,7 +1651,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
       { team: "A", players: [{ name: "Alice", order: 0 }, { name: "Charlie", order: 1 }] },
       { team: "B", players: [{ name: "Diana", order: 0 }] },
     ];
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teamsSnapshot: newTeams }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teams: newTeams }));
     expect(res.status).toBe(200);
 
     // Verify payments were updated
@@ -1688,7 +1688,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     expect(body.status).toBe("cancelled");
   });
 
-  it("updates paymentsSnapshot", async () => {
+  it("updates payments", async () => {
     const owner = await seedUser();
     mockAuth(owner.id);
     const id = await seedEvent({ ownerId: owner.id });
@@ -1697,27 +1697,26 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
       { playerName: "Alice", amount: 10, status: "paid", method: "revolut" },
       { playerName: "Bob", amount: 10, status: "pending", method: null },
     ];
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { paymentsSnapshot: payments }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { payments }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.paymentsSnapshot).toBeTruthy();
-    const parsed = JSON.parse(body.paymentsSnapshot);
+    const parsed = body.payments as Array<{ playerName: string; status: string }>;
     expect(parsed).toHaveLength(2);
     expect(parsed[0].playerName).toBe("Alice");
     expect(parsed[0].status).toBe("paid");
     expect(parsed[1].status).toBe("pending");
   });
 
-  it("clears paymentsSnapshot when set to null", async () => {
+  it("clears payments when set to null", async () => {
     const owner = await seedUser();
     mockAuth(owner.id);
     const id = await seedEvent({ ownerId: owner.id });
     const payments = JSON.stringify([{ playerName: "Alice", amount: 10, status: "paid", method: null }]);
     const history = await seedHistory(id, { paymentsSnapshot: payments });
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { paymentsSnapshot: null }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { payments: null }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.paymentsSnapshot).toBeNull();
+    expect(body.payments).toBeNull();
   });
 
   it("PATCH responses no longer expose editable or editableUntil", async () => {
@@ -1738,14 +1737,14 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
     const id = await seedEvent({ ownerId: owner.id });
     const history = await seedHistory(id, { dateTime: new Date("1970-01-01T00:00:00.000Z") });
     const res = await patchHistory(patchCtx({ id, historyId: history.id }, {
-      paymentsSnapshot: [{ playerName: "Alice", amount: 10, status: "paid" }],
+      payments: [{ playerName: "Alice", amount: 10, status: "paid" }],
     }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.paymentsSnapshot).toBeDefined();
+    expect(body).toHaveProperty("payments");
   });
 
-  it("updates teamsSnapshot", async () => {
+  it("updates teams", async () => {
     const owner = await seedUser();
     mockAuth(owner.id);
     const id = await seedEvent({ ownerId: owner.id });
@@ -1754,10 +1753,10 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
       { team: "Red", players: [{ name: "Alice", order: 0 }, { name: "Charlie", order: 1 }] },
       { team: "Blue", players: [{ name: "Bob", order: 0 }] },
     ];
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teamsSnapshot: newTeams }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teams: newTeams }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    const parsed = JSON.parse(body.teamsSnapshot);
+    const parsed = body.teams as Array<{ team: string; players: unknown[] }>;
     expect(parsed).toHaveLength(2);
     expect(parsed[0].team).toBe("Red");
     expect(parsed[0].players).toHaveLength(2);
@@ -1814,7 +1813,7 @@ describe("PATCH /api/events/[id]/history/[historyId]", () => {
       { team: "T1", players: [{ name: "Alice", order: 0 }] },
       { team: "T2", players: [{ name: "Charlie", order: 0 }] },
     ];
-    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teamsSnapshot: newTeams }));
+    const res = await patchHistory(patchCtx({ id, historyId: history.id }, { teams: newTeams }));
     expect(res.status).toBe(200);
 
     // After updating teams on a processed game, ratings should be recalculated

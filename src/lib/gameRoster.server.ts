@@ -505,6 +505,102 @@ export async function servedTeamsSnapshot(
   return map.get("occurrence") ?? null;
 }
 
+export interface ServedTeamPlayer {
+  name: string;
+  order: number;
+  slot?: number | null;
+}
+
+export interface ServedTeam {
+  team: string;
+  players: ServedTeamPlayer[];
+}
+
+/**
+ * Parsed form of `servedTeamsSnapshots` for the history API: the durable Game
+ * roll only, never a frozen GameHistory snapshot. An occurrence with no Game
+ * serves null.
+ */
+export async function servedTeams<K extends string>(
+  eventId: string,
+  occurrences: Array<{
+    key: K;
+    gameId?: string | null;
+    dateTime?: Date | null;
+  }>,
+  db: LineupDb = prisma,
+): Promise<Map<K, ServedTeam[] | null>> {
+  const raw = await servedTeamsSnapshots(
+    eventId,
+    occurrences.map((o) => ({ key: o.key, gameId: o.gameId, dateTime: o.dateTime, teamsSnapshot: null })),
+    db,
+  );
+  const out = new Map<K, ServedTeam[] | null>();
+  for (const [key, value] of raw) {
+    if (!value) {
+      out.set(key, null);
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(value) as ServedTeam[];
+      out.set(key, Array.isArray(parsed) ? parsed : null);
+    } catch {
+      out.set(key, null);
+    }
+  }
+  return out;
+}
+
+/** Single-occurrence form of `servedTeams`. */
+export async function servedTeamsFor(
+  eventId: string,
+  occurrence: { gameId?: string | null; dateTime?: Date | null },
+  db: LineupDb = prisma,
+): Promise<ServedTeam[] | null> {
+  const map = await servedTeams(eventId, [{ key: "occurrence", ...occurrence }], db);
+  return map.get("occurrence") ?? null;
+}
+
+export interface HistorySnapshotContext {
+  teamsSnapshot: string | null;
+}
+
+/** Frozen-lineup context by history id, for the authorization bridge seam. */
+export async function historySnapshotContexts(
+  eventId: string,
+  ids: string[],
+): Promise<Map<string, HistorySnapshotContext>> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return new Map();
+  const rows = await prisma.gameHistory.findMany({
+    where: { eventId, id: { in: unique } },
+    select: { id: true, teamsSnapshot: true },
+  });
+  return new Map(rows.map((row) => [row.id, { teamsSnapshot: row.teamsSnapshot }]));
+}
+
+/**
+ * Attach each history entry's legacy frozen lineup for the authorization and
+ * MVP-bridge seams that still consult a pre-Game row's frozen copy. Kept out
+ * of the history route's response projection.
+ */
+export async function withHistorySnapshots<T extends { id: string }>(
+  eventId: string,
+  entries: T[],
+): Promise<Array<T & { teamsSnapshot: string | null }>> {
+  const ids = [...new Set(entries.map((e) => e.id).filter(Boolean))];
+  if (ids.length === 0) return entries.map((e) => ({ ...e, teamsSnapshot: null }));
+  const rows = await prisma.gameHistory.findMany({
+    where: { eventId, id: { in: ids } },
+    select: { id: true, teamsSnapshot: true },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row.teamsSnapshot]));
+  return entries.map((entry) => ({
+    ...entry,
+    teamsSnapshot: byId.get(entry.id) ?? null,
+  }));
+}
+
 /** The two sides from durable participants; null when teams were not drawn. */
 function lineupFromGame(row: {
   teamOneName: string | null;

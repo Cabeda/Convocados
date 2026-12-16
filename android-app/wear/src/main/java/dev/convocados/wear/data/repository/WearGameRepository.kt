@@ -321,7 +321,7 @@ class WearGameRepository @Inject constructor(
             scoreSetsJson = scoreSets?.let { Json.encodeToString(it) },
             teamOneName = teamOneName,
             teamTwoName = teamTwoName,
-            teamsSnapshot = teamsSnapshot,
+            teamsSnapshot = teams?.let { Json.encodeToString(it) },
             // The API no longer sends `editable`; the Room column is kept (inert)
             // because WearDatabase uses fallbackToDestructiveMigration, and dropping
             // the column would wipe offline-queued scores on upgrade.

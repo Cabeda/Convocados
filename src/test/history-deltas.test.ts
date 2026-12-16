@@ -7,10 +7,10 @@ import { computeSkillUpdates, type SkillPlayerInfo } from "~/lib/skill";
 // engine, whose deltas disagreed with every rating the app showed elsewhere.
 
 function teams(a: string[], b: string[]) {
-  return JSON.stringify([
+  return [
     { team: "A", players: a.map((name, order) => ({ name, order })) },
     { team: "B", players: b.map((name, order) => ({ name, order })) },
-  ]);
+  ];
 }
 
 describe("computeHistoryDeltas", () => {
@@ -18,17 +18,17 @@ describe("computeHistoryDeltas", () => {
     const history = [
       {
         id: "g1", status: "played", scoreOne: 11, scoreTwo: 5,
-        teamsSnapshot: teams(["Ana", "Bob"], ["Cy", "Di"]),
+        teams: teams(["Ana", "Bob"], ["Cy", "Di"]),
         dateTime: new Date("2026-01-01T19:00:00Z"), isFriendly: false,
       },
       {
         id: "friendly", status: "played", scoreOne: 11, scoreTwo: 0,
-        teamsSnapshot: teams(["Ana", "Bob"], ["Cy", "Di"]),
+        teams: teams(["Ana", "Bob"], ["Cy", "Di"]),
         dateTime: new Date("2026-01-08T19:00:00Z"), isFriendly: true,
       },
       {
         id: "g2", status: "played", scoreOne: 3, scoreTwo: 11,
-        teamsSnapshot: teams(["Ana", "Cy"], ["Bob", "Di"]),
+        teams: teams(["Ana", "Cy"], ["Bob", "Di"]),
         dateTime: new Date("2026-01-15T19:00:00Z"), isFriendly: false,
       },
     ];
@@ -65,7 +65,7 @@ describe("computeHistoryDeltas", () => {
     const history = [
       {
         id: "g1", status: "played", scoreOne: 11, scoreTwo: 5,
-        teamsSnapshot: teams(["Ana", "Bob"], ["Cy", "Di"]),
+        teams: teams(["Ana", "Bob"], ["Cy", "Di"]),
         dateTime: new Date("2026-01-01T19:00:00Z"), isFriendly: false,
       },
     ];

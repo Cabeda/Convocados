@@ -76,7 +76,7 @@ describe("Historical Game Creation API", () => {
       teamTwoName: "Team B",
       scoreOne: 3,
       scoreTwo: 1,
-      teamsSnapshot: [
+      teams: [
         { team: "Team A", players: [{ name: "Player1", order: 0 }, { name: "Player2", order: 1 }] },
         { team: "Team B", players: [{ name: "Player3", order: 0 }, { name: "Player4", order: 1 }] },
       ],
@@ -103,7 +103,7 @@ describe("Historical Game Creation API", () => {
       teamTwoName: "Team B",
       scoreOne: 3,
       scoreTwo: 1,
-      teamsSnapshot: [
+      teams: [
         { team: "Team A", players: [{ name: "Player1", order: 0 }] },
         { team: "Team B", players: [{ name: "Player2", order: 0 }] },
       ],
@@ -131,7 +131,7 @@ describe("Historical Game Creation API", () => {
       teamTwoName: "Team B",
       scoreOne: 3,
       scoreTwo: 1,
-      teamsSnapshot: [
+      teams: [
         { team: "Team A", players: [{ name: "Player1", order: 0 }] },
         { team: "Team B", players: [{ name: "Player2", order: 0 }] },
       ],
@@ -155,7 +155,7 @@ describe("Historical Game Creation API", () => {
       teamTwoName: "Team B",
       scoreOne: 3,
       scoreTwo: 1,
-      teamsSnapshot: [
+      teams: [
         { team: "Team A", players: [{ name: "Player1", order: 0 }] },
         { team: "Team B", players: [{ name: "Player2", order: 0 }] },
       ],
@@ -606,8 +606,8 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const entry = body.data.find((e: any) => e.dateTime === dt.toISOString());
     expect(entry).toBeTruthy();
-    // Players are visible because the GameHistory snapshot is preferred
-    expect(entry.teamsSnapshot).not.toBeNull();
+    // Players are visible because the durable Game roll is preferred
+    expect(entry.teams).not.toBeNull();
     // The id must be the editable GameHistory id, not the bare live Game id
     expect(entry.id).not.toBe(game.id);
   });
@@ -635,7 +635,7 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const gh = await prisma.gameHistory.findFirst({ where: { eventId: event.id, dateTime: dt } });
     expect(gh).toBeTruthy();
-    expect(gh!.teamsSnapshot).not.toBeNull();
+    expect(gh!.teamsSnapshot).toBeNull();
   });
 
   it("PATCH on a played live Game id captures the EventCost payments snapshot", async () => {
@@ -669,7 +669,7 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const gh = await prisma.gameHistory.findFirst({ where: { eventId: event.id, dateTime: dt } });
     expect(gh).toBeTruthy();
-    expect(gh!.paymentsSnapshot).not.toBeNull();
+    expect(gh!.paymentsSnapshot).toBeNull();
   });
 
   it("DELETE on a played live Game id removes the derived history but keeps the Game played", async () => {
@@ -696,14 +696,14 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
     expect(stillGame!.status).toBe("played");
   });
 
-  it("GET history reconstructs teamsSnapshot for a played live Game from event teamResults", async () => {
+  it("GET history reconstructs teams for a played live Game from event teamResults", async () => {
     const event = await seedEvent("owner1");
     const dt = new Date("2025-03-12T18:00:00Z");
     await prisma.game.create({
       data: { eventId: event.id, dateTime: dt, status: "played" },
     });
     // No GameHistory yet — the live Game must still expose its players via the
-    // reconstructed teamsSnapshot (ADR 0016 comments in history/index.ts:50-57).
+    // event-level draw.
     const trA = await prisma.teamResult.create({ data: { name: "A", eventId: event.id } });
     await prisma.teamMember.create({ data: { name: "Alice", order: 0, teamResultId: trA.id } });
     const trB = await prisma.teamResult.create({ data: { name: "B", eventId: event.id } });
@@ -714,16 +714,16 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const entry = body.data.find((e: any) => e.dateTime === dt.toISOString());
     expect(entry).toBeTruthy();
-    expect(entry.teamsSnapshot).not.toBeNull();
-    const parsed = JSON.parse(entry.teamsSnapshot);
+    expect(entry.teams).not.toBeNull();
+    const parsed = entry.teams as Array<{ players: Array<{ name: string }> }>;
     expect(parsed[0].players.map((p: any) => p.name)).toContain("Alice");
     expect(parsed[1].players.map((p: any) => p.name)).toContain("Bob");
   });
 
-  it("GET history dedup prefers the GameHistory that carries a teamsSnapshot", async () => {
+  it("GET history dedups legacy rows sharing a dateTime and serves no snapshot blob", async () => {
     const event = await seedEvent("owner1");
     const dt = new Date("2025-03-14T18:00:00Z");
-    // Two legacy rows share a dateTime; only one carries the players snapshot.
+    // Two legacy rows share a dateTime; neither has a Game, so no blob is served.
     await prisma.gameHistory.create({
       data: {
         eventId: event.id,
@@ -754,8 +754,8 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
     const entries = body.data.filter((e: any) => e.dateTime === dt.toISOString());
     // Dedup keeps a single entry...
     expect(entries).toHaveLength(1);
-    // ...and it must be the one that carries the players snapshot.
-    expect(entries[0].teamsSnapshot).not.toBeNull();
+    // ...and a pre-Game row serves null rather than the frozen blob.
+    expect(entries[0].teams).toBeNull();
   });
 
   it("recurrence reset does not duplicate a GameHistory already materialised on the played Game", async () => {

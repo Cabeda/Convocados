@@ -757,7 +757,7 @@ describe("spec alignment", () => {
       { team: "Blues", players: [{ name: "Cara", order: 0 }] },
     ];
     const patchRes = await patchHistory(
-      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+      ctx({ id: event.id, historyId: game.id }, { teams: snapshot }, "PATCH"),
     );
     expect(patchRes.status).toBe(200);
 
@@ -808,7 +808,7 @@ describe("spec alignment", () => {
       { team: "Blues", players: [{ name: "Cara", order: 0 }] },
     ];
     const patchRes = await patchHistory(
-      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+      ctx({ id: event.id, historyId: game.id }, { teams: snapshot }, "PATCH"),
     );
     expect(patchRes.status).toBe(200);
 
@@ -831,7 +831,7 @@ describe("spec alignment", () => {
     mockGetSession.mockResolvedValue({ user: { id: "owner-settlement", name: "Owner" } });
     const waived = [{ playerName: "Ana", amount: 0, status: "paid" }, { playerName: "Bruno", amount: 10, status: "pending" }];
     const paidRes = await patchHistory(
-      ctx({ id: event.id, historyId: game.id }, { paymentsSnapshot: waived }, "PATCH"),
+      ctx({ id: event.id, historyId: game.id }, { payments: waived }, "PATCH"),
     );
     expect(paidRes.status).toBe(200);
 
@@ -840,7 +840,7 @@ describe("spec alignment", () => {
       { team: "Blues", players: [{ name: "Cara", order: 0 }] },
     ];
     const patchRes = await patchHistory(
-      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+      ctx({ id: event.id, historyId: game.id }, { teams: snapshot }, "PATCH"),
     );
     expect(patchRes.status).toBe(200);
 
@@ -868,7 +868,7 @@ describe("spec alignment", () => {
       { playerName: "Dan", amount: 10, status: "pending" },
     ];
     const paidRes = await patchHistory(
-      ctx({ id: event.id, historyId: game.id }, { paymentsSnapshot: waived }, "PATCH"),
+      ctx({ id: event.id, historyId: game.id }, { payments: waived }, "PATCH"),
     );
     expect(paidRes.status).toBe(200);
 
@@ -877,7 +877,7 @@ describe("spec alignment", () => {
       { team: "Blues", players: [{ name: "Cara", order: 0 }] },
     ];
     const patchRes = await patchHistory(
-      ctx({ id: event.id, historyId: game.id }, { teamsSnapshot: snapshot }, "PATCH"),
+      ctx({ id: event.id, historyId: game.id }, { teams: snapshot }, "PATCH"),
     );
     expect(patchRes.status).toBe(200);
 

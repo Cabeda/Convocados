@@ -19,11 +19,11 @@ const entry = {
   scoreTwo: 2,
   teamOneName: "Ninjas",
   teamTwoName: "Gunas",
-  teamsSnapshot: JSON.stringify([
+  teams: [
     { team: "Ninjas", players: [{ name: "Alice", order: 0 }] },
     { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
-  ]),
-  paymentsSnapshot: null,
+  ],
+  payments: null,
   source: "live",
   eloProcessed: true,
   isFriendly: false,

@@ -2,14 +2,16 @@ import { prisma } from "~/lib/db.server";
 
 type Db = Pick<typeof prisma, "game" | "gameHistory" | "gameParticipant" | "eventPlayer" | "gamePayment">;
 
-type SnapshotTeam = {
+export type TeamAssignment = {
   team?: string;
   formation?: string | null;
   players?: { name?: string; order?: number; slot?: number | null }[];
 };
 
-type SnapshotPayment = {
+export type PaymentAssignment = {
   playerName?: string;
+  /** Legacy Android clients send the name under `name`. */
+  name?: string;
   amount?: number;
   status?: string;
   method?: string | null;
@@ -64,12 +66,11 @@ export async function resolveMirrorGame(
  * backfill, then clear stale assignments no longer in the snapshot), and any
  * already-materialized GameHistory row for the same occurrence.
  */
-export async function applyTeamsSnapshotToGame(
+export async function applyTeamsToGame(
   game: { id: string; eventId: string; dateTime: Date },
-  rawSnapshot: string | null,
+  teams: TeamAssignment[] | null | undefined,
   db: Db = prisma,
 ): Promise<void> {
-  const teams = parseSnapshot<SnapshotTeam[]>(rawSnapshot);
   if (!teams?.length) return;
 
   const teamOne = teams[0];
@@ -130,7 +131,27 @@ export async function applyTeamsSnapshotToGame(
     },
     data: { team: null, slot: null },
   });
+}
 
+/**
+ * Write a teamsSnapshot onto its occurrence Game: durable team names +
+ * formations, GameParticipant team/slot/order (upsert like the unified
+ * backfill, then clear stale assignments no longer in the snapshot), and any
+ * already-materialized GameHistory row for the same occurrence. Used by the
+ * live teams assignment paths; history PATCH/POST call `applyTeamsToGame`
+ * directly so they never rewrite the GameHistory blob.
+ */
+export async function applyTeamsSnapshotToGame(
+  game: { id: string; eventId: string; dateTime: Date },
+  rawSnapshot: string | null,
+  db: Db = prisma,
+): Promise<void> {
+  const teams = parseSnapshot<TeamAssignment[]>(rawSnapshot);
+  if (!teams?.length) return;
+  await applyTeamsToGame(game, teams, db);
+
+  const teamOne = teams[0];
+  const teamTwo = teams[1];
   if (teamOne?.team || teamTwo?.team) {
     await db.gameHistory.updateMany({
       where: { eventId: game.eventId, dateTime: game.dateTime },
@@ -172,18 +193,17 @@ export async function syncGameFromTeamResults(
  * entries present in the snapshot are written through (the edit was explicit).
  * Untracked games never gain rows (matching the unified backfill).
  */
-export async function mirrorPaymentsSnapshotToGame(
+export async function applyPaymentsToGame(
   game: { id: string; paymentMode?: string | null },
-  rawSnapshot: string | null,
+  payments: PaymentAssignment[] | null | undefined,
   eventId: string,
   db: Db = prisma,
 ): Promise<void> {
-  const payments = parseSnapshot<SnapshotPayment[]>(rawSnapshot);
   if (!payments?.length) return;
   if (game.paymentMode === "untracked") return;
 
   for (const entry of payments) {
-    const name = entry.playerName?.trim();
+    const name = (entry.playerName ?? entry.name)?.trim();
     if (!name) continue;
     const eventPlayerId = await ensureEventPlayerId(eventId, name, db);
     const amount = entry.amount ?? 0;
@@ -203,4 +223,18 @@ export async function mirrorPaymentsSnapshotToGame(
       });
     }
   }
+}
+
+/**
+ * Mirror an edited paymentsSnapshot JSON onto GamePayment rows. Kept for the
+ * legacy writer; history PATCH calls `applyPaymentsToGame` with parsed rows.
+ */
+export async function mirrorPaymentsSnapshotToGame(
+  game: { id: string; paymentMode?: string | null },
+  rawSnapshot: string | null,
+  eventId: string,
+  db: Db = prisma,
+): Promise<void> {
+  const payments = parseSnapshot<PaymentAssignment[]>(rawSnapshot);
+  await applyPaymentsToGame(game, payments, eventId, db);
 }

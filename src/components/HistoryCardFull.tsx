@@ -67,8 +67,8 @@ export interface HistoryCardFullEntry {
   scoringType?: "standard" | "tennis";
   teamOneName: string;
   teamTwoName: string;
-  teamsSnapshot: string | null;
-  paymentsSnapshot: string | null;
+  teams: HistoryTeamSnapshot[] | null;
+  payments: PaymentSnapshotEntry[] | null;
   source: string;
   eloProcessed: boolean;
   isFriendly: boolean;
@@ -115,12 +115,12 @@ interface MvpSummary {
   participants: Array<{ id: string; name: string; voteCount: number }>;
 }
 
-interface TeamSnapshot {
+export interface HistoryTeamSnapshot {
   team: string;
-  players: { name: string; order: number }[];
+  players: { name: string; order: number; slot?: number | null }[];
 }
 
-interface PaymentSnapshotEntry {
+export interface PaymentSnapshotEntry {
   playerName: string;
   amount: number;
   status: "paid" | "pending";
@@ -143,7 +143,7 @@ function eloTooltipText(
   t: TFunction,
   playerName: string,
   delta: number,
-  teams: TeamSnapshot[],
+  teams: HistoryTeamSnapshot[],
   playerRatings: { name: string; rating: number; gamesPlayed: number }[],
   scoreOne: number | null,
   scoreTwo: number | null,
@@ -432,12 +432,12 @@ export function HistoryCardFull({
   const [savingTeams, setSavingTeams] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const teams: TeamSnapshot[] = entry.teamsSnapshot ? JSON.parse(entry.teamsSnapshot) : [];
-  const [editableTeams, setEditableTeams] = useState<TeamSnapshot[]>(teams);
+  const teams: HistoryTeamSnapshot[] = entry.teams ?? [];
+  const [editableTeams, setEditableTeams] = useState<HistoryTeamSnapshot[]>(teams);
   const [newPlayerInputs, setNewPlayerInputs] = useState<Record<number, string>>({});
   const [teamsDirty, setTeamsDirty] = useState(false);
 
-  const payments: PaymentSnapshotEntry[] = entry.paymentsSnapshot ? JSON.parse(entry.paymentsSnapshot) : [];
+  const payments: PaymentSnapshotEntry[] = entry.payments ?? [];
   const [editablePayments, setEditablePayments] = useState<PaymentSnapshotEntry[]>(payments);
   const date = new Date(entry.dateTime);
   const isCancelled = entry.status === "cancelled";
@@ -713,7 +713,7 @@ export function HistoryCardFull({
       return;
     }
     setSavingTeams(true);
-    await patch({ teamsSnapshot: editableTeams });
+    await patch({ teams: editableTeams });
     setSavingTeams(false);
     setTeamsDirty(false);
   };
@@ -785,7 +785,7 @@ export function HistoryCardFull({
     });
 
     paymentSaveInFlight.current.add(playerName);
-    await patch({ paymentsSnapshot: nextSnapshot });
+    await patch({ payments: nextSnapshot });
     paymentSaveInFlight.current.delete(playerName);
   };
 

@@ -23,8 +23,9 @@ function getCtx(eventId: string, historyId?: string) {
   return { request, params: historyId ? { id: eventId, historyId } : { id: eventId } } as any;
 }
 
-function snapshotNames(raw: string | null): string[] {
-  return (JSON.parse(raw ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+function snapshotNames(raw: string | Array<{ players: Array<{ name: string }> }> | null): string[] {
+  const teams = typeof raw === "string" ? JSON.parse(raw || "[]") : (raw ?? []);
+  return (teams as Array<{ players: Array<{ name: string }> }>)
     .flatMap((team) => team.players.map((player) => player.name));
 }
 
@@ -217,9 +218,8 @@ describe("POST /api/events/[id]/merge-player", () => {
 
     // The response serves the durable lineup, not the frozen snapshot: the
     // merged-away source name must not re-render (and be saved back).
-    const body = await res.json() as { teamsSnapshot: string | null };
-    const servedNames = (JSON.parse(body.teamsSnapshot ?? "[]") as Array<{ players: Array<{ name: string }> }>)
-      .flatMap((t) => t.players.map((p) => p.name));
+    const body = await res.json() as { teams: Array<{ players: Array<{ name: string }> }> | null };
+    const servedNames = (body.teams ?? []).flatMap((t) => t.players.map((p) => p.name));
     expect(servedNames).not.toContain("Gonçalo");
     expect(servedNames).toContain("Gonçalo Silva");
 
@@ -359,21 +359,21 @@ describe("POST /api/events/[id]/merge-player", () => {
     const res = await POST(ctx(event.id, { sourceName: "Gonçalo", targetName: "Gonçalo Silva" }, { isOwner: true, isAdmin: false }));
     expect(res.status).toBe(200);
 
-    // The card renders the served snapshot: it must be the durable roll (now
+    // The card renders the served lineup: it must be the durable roll (now
     // renamed to the target), never the unscrubbed frozen copy.
     const listRes = await getHistoryList(getCtx(event.id));
     expect(listRes.status).toBe(200);
     const list = await listRes.json();
     const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
     expect(listEntry).toBeTruthy();
-    expect(snapshotNames(listEntry.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+    expect(snapshotNames(listEntry.teams)).toEqual(["Gonçalo Silva"]);
     // eloUpdates replay the durable lineup too, never the merged-away name.
     expect((listEntry.eloUpdates ?? []).map((u: any) => u.name)).not.toContain("Gonçalo");
 
     const detailRes = await getHistoryEntry(getCtx(event.id, history.id));
     expect(detailRes.status).toBe(200);
     const detail = await detailRes.json();
-    expect(snapshotNames(detail.teamsSnapshot)).toEqual(["Gonçalo Silva"]);
+    expect(snapshotNames(detail.teams)).toEqual(["Gonçalo Silva"]);
     expect((detail.eloUpdates ?? []).map((u: any) => u.name)).not.toContain("Gonçalo");
   });
 

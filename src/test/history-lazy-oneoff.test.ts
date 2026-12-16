@@ -116,7 +116,7 @@ describe("an ended one-off with no history row: the score creates it", () => {
     if (!linked) expect(save.status).toBe(403);
   });
 
-  it("PATCH on the live game id creates the history row with the score and the teams", async () => {
+  it("PATCH on the live game id creates the history row with the score and no snapshot blobs", async () => {
     const { event, game, dateTime } = await seedEnded();
     const res = await patchHistory(patchCtx({ id: event.id, historyId: game.id }, { scoreOne: 3, scoreTwo: 1 }));
     expect(res.status).toBe(200);
@@ -124,7 +124,8 @@ describe("an ended one-off with no history row: the score creates it", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ scoreOne: 3, scoreTwo: 1, status: "played" });
     expect(rows[0].dateTime.getTime()).toBe(dateTime.getTime());
-    expect(rows[0].teamsSnapshot).toContain("Alice");
+    expect(rows[0].teamsSnapshot).toBeNull();
+    expect(rows[0].paymentsSnapshot).toBeNull();
   });
 
   it("saving again edits the same row instead of creating a second one", async () => {
@@ -176,7 +177,7 @@ describe("an ended one-off with no history row: the score creates it", () => {
     it("a stranger sending any other field (friendly, cost, teams, payments) is refused and leaves no row", async () => {
       const { event, game } = await seedEnded();
       asStranger();
-      for (const body of [{ isFriendly: true }, { costTotalAmount: 10 }, { teamsSnapshot: [] }, { paymentsSnapshot: [] }]) {
+      for (const body of [{ isFriendly: true }, { costTotalAmount: 10 }, { teams: [] }, { payments: [] }]) {
         expect((await patchHistory(patchCtx({ id: event.id, historyId: game.id }, body))).status).toBe(403);
       }
       await stillPending(event.id, game.id);

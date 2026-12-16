@@ -500,8 +500,8 @@ describe("password-locked Event mutations (#1727)", () => {
     const history = await seedHistoryEntry(event.id);
     const bodies = [
       { scoreOne: 9, scoreTwo: 0 },
-      { teamsSnapshot: [{ team: "Ninjas", players: [{ name: "Mallory", order: 0 }] }] },
-      { paymentsSnapshot: [{ playerName: "Mallory", amount: 0, status: "paid" }] },
+      { teams: [{ team: "Ninjas", players: [{ name: "Mallory", order: 0 }] }] },
+      { payments: [{ playerName: "Mallory", amount: 0, status: "paid" }] },
     ];
     for (const body of bodies) {
       const res = await patchHistory(ctx({ id: event.id, historyId: history.id }, body, otherToken, "PATCH"));
@@ -525,8 +525,8 @@ describe("password-locked Event mutations (#1727)", () => {
     );
     const bodies = [
       { scoreOne: 9, scoreTwo: 0 },
-      { teamsSnapshot: [{ team: "Ninjas", players: [{ name: "Mallory", order: 0 }] }] },
-      { paymentsSnapshot: [{ playerName: "Mallory", amount: 0, status: "paid" }] },
+      { teams: [{ team: "Ninjas", players: [{ name: "Mallory", order: 0 }] }] },
+      { payments: [{ playerName: "Mallory", amount: 0, status: "paid" }] },
     ];
     for (const body of bodies) {
       const res = await patchHistory(ctx({ id: event.id, historyId: history.id }, body, otherToken, "PATCH"));
@@ -696,7 +696,7 @@ describe("password-locked Event mutations (#1727)", () => {
     const row = await prisma.gameHistory.findFirstOrThrow({ where: { eventId: event.id } });
     expect(row.scoreOne).toBe(3);
     expect(row.scoreTwo).toBe(1);
-    expect(row.teamsSnapshot).toContain("other");
+    expect(row.teamsSnapshot).toBeNull();
   });
 
   it("refuses a renamed outsider on the live game's first save and lets the linked player save it", async () => {
@@ -855,12 +855,12 @@ describe("settled-game participation by userId, not User.name", () => {
     expect(score.status).toBe(403);
 
     const teams = await patchHistory(ctx(params, {
-      teamsSnapshot: [{ team: "Reds", players: [{ name: "Ana", order: 0 }] }],
+      teams: [{ team: "Reds", players: [{ name: "Ana", order: 0 }] }],
     }, bruno.token, "PATCH"));
     expect(teams.status).toBe(403);
 
     const payments = await patchHistory(ctx(params, {
-      paymentsSnapshot: [{ playerName: "Ana", amount: 0, status: "paid" }],
+      payments: [{ playerName: "Ana", amount: 0, status: "paid" }],
     }, bruno.token, "PATCH"));
     expect(payments.status).toBe(403);
 

@@ -2356,7 +2356,7 @@ describe("exact-cadence backward reschedule does not steal the predecessor (bloc
     const eveEntry = eveList.data.find((e: { id: string }) => e.id === history1.id);
     expect(eveEntry.viewerCanEdit).toBe(false);
     expect(eveEntry.mvp.participants.map((p: { name: string }) => p.name)).toEqual(["Ana", "Bob"]);
-    expect((JSON.parse(eveEntry.teamsSnapshot) as Array<{ players: Array<{ name: string }> }>).flatMap((t) => t.players.map((p) => p.name))).toEqual(["Ana", "Bob"]);
+    expect((eveEntry.teams as Array<{ players: Array<{ name: string }> }>).flatMap((t) => t.players.map((p) => p.name))).toEqual(["Ana", "Bob"]);
     signIn({ id: anaUser.id, name: "Ana" });
     const anaPatch = await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", { scoreOne: 2, scoreTwo: 0 }));
     expect(anaPatch.status).toBe(200);
@@ -2364,16 +2364,16 @@ describe("exact-cadence backward reschedule does not steal the predecessor (bloc
     // re-timed successor sharing the dateTime: G1 carries the score, G2 is
     // untouched, and the PATCH response serves G1's lineup.
     const anaPatchBody = await anaPatch.json();
-    expect((JSON.parse(anaPatchBody.teamsSnapshot) as Array<{ players: Array<{ name: string }> }>).flatMap((t) => t.players.map((p) => p.name))).toEqual(["Ana", "Bob"]);
+    expect((anaPatchBody.teams as Array<{ players: Array<{ name: string }> }>).flatMap((t) => t.players.map((p) => p.name))).toEqual(["Ana", "Bob"]);
     expect(await prisma.game.findUniqueOrThrow({ where: { id: game1.id } })).toMatchObject({ scoreOne: 2, scoreTwo: 0 });
     expect(await prisma.game.findUniqueOrThrow({ where: { id: game2.id } })).toMatchObject({ scoreOne: 0, scoreTwo: 0 });
     // Teams and payments dual-writes follow the same mirror.
     expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", {
-      teamsSnapshot: [
+      teams: [
         { team: "Foxes", players: [{ name: "Ana", order: 0 }, { name: "Bob", order: 1 }] },
         { team: "Lions", players: [] },
       ],
-      paymentsSnapshot: [{ playerName: "Ana", amount: 5, status: "paid" }],
+      payments: [{ playerName: "Ana", amount: 5, status: "paid" }],
     }))).status).toBe(200);
     const g1Bob = await prisma.gameParticipant.findUniqueOrThrow({
       where: { gameId_eventPlayerId: { gameId: game1.id, eventPlayerId: bob.id } },
@@ -2455,7 +2455,7 @@ describe("exact-cadence backward reschedule does not steal the predecessor (bloc
     const anaList = await (await getHistoryList(ctx({ id: event.id }))).json();
     const anaEntry = anaList.data.find((e: { id: string }) => e.id === history1.id);
     expect(anaEntry.viewerCanEdit).toBe(false);
-    expect((JSON.parse(anaEntry.teamsSnapshot) as Array<{ players: Array<{ name: string }> }>).flatMap((t) => t.players.map((p) => p.name))).toEqual(["Lou", "Max"]);
+    expect((anaEntry.teams as Array<{ players: Array<{ name: string }> }>).flatMap((t) => t.players.map((p) => p.name))).toEqual(["Lou", "Max"]);
   });
 });
 
@@ -2958,11 +2958,11 @@ describe("a sole backfill-shaped candidate that is the next occurrence's Game (b
     signIn({ id: louUser.id, name: "Lou" });
     expect((await patchHistory(ctx({ id: event.id, historyId: history1.id }, "PATCH", {
       scoreOne: 3, scoreTwo: 1,
-      teamsSnapshot: [
+      teams: [
         { team: "Foxes", players: [{ name: "Lou", order: 0 }] },
         { team: "Lions", players: [{ name: "Max", order: 0 }] },
       ],
-      paymentsSnapshot: [{ playerName: "Lou", amount: 5, status: "paid" }],
+      payments: [{ playerName: "Lou", amount: 5, status: "paid" }],
     }))).status).toBe(200);
     // The PATCH mirrored to the history only: the next occurrence's Game,
     // its participants and its payments are untouched.

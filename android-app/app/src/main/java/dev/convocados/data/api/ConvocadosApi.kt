@@ -245,11 +245,11 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
         return client.patch("/api/events/$eventId/history/$historyId", body)
     }
 
-    suspend fun updateHistorySnapshot(eventId: String, historyId: String, paymentsSnapshot: List<SnapshotPaymentEntry>? = null, teamsSnapshot: List<SnapshotTeam>? = null): GameHistory =
-        client.patch("/api/events/$eventId/history/$historyId", UpdateHistorySnapshotRequest(paymentsSnapshot, teamsSnapshot))
+    suspend fun updateHistorySnapshot(eventId: String, historyId: String, payments: List<SnapshotPaymentEntry>? = null, teams: List<SnapshotTeam>? = null): GameHistory =
+        client.patch("/api/events/$eventId/history/$historyId", UpdateHistorySnapshotRequest(payments, teams))
 
     /**
-     * Save the PAST game's payment snapshot (owner/admin only, within the
+     * Save the PAST game's payment rows (owner/admin only, within the
      * 7-day editable window). Mirrors the web PostGameBanner save: the banner
      * settles the LAST game, whose payments live on the GameHistory entry —
      * not the live next-game EventCost.
@@ -257,11 +257,11 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun updateHistoryPayments(
         eventId: String,
         historyId: String,
-        paymentsSnapshot: List<PaymentSnapshotEntry>,
+        payments: List<PaymentSnapshotEntry>,
     ): GameHistory =
         client.patch(
             "/api/events/$eventId/history/$historyId",
-            HistoryPaymentsRequest(paymentsSnapshot),
+            HistoryPaymentsRequest(payments),
         )
 
     // ── Public events ─────────────────────────────────────────────────────
@@ -611,14 +611,14 @@ data class CreateEventRequest(
 @Serializable data class LiveScoreRequest(val side: String, val delta: Int? = null, val score: Int? = null)
 @Serializable data class ScoreRequest(val scoreOne: Int? = null, val scoreTwo: Int? = null, val scoreSets: List<SetScore>? = null)
 @Serializable data class ScalarScoreRequest(val scoreOne: Int, val scoreTwo: Int)
-@Serializable data class HistoryPaymentsRequest(val paymentsSnapshot: List<PaymentSnapshotEntry>)
+@Serializable data class HistoryPaymentsRequest(val payments: List<PaymentSnapshotEntry>)
 @Serializable data class PaymentUpdateRequest(val playerName: String, val status: String)
-@Serializable data class SnapshotPaymentEntry(val name: String, val status: String, val amount: Double? = null)
+@Serializable data class SnapshotPaymentEntry(val playerName: String, val status: String, val amount: Double? = null)
 @Serializable data class SnapshotTeamPlayer(val name: String, val order: Int = 0)
 @Serializable data class SnapshotTeam(val team: String, val players: List<SnapshotTeamPlayer> = emptyList())
 @Serializable data class UpdateHistorySnapshotRequest(
-    val paymentsSnapshot: List<SnapshotPaymentEntry>? = null,
-    val teamsSnapshot: List<SnapshotTeam>? = null,
+    val payments: List<SnapshotPaymentEntry>? = null,
+    val teams: List<SnapshotTeam>? = null,
 )
 @Serializable data class UpdateTeamsRequest(val teamOnePlayerIds: List<String>, val teamTwoPlayerIds: List<String>)
 @Serializable data class TransferRequest(val targetUserId: String)

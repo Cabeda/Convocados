@@ -95,7 +95,6 @@ export const POST: APIRoute = async ({ params, request }) => {
     gameId: await settledGameId(event, history),
     historyId: history.id,
     dateTime: history.dateTime,
-    teamsSnapshot: history.teamsSnapshot,
   });
   const rosterNames = roster.playedNames;
 

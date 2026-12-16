@@ -43,8 +43,9 @@ function patchCtx(eventId: string, historyId: string, body: unknown) {
   return { request, params: { id: eventId, historyId } } as any;
 }
 
-function snapshotNames(raw: string | null): string[] {
-  return (JSON.parse(raw ?? "[]") as Array<{ players: Array<{ name: string }> }>)
+function snapshotNames(raw: unknown): string[] {
+  const teams = typeof raw === "string" ? JSON.parse(raw || "[]") : (raw ?? []);
+  return (teams as Array<{ players: Array<{ name: string }> }>)
     .flatMap((team) => team.players.map((player) => player.name));
 }
 
@@ -316,7 +317,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const list = await listRes.json();
     const listEntry = list.data.find((entry: any) => entry.dateTime === dateTime.toISOString());
     expect(listEntry).toBeTruthy();
-    expect(snapshotNames(listEntry.teamsSnapshot)).not.toContain("Alice");
+    expect(snapshotNames(listEntry.teams)).not.toContain("Alice");
     // eloUpdates are replayed from the same durable lineup, so the removed
     // name cannot survive in the rest of the response either.
     expect(JSON.stringify(list)).not.toContain("Alice");
@@ -324,7 +325,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
     expect(detailRes.status).toBe(200);
     const detail = await detailRes.json();
-    expect(snapshotNames(detail.teamsSnapshot)).not.toContain("Alice");
+    expect(snapshotNames(detail.teams)).not.toContain("Alice");
     expect(JSON.stringify(detail)).not.toContain("Alice");
   });
 
@@ -436,17 +437,17 @@ describe("DELETE /api/events/[id]/purge-player", () => {
 
     vi.mocked(getSession).mockResolvedValue({ user: { id: "owner-purge", name: "Owner" } } as any);
     const detail = await (await getHistoryEntry(getCtx("e-purge", history.id))).json();
-    expect(detail.paymentsSnapshot).toBeNull();
+    expect(detail.payments).toBeNull();
     expect(JSON.stringify(detail)).not.toContain("Alice");
 
     const list = await (await getHistoryList(getCtx("e-purge"))).json();
     const entry = list.data.find((e: { id: string }) => e.id === history.id);
-    expect(entry.paymentsSnapshot).toBeNull();
+    expect(entry.payments).toBeNull();
 
     const patchRes = await patchHistoryEntry(patchCtx("e-purge", history.id, { scoreOne: 3 }));
     expect(patchRes.status).toBe(200);
     const patched = await patchRes.json();
-    expect(patched.paymentsSnapshot).toBeNull();
+    expect(patched.payments).toBeNull();
   });
 
   it("deletes the purged player's durable GamePayment and leaves the frozen payments snapshot alone", async () => {
@@ -560,7 +561,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
     expect(detailRes.status).toBe(200);
     const detail = await detailRes.json();
-    expect(snapshotNames(detail.teamsSnapshot)).toEqual(["Alice", "Bob"]);
+    expect(snapshotNames(detail.teams)).toEqual(["Alice", "Bob"]);
     expect((detail.eloUpdates ?? []).map((u: any) => u.name)).toEqual(["Alice", "Bob"]);
 
     const listRes = await getHistoryList(getCtx("e-purge"));
@@ -596,7 +597,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const detailRes = await getHistoryEntry(getCtx("e-purge", history.id));
     expect(detailRes.status).toBe(200);
     const detail = await detailRes.json();
-    const servedTeams = JSON.parse(detail.teamsSnapshot) as Array<{ team: string }>;
+    const servedTeams = detail.teams as Array<{ team: string }>;
     expect(servedTeams.map((t) => t.team)).toEqual(["Zebras", "Ants"]);
     const deltaByName = new Map((detail.eloUpdates ?? []).map((u: any) => [u.name, u.delta]));
     expect(deltaByName.get("Zebra Zoe")).toBeGreaterThan(0);
@@ -609,7 +610,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const list = await listRes.json();
     const entry = list.data.find((e: any) => e.id === history.id);
     expect(entry).toBeTruthy();
-    expect(JSON.parse(entry.teamsSnapshot).map((t: any) => t.team)).toEqual(["Zebras", "Ants"]);
+    expect((entry.teams as Array<{ team: string }>).map((t) => t.team)).toEqual(["Zebras", "Ants"]);
     const listDeltaByName = new Map((entry.eloUpdates ?? []).map((u: any) => [u.name, u.delta]));
     expect(listDeltaByName.get("Zebra Zoe")).toBeGreaterThan(0);
     expect(listDeltaByName.get("Ant Andy")).toBeLessThan(0);
@@ -720,7 +721,7 @@ describe("DELETE /api/events/[id]/purge-player", () => {
     const patchRes = await patchHistoryEntry(patchCtx("e-purge", history.id, { scoreOne: 3, scoreTwo: 0 }));
     expect(patchRes.status).toBe(200);
     const patchBody = await patchRes.json();
-    expect(snapshotNames(patchBody.teamsSnapshot)).toEqual(["Charlie", "Bob"]);
+    expect(snapshotNames(patchBody.teams)).toEqual(["Charlie", "Bob"]);
     expect(JSON.stringify(patchBody)).not.toContain("Alice");
 
     // The cost edit is the third PATCH return: its served response and its

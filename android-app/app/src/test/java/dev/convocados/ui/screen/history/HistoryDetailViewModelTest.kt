@@ -26,11 +26,14 @@ class HistoryDetailViewModelTest {
     fun tearDown() { Dispatchers.resetMain() }
 
     @Test
-    fun `load fetches history detail and parses teamsSnapshot`() = runTest {
+    fun `load fetches history detail and parses teams`() = runTest {
         val history = GameHistory(
             id = "h1", dateTime = "2024-01-01T10:00:00Z", scoreOne = 3, scoreTwo = 2,
             teamOneName = "Ninjas", teamTwoName = "Gunas",
-            teamsSnapshot = """[{"team":"Ninjas","players":[{"name":"Alice","order":0}]},{"team":"Gunas","players":[{"name":"Bob","order":0}]}]""",
+            teams = listOf(
+                SnapshotTeam("Ninjas", listOf(SnapshotTeamPlayer("Alice", 0))),
+                SnapshotTeam("Gunas", listOf(SnapshotTeamPlayer("Bob", 0))),
+            ),
         )
         coEvery { api.fetchHistoryDetail("e1", "h1") } returns history
 
@@ -121,12 +124,11 @@ class HistoryDetailViewModelTest {
     }
 
     @Test
-    fun `durable paymentConfig rows are preferred over the frozen snapshot`() = runTest {
-        val poisonedSnapshot = """[{"playerName":"Ghost","amount":99,"status":"paid"}]"""
+    fun `durable paymentConfig rows are preferred over the served payments`() = runTest {
         val history = GameHistory(
             id = "h1", dateTime = "2024-01-01T10:00:00Z",
             teamOneName = "A", teamTwoName = "B",
-            paymentsSnapshot = poisonedSnapshot,
+            payments = listOf(PaymentSnapshotEntry("Ghost", 99.0, "paid")),
             paymentConfig = HistoryPaymentConfig(
                 gameId = "g1",
                 rows = listOf(

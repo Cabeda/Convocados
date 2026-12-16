@@ -32,7 +32,10 @@ export interface RankNotifyGame {
   isFriendly: boolean;
   scoreOne: number | null;
   scoreTwo: number | null;
-  teamsSnapshot: string | null;
+  /** Parsed lineup from the durable Game roll. */
+  teams?: Array<{ players?: Array<{ name?: string }> }> | null;
+  /** Legacy frozen snapshot, read only by old direct callers. */
+  teamsSnapshot?: string | null;
 }
 
 const SUPPORTED_LOCALES = new Set<string>(Object.keys(translations));
@@ -41,18 +44,22 @@ function toLocale(value: string | null | undefined): Locale {
   return value && SUPPORTED_LOCALES.has(value) ? (value as Locale) : "en";
 }
 
+function namesFromTeams(teams: Array<{ players?: Array<{ name?: string }> }> | null | undefined): string[] {
+  if (!Array.isArray(teams)) return [];
+  const names = new Set<string>();
+  for (const team of teams) {
+    for (const player of team.players ?? []) {
+      if (player?.name) names.add(player.name);
+    }
+  }
+  return [...names];
+}
+
 function parsePlayerNames(value: string | null): string[] {
   if (!value) return [];
   try {
     const teams = JSON.parse(value) as Array<{ players?: Array<{ name?: string }> }>;
-    if (!Array.isArray(teams)) return [];
-    const names = new Set<string>();
-    for (const team of teams) {
-      for (const player of team.players ?? []) {
-        if (player?.name) names.add(player.name);
-      }
-    }
-    return [...names];
+    return namesFromTeams(teams);
   } catch {
     return [];
   }
@@ -67,7 +74,9 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
     if (game.status !== "played" || game.isFriendly) return;
     if (game.scoreOne === null || game.scoreTwo === null) return;
 
-    const names = parsePlayerNames(game.teamsSnapshot);
+    const names = game.teams !== undefined
+      ? namesFromTeams(game.teams)
+      : parsePlayerNames(game.teamsSnapshot ?? null);
     if (names.length === 0) return;
 
     const players = await prisma.eventPlayer.findMany({

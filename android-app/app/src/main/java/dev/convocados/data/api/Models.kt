@@ -175,12 +175,12 @@ data class GameHistory(
     val scoringType: String = "standard",
     val teamOneName: String = "",
     val teamTwoName: String = "",
-    val teamsSnapshot: String? = null,
-    val paymentsSnapshot: String? = null,
+    val teams: List<SnapshotTeam>? = null,
+    val payments: List<PaymentSnapshotEntry>? = null,
     /**
      * Durable per-game settlement derived from GamePayment rows (ADR 0016).
-     * Preferred over the frozen [paymentsSnapshot]; null for legacy games with
-     * no Game/GamePayment record.
+     * Preferred over [payments]; null for legacy games with no Game/GamePayment
+     * record.
      */
     val paymentConfig: HistoryPaymentConfig? = null,
     val createdAt: String = "",

@@ -1530,11 +1530,46 @@ export function projectGameSettlement(
  * The legacy-shaped payments list for a tracked game, derived from the
  * projected settlement rows so /history and /history/{id} answer alike.
  */
-export function settlementPaymentsSnapshot(settlement: CurrentGameSettlement | null): string | null {
+export interface SettlementPaymentRow {
+  playerName: string;
+  amount: number;
+  status: string;
+}
+
+export function settlementPayments(settlement: CurrentGameSettlement | null): SettlementPaymentRow[] | null {
   if (!settlement || settlement.mode !== "tracked" || settlement.rows.length === 0) return null;
-  return JSON.stringify(
-    settlement.rows.map((r) => ({ playerName: r.name, amount: r.amount, status: r.status })),
-  );
+  return settlement.rows.map((r) => ({ playerName: r.name, amount: r.amount, status: r.status }));
+}
+
+/** Legacy JSON-string form; history routes serve the parsed array. */
+export function settlementPaymentsSnapshot(settlement: CurrentGameSettlement | null): string | null {
+  const rows = settlementPayments(settlement);
+  return rows ? JSON.stringify(rows) : null;
+}
+
+/**
+ * Durable GamePayment rows when the settlement projection has no roster rows
+ * to derive them from (e.g. a legacy Game whose participants were never
+ * materialised). Mirrors the list route's durable fallback.
+ */
+export async function durableGamePayments(gameId: string): Promise<SettlementPaymentRow[] | null> {
+  const game = await prisma.game.findUnique({
+    where: { id: gameId },
+    select: {
+      payerStoodDownAt: true,
+      payments: {
+        where: { archivedAt: null },
+        include: { eventPlayer: { select: { name: true } } },
+        orderBy: { playerName: "asc" },
+      },
+    },
+  });
+  if (!game || game.payments.length === 0) return null;
+  return effectivePaymentRows(game, game.payments).map((p) => ({
+    playerName: p.eventPlayer?.name ?? p.playerName,
+    amount: p.amount,
+    status: p.status,
+  }));
 }
 
 /** Payment config + rows for any single game (current, played, or untracked). */

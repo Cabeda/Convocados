@@ -45,7 +45,6 @@ import dev.convocados.ui.screen.games.formatRelativeDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.*
 import javax.inject.Inject
 
 data class TeamPlayer(val id: String, val name: String)
@@ -100,8 +99,10 @@ class HistoryDetailViewModel @Inject constructor(private val api: ConvocadosApi)
     }
 
     private fun parseSnapshots(h: GameHistory) {
-        h.teamsSnapshot?.let { raw -> runCatching { parseTeamsSnapshot(raw) } }
-        // Durable per-game settlement rows win over the frozen snapshot (ADR 0016).
+        val teams = h.teams.orEmpty()
+        _teamOne.value = teams.getOrNull(0)?.players?.map { TeamPlayer("", it.name) } ?: emptyList()
+        _teamTwo.value = teams.getOrNull(1)?.players?.map { TeamPlayer("", it.name) } ?: emptyList()
+        // Durable per-game settlement rows win over the served payments list (ADR 0016).
         val durable = h.paymentConfig
         if (durable != null && durable.rows.isNotEmpty()) {
             _payments.value = durable.rows.map {
@@ -115,42 +116,14 @@ class HistoryDetailViewModel @Inject constructor(private val api: ConvocadosApi)
             }
             return
         }
-        h.paymentsSnapshot?.let { raw ->
-            runCatching {
-                val arr = Json.parseToJsonElement(raw).jsonArray
-                _payments.value = arr.map {
-                    val obj = it.jsonObject
-                    PaymentEntry(
-                        name = obj["playerName"]?.jsonPrimitive?.content ?: obj["name"]?.jsonPrimitive?.content ?: "",
-                        status = obj["status"]?.jsonPrimitive?.content ?: "pending",
-                        amount = obj["amount"]?.jsonPrimitive?.doubleOrNull,
-                    )
-                }
-            }
+        _payments.value = h.payments.orEmpty().map {
+            PaymentEntry(
+                name = it.playerName,
+                status = it.status,
+                amount = it.amount,
+            )
         }
     }
-
-    /** Server stores teams as a JSON array [{team, players:[{name, order}]}]; also
-     *  tolerate the older {teamOne:[{id,name}], teamTwo:[...]} shape. */
-    private fun parseTeamsSnapshot(raw: String) {
-        val (one, two) = when (val root = Json.parseToJsonElement(raw)) {
-            is JsonArray -> {
-                val teams = root.map { it.jsonObject }
-                (teams.getOrNull(0)?.teamPlayers() ?: emptyList()) to (teams.getOrNull(1)?.teamPlayers() ?: emptyList())
-            }
-            is JsonObject -> {
-                val one = root["teamOne"]?.jsonArray?.map { obj -> TeamPlayer(obj.jsonObject["id"]?.jsonPrimitive?.content ?: "", obj.jsonObject["name"]?.jsonPrimitive?.content ?: "") } ?: emptyList()
-                val two = root["teamTwo"]?.jsonArray?.map { obj -> TeamPlayer(obj.jsonObject["id"]?.jsonPrimitive?.content ?: "", obj.jsonObject["name"]?.jsonPrimitive?.content ?: "") } ?: emptyList()
-                one to two
-            }
-            else -> emptyList<TeamPlayer>() to emptyList<TeamPlayer>()
-        }
-        _teamOne.value = one
-        _teamTwo.value = two
-    }
-
-    private fun JsonObject.teamPlayers(): List<TeamPlayer> =
-        (this["players"]?.jsonArray ?: emptyList()).map { p -> TeamPlayer("", p.jsonObject["name"]?.jsonPrimitive?.content ?: "") }
 
     fun togglePayment(eventId: String, historyId: String, index: Int) {
         val current = _payments.value

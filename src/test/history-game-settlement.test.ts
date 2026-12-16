@@ -145,7 +145,7 @@ describe("GET /api/events/[id]/history/[historyId] — game settlement", () => {
 
     expect(body.paymentConfig?.gameId).toBe(game.id);
     const byName = new Map<string, { status: string; amount: number }>(
-      (JSON.parse(body.paymentsSnapshot) as Array<{ playerName: string; status: string; amount: number }>)
+      (body.payments as Array<{ playerName: string; status: string; amount: number }>)
         .map((p) => [p.playerName, { status: p.status, amount: p.amount }]),
     );
     expect(byName.get("Ana")?.status).toBe("paid"); // auto-settled payer
@@ -161,12 +161,10 @@ describe("GET /api/events/[id]/history/[historyId] — game settlement", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.paymentConfig?.gameId).toBe(game.id);
-    // teamsSnapshot must be a parseable array, not a double-encoded string.
-    const teams = JSON.parse(body.teamsSnapshot);
-    expect(Array.isArray(teams)).toBe(true);
+    expect(Array.isArray(body.teams)).toBe(true);
   });
 
-  it("keeps the legacy snapshot for a historical entry with no Game", async () => {
+  it("serves no payments for a pre-Game historical entry", async () => {
     const event = await prisma.event.create({
       data: { title: "Backfill", location: "Pitch", dateTime: new Date("2025-01-01T18:00:00Z"), showCompetitiveData: true },
     });
@@ -185,15 +183,15 @@ describe("GET /api/events/[id]/history/[historyId] — game settlement", () => {
     const res = await getHistoryEntry(ctx({ id: event.id, historyId: gh.id }));
     const body = await res.json();
     expect(body.paymentConfig).toBeNull();
-    expect(JSON.parse(body.paymentsSnapshot)).toEqual([{ playerName: "Legacy", amount: 5, status: "paid" }]);
+    expect(body.payments).toBeNull();
   });
 
-  it("returns a null snapshot for untracked games", async () => {
+  it("returns null payments for untracked games", async () => {
     const { event, game } = await seedEventWithGame({ mode: "untracked" });
     const res = await getHistoryEntry(ctx({ id: event.id, historyId: game.id }));
     const body = await res.json();
     expect(body.paymentConfig?.mode).toBe("untracked");
-    expect(body.paymentsSnapshot).toBeNull();
+    expect(body.payments).toBeNull();
   });
 });
 
@@ -256,7 +254,7 @@ async function seedStoodDownGame() {
 }
 
 describe("a stood-down payer is not money in on any money surface", () => {
-  it("serves the same paymentsSnapshot from the list and the detail", async () => {
+  it("serves the same payments from the list and the detail", async () => {
     const { event, game } = await seedStoodDownGame();
     const gh = await prisma.gameHistory.create({
       data: {
@@ -273,8 +271,8 @@ describe("a stood-down payer is not money in on any money surface", () => {
     const entry = listBody.data.find((e: { id: string }) => e.id === gh.id);
     const detailBody = await (await getHistoryEntry(singleCtx(event.id, gh.id))).json();
 
-    expect(entry.paymentsSnapshot).toBe(detailBody.paymentsSnapshot);
-    const snapshot = JSON.parse(entry.paymentsSnapshot) as Array<{ playerName: string; status: string }>;
+    expect(entry.payments).toEqual(detailBody.payments);
+    const snapshot = entry.payments as Array<{ playerName: string; status: string }>;
     expect(snapshot.find((r) => r.playerName === "Ana")).toMatchObject({ status: "pending" });
     expect(snapshot.find((r) => r.playerName === "Carla")).toMatchObject({ status: "paid" });
   });
@@ -331,13 +329,13 @@ describe("password-locked events gate history finances", () => {
     expect(anonymous.status).toBe(200);
     const anonymousBody = await anonymous.json();
     expect(anonymousBody.data[0].paymentConfig).toBeNull();
-    expect(anonymousBody.data[0].paymentsSnapshot).toBeNull();
+    expect(anonymousBody.data[0].payments).toBeNull();
 
     const granted = await getHistoryList(listCtx(event.id, cookie));
     expect(granted.status).toBe(200);
     const grantedBody = await granted.json();
     expect(grantedBody.data[0].paymentConfig).not.toBeNull();
-    expect(grantedBody.data[0].paymentsSnapshot).not.toBeNull();
+    expect(grantedBody.data[0].payments).not.toBeNull();
   });
 
   it("hides the single entry's payment config and snapshot from anonymous callers, serves them with ev_access", async () => {
@@ -359,13 +357,13 @@ describe("password-locked events gate history finances", () => {
       expect(anonymous.status).toBe(200);
       const anonymousBody = await anonymous.json();
       expect(anonymousBody.paymentConfig).toBeNull();
-      expect(anonymousBody.paymentsSnapshot).toBeNull();
+      expect(anonymousBody.payments).toBeNull();
 
       const granted = await getHistoryEntry(singleCtx(event.id, historyId, cookie));
       expect(granted.status).toBe(200);
       const grantedBody = await granted.json();
       expect(grantedBody.paymentConfig).not.toBeNull();
-      expect(grantedBody.paymentsSnapshot).not.toBeNull();
+      expect(grantedBody.payments).not.toBeNull();
     }
   });
 

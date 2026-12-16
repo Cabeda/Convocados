@@ -379,7 +379,7 @@ describe("history list payments served from GamePayment", () => {
     const entries = body.entries ?? body.data ?? body;
     const list = Array.isArray(entries) ? entries : body.history ?? [];
     expect(list.length).toBeGreaterThan(0);
-    const payments = JSON.parse(list[0].paymentsSnapshot);
+    const payments = list[0].payments as Array<{ status: string }>;
     expect(payments[0].status).toBe("pending");
   });
 });

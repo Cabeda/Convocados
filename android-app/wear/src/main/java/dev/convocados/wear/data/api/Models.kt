@@ -48,6 +48,12 @@ data class SetScore(
 )
 
 @Serializable
+data class WearHistoryTeam(val team: String = "", val players: List<WearHistoryTeamPlayer> = emptyList())
+
+@Serializable
+data class WearHistoryTeamPlayer(val name: String, val order: Int = 0)
+
+@Serializable
 data class GameHistory(
     val id: String,
     val dateTime: String,
@@ -58,7 +64,7 @@ data class GameHistory(
     val scoringType: String = "standard",
     val teamOneName: String = "",
     val teamTwoName: String = "",
-    val teamsSnapshot: String? = null,
+    val teams: List<WearHistoryTeam>? = null,
 )
 
 @Serializable

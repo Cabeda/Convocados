@@ -133,7 +133,7 @@ function AddHistoricalGameDialog({
     setSaving(true);
     setError(null);
 
-    const teamsSnapshot = [
+    const teams = [
       { team: teamOneName, players: team1Players },
       { team: teamTwoName, players: team2Players },
     ];
@@ -148,7 +148,7 @@ function AddHistoricalGameDialog({
           ...(isTennisScoring
             ? { scoreSets }
             : { scoreOne: parseInt(scoreOne, 10), scoreTwo: parseInt(scoreTwo, 10) }),
-          teamsSnapshot,
+          teams,
         },
       })) as HistoryEntry;
       onSuccess(newEntry);

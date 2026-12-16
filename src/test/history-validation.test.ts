@@ -66,7 +66,7 @@ describe("POST /api/events/[id]/history — validation", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 400 when teamsSnapshot has wrong number of teams", async () => {
+  it("returns 400 when teams has wrong number of teams", async () => {
     const event = await prisma.event.create({
       data: { title: "Game", location: "L", dateTime: new Date(), maxPlayers: 10 },
     });
@@ -74,14 +74,14 @@ describe("POST /api/events/[id]/history — validation", () => {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B",
       scoreOne: 1, scoreTwo: 0,
-      teamsSnapshot: [{ team: "A", players: [] }], // only 1 team
+      teams: [{ team: "A", players: [] }], // only 1 team
     }));
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain("exactly 2 teams");
   });
 
-  it("returns 400 when teamsSnapshot has invalid structure", async () => {
+  it("returns 400 when teams has invalid structure", async () => {
     const event = await prisma.event.create({
       data: { title: "Game", location: "L", dateTime: new Date(), maxPlayers: 10 },
     });
@@ -89,11 +89,11 @@ describe("POST /api/events/[id]/history — validation", () => {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B",
       scoreOne: 1, scoreTwo: 0,
-      teamsSnapshot: [{ team: "", players: [] }, { players: "invalid" }], // invalid structure
+      teams: [{ team: "", players: [] }, { players: "invalid" }], // invalid structure
     }));
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.error).toContain("Invalid teamsSnapshot");
+    expect(body.error).toContain("Invalid teams");
   });
 
   it("creates history entry with valid data", async () => {
@@ -104,7 +104,7 @@ describe("POST /api/events/[id]/history — validation", () => {
       dateTime: new Date().toISOString(),
       teamOneName: "Team A", teamTwoName: "Team B",
       scoreOne: 2, scoreTwo: 1,
-      teamsSnapshot: [
+      teams: [
         { team: "Team A", players: [{ name: "P1", order: 0 }] },
         { team: "Team B", players: [{ name: "P2", order: 0 }] },
       ],
@@ -125,7 +125,7 @@ describe("tennis/padel score API", () => {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B",
       scoreSets: [{ teamOne: 6, teamTwo: 4 }],
-      teamsSnapshot: [{ team: "A", players: [] }, { team: "B", players: [] }],
+      teams: [{ team: "A", players: [] }, { team: "B", players: [] }],
     }));
 
     expect(res.status).toBe(400);
@@ -144,7 +144,7 @@ describe("tennis/padel score API", () => {
     const res = await POST(ctx(event.id, {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B", scoreSets,
-      teamsSnapshot: [{ team: "A", players: [] }, { team: "B", players: [] }],
+      teams: [{ team: "A", players: [] }, { team: "B", players: [] }],
     }));
 
     expect(res.status).toBe(201);
@@ -170,7 +170,7 @@ describe("tennis/padel score API", () => {
     const res = await POST(ctx(event.id, {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B", scoreSets,
-      teamsSnapshot: [{ team: "A", players: [] }, { team: "B", players: [] }],
+      teams: [{ team: "A", players: [] }, { team: "B", players: [] }],
     }));
 
     expect(res.status).toBe(201);
@@ -189,7 +189,7 @@ describe("tennis/padel score API", () => {
     const res = await POST(ctx(event.id, {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B", scoreSets,
-      teamsSnapshot: [{ team: "A", players: [] }, { team: "B", players: [] }],
+      teams: [{ team: "A", players: [] }, { team: "B", players: [] }],
     }));
 
     expect(res.status).toBe(201);
@@ -207,7 +207,7 @@ describe("tennis/padel score API", () => {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B",
       scoreSets: [{ teamOne: 3, teamTwo: 2, pointTeamOne: 4, pointTeamTwo: 4 }],
-      teamsSnapshot: [{ team: "A", players: [] }, { team: "B", players: [] }],
+      teams: [{ team: "A", players: [] }, { team: "B", players: [] }],
     }));
 
     expect(res.status).toBe(400);
@@ -221,7 +221,7 @@ describe("tennis/padel score API", () => {
     const res = await POST(ctx(event.id, {
       dateTime: new Date().toISOString(),
       teamOneName: "A", teamTwoName: "B", scoreSets: [{ teamOne: 6, teamTwo: 4, tiebreakTeamOne: 7 }],
-      teamsSnapshot: [{ team: "A", players: [] }, { team: "B", players: [] }],
+      teams: [{ team: "A", players: [] }, { team: "B", players: [] }],
     }));
 
     expect(res.status).toBe(400);
