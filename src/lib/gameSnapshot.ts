@@ -1,4 +1,5 @@
 import type { LeaderboardGame } from "./leaderboard";
+import { normalizeName } from "./snapshotParticipants";
 
 /** One team as stored in a frozen team snapshot. */
 export interface SnapshotTeamInput {
@@ -14,7 +15,11 @@ export type SnapshotTeams = [LeaderboardGame["teams"][0], LeaderboardGame["teams
  *
  * Still read by the history, stats and MVP slices that hold old records; replay
  * reads Game rows and only falls back here when no Game exists. Returns null on
- * null, malformed, or incomplete input so callers can filter the game out.
+ * null, malformed, incomplete, or duplicate-player input — a normalized name
+ * appearing twice, within a team or on both sides, the same malformed rule
+ * standings apply (`normalizeTeamPlayers`) — so callers can filter the game
+ * out. A drawn Game's own lineup is structured data, never this string, so a
+ * duplicate frozen snapshot cannot veto a game the Game rows recorded.
  */
 export function parseTeamsSnapshot(value: string | null): SnapshotTeams | null {
   if (!value) return null;
@@ -41,6 +46,14 @@ export function parseTeamsSnapshot(value: string | null): SnapshotTeams | null {
       name: team.team,
       players: team.players.map((player) => player.name),
     }));
+    const seen = new Set<string>();
+    for (const team of teams) {
+      for (const player of team.players) {
+        const key = normalizeName(player);
+        if (seen.has(key)) return null;
+        seen.add(key);
+      }
+    }
     return teams as SnapshotTeams;
   } catch {
     return null;

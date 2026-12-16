@@ -3,10 +3,10 @@ import { prisma } from "../../../lib/db.server";
 import { getSession } from "../../../lib/auth.helpers.server";
 import { authenticateRequest } from "../../../lib/authenticate.server";
 import { calculateAttendance } from "../../../lib/attendance";
-import { occurrenceRosterNamesMap, servedTeamsSnapshots } from "../../../lib/gameRoster.server";
+import { occurrenceRosterNamesMap, occurrenceTeamsMap, servedTeamsSnapshots } from "../../../lib/gameRoster.server";
 import { settledGameIdsByOccurrence } from "../../../lib/participants.server";
 import { derivePlayerProgress, type FormResult, type PlayerProgressSeason } from "../../../lib/playerProgress";
-import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
+import { parseTeamsSnapshot, type SnapshotTeams } from "../../../lib/gameSnapshot";
 import { activeSeasonWhere } from "../../../lib/stakesPreview.server";
 import { getSeasonRankPayload } from "../../../lib/seasonRank.server";
 import { tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
@@ -142,6 +142,13 @@ export const GET: APIRoute = async ({ request }) => {
   // history list shows, so form cannot credit a side the snapshot froze
   // before a roster edit/rename.
   const servedTeamsByHistory = new Map<string, string | null>();
+  // The structured sides for a chooser-resolved Game (the same resolution
+  // `occurrenceRoster` gives the postgame banner): the form reads its side
+  // from these directly, so a duplicate-player frozen snapshot — unparseable
+  // under the strict snapshot rules, and a served string built from a Game
+  // whose participants carry a case-duplicate name — cannot veto a game the
+  // Game rows drew. Still gated below on the served read having succeeded.
+  const structuredTeamsByHistory = new Map<string, SnapshotTeams | null>();
   // The chooser-resolved Game per history, so duplicate histories (the
   // original row and the advance's outgoing duplicate) can collapse onto
   // their one Game when occurrences are counted below.
@@ -180,6 +187,7 @@ export const GET: APIRoute = async ({ request }) => {
           // instead of letting enrichment/form resurrect the snapshot.
           for (const h of rowsForEvent) {
             servedTeamsByHistory.set(h.id, null);
+            structuredTeamsByHistory.set(h.id, null);
             ballotByHistory.set(h.id, []);
           }
           continue;
@@ -208,6 +216,17 @@ export const GET: APIRoute = async ({ request }) => {
             })),
           );
           for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+          const teamsByHistory = await occurrenceTeamsMap(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              historyId: h.id,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, teams] of teamsByHistory) structuredTeamsByHistory.set(historyId, teams);
         } catch {
           // Isolated to this event, like the served read below: its form
           // blanks (served null) rather than resurrecting the frozen teams,
@@ -219,7 +238,10 @@ export const GET: APIRoute = async ({ request }) => {
           // succeed there via dateTime pairing and credit attendance from
           // the frozen snapshot while the form blanks.
           blankServed();
-          for (const h of rowsForEvent) ballotByHistory.set(h.id, []);
+          for (const h of rowsForEvent) {
+            ballotByHistory.set(h.id, []);
+            structuredTeamsByHistory.set(h.id, null);
+          }
           continue;
         }
         try {
@@ -547,7 +569,20 @@ export const GET: APIRoute = async ({ request }) => {
         : servedTeamsByHistory.has(row.id)
           ? servedTeamsByHistory.get(row.id) ?? null
           : null;
-      const teams = parseTeamsSnapshot(servedSnapshot);
+      // A chooser-resolved Game decides the side from its structured lineup
+      // (the `occurrenceRoster`/`loadReplayGames` resolution), still gated on
+      // the served read above having succeeded — a served null stays blank.
+      // Only an unresolved (pre-Game) occurrence reads the frozen snapshot
+      // through the strict parser, so a duplicate-player snapshot with no
+      // Game to fall back to earns no form letter, exactly as replay and
+      // standings skip it, instead of crediting its first-listed side.
+      const resolvedGameId = gameIdByHistory.get(row.id) ?? null;
+      const structuredTeams = resolvedGameId ? structuredTeamsByHistory.get(row.id) ?? null : null;
+      const teams: SnapshotTeams | null = resolvedGameId
+        ? servedSnapshot !== null && structuredTeams && structuredTeams.every((t) => t.players.length > 0)
+          ? structuredTeams
+          : null
+        : parseTeamsSnapshot(servedSnapshot);
       if (teams && row.scoreOne !== null && row.scoreTwo !== null) {
         const mine = (playerNameByEvent.get(eid) ?? "").toLowerCase();
         const idx = teams.findIndex((t) => t.players.some((n) => n.toLowerCase() === mine));

@@ -40,6 +40,37 @@ describe("gameSnapshot", () => {
       ).toBeNull();
     });
 
+    it("rejects a snapshot with a duplicate player on one side", () => {
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }, { name: "Alice" }] },
+            { team: "Gunas", players: [{ name: "Bob" }] },
+          ]),
+        ),
+      ).toBeNull();
+      // A case variant is the same player under the normalized rule standings use.
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }, { name: "alice" }] },
+            { team: "Gunas", players: [{ name: "Bob" }] },
+          ]),
+        ),
+      ).toBeNull();
+    });
+
+    it("rejects a snapshot with the same player on both teams", () => {
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }] },
+            { team: "Gunas", players: [{ name: "alice" }, { name: "Bob" }] },
+          ]),
+        ),
+      ).toBeNull();
+    });
+
     it("rejects a team with no players", () => {
       expect(
         parseTeamsSnapshot(

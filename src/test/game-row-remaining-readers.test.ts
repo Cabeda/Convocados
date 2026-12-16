@@ -409,6 +409,145 @@ describe("Game-row remaining readers (#2176)", () => {
     expect(body.progress.formWins).toBe(1);
   });
 
+  it("/api/me/stats form counts a drawn Game whose frozen snapshot duplicates the viewer (#2334)", async () => {
+    const rita = await seedUser("rita-dup-form", "Real Rita");
+    const base = Date.now();
+    const event = await prisma.event.create({
+      data: { title: "Dup form", location: "Pitch", dateTime: new Date(base - 2 * DAY), maxPlayers: 10, ownerId: rita.id },
+    });
+    const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+    const ritaGuestEp = await seedEventPlayer(event.id, "real rita");
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+    // Older clean snapshot-only loss: Bob on A beats Rita on B 2-1.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 14 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Bob"]], ["B", ["Real Rita"]]]),
+      },
+    });
+    // Latest: a drawn Game with Rita on winning side A (beside a case-variant
+    // guest of the same normalized name), while the frozen snapshot
+    // duplicates Rita onto B as well. The strict snapshot parser rejects
+    // both the frozen copy and the served string built from those
+    // participants, so the form side must come from the structured Game
+    // lineup — parsing the snapshot would drop the win and surface only "L".
+    const latestAt = new Date(base - 2 * DAY);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: latestAt, status: "played", teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1 },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ritaGuestEp.id, order: 1, team: "A" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: latestAt, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Real Rita"]], ["B", ["Real Rita", "Bob"]]]),
+      },
+    });
+    await prisma.playerRating.create({
+      data: { eventId: event.id, userId: rita.id, name: "Real Rita", rating: 1200, gamesPlayed: 2, wins: 1, draws: 0, losses: 1 },
+    });
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+
+    const res = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.progress.form).toEqual(["L", "W"]);
+  });
+
+  it("/api/me/stats form skips a duplicate-player snapshot with no Game to fall back to (#2334)", async () => {
+    const rita = await seedUser("rita-dup-nogame", "Real Rita");
+    const base = Date.now();
+    const event = await prisma.event.create({
+      data: { title: "Dup no-game form", location: "Pitch", dateTime: new Date(base - 2 * DAY), maxPlayers: 10, ownerId: rita.id },
+    });
+    await seedEventPlayer(event.id, "Real Rita", rita.id);
+    await seedEventPlayer(event.id, "Bob");
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 14 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Bob"]], ["B", ["Real Rita"]]]),
+      },
+    });
+    // Latest is snapshot-only and duplicates Rita on both sides: replay and
+    // standings skip it, so the form must not credit its first-listed side.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 2 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Real Rita"]], ["B", ["Real Rita", "Bob"]]]),
+      },
+    });
+    await prisma.playerRating.create({
+      data: { eventId: event.id, userId: rita.id, name: "Real Rita", rating: 1200, gamesPlayed: 2, wins: 1, draws: 0, losses: 1 },
+    });
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+
+    const res = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.progress.form).toEqual(["L"]);
+  });
+
+  it("/api/me/stats form skips an undrawn Game whose frozen snapshot duplicates the viewer (#2334)", async () => {
+    const rita = await seedUser("rita-dup-undrawn", "Real Rita");
+    const base = Date.now();
+    const event = await prisma.event.create({
+      data: { title: "Dup undrawn form", location: "Pitch", dateTime: new Date(base - 2 * DAY), maxPlayers: 10, ownerId: rita.id },
+    });
+    const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+    const bobEp = await seedEventPlayer(event.id, "Bob");
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(base - 14 * DAY), status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 2, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Bob"]], ["B", ["Real Rita"]]]),
+      },
+    });
+    // Latest Game exists but was never drawn (no team assignment), and its
+    // frozen snapshot duplicates Rita: there is no Game side to borrow, so
+    // — as in replay — the game earns no form letter.
+    const latestAt = new Date(base - 2 * DAY);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: latestAt, status: "played", teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1 },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ritaEp.id, order: 0 } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0 } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: latestAt, status: "played",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+        teamsSnapshot: snapshot([["A", ["Real Rita"]], ["B", ["Real Rita", "Bob"]]]),
+      },
+    });
+    await prisma.playerRating.create({
+      data: { eventId: event.id, userId: rita.id, name: "Real Rita", rating: 1200, gamesPlayed: 2, wins: 1, draws: 0, losses: 1 },
+    });
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+
+    const res = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.progress.form).toEqual(["L"]);
+  });
+
   it("MCP get_history serves the Game roster, with the score shape unchanged", async () => {
     const { rita, event } = await seedDisagreeingOccurrence();
     const tool = TOOLS.find((t) => t.name === "convocados_get_history");

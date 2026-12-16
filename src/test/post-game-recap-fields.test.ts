@@ -64,6 +64,94 @@ describe("post-game-status: recap fields", () => {
     expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).viewerTeam).toBe(0);
   });
 
+  it("reports the viewer's Game side when the frozen snapshot duplicates them (#2334)", async () => {
+    const event = await prisma.event.create({
+      data: { title: "Recap dup", location: "Pitch", dateTime: new Date(Date.now() + 5 * 86_400_000), isRecurring: true, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-dup", name: "Ana", email: "ana-dup@example.com", emailVerified: true } });
+    const anaEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+    const bobEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", teamOneName: "Foxes", teamTwoName: "Lions", scoreOne: 5, scoreTwo: 3 },
+    });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "Foxes" } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: anaEp.id, order: 0, team: "Lions" } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played",
+        scoreOne: 5, scoreTwo: 3, teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana", order: 0 }, { name: "Bob", order: 1 }] },
+          { team: "Lions", players: [{ name: "Ana", order: 0 }] },
+        ]),
+      },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-dup", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    // The frozen snapshot puts Ana on both sides (unparseable); the drawn
+    // Game puts her on Lions, so the viewer team is the Game side, not null
+    // and not the snapshot's first-listed side.
+    expect(json.viewerTeam).toBe(1);
+  });
+
+  it("has no viewerTeam for a duplicate-player snapshot with no Game (#2334)", async () => {
+    const event = await prisma.event.create({
+      data: { title: "Recap dup no-game", location: "Pitch", dateTime: new Date(Date.now() + 5 * 86_400_000), isRecurring: true, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played",
+        scoreOne: 5, scoreTwo: 3, teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana", order: 0 }] },
+          { team: "Lions", players: [{ name: "Ana", order: 0 }, { name: "Rui", order: 1 }] },
+        ]),
+      },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-dup-nogame", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    // No Game to fall back to and the snapshot is unparseable: no side is
+    // credited (replay/standings skip the game too), while who played is
+    // still counted from the snapshot names.
+    expect(json.viewerTeam).toBeNull();
+    expect(json.lastGamePlayerCount).toBe(2);
+  });
+
+  it("has no viewerTeam for an undrawn Game whose frozen snapshot duplicates the viewer (#2334)", async () => {
+    const event = await prisma.event.create({
+      data: { title: "Recap dup undrawn", location: "Pitch", dateTime: new Date(Date.now() + 5 * 86_400_000), isRecurring: true, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    const anaUser = await prisma.user.create({ data: { id: "u-ana-dup-undrawn", name: "Ana", email: "ana-dup-undrawn@example.com", emailVerified: true } });
+    const anaEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: anaUser.id } });
+    const bobEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob" } });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", teamOneName: "Foxes", teamTwoName: "Lions", scoreOne: 5, scoreTwo: 3 },
+    });
+    // No team assignment: the Game never drew sides, so there is no Game
+    // side to fall back to — and the frozen snapshot that would be borrowed
+    // for display duplicates Ana onto both sides.
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: anaEp.id, order: 0 } });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 1 } });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played",
+        scoreOne: 5, scoreTwo: 3, teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana", order: 0 }] },
+          { team: "Lions", players: [{ name: "Ana", order: 0 }, { name: "Bob", order: 1 }] },
+        ]),
+      },
+    });
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-dup-undrawn", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(json.viewerTeam).toBeNull();
+  });
+
   it("has no viewerTeam for someone who did not play", async () => {
     const event = await seedLastGame();
     mockGetSession.mockResolvedValue({ user: { id: "u-zed", name: "Zed" } } as any);

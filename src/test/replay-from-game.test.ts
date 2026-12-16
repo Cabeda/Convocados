@@ -4,6 +4,7 @@ import { computeLeaderboardPayload } from "~/lib/leaderboard.server";
 import { deriveSeasonRank } from "~/lib/seasonRank.server";
 import { recalculateAllRatings } from "~/lib/elo.server";
 import { resolveGameLineups } from "~/lib/settlement.server";
+import { loadReplayGames } from "~/lib/gameRoster.server";
 
 const SNAPSHOT = JSON.stringify([{ team: "T1", players: [{ name: "SnapOne", order: 0 }] }, { team: "T2", players: [{ name: "SnapTwo", order: 0 }] }]);
 
@@ -58,6 +59,41 @@ describe("replay reads the durable Game lineup, not the frozen snapshot", () => 
     expect((await computeLeaderboardPayload(event.id, null, new Request("http://localhost")))?.gamesCount).toBe(1);
     expect(await recalculateAllRatings(event.id)).toBe(1);
     expect((await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => r.gamesPlayed)).toEqual([1, 1]);
+  });
+
+  it("falls back to the Game lineup when the frozen snapshot duplicates a player", async () => {
+    const { event } = await seed();
+    await prisma.gameHistory.updateMany({
+      where: { eventId: event.id },
+      data: {
+        teamsSnapshot: JSON.stringify([
+          { team: "T1", players: [{ name: "LiveOne" }, { name: "LiveOne" }] },
+          { team: "T2", players: [{ name: "LiveTwo" }] },
+        ]),
+      },
+    });
+    const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
+    expect(board?.gamesCount).toBe(1);
+    expect(board!.players.map((p) => p.name).sort()).toEqual(["LiveOne", "LiveTwo"]);
+  });
+
+  it("skips a duplicate-player snapshot when no Game exists to fall back to", async () => {
+    const dateTime = new Date("2026-01-05T00:00:00Z");
+    const event = await prisma.event.create({ data: { title: "Dup replay", location: "Pitch", dateTime, maxPlayers: 10 } });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2",
+        teamsSnapshot: JSON.stringify([
+          { team: "T1", players: [{ name: "LiveOne" }] },
+          { team: "T2", players: [{ name: "liveone" }, { name: "LiveTwo" }] },
+        ]),
+      },
+    });
+    const games = await loadReplayGames(event.id, [{
+      id: history.id, dateTime: history.dateTime, status: history.status,
+      isFriendly: history.isFriendly, scoreOne: history.scoreOne, scoreTwo: history.scoreTwo,
+    }]);
+    expect(games).toEqual([]);
   });
 
   it("filters out a Game with no team assignment instead of resurrecting the snapshot", async () => {
