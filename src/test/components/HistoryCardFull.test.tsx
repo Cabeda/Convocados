@@ -46,6 +46,16 @@ const baseEntry: HistoryCardFullEntry = {
     { playerName: "Gonçalo", amount: 5, status: "paid" },
     { playerName: "TF", amount: 5, status: "paid" },
   ]),
+  teams: [
+    { name: "Ninjas", players: ["João Fernandes", "Rodrigo Stange"] },
+    { name: "Gunas", players: ["Gonçalo", "TF"] },
+  ],
+  payments: [
+    { playerName: "João Fernandes", amount: 5, status: "paid" },
+    { playerName: "Rodrigo Stange", amount: 5, status: "pending" },
+    { playerName: "Gonçalo", amount: 5, status: "paid" },
+    { playerName: "TF", amount: 5, status: "paid" },
+  ],
   source: "live",
   eloProcessed: true,
   isFriendly: false,
@@ -152,6 +162,19 @@ describe("HistoryCardFull — header", () => {
   it("renders location from event", () => {
     renderCard();
     expect(screen.getByText(/Campo do Maia/)).toBeInTheDocument();
+  });
+
+  it("renders the served teams/payments arrays, not the stale snapshot blobs", () => {
+    renderCard({
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Stale Pete", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Stale Pete", order: 0 }] },
+      ]),
+      paymentsSnapshot: JSON.stringify([{ playerName: "Stale Pete", amount: 99, status: "paid" }]),
+    });
+    expect(screen.queryByText("Stale Pete")).not.toBeInTheDocument();
+    expect(screen.getAllByText("João Fernandes").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Rodrigo Stange").length).toBeGreaterThan(0);
   });
 
   it("renders cost summary from event cost", () => {

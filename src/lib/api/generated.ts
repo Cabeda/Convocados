@@ -1024,6 +1024,11 @@ export interface ApiOperations {
     query: {
       cursor?: string;
     };
+    response: {
+      data?: { id?: string; eventId?: string; dateTime?: string; status?: string; scoreOne?: number | null; scoreTwo?: number | null; scoreSets?: unknown; scoringType?: string; teamOneName?: string; teamTwoName?: string; teamsSnapshot?: string | null; paymentsSnapshot?: string | null; teams?: { name: string; players: string[] }[] | null; payments?: { playerName: string; amount: number; status: string; method?: string | null }[] | null; createdAt?: string; source?: string; eloProcessed?: boolean; isFriendly?: boolean; viewerCanEdit?: boolean; costUpdated?: boolean }[];
+      nextCursor?: string | null;
+      hasMore?: boolean;
+    };
   };
   "POST /api/events/{id}/history": {
     params: {
@@ -1038,11 +1043,55 @@ export interface ApiOperations {
       scoreSets?: unknown;
       teamsSnapshot: unknown;
     };
+    response: {
+      id?: string;
+      eventId?: string;
+      dateTime?: string;
+      status?: string;
+      scoreOne?: number | null;
+      scoreTwo?: number | null;
+      scoreSets?: unknown;
+      scoringType?: string;
+      teamOneName?: string;
+      teamTwoName?: string;
+      teamsSnapshot?: string | null;
+      paymentsSnapshot?: string | null;
+      teams?: { name: string; players: string[] }[] | null;
+      payments?: { playerName: string; amount: number; status: string; method?: string | null }[] | null;
+      createdAt?: string;
+      source?: string;
+      eloProcessed?: boolean;
+      isFriendly?: boolean;
+      viewerCanEdit?: boolean;
+      costUpdated?: boolean;
+    };
   };
   "GET /api/events/{id}/history/{historyId}": {
     params: {
       id: string;
       historyId: string;
+    };
+    response: {
+      id?: string;
+      eventId?: string;
+      dateTime?: string;
+      status?: string;
+      scoreOne?: number | null;
+      scoreTwo?: number | null;
+      scoreSets?: unknown;
+      scoringType?: string;
+      teamOneName?: string;
+      teamTwoName?: string;
+      teamsSnapshot?: string | null;
+      paymentsSnapshot?: string | null;
+      teams?: { name: string; players: string[] }[] | null;
+      payments?: { playerName: string; amount: number; status: string; method?: string | null }[] | null;
+      createdAt?: string;
+      source?: string;
+      eloProcessed?: boolean;
+      isFriendly?: boolean;
+      viewerCanEdit?: boolean;
+      costUpdated?: boolean;
     };
   };
   "PATCH /api/events/{id}/history/{historyId}": {
@@ -1061,6 +1110,28 @@ export interface ApiOperations {
       costTotalAmount?: number;
       costCurrency?: string;
     };
+    response: {
+      id?: string;
+      eventId?: string;
+      dateTime?: string;
+      status?: string;
+      scoreOne?: number | null;
+      scoreTwo?: number | null;
+      scoreSets?: unknown;
+      scoringType?: string;
+      teamOneName?: string;
+      teamTwoName?: string;
+      teamsSnapshot?: string | null;
+      paymentsSnapshot?: string | null;
+      teams?: { name: string; players: string[] }[] | null;
+      payments?: { playerName: string; amount: number; status: string; method?: string | null }[] | null;
+      createdAt?: string;
+      source?: string;
+      eloProcessed?: boolean;
+      isFriendly?: boolean;
+      viewerCanEdit?: boolean;
+      costUpdated?: boolean;
+    };
   };
   "DELETE /api/events/{id}/history/{historyId}": {
     params: {
@@ -1072,6 +1143,28 @@ export interface ApiOperations {
     params: {
       id: string;
       historyId: string;
+    };
+    response: {
+      id?: string;
+      eventId?: string;
+      dateTime?: string;
+      status?: string;
+      scoreOne?: number | null;
+      scoreTwo?: number | null;
+      scoreSets?: unknown;
+      scoringType?: string;
+      teamOneName?: string;
+      teamTwoName?: string;
+      teamsSnapshot?: string | null;
+      paymentsSnapshot?: string | null;
+      teams?: { name: string; players: string[] }[] | null;
+      payments?: { playerName: string; amount: number; status: string; method?: string | null }[] | null;
+      createdAt?: string;
+      source?: string;
+      eloProcessed?: boolean;
+      isFriendly?: boolean;
+      viewerCanEdit?: boolean;
+      costUpdated?: boolean;
     };
   };
   "GET /api/events/{id}/ratings": {

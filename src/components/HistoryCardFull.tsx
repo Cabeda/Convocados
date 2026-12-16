@@ -69,6 +69,9 @@ export interface HistoryCardFullEntry {
   teamTwoName: string;
   teamsSnapshot: string | null;
   paymentsSnapshot: string | null;
+  /** The served lineup as plain arrays (built server-side from the Game rows); the card renders from these, never by parsing the snapshot blobs. */
+  teams?: { name: string; players: string[] }[] | null;
+  payments?: PaymentSnapshotEntry[] | null;
   source: string;
   eloProcessed: boolean;
   isFriendly: boolean;
@@ -432,12 +435,15 @@ export function HistoryCardFull({
   const [savingTeams, setSavingTeams] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const teams: TeamSnapshot[] = entry.teamsSnapshot ? JSON.parse(entry.teamsSnapshot) : [];
+  const teams: TeamSnapshot[] = (entry.teams ?? []).map((team) => ({
+    team: team.name,
+    players: team.players.map((name, order) => ({ name, order })),
+  }));
   const [editableTeams, setEditableTeams] = useState<TeamSnapshot[]>(teams);
   const [newPlayerInputs, setNewPlayerInputs] = useState<Record<number, string>>({});
   const [teamsDirty, setTeamsDirty] = useState(false);
 
-  const payments: PaymentSnapshotEntry[] = entry.paymentsSnapshot ? JSON.parse(entry.paymentsSnapshot) : [];
+  const payments: PaymentSnapshotEntry[] = entry.payments ?? [];
   const [editablePayments, setEditablePayments] = useState<PaymentSnapshotEntry[]>(payments);
   const date = new Date(entry.dateTime);
   const isCancelled = entry.status === "cancelled";

@@ -10,7 +10,7 @@ import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrencePlayedNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { occurrencePlayedNamesMap, paymentsFromSnapshot, servedTeamsSnapshots, teamsFromSnapshot } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
@@ -342,9 +342,15 @@ export const GET: APIRoute = async ({ params, request }) => {
     // teamsSnapshot already comes from the current draw (teamResults), not the
     // frozen row this rule governs.
     const served = gameHistoryIds.has(entry.id) ? servedTeamsByHistoryId.get(entry.id) : undefined;
+    const teamsSnapshot = served !== undefined ? served : entry.teamsSnapshot;
     return {
       ...entry,
-      ...(served !== undefined ? { teamsSnapshot: served } : {}),
+      teamsSnapshot,
+      // The arrays are built from the same served strings above (the Game's
+      // durable roll for a Game occurrence, the frozen copy only pre-Game),
+      // so list and detail answer alike and readers never parse the blobs.
+      teams: teamsFromSnapshot(teamsSnapshot),
+      payments: paymentsFromSnapshot(entry.paymentsSnapshot),
       viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
     };
   });
@@ -589,6 +595,9 @@ export const POST: APIRoute = async ({ params, request }) => {
       teamOneName: history.teamOneName,
       teamTwoName: history.teamTwoName,
       teamsSnapshot: history.teamsSnapshot,
+      paymentsSnapshot: history.paymentsSnapshot,
+      teams: teamsFromSnapshot(history.teamsSnapshot),
+      payments: paymentsFromSnapshot(history.paymentsSnapshot),
       createdAt: history.createdAt.toISOString(),
       source: history.source,
       eloProcessed: history.eloProcessed,

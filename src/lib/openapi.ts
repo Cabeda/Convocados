@@ -71,6 +71,60 @@ const notificationPreferencesResponseSchema = {
   },
 };
 
+/** One side of a settled game as the history reads serve it: plain player names, built from the Game rows. */
+const historyTeamSchema = {
+  type: "object",
+  required: ["name", "players"],
+  properties: {
+    name: { type: "string" },
+    players: { type: "array", items: { type: "string" } },
+  },
+};
+
+/** One payment row as the history reads serve it; `null` overall means finance-gated or no roll. */
+const historyPaymentSchema = {
+  type: "object",
+  required: ["playerName", "amount", "status"],
+  properties: {
+    playerName: { type: "string" },
+    amount: { type: "number" },
+    status: { type: "string" },
+    method: { type: ["string", "null"] },
+  },
+};
+
+/**
+ * The entry every history read/write answers with: `teams`/`payments` are the
+ * served arrays (from `GameParticipant`/`GamePayment` for a Game occurrence),
+ * while the legacy snapshot strings stay for older clients until part 2 stops
+ * the dual-write.
+ */
+const historyEntrySchema = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    eventId: { type: "string" },
+    dateTime: { type: "string" },
+    status: { type: "string" },
+    scoreOne: { type: ["integer", "null"] },
+    scoreTwo: { type: ["integer", "null"] },
+    scoreSets: {},
+    scoringType: { type: "string" },
+    teamOneName: { type: "string" },
+    teamTwoName: { type: "string" },
+    teamsSnapshot: { type: ["string", "null"] },
+    paymentsSnapshot: { type: ["string", "null"] },
+    teams: { type: ["array", "null"], items: historyTeamSchema },
+    payments: { type: ["array", "null"], items: historyPaymentSchema },
+    createdAt: { type: "string" },
+    source: { type: "string" },
+    eloProcessed: { type: "boolean" },
+    isFriendly: { type: "boolean" },
+    viewerCanEdit: { type: "boolean" },
+    costUpdated: { type: "boolean" },
+  },
+};
+
 /** The mute flags stored on an Event, plus the retired `muteReminders` legacy key. */
 const notificationDefaultsResponseSchema = {
   type: "object",
@@ -1704,7 +1758,7 @@ export const openApiSpec = {
         summary: "Get game history for an event",
         tags: ["History"],
         parameters: [eventIdParam, { name: "cursor", in: "query", required: false, schema: { type: "string" } }],
-        responses: { "200": { description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it" } },
+        responses: { "200": { description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it", content: { "application/json": { schema: { type: "object", properties: { data: { type: "array", items: historyEntrySchema }, nextCursor: { type: ["string", "null"] }, hasMore: { type: "boolean" } } } } } } },
       },
       post: {
         summary: "Add a historical (backfilled) game to an event",
@@ -1714,7 +1768,7 @@ export const openApiSpec = {
           required: true,
           content: { "application/json": { schema: { type: "object", properties: { dateTime: { type: "string" }, teamOneName: { type: "string" }, teamTwoName: { type: "string" }, scoreOne: { type: "integer" }, scoreTwo: { type: "integer" }, scoreSets: {}, teamsSnapshot: {} }, required: ["dateTime", "teamOneName", "teamTwoName", "teamsSnapshot"] } } },
         },
-        responses: { "201": { description: "Historical game created" }, ...errorResponses },
+        responses: { "201": { description: "Historical game created", content: { "application/json": { schema: historyEntrySchema } } }, ...errorResponses },
       },
     },
     "/api/events/{id}/history/{historyId}": {
@@ -1722,7 +1776,7 @@ export const openApiSpec = {
         summary: "Get a single history entry",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "History entry with viewerCanEdit, the viewer's right to edit it" }, ...errorResponses },
+        responses: { "200": { description: "History entry with viewerCanEdit, the viewer's right to edit it", content: { "application/json": { schema: historyEntrySchema } } }, ...errorResponses },
       },
       patch: {
         summary: "Update a history entry (score, status)",
@@ -1732,7 +1786,7 @@ export const openApiSpec = {
           required: true,
           content: { "application/json": { schema: { type: "object", properties: { scoreOne: {}, scoreTwo: {}, scoreSets: {}, status: { type: "string", enum: ["played", "cancelled", "upcoming"] }, isFriendly: { type: "boolean" }, teamsSnapshot: {}, paymentsSnapshot: {}, costTotalAmount: { type: "number" }, costCurrency: { type: "string" } } } } },
         },
-        responses: { "200": { description: "History entry updated" }, ...errorResponses },
+        responses: { "200": { description: "History entry updated", content: { "application/json": { schema: historyEntrySchema } } }, ...errorResponses },
       },
       delete: {
         summary: "Delete a history entry",
@@ -1746,7 +1800,7 @@ export const openApiSpec = {
         summary: "Approve ELO for a backfilled historical game",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "ELO approved" }, ...errorResponses },
+        responses: { "200": { description: "ELO approved", content: { "application/json": { schema: historyEntrySchema } } }, ...errorResponses },
       },
     },
 

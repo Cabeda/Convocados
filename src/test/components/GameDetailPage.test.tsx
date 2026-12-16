@@ -24,6 +24,11 @@ const entry = {
     { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
   ]),
   paymentsSnapshot: null,
+  teams: [
+    { name: "Ninjas", players: ["Alice"] },
+    { name: "Gunas", players: ["Bob"] },
+  ],
+  payments: [],
   source: "live",
   eloProcessed: true,
   isFriendly: false,

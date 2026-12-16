@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { prisma } from "../../../../../../lib/db.server";
 import { processGame } from "../../../../../../lib/elo.server";
-import { loadReplayLineup, servedTeamsSnapshot } from "../../../../../../lib/gameRoster.server";
+import { loadReplayLineup, servedTeamsSnapshot, teamsFromSnapshot } from "../../../../../../lib/gameRoster.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { authorizeEventMutation } from "../../../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
@@ -91,6 +91,13 @@ export const POST: APIRoute = async ({ params, request }) => {
   const updated = await prisma.gameHistory.findUnique({ where: { id: params.historyId } });
   if (!updated) return Response.json({ error: "Not found." }, { status: 404 });
 
+  // Served projection, like GET/PATCH: the raw frozen snapshot would
+  // resurrect merged-away/purged names into the client card.
+  const teamsSnapshot = await servedTeamsSnapshot(params.id ?? "", {
+    dateTime: updated.dateTime,
+    teamsSnapshot: updated.teamsSnapshot,
+  });
+
   return Response.json({
     id: updated.id,
     dateTime: updated.dateTime.toISOString(),
@@ -99,12 +106,12 @@ export const POST: APIRoute = async ({ params, request }) => {
     scoreTwo: updated.scoreTwo,
     teamOneName: updated.teamOneName,
     teamTwoName: updated.teamTwoName,
-    // Served projection, like GET/PATCH: the raw frozen snapshot would
-    // resurrect merged-away/purged names into the client card.
-    teamsSnapshot: await servedTeamsSnapshot(params.id ?? "", {
-      dateTime: updated.dateTime,
-      teamsSnapshot: updated.teamsSnapshot,
-    }),
+    teamsSnapshot,
+    // No payments projection is served here (as before this field existed);
+    // null renders as no rows until the next GET.
+    paymentsSnapshot: null,
+    teams: teamsFromSnapshot(teamsSnapshot),
+    payments: null,
     createdAt: updated.createdAt.toISOString(),
     source: updated.source,
     eloProcessed: updated.eloProcessed,

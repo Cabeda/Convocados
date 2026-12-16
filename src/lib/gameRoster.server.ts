@@ -495,6 +495,76 @@ export async function servedTeamsSnapshots<K extends string>(
   return out;
 }
 
+/** One side of a settled game as the history API serves it now: plain names, no JSON blob. */
+export interface HistoryTeam {
+  name: string;
+  players: string[];
+}
+
+/** One payment row as the history API serves it now (the parsed `paymentsSnapshot` shape). */
+export interface HistoryPayment {
+  playerName: string;
+  amount: number;
+  status: string;
+  method?: string | null;
+}
+
+/**
+ * The `teams` array for a served teams snapshot: the same durable roll the
+ * snapshot string was built from (`GameParticipant` in slot/order for a Game
+ * occurrence, the frozen copy only pre-Game), parsed once server-side so the
+ * web/Android readers never `JSON.parse` a blob. Malformed input serves no
+ * lineup rather than throwing.
+ */
+export function teamsFromSnapshot(snapshot: string | null | undefined): HistoryTeam[] {
+  if (!snapshot) return [];
+  try {
+    const parsed = JSON.parse(snapshot) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const teams: HistoryTeam[] = [];
+    for (const raw of parsed) {
+      if (!raw || typeof raw !== "object") continue;
+      const team = raw as { team?: unknown; players?: unknown };
+      if (typeof team.team !== "string" || !team.team.trim() || !Array.isArray(team.players)) continue;
+      const players = team.players
+        .map((p) => (typeof p === "string" ? p : (p as { name?: unknown })?.name))
+        .filter((name): name is string => typeof name === "string" && name.trim().length > 0);
+      teams.push({ name: team.team, players });
+    }
+    return teams;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The `payments` array for a served payments snapshot. Null stays null: it is
+ * the finance gate's answer (and the untracked/no-roll answer) today, so a
+ * gated caller learns nothing new. A malformed blob serves no rows.
+ */
+export function paymentsFromSnapshot(snapshot: string | null | undefined): HistoryPayment[] | null {
+  if (!snapshot) return null;
+  try {
+    const parsed = JSON.parse(snapshot) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const payments: HistoryPayment[] = [];
+    for (const raw of parsed) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as { playerName?: unknown; amount?: unknown; status?: unknown; method?: unknown };
+      if (typeof entry.playerName !== "string" || !entry.playerName.trim()) continue;
+      payments.push({
+        playerName: entry.playerName,
+        amount: typeof entry.amount === "number" && Number.isFinite(entry.amount) ? entry.amount : 0,
+        status: typeof entry.status === "string" && entry.status ? entry.status : "pending",
+        ...(entry.method !== undefined ? { method: typeof entry.method === "string" ? entry.method : null } : {}),
+      });
+    }
+    return payments;
+  } catch {
+    return [];
+  }
+}
+
 /** Single-occurrence form of `servedTeamsSnapshots`. */
 export async function servedTeamsSnapshot(
   eventId: string,

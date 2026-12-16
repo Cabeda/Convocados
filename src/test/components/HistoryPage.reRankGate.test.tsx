@@ -49,6 +49,11 @@ const entry = {
   teamTwoName: "Gunas",
   teamsSnapshot: veteranTeam,
   paymentsSnapshot: null,
+  teams: [
+    { name: "Ninjas", players: ["Veteran"] },
+    { name: "Gunas", players: ["One Game"] },
+  ],
+  payments: [],
   source: "live",
   eloProcessed: true,
   isFriendly: false,

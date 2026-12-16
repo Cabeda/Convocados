@@ -25,7 +25,7 @@ import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
-import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { loadReplayLineup, paymentsFromSnapshot, servedTeamsSnapshot, servedTeamsSnapshots, teamsFromSnapshot, type HistoryPayment, type HistoryTeam } from "../../../../../lib/gameRoster.server";
 import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
 const log = createLogger("history-patch");
@@ -231,6 +231,8 @@ export const GET: APIRoute = async ({ params, request }) => {
       teamTwoName: gh.teamTwoName,
       teamsSnapshot,
       paymentsSnapshot,
+      teams: teamsFromSnapshot(teamsSnapshot),
+      payments: paymentsFromSnapshot(paymentsSnapshot),
       paymentConfig,
       createdAt: gh.createdAt.toISOString(),
       source: gh.source,
@@ -286,6 +288,8 @@ export const GET: APIRoute = async ({ params, request }) => {
       teamTwoName: game.teamTwoName ?? event.teamTwoName ?? "Team 2",
       teamsSnapshot,
       paymentsSnapshot,
+      teams: teamsFromSnapshot(teamsSnapshot),
+      payments: paymentsFromSnapshot(paymentsSnapshot),
       paymentConfig,
       createdAt: game.createdAt.toISOString(),
       source: "live",
@@ -308,7 +312,7 @@ async function servedPatchSnapshots(
   occurrence: { dateTime: Date; teamsSnapshot: string | null; paymentsSnapshot: string | null },
   mirrorGameId: string | null | undefined,
   canReadFinances: boolean,
-): Promise<{ teamsSnapshot: string | null; paymentsSnapshot: string | null }> {
+): Promise<{ teamsSnapshot: string | null; paymentsSnapshot: string | null; teams: HistoryTeam[]; payments: HistoryPayment[] | null }> {
   // An explicit null mirror/chooser result is a resolved no-Game: only an
   // absent argument may fall back to the dateTime pairing, or the PATCH
   // response would resurrect a Game the chooser excluded.
@@ -332,7 +336,12 @@ async function servedPatchSnapshots(
     dateTime: occurrence.dateTime,
     teamsSnapshot: occurrence.teamsSnapshot,
   });
-  return { teamsSnapshot, paymentsSnapshot };
+  return {
+    teamsSnapshot,
+    paymentsSnapshot,
+    teams: teamsFromSnapshot(teamsSnapshot),
+    payments: paymentsFromSnapshot(paymentsSnapshot),
+  };
 }
 
 /** The columns a history PATCH may set, so the first save can write them into the row it creates. */
@@ -507,6 +516,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       ...updated,
       teamsSnapshot: served.teamsSnapshot,
       paymentsSnapshot: served.paymentsSnapshot,
+      teams: served.teams,
+      payments: served.payments,
       id: params.historyId, // ponytail: use original requested id so client can match state
       scoreSets: parseScoreSets(updated.scoreSets),
       scoringType: getScoringType(event.sport),
@@ -665,6 +676,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       ...refreshed,
       teamsSnapshot: served.teamsSnapshot,
       paymentsSnapshot: served.paymentsSnapshot,
+      teams: served.teams,
+      payments: served.payments,
       id: params.historyId,
       scoreSets: parseScoreSets(refreshed!.scoreSets),
       scoringType: getScoringType(event.sport),
@@ -937,6 +950,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     ...updated,
     teamsSnapshot: served.teamsSnapshot,
     paymentsSnapshot: served.paymentsSnapshot,
+    teams: served.teams,
+    payments: served.payments,
     id: params.historyId, // ponytail: use original requested id so client can match state
     scoreSets: parseScoreSets(updated.scoreSets),
     scoringType: getScoringType(event.sport),
