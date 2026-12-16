@@ -66,7 +66,7 @@ export async function getViewerMoneyOverview(
         status: true,
         game: { select: gameSelect },
       },
-      take: 200,
+      orderBy: { id: "asc" },
     }),
     prisma.gamePayment.findMany({
       where: {
@@ -88,7 +88,7 @@ export async function getViewerMoneyOverview(
         eventPlayer: { select: { name: true } },
         game: { select: gameSelect },
       },
-      take: 200,
+      orderBy: { id: "asc" },
     }),
   ]);
 

@@ -83,6 +83,74 @@ describe("GET /api/me/money", () => {
     ]));
   });
 
+  it("returns every open share beyond 200 rows with a stable total", async () => {
+    await prisma.user.create({ data: { id: "u-bulk", name: "Bulk", email: "bulk@test.com", emailVerified: true } });
+    await prisma.event.create({
+      data: {
+        id: "evt-bulk",
+        title: "Bulk Football",
+        location: "Pitch",
+        dateTime: new Date(Date.now() - 86_400_000),
+        maxPlayers: 500,
+        timezone: "UTC",
+      },
+    });
+    const viewerPlayers = Array.from({ length: 201 }, (_, index) => ({
+      id: `ep-bulk-${index}`,
+      eventId: "evt-bulk",
+      name: `Bulk ${index}`,
+      userId: "u-bulk",
+    }));
+    await prisma.eventPlayer.createMany({
+      data: [
+        ...viewerPlayers,
+        { id: "ep-bulk-debtor", eventId: "evt-bulk", name: "Debtor" },
+      ],
+    });
+    const past = new Date(Date.now() - 86_400_000);
+    await prisma.game.create({
+      data: { id: "game-bulk-owe", eventId: "evt-bulk", dateTime: past, status: "played", costCurrency: "EUR", payerExternalName: "Payer" },
+    });
+    await prisma.game.createMany({
+      data: Array.from({ length: 201 }, (_, index) => ({
+        id: `game-bulk-owed-${index}`,
+        eventId: "evt-bulk",
+        dateTime: past,
+        status: "played",
+        costCurrency: "EUR",
+        payerEventPlayerId: "ep-bulk-0",
+      })),
+    });
+    await prisma.gamePayment.createMany({
+      data: [
+        ...viewerPlayers.map((player) => ({
+          gameId: "game-bulk-owe",
+          eventPlayerId: player.id,
+          playerName: player.name,
+          amount: 1,
+          status: "pending" as const,
+        })),
+        ...Array.from({ length: 201 }, (_, index) => ({
+          gameId: `game-bulk-owed-${index}`,
+          eventPlayerId: "ep-bulk-debtor",
+          playerName: "Debtor",
+          amount: 1,
+          status: "pending" as const,
+        })),
+      ],
+    });
+
+    mockGetSession.mockResolvedValue({ user: { id: "u-bulk" } } as never);
+    const first = await (await GET(ctx())).json();
+    const second = await (await GET(ctx())).json();
+
+    expect(first.charges).toHaveLength(402);
+    expect(first.charges.filter((charge: { kind: string }) => charge.kind === "owe")).toHaveLength(201);
+    expect(first.charges.filter((charge: { kind: string }) => charge.kind === "owed")).toHaveLength(201);
+    expect(first.charges.reduce((sum: number, charge: { amount: number }) => sum + charge.amount, 0)).toBe(402);
+    expect(first.charges.map((charge: { id: string }) => charge.id)).toEqual(second.charges.map((charge: { id: string }) => charge.id));
+  });
+
   it("returns an empty list when the viewer has no roster rows", async () => {
     await prisma.user.create({ data: { id: "u-empty", name: "Empty", email: "empty@test.com", emailVerified: true } });
     await expect(getViewerMoneyOverview("u-empty")).resolves.toEqual({ charges: [] });
