@@ -1,45 +1,48 @@
-import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "~/lib/db.server";
 import { GET as getFeatureFlags } from "~/pages/api/feature-flags";
-import { featureFlags } from "~/lib/featureFlags";
+import { isFeatureFlagName, resolveFeatureFlags } from "~/lib/featureFlags";
+import { getFeatureFlags as readFeatureFlags, listFeatureFlags, setFeatureFlag } from "~/lib/featureFlags.server";
 
-afterEach(() => {
-  delete process.env.FEATURE_PLAYER_HOME;
+beforeEach(async () => {
+  await prisma.featureFlag.deleteMany();
 });
 
 describe("feature flags", () => {
-  it("defaults playerHome to off", () => {
-    expect(featureFlags({})).toEqual({ playerHome: false });
+  it("defaults every known flag to off when no row exists", () => {
+    expect(resolveFeatureFlags([])).toEqual({ playerHome: false });
+    expect(isFeatureFlagName("playerHome")).toBe(true);
+    expect(isFeatureFlagName("unknown")).toBe(false);
   });
 
-  it.each(["1", "true", "TRUE", "on", "yes", " true "])("parses %j as enabled", (value) => {
-    expect(featureFlags({ FEATURE_PLAYER_HOME: value }).playerHome).toBe(true);
+  it("maps persisted rows and ignores unknown names", () => {
+    expect(resolveFeatureFlags([
+      { name: "playerHome", enabled: true },
+      { name: "retiredFlag", enabled: true },
+    ])).toEqual({ playerHome: true });
   });
 
-  it.each(["0", "false", "off", "no", "banana"])("treats %j as disabled", (value) => {
-    expect(featureFlags({ FEATURE_PLAYER_HOME: value }).playerHome).toBe(false);
-  });
-
-  it("serves the runtime flags endpoint without caching", async () => {
-    process.env.FEATURE_PLAYER_HOME = "true";
+  it("serves the runtime flags endpoint from the database without caching", async () => {
     const response = await getFeatureFlags({} as never);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    await expect(response.json()).resolves.toEqual({ flags: { playerHome: true } });
+    await expect(response.json()).resolves.toEqual({ flags: { playerHome: false } });
+
+    await prisma.featureFlag.create({ data: { name: "playerHome", enabled: true, updatedBy: "admin-1" } });
+    const enabled = await getFeatureFlags({} as never);
+    await expect(enabled.json()).resolves.toEqual({ flags: { playerHome: true } });
   });
 
-  it("serves disabled when unset or explicitly false for rollback", async () => {
-    delete process.env.FEATURE_PLAYER_HOME;
-    await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
-    process.env.FEATURE_PLAYER_HOME = "false";
-    await expect((await getFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
-  });
+  it("lists and toggles flags with audit metadata", async () => {
+    const before = await listFeatureFlags();
+    expect(before).toEqual([{ name: "playerHome", enabled: false, updatedAt: null, updatedBy: null }]);
 
-  it("parses the production fly.toml [env] table to the enabled flag", () => {
-    const fly = readFileSync("fly.toml", "utf8");
-    const envBlock = fly.split(/^\[env\]\n/m)[1]?.split(/^\[/m)[0] ?? "";
-    const match = /^\s*FEATURE_PLAYER_HOME\s*=\s*"([^"]+)"/m.exec(envBlock);
-    expect(match).not.toBeNull();
-    expect(featureFlags({ FEATURE_PLAYER_HOME: match?.[1] }).playerHome).toBe(true);
-    expect(readFileSync("src/pages/api/feature-flags.ts", "utf8")).not.toContain("prerender");
+    const enabled = await setFeatureFlag("playerHome", true, "admin-1");
+    expect(enabled).toMatchObject({ name: "playerHome", enabled: true, updatedBy: "admin-1" });
+    expect(enabled.updatedAt).toBeTruthy();
+    expect(await readFeatureFlags()).toEqual({ playerHome: true });
+
+    const disabled = await setFeatureFlag("playerHome", false, "admin-2");
+    expect(disabled).toMatchObject({ name: "playerHome", enabled: false, updatedBy: "admin-2" });
+    expect(await readFeatureFlags()).toEqual({ playerHome: false });
   });
 });

@@ -6,6 +6,10 @@
         "source": "src/pages/admin.astro"
       },
       {
+        "route": "/admin/features",
+        "source": "src/pages/admin/features.astro"
+      },
+      {
         "route": "/auth/signin",
         "source": "src/pages/auth/signin.astro"
       },
@@ -304,6 +308,7 @@
       "src/components/EventLogPage.tsx",
       "src/components/EventPage.tsx",
       "src/components/EventSettingsPage.tsx",
+      "src/components/FeatureFlagsPage.tsx",
       "src/components/GameCard.tsx",
       "src/components/GameDetailPage.tsx",
       "src/components/HistoryCardFull.tsx",

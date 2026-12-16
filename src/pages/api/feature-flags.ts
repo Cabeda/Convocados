@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
-import { featureFlags } from "../../lib/featureFlags";
+import { getFeatureFlags } from "~/lib/featureFlags.server";
 
-export const GET: APIRoute = () => Response.json(
-  { flags: featureFlags() },
+export const GET: APIRoute = async () => Response.json(
+  { flags: await getFeatureFlags() },
   { headers: { "Cache-Control": "no-store" } },
 );

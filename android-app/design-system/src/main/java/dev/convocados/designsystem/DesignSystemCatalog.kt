@@ -9,6 +9,7 @@ object DesignSystemCatalog {
 
     val webPages: List<Page> = listOf(
         Page("/admin", "src/pages/admin.astro"),
+        Page("/admin/features", "src/pages/admin/features.astro"),
         Page("/auth/signin", "src/pages/auth/signin.astro"),
         Page("/auth/signup", "src/pages/auth/signup.astro"),
         Page("/auth/verify-email", "src/pages/auth/verify-email.astro"),
@@ -95,6 +96,7 @@ object DesignSystemCatalog {
         "src/components/EventLogPage.tsx",
         "src/components/EventPage.tsx",
         "src/components/EventSettingsPage.tsx",
+        "src/components/FeatureFlagsPage.tsx",
         "src/components/GameCard.tsx",
         "src/components/GameDetailPage.tsx",
         "src/components/HistoryCardFull.tsx",
