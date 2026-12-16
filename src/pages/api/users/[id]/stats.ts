@@ -2,7 +2,8 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { calculateAttendance } from "../../../../lib/attendance";
-import { occurrenceRosterNamesMap } from "../../../../lib/gameRoster.server";
+import { playedGameOccurrences } from "../../../../lib/gameOccurrences.server";
+import { normalizeName } from "../../../../lib/snapshotParticipants";
 
 /** GET /api/users/[id]/stats — public stats for a user (based on profileVisibility) */
 export const GET: APIRoute = async ({ params, request }) => {
@@ -110,35 +111,29 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   // Per-event breakdown with attendance
   const eventIds = uniqueRatings.map((r) => r.eventId);
-  const histories = eventIds.length > 0
-    ? await prisma.gameHistory.findMany({
-        where: { eventId: { in: eventIds } },
-        select: { eventId: true, status: true, dateTime: true, teamsSnapshot: true },
-        orderBy: { dateTime: "asc" },
-      })
-    : [];
-
-  const historyByEvent = new Map<string, typeof histories>();
-  for (const h of histories) {
-    const arr = historyByEvent.get(h.eventId) ?? [];
-    arr.push(h);
-    historyByEvent.set(h.eventId, arr);
-  }
 
   const playerNameByEvent = new Map<string, string>();
   for (const r of uniqueRatings) {
     playerNameByEvent.set(r.eventId, r.name);
   }
 
-  // Who-played from the durable Game roster, snapshot residue as fallback (mrcokrf9)
+  // Who played each occurrence, from the one seam every who-played reader
+  // shares (`playedGameOccurrences`): the durable Game roster resolved
+  // through the settled-game chooser, so a kickoff edit that re-timed the
+  // Game cannot resurrect the frozen snapshot through dateTime pairing,
+  // duplicate histories collapse onto their one Game, and the frozen
+  // snapshot stands only for an occurrence with no Game yet.
+  // Per-event isolation, as in `/api/me/stats`: one event's failed seam
+  // read (chooser or roster) blanks only that event's attendance — never
+  // the whole profile, and never a fallback to its frozen snapshot.
   const enrichedHistoryByEvent = new Map(
     await Promise.all(
-      [...historyByEvent.entries()].map(async ([eid, rows]) => {
-        const namesByKey = await occurrenceRosterNamesMap(
-          eid,
-          rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-        );
-        return [eid, rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] }))] as const;
+      eventIds.map(async (eid) => {
+        try {
+          return [eid, await playedGameOccurrences(eid)] as const;
+        } catch {
+          return [eid, [] as Awaited<ReturnType<typeof playedGameOccurrences>>] as const;
+        }
       }),
     ),
   );
@@ -149,7 +144,17 @@ export const GET: APIRoute = async ({ params, request }) => {
       const eventHistory = enrichedHistoryByEvent.get(r.eventId) ?? [];
       const attendanceResult = calculateAttendance(eventHistory);
       const playerName = playerNameByEvent.get(r.eventId) ?? userName;
-      const playerAttendance = attendanceResult.players.find((p) => p.name === playerName);
+      // Exact spelling first; a unique case-insensitive fallback only, so a
+      // legacy `Sam` rating credits the `SAM` EventPlayer roster spelling
+      // (as `/api/me/stats` does) without ever merging a distinct
+      // Sam/SAM namesake pair.
+      let playerAttendance = attendanceResult.players.find((p) => p.name === playerName);
+      if (!playerAttendance) {
+        const normalized = attendanceResult.players.filter(
+          (p) => normalizeName(p.name) === normalizeName(playerName),
+        );
+        if (normalized.length === 1) playerAttendance = normalized[0];
+      }
 
       return {
         eventId: r.eventId,
