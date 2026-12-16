@@ -24,6 +24,14 @@ describe("issue attempt ledger", () => {
     expect(parseAttempt(forged.body, forged.user)).toBeNull();
     expect(parseAttempt(forged.body, { login: "github-actions" })).not.toBeNull();
     expect(issueAttemptsUsed("59", [...attempts, forged], 0)).toBe(10);
+    // Another issue's trusted markers never count against issue 59.
+    const foreign = [
+      { id: 40, body: "<!-- factory:issue-attempt:58:1:1 -->", user: { login: "github-actions[bot]" } },
+      { id: 41, body: "<!-- factory:issue-attempt:58:2:1 -->", user: { login: "github-actions[bot]" } },
+    ];
+    expect(issueAttemptsUsed("59", foreign, 0)).toBe(0);
+    expect(issueBudget("59", "<!-- factory:issue-attempt:59:2:1 -->", owner,
+      { attemptsPerTask: 1, issuesPerDay: 100 }, foreign, [], janitor)).toBeNull();
     const pin = "a".repeat(40);
     const strangerBudget = budget(pin, "outside-contributor", 20);
     expect(attemptWindowStart([...attempts, strangerBudget], owner, janitor)).toBe(0);

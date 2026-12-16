@@ -1101,6 +1101,9 @@ if (args[0] === "pr" && args[1] === "view") {
       expect(JSON.parse(String(mint?.with?.permissions ?? "{}")), `${mintId} is scoped to PR writes`)
         .toEqual({ pull_requests: "write" });
       expect(mint?.with?.role).toBe("${{ needs.ledger.outputs.role || 'repairer' }}");
+      expect(mint?.with?.identities, `${mintId} binds the role identities`).toBe("${{ secrets.FACTORY_IDENTITIES }}");
+      expect(mint?.with?.["legacy-id"], `${mintId} binds the legacy App id`).toBe("${{ vars.FACTORY_APP_ID }}");
+      expect(mint?.with?.["legacy-key"], `${mintId} binds the legacy App key`).toBe("${{ secrets.FACTORY_APP_KEY }}");
       expect(workflow.jobs.round.steps.indexOf(mint), `${mintId} mints before its consumer`)
         .toBeLessThan(workflow.jobs.round.steps.indexOf(consumer));
     }
@@ -1127,6 +1130,9 @@ if (args[0] === "pr" && args[1] === "view") {
         return match![3] === "==" ? actual === match![4] : actual !== match![4];
       });
     const recordStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "record");
+    const recordMint = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "record-token");
+    expect(squeeze(recordMint?.if), "record mint shares the record step's paused guard")
+      .toBe(squeeze(recordStep?.if));
     const outcome = (condition: unknown, ctx: { paused: string; record?: string; agent?: string }) =>
       runsStep(condition, ctx) ? "success" : "skipped";
     const pausedStatic = (paused: string) => {
@@ -1388,6 +1394,9 @@ esac
       const bodyOnly = execute("factory/7-fix", "0", ["validated", "pr-body.md"]);
       expect(bodyOnly.result.status, bodyOnly.result.stderr).toBe(0);
       expect(bodyOnly.output).toBe("recheck=true\n");
+      expect(bodyOnly.calls, "a body-only validated round publishes its description")
+        .toContain("node scripts/factory/round-publication.ts publish-body");
+      expect(bodyOnly.calls).toContain("gh pr comment 11 --repo owner/repo --body-file .factory-handoff/reply.md");
       expect(bodyOnly.calls).not.toContain("git push origin");
       expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).not.toContain("Pushed");
       expect(bodyOnly.calls).not.toContain("retire");
