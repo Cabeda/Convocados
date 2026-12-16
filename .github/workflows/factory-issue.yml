@@ -518,7 +518,12 @@ jobs:
 
   validate:
     needs: factory
-    if: needs.factory.outputs.packaged == 'true'
+    # Dispatch skips intake. Check the factory result directly so the inherited
+    # skip does not suppress validation of a successfully staged bundle.
+    if: >-
+      !cancelled() &&
+      needs.factory.result == 'success' &&
+      needs.factory.outputs.packaged == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
