@@ -782,38 +782,28 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     }
   });
 
-  it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "cc43ddd3824ac23393cd87a6624848fead448921";
-    const PIN_TAG = "v1.22.0";
+  const MORDECAI_PIN = "18d48cfff3e0f8e5f562acba4d41659ec98e4895";
+
+  it("every Mordecai action pin is the same immutable revision (no mixed-version jobs)", () => {
     const ACTIONS = ["factory-runtime", "factory-token"];
     let pinCount = 0;
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
-      // Raw scan: covers job-level reusable workflows too, and every scan
-      // below uses a closed allowlist so a typo or a pin without its version
-      // comment cannot satisfy itself. GitHub resolves owner/repo case-
-      // insensitively, so the global scan is too: a re-cased pin must fail
-      // the exact-format assertion instead of matching nothing.
+      // Scan raw action refs as well as parsed jobs so case changes or
+      // unexpected reusable workflow names cannot evade the pin assertion.
       for (const match of raw.matchAll(/^[ \t]*(?:- )?uses:\s*(Cabeda\/mordecai\/\S+)(?:\s+#.*)?\s*$/gim)) {
         expect(match[1], `${file} mordecai uses pin`).toMatch(
-          new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${PIN_SHA}$`),
+          new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${MORDECAI_PIN}$`),
         );
       }
-      for (const match of raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@[0-9a-f]{40}(?:\s+#\s+v[\d.]+)?/gi)) {
-        pinCount++;
-        expect(match[0], `${file} mordecai pin format`).toMatch(
-          new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${PIN_SHA} # ${PIN_TAG.replaceAll(".", "\\.")}$`),
-        );
-        const rest = raw.slice(match.index + match[0].length).split("\n")[0];
-        expect(rest.trim(), `${file} pin line ends after the tag`).toBe("");
-      }
+      pinCount += [...raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@[0-9a-f]{40}/gi)].length;
       const doc = parse(raw) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
         const jobUses = (job as { uses?: string }).uses;
         if (jobUses?.toLowerCase().startsWith("cabeda/mordecai/")) {
           const action = jobUses.split("/").pop()?.split("@")[0];
           expect(ACTIONS, `${file} ${jobName} job action name`).toContain(action);
-          expect(jobUses, `${file} ${jobName} job pin`).toBe(`Cabeda/mordecai/.github/actions/${action}@${PIN_SHA}`);
+          expect(jobUses, `${file} ${jobName} job pin`).toBe(`Cabeda/mordecai/.github/actions/${action}@${MORDECAI_PIN}`);
         }
         for (const step of job.steps ?? []) {
           if (!step.uses?.toLowerCase().startsWith("cabeda/mordecai/")) continue;
@@ -824,15 +814,15 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           if (step.with?.role !== undefined) expect(action, `${file} ${jobName} role step mints a token`).toBe("factory-token");
           if (step.with?.ref !== undefined) expect(action, `${file} ${jobName} ref step materializes runtime`).toBe("factory-runtime");
           expect(step.uses, `${file} ${jobName} pin`).toBe(
-            `Cabeda/mordecai/.github/actions/${action}@${PIN_SHA}`,
+            `Cabeda/mordecai/.github/actions/${action}@${MORDECAI_PIN}`,
           );
           const ref = step.with?.ref;
           if (step.uses?.includes("factory-runtime")) {
             // The action's ref defaults to floating v1: a runtime step
             // without it silently materializes the latest v1.x tree.
-            expect(String(ref), `${file} ${jobName} runtime ref input`).toBe(PIN_TAG);
+            expect(String(ref), `${file} ${jobName} runtime ref input`).toBe(MORDECAI_PIN);
           } else if (ref !== undefined) {
-            expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
+            expect(String(ref), `${file} ${jobName} ref input`).toBe(MORDECAI_PIN);
           }
         }
       }
@@ -845,13 +835,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(18);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
-      expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([PIN_TAG]);
+      expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([MORDECAI_PIN]);
     }
   });
 
-  it("materialized runtime HEAD equals the pinned SHA (tags are mutable)", () => {
-    const PIN_SHA = "cc43ddd3824ac23393cd87a6624848fead448921";
-    const PIN_TAG = "v1.22.0";
+  it("materialized runtime HEAD equals the pinned SHA", () => {
     const runtime = join(repoRoot, ".factory-runtime");
     // Read .git/HEAD directly: `git -C` would discover the parent repo if the
     // runtime clone were momentarily absent, masking a missing materialization.
@@ -859,11 +847,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     const head = gitHead.startsWith("ref:")
       ? readFileSync(join(runtime, ".git", gitHead.slice("ref:".length).trim()), "utf8").trim()
       : gitHead;
-    expect(head).toBe(PIN_SHA);
+    expect(head).toBe(MORDECAI_PIN);
     // CI materializes via the factory-runtime action (no marker); the local
     // bootstrap scripts write .mordecai-ref. When present it must agree.
     const marker = join(runtime, ".mordecai-ref");
-    if (existsSync(marker)) expect(readFileSync(marker, "utf8")).toBe(PIN_TAG);
+    if (existsSync(marker)) expect(readFileSync(marker, "utf8")).toBe(MORDECAI_PIN);
   });
 
   it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", async () => {
@@ -1066,7 +1054,9 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           expect(steps[verifyAt]?.["continue-on-error"], `${file} ${jobName} verify cannot be softened`).not.toBe(true);
           expect(steps[verifyAt]?.if, `${file} ${jobName} verify has no skip condition`).toBeUndefined();
           expect(steps[verifyAt]?.env?.FACTORY_RUNTIME_SHA, `${file} ${jobName} verify binds the pin var`)
-            .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
+            .toBe(file === "test.yml"
+              ? `\${{ github.event_name == 'pull_request' && '${MORDECAI_PIN}' || vars.FACTORY_RUNTIME_SHA }}`
+              : "${{ vars.FACTORY_RUNTIME_SHA }}");
           expect(String(steps[verifyAt]?.run ?? ""), `${file} ${jobName} verify fails closed`).toContain("exit 1");
           const consumerAt = steps.findIndex((step, index) => index > runtimeAt && index !== verifyAt &&
             ((typeof step.run === "string" && /(scripts\/factory|\.factory-runtime)/.test(step.run)) ||
@@ -1243,18 +1233,18 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.22.0"]);
-    expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
-    expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual([MORDECAI_PIN]);
+    expect(script).toContain('git -C .factory-runtime fetch --depth 1 https://github.com/Cabeda/mordecai "$MORDECAI_REF"');
+    expect(script.indexOf("git -C .factory-runtime fetch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual(["v1.22.0"]);
-    expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual([MORDECAI_PIN]);
+    expect(hooks).toContain('git -C .factory-runtime fetch --depth 1 https://github.com/Cabeda/mordecai "$MORDECAI_REF"');
     // Presence is not version: both scripts record the materialized ref and
-    // re-clone when it differs, so a pin bump cannot leave a stale runtime
+    // fetch again when it differs, so a pin bump cannot leave a stale runtime
     // silently serving the pre-push gate.
     expect(script).toContain(".factory-runtime/.mordecai-ref");
     expect(hooks).toContain(".factory-runtime/.mordecai-ref");
-    // A failed clone must abort hook installation, not install hooks over
+    // A failed fetch must abort hook installation, not install hooks over
     // dangling runtime symlinks and exit 0.
     expect(script).toMatch(/^set -e$/m);
     expect(hooks).toMatch(/^set -e$/m);
@@ -1273,7 +1263,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       expect(source.indexOf(flags as string), `${path} set line precedes the guard`).toBeLessThan(start);
       return `${flags}\n${source.slice(start, end + endMarker.length)}`;
     };
-    const run = (path: string, current: string | null, options: { failClone?: boolean } = {}) => {
+    const run = (path: string, current: string | null, options: { failFetch?: boolean } = {}) => {
       const dir = mkdtempSync(join(tmpdir(), "mordecai-guard-"));
       try {
         const bin = join(dir, "bin");
@@ -1282,15 +1272,10 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         writeFileSync(join(bin, "git"), `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.GIT_CALLS, JSON.stringify(args) + "\\n");
-if (args[0] === "clone") {
-  if (process.env.GIT_FAIL_CLONE) { process.stderr.write("simulated clone failure\\n"); process.exit(1); }
-  const target = args.at(-1);
-  if (fs.existsSync(target) && fs.readdirSync(target).length > 0) {
-    process.stderr.write("fatal: destination path already exists and is not an empty directory\\n");
-    process.exit(1);
-  }
-  fs.mkdirSync(target, { recursive: true });
+if (args[0] === "init") fs.mkdirSync(args.at(-1), { recursive: true });
+if (args[2] === "fetch") {
+  fs.appendFileSync(process.env.GIT_CALLS, JSON.stringify(args) + "\\n");
+  if (process.env.GIT_FAIL_FETCH) { process.stderr.write("simulated fetch failure\\n"); process.exit(1); }
 }
 `, { mode: 0o755 });
         if (current !== null) {
@@ -1302,17 +1287,17 @@ if (args[0] === "clone") {
           cwd: dir, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL",
           env: {
             ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CALLS: calls,
-            ...(options.failClone ? { GIT_FAIL_CLONE: "1" } : {}),
+            ...(options.failFetch ? { GIT_FAIL_FETCH: "1" } : {}),
           },
         });
-        if (!options.failClone) expect(result.status, result.stderr).toBe(0);
-        const clones = existsSync(calls)
+        if (!options.failFetch) expect(result.status, result.stderr).toBe(0);
+        const fetchs = existsSync(calls)
           ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[])
           : [];
         const markerPath = join(dir, ".factory-runtime/.mordecai-ref");
         return {
           status: result.status,
-          clones,
+          fetchs,
           marker: existsSync(markerPath) ? readFileSync(markerPath, "utf8") : null,
           sentinel: existsSync(join(dir, ".factory-runtime/STALE-SENTINEL")),
         };
@@ -1321,24 +1306,24 @@ if (args[0] === "clone") {
       }
     };
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
-      const matching = run(script, "v1.22.0");
-      expect(matching.clones, `${script} matching ref`).toEqual([]);
-      expect(matching.marker, `${script} matching marker`).toBe("v1.22.0");
+      const matching = run(script, MORDECAI_PIN);
+      expect(matching.fetchs, `${script} matching ref`).toEqual([]);
+      expect(matching.marker, `${script} matching marker`).toBe(MORDECAI_PIN);
       expect(matching.sentinel, `${script} matching tree kept`).toBe(true);
       const stale = run(script, "v1.15.0");
-      expect(stale.clones, `${script} stale clone`).toHaveLength(1);
-      expect(stale.clones[0]).toEqual(expect.arrayContaining(["clone", "--branch", "v1.22.0"]));
-      expect(stale.marker, `${script} stale marker`).toBe("v1.22.0");
-      expect(stale.sentinel, `${script} stale tree removed before clone`).toBe(false);
+      expect(stale.fetchs, `${script} stale fetch`).toHaveLength(1);
+      expect(stale.fetchs[0]).toEqual(expect.arrayContaining(["fetch", "--depth", "1", MORDECAI_PIN]));
+      expect(stale.marker, `${script} stale marker`).toBe(MORDECAI_PIN);
+      expect(stale.sentinel, `${script} stale tree removed before fetch`).toBe(false);
       const missing = run(script, null);
-      expect(missing.clones, `${script} missing clone`).toHaveLength(1);
-      expect(missing.marker, `${script} missing marker`).toBe("v1.22.0");
+      expect(missing.fetchs, `${script} missing fetch`).toHaveLength(1);
+      expect(missing.marker, `${script} missing marker`).toBe(MORDECAI_PIN);
       expect(missing.sentinel, `${script} missing sentinel`).toBe(false);
-      const failed = run(script, "v1.15.0", { failClone: true });
-      expect(failed.status, `${script} failing clone exits nonzero`).not.toBe(0);
-      expect(failed.clones, `${script} failing clone attempted`).toHaveLength(1);
-      expect(failed.marker, `${script} marker does not advance on clone failure`).not.toBe("v1.22.0");
-      expect(failed.sentinel, `${script} stale sentinel after failed clone`).toBe(false);
+      const failed = run(script, "v1.15.0", { failFetch: true });
+      expect(failed.status, `${script} failing fetch exits nonzero`).not.toBe(0);
+      expect(failed.fetchs, `${script} failing fetch attempted`).toHaveLength(1);
+      expect(failed.marker, `${script} marker does not advance on fetch failure`).not.toBe(MORDECAI_PIN);
+      expect(failed.sentinel, `${script} stale sentinel after failed fetch`).toBe(false);
     }
   });
 
