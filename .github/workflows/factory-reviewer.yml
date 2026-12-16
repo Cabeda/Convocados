@@ -60,10 +60,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: 18d48cfff3e0f8e5f562acba4d41659ec98e4895
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -159,10 +159,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: 18d48cfff3e0f8e5f562acba4d41659ec98e4895
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -178,7 +178,7 @@ jobs:
           node-version: 24
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -312,10 +312,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: 18d48cfff3e0f8e5f562acba4d41659ec98e4895
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -350,7 +350,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -517,10 +517,10 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: 18d48cfff3e0f8e5f562acba4d41659ec98e4895
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -541,7 +541,7 @@ jobs:
       - name: Mint review publishing token
         id: publisher
         if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@18d48cfff3e0f8e5f562acba4d41659ec98e4895
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
