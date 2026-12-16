@@ -156,6 +156,17 @@ function buildFetch(home: unknown = homePayload, flags: Record<string, boolean> 
     if (match) {
       return ok(suggestionPayload(["Alice", "Bob"]));
     }
+    if (/^\/api\/events\/[^/]+\/status$/.test(url)) {
+      return ok({
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        players: { active: [{ name: "Alice" }] },
+        teams: [{ name: "Reds", players: ["Alice"] }, { name: "Blues", players: ["Bob"] }],
+      });
+    }
+    if (url.startsWith("/api/me/money")) {
+      return ok({ charges: [{ id: "owe:1" }] });
+    }
     if (url.includes("/invites") && init?.method === "POST") {
       return ok({ ok: true });
     }
@@ -520,4 +531,14 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     expect(within(card).getByText("My Games")).toBeInTheDocument();
     expect(within(card).queryByText("You're in")).not.toBeInTheDocument();
   });
+  it("renders the multi-group journey home behind its flag with real groups, sheet, week and money", async () => {
+    buildFetch({ ...homePayload, suggestAddGames: false }, { multiGroupJourney: true });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => expect(screen.getByTestId("journey-home")).toBeInTheDocument());
+    expect(screen.getByText("This week")).toBeInTheDocument();
+    expect(screen.getAllByText("Sunday Football").length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByTestId("journey-selected-sheet")).toHaveTextContent("Alice"));
+    await waitFor(() => expect(screen.getByText("1 open splits")).toBeInTheDocument());
+  });
+
 });

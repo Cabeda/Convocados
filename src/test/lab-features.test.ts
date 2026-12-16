@@ -55,7 +55,10 @@ describe("GET /api/me/lab-features", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     await expect(response.json()).resolves.toEqual({
-      flags: [{ name: "playerHome", enabled: false, userEnabled: false, globalEnabled: false }],
+      flags: [
+        { name: "playerHome", enabled: false, userEnabled: false, globalEnabled: false },
+        { name: "multiGroupJourney", enabled: false, userEnabled: false, globalEnabled: false },
+      ],
     });
   });
 });
@@ -84,9 +87,9 @@ describe("PUT /api/me/lab-features", () => {
     });
 
     await expect((await getPublicFeatureFlags(ctx(undefined, "GET", "cookie=1"))).json())
-      .resolves.toEqual({ flags: { playerHome: true } });
+      .resolves.toEqual({ flags: { playerHome: true, multiGroupJourney: false } });
     await expect((await getPublicFeatureFlags(ctx(undefined, "GET"))).json())
-      .resolves.toEqual({ flags: { playerHome: false } });
+      .resolves.toEqual({ flags: { playerHome: false, multiGroupJourney: false } });
   });
 
   it("keeps the flag on for everyone when the admin enables it", async () => {

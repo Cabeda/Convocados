@@ -58,7 +58,10 @@ describe("GET /api/admin/feature-flags", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     await expect(response.json()).resolves.toEqual({
-      flags: [{ name: "playerHome", enabled: false, updatedAt: null, updatedBy: null }],
+      flags: [
+        { name: "playerHome", enabled: false, updatedAt: null, updatedBy: null },
+        { name: "multiGroupJourney", enabled: false, updatedAt: null, updatedBy: null },
+      ],
     });
   });
 });
@@ -90,10 +93,10 @@ describe("PUT /api/admin/feature-flags", () => {
     await expect(enabled.json()).resolves.toMatchObject({
       flag: { name: "playerHome", enabled: true, updatedBy: "admin-1" },
     });
-    await expect((await getPublicFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: true } });
+    await expect((await getPublicFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: true, multiGroupJourney: false } });
 
     const disabled = await PUT(ctx({ name: "playerHome", enabled: false }, "PUT"));
     expect(disabled.status).toBe(200);
-    await expect((await getPublicFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false } });
+    await expect((await getPublicFeatureFlags({} as never)).json()).resolves.toEqual({ flags: { playerHome: false, multiGroupJourney: false } });
   });
 });

@@ -14,6 +14,10 @@ const FLAG_COPY: Record<FeatureFlag, { label: string; description: string }> = {
     label: "adminFlagPlayerHome",
     description: "adminFlagPlayerHomeDesc",
   },
+  multiGroupJourney: {
+    label: "adminFlagMultiGroupJourney",
+    description: "adminFlagMultiGroupJourneyDesc",
+  },
 };
 
 export default function LabFeaturesPage() {

@@ -1264,10 +1264,11 @@ export interface ApiOperations {
   "GET /api/me/lab-features": Record<string, never>;
   "PUT /api/me/lab-features": {
     body: {
-      name: "playerHome";
+      name: "playerHome" | "multiGroupJourney";
       enabled: boolean;
     };
   };
+  "GET /api/me/money": Record<string, never>;
   "POST /api/me/follows": {
     body: {
       eventId: string;
@@ -1584,7 +1585,7 @@ export interface ApiOperations {
   "GET /api/admin/feature-flags": Record<string, never>;
   "PUT /api/admin/feature-flags": {
     body: {
-      name: "playerHome";
+      name: "playerHome" | "multiGroupJourney";
       enabled: boolean;
     };
   };

@@ -38,6 +38,7 @@ import { GameCard, type GameSummary } from "./GameCard";
 import { display } from "./event/story/typeScale";
 import { matchDay } from "~/theme/tokens";
 import { DiscoverGameCard, discoverGameGrid } from "./DiscoverGameCard";
+import PlayerWeekJourney from "./PlayerWeekJourney";
 
 const POLL_INTERVAL = 30_000;
 const HIGH_INTENT_HOURS = 48;
@@ -526,7 +527,8 @@ export default function HomePage() {
   const anotherGroupPrefill: CreateEventPrefill | undefined = groupItems[0]
     ? { sport: groupItems[0].sport, maxPlayers: groupItems[0].maxPlayers, location: groupItems[0].location }
     : undefined;
-  const nothingToShow = !homeLoading && !flags.playerHome && upNext.length === 0 && discover.length === 0
+  const playerHomeEnabled = flags.playerHome || flags.multiGroupJourney;
+  const nothingToShow = !homeLoading && !playerHomeEnabled && upNext.length === 0 && discover.length === 0
     && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0;
 
   return (
@@ -551,12 +553,22 @@ export default function HomePage() {
               highIntent={hasActive && highIntent}
             />
 
-            {!flags.playerHome && home?.suggestAddGames && <AddGamesPrompt onAdd={() => openCreate()} />}
+            {!playerHomeEnabled && home?.suggestAddGames && <AddGamesPrompt onAdd={() => openCreate()} />}
 
             {/* Invitations inbox — the most time-sensitive thing on Home. */}
             <InvitationsSection invitations={invitations} rosterAdds={rosterAdds} locale={locale} />
 
-            {flags.playerHome && home && games && (
+            {flags.multiGroupJourney && home && games && (
+              <PlayerWeekJourney
+                groups={groupItems}
+                locale={locale}
+                t={t}
+                onStartAnother={() => openCreate(anotherGroupPrefill)}
+                autoStartAnother={typeof window !== "undefined" && new URLSearchParams(window.location.search).has("startAnotherGroup")}
+              />
+            )}
+
+            {!flags.multiGroupJourney && flags.playerHome && home && games && (
               <Box data-testid="groups-shelf">
                 <Typography variant="h6" fontWeight={600} gutterBottom>{t("yourGroups")}</Typography>
                 <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.5 }}>
@@ -631,7 +643,7 @@ export default function HomePage() {
             ) : (
               <>
                 {/* Up next — replaced by the player groups shelf when playerHome is on */}
-                {!flags.playerHome && (
+                {!playerHomeEnabled && (
                   <Box>
                     <Typography variant="h6" fontWeight={600} gutterBottom>
                       {t("upNext")}

@@ -1,0 +1,13 @@
+---
+export const prerender = true;
+import BaseLayout from "../layouts/BaseLayout.astro";
+import MoneyPage from "../components/MoneyPage";
+---
+
+<BaseLayout
+  title="Money — Convocados"
+  mainTransitionName="page-money"
+  mergePrompt
+>
+  <MoneyPage client:only="react" />
+</BaseLayout>

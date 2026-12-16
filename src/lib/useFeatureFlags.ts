@@ -3,8 +3,9 @@ import { FEATURE_FLAG_NAMES, type FeatureFlag } from "./featureFlags";
 
 const DEFAULT_FLAGS = Object.fromEntries(FEATURE_FLAG_NAMES.map((name) => [name, false])) as Record<FeatureFlag, boolean>;
 
-export function useFeatureFlags(): Record<FeatureFlag, boolean> {
+export function useFeatureFlagsState(): { flags: Record<FeatureFlag, boolean>; loaded: boolean } {
   const [flags, setFlags] = useState<Record<FeatureFlag, boolean>>(DEFAULT_FLAGS);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -21,12 +22,19 @@ export function useFeatureFlags(): Record<FeatureFlag, boolean> {
           return next;
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
+      });
     return () => {
       cancelled = true;
       controller.abort();
     };
   }, []);
 
-  return flags;
+  return { flags, loaded };
+}
+
+export function useFeatureFlags(): Record<FeatureFlag, boolean> {
+  return useFeatureFlagsState().flags;
 }

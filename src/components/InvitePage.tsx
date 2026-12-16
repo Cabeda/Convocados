@@ -1,11 +1,16 @@
 import { useState, useEffect } from "react";
 import {
-  Paper, Typography, Button, CircularProgress, Alert, Box, Stack, Chip,
+  Avatar, Divider, Paper, Typography, Button, CircularProgress, Alert, Box, Stack, Chip,
 } from "@mui/material";
 import HowToRegIcon from "@mui/icons-material/HowToReg";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import LocationOnIcon from "@mui/icons-material/LocationOn";
+import PeopleIcon from "@mui/icons-material/People";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { useLocale } from "~/lib/useT";
+import { useFeatureFlags } from "~/lib/useFeatureFlags";
+import { getSportPreset } from "~/lib/sports";
 import { formatDateInTz } from "~/lib/timezones";
 import { apiRequest, ApiError } from "~/lib/api/client";
 
@@ -32,6 +37,10 @@ interface InviteData {
     dateTime: string;
     timezone: string;
     maxPlayers: number;
+    sport?: string;
+    durationMinutes?: number;
+    isRecurring?: boolean;
+    recurrenceRule?: string | null;
   };
 }
 
@@ -43,6 +52,7 @@ export function InvitePage({ token }: { token: string }) {
 
 function InviteContent({ token }: { token: string }) {
   const { locale, t } = useLocale();
+  const flags = useFeatureFlags();
   const [data, setData] = useState<InviteData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -180,6 +190,22 @@ function InviteContent({ token }: { token: string }) {
     );
   }
 
+  if (flags.multiGroupJourney) {
+    return (
+      <JourneyInvitePending
+        token={token}
+        data={data}
+        busy={busy}
+        error={error}
+        locale={locale}
+        t={t}
+        onAccept={() => respond("accept")}
+        onAcceptGuest={() => respond("accept", { asGuest: true })}
+        onDecline={() => respond("decline")}
+      />
+    );
+  }
+
   // pending — ADR 0026: never a signup wall.
   const gameCard = (
     <>
@@ -305,6 +331,166 @@ function InviteContent({ token }: { token: string }) {
         </Button>
       </Stack>
     </Paper>
+  );
+}
+
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
+}
+
+function JourneyInvitePending({
+  token, data, busy, error, locale, t, onAccept, onAcceptGuest, onDecline,
+}: {
+  token: string;
+  data: InviteData;
+  busy: boolean;
+  error: string | null;
+  locale: ReturnType<typeof useLocale>["locale"];
+  t: ReturnType<typeof useLocale>["t"];
+  onAccept: () => void;
+  onAcceptGuest: () => void;
+  onDecline: () => void;
+}) {
+  const date = new Date(data.game.dateTime);
+  const timezone = data.game.timezone || "UTC";
+  const dateLabel = Number.isFinite(date.getTime())
+    ? formatDateInTz(date, locale, timezone, { weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : "";
+  const day = Number.isFinite(date.getTime()) ? formatDateInTz(date, locale, timezone, { weekday: "short" }) : "";
+  const dayNumber = Number.isFinite(date.getTime()) ? formatDateInTz(date, locale, timezone, { day: "numeric" }) : "";
+  const month = Number.isFinite(date.getTime()) ? formatDateInTz(date, locale, timezone, { month: "short" }) : "";
+  const guests = data.guests ?? [];
+  const sportLabel = data.game.sport
+    ? t(getSportPreset(data.game.sport).labelKey as Parameters<typeof t>[0])
+    : null;
+  const spots = data.spotsLeft;
+  const spotsLabel = typeof spots === "number"
+    ? spots > 0 ? t("inviteSpotsLeft").replace("{n}", String(spots)) : t("full")
+    : null;
+
+  let action: React.ReactNode;
+  if (data.claimable && data.authenticated && !data.isInvitee) {
+    action = (
+      <Stack spacing={1.5}>
+        <Button variant="contained" size="large" disabled={busy} onClick={onAccept}>
+          {t("inviteJoinAsViewer", { name: data.viewerName ?? "" })}
+        </Button>
+        <Button variant="outlined" size="large" disabled={busy} onClick={onAcceptGuest}>
+          {t("inviteJoinAsGuest", { name: data.inviteeName })}
+        </Button>
+        <Button variant="text" color="inherit" disabled={busy} onClick={onDecline}>
+          {t("inviteDeclineBtn")}
+        </Button>
+      </Stack>
+    );
+  } else if (data.claimable && !data.authenticated) {
+    action = (
+      <Stack spacing={1.5}>
+        <Alert severity="info">{t("inviteNoAccountNeeded")}</Alert>
+        <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+          <Button variant="contained" size="large" disabled={busy} onClick={onAccept}>
+            {t("inviteAccept")}
+          </Button>
+          <Button variant="text" color="inherit" disabled={busy} onClick={onDecline}>
+            {t("inviteDeclineBtn")}
+          </Button>
+        </Stack>
+      </Stack>
+    );
+  } else if (!data.authenticated) {
+    action = (
+      <Stack spacing={1.5}>
+        <Alert severity="info">{t("inviteSignInCta")}</Alert>
+        <Button
+          variant="contained"
+          startIcon={<HowToRegIcon />}
+          href={`/auth/signin?callbackURL=/invite/${token}`}
+        >
+          {t("inviteSignIn")}
+        </Button>
+      </Stack>
+    );
+  } else if (!data.isInvitee) {
+    action = <Alert severity="error">{t("inviteNotForYou")}</Alert>;
+  } else {
+    action = (
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+        <Button variant="contained" size="large" disabled={busy} onClick={onAccept}>
+          {t("inviteAccept")}
+        </Button>
+        <Button variant="text" color="inherit" disabled={busy} onClick={onDecline}>
+          {t("inviteDeclineBtn")}
+        </Button>
+      </Stack>
+    );
+  }
+
+  return (
+    <Box data-testid="journey-invite" sx={{ maxWidth: 760, mx: "auto", mt: 4, px: { xs: 2, sm: 0 } }}>
+      <Paper elevation={0} sx={{ borderRadius: 3, p: { xs: 2.5, sm: 3.5 }, border: 1, borderColor: "divider" }}>
+        <Stack spacing={2.5}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2 }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body2" color="text.secondary">
+                {t("inviteInvitedBy").replace("{name}", data.invitedByName)}
+              </Typography>
+              <Typography variant="h4" fontWeight={700} sx={{ mt: 0.5, overflowWrap: "anywhere" }}>{data.game.title}</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {[sportLabel, data.inviteeName].filter(Boolean).join(" · ")}
+              </Typography>
+            </Box>
+            <Box sx={{ flex: "none", textAlign: "center", border: 1, borderColor: "divider", borderRadius: 2, px: 1.5, py: 1, minWidth: 64 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{day}</Typography>
+              <Typography variant="h5" fontWeight={700} lineHeight={1}>{dayNumber}</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{month}</Typography>
+            </Box>
+          </Box>
+
+          <Divider />
+
+          <Stack spacing={1}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <AccessTimeIcon fontSize="small" color="action" />
+              <Typography variant="body2">{dateLabel}</Typography>
+            </Stack>
+            {data.game.location && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <LocationOnIcon fontSize="small" color="action" />
+                <Typography variant="body2">{data.game.location}</Typography>
+              </Stack>
+            )}
+            {spotsLabel && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <PeopleIcon fontSize="small" color="action" />
+                <Typography variant="body2">{spotsLabel}</Typography>
+              </Stack>
+            )}
+          </Stack>
+
+          {guests.length > 0 && (
+            <Box>
+              <Typography variant="caption" color="text.secondary">{t("inviteWhoIsIn")}</Typography>
+              <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap", alignItems: "center" }} useFlexGap>
+                {guests.slice(0, 6).map((name) => (
+                  <Chip
+                    key={name}
+                    size="small"
+                    variant="outlined"
+                    avatar={<Avatar sx={{ bgcolor: "primary.main", color: "primary.contrastText" }}>{initials(name)}</Avatar>}
+                    label={name}
+                  />
+                ))}
+              </Stack>
+            </Box>
+          )}
+
+          <Box sx={{ borderRadius: 2, p: 2, bgcolor: "action.hover" }}>
+            {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+            {action}
+          </Box>
+        </Stack>
+      </Paper>
+    </Box>
   );
 }
 

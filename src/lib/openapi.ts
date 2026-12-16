@@ -2088,12 +2088,19 @@ export const openApiSpec = {
             type: "object",
             required: ["name", "enabled"],
             properties: {
-              name: { type: "string", enum: ["playerHome"] },
+              name: { type: "string", enum: ["playerHome", "multiGroupJourney"] },
               enabled: { type: "boolean" },
             },
           } } },
         },
         responses: { "200": { description: "Lab feature flag updated" }, ...errorResponses },
+      },
+    },
+    "/api/me/money": {
+      get: {
+        summary: "List the signed-in viewer's open payment shares across groups",
+        tags: ["Payments"],
+        responses: { "200": { description: "Open payment shares" }, ...errorResponses },
       },
     },
     "/api/me/follows": {
@@ -2858,7 +2865,7 @@ export const openApiSpec = {
             type: "object",
             required: ["name", "enabled"],
             properties: {
-              name: { type: "string", enum: ["playerHome"] },
+              name: { type: "string", enum: ["playerHome", "multiGroupJourney"] },
               enabled: { type: "boolean" },
             },
           } } },
