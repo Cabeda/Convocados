@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, waitFor, cleanup, within } from "@testing-library/react";
+import { screen, waitFor, cleanup, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
@@ -841,6 +841,187 @@ describe("HistoryCardFull — admin controls", () => {
     // Not relabelled, and the confirm is still open so the message sits where the tap was.
     expect(screen.queryByText(/too many games/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Request re-rank" })).toBeInTheDocument();
+  });
+
+  // Issue #2352: the snapshot name ("Gonçalo") and the ledger name ("GONCALO")
+  // differ by case/accent. An exact-match lookup read the veteran as "0 games"
+  // and promised a reset to 1000 the server would never do.
+  it("does not read a case/accent-different rating row as 0 games", async () => {
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "GONCALO", rating: 1400, gamesPlayed: 10 }]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /rank Gonçalo again/i })).not.toBeInTheDocument();
+  });
+
+  it("uses the normalised count for the confirm copy when only case/accent differ", async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "goncalo", rating: 1100, gamesPlayed: 2 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank Gonçalo again/i }));
+    // 2 games: re-rank copy (rating stays), not the 0-game reset copy.
+    expect(await screen.findByText(/Ask players who played with Gonçalo to re-rank them/i)).toBeInTheDocument();
+    expect(screen.queryByText(/rating returns to 1000/i)).not.toBeInTheDocument();
+  });
+
+  it("prefers the exact rating row over a normalised lookalike", async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        // The veteran lookalike is listed first: a normalised-only lookup
+        // would hide the control; the exact row (1 game) must win.
+        playerRatings={[
+          { name: "GONCALO", rating: 1400, gamesPlayed: 10 },
+          { name: "Gonçalo", rating: 1000, gamesPlayed: 1 },
+        ]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank Gonçalo again/i }));
+    expect(await screen.findByText(/Ask players who played with Gonçalo to re-rank them/i)).toBeInTheDocument();
+  });
+
+  // Issue #2352: the error was cleared only when a request started, so
+  // reopening the confirm for another player showed the previous failure.
+  it("shows no previous failure when the confirm opens for a second player", async () => {
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && u.includes("/know-player/reset")) {
+        return new Response(JSON.stringify({ error: "That player is not in this game." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[
+          { name: "TF", rating: 1000, gamesPlayed: 1 },
+          { name: "Rodrigo Stange", rating: 1000, gamesPlayed: 1 },
+        ]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+    expect(await screen.findByText("That player is not in this game.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /cancel/i }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Request re-rank" })).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /rank Rodrigo Stange again/i }));
+    expect(await screen.findByText(/Ask players who played with Rodrigo Stange to re-rank them/i)).toBeInTheDocument();
+    expect(screen.queryByText("That player is not in this game.")).not.toBeInTheDocument();
+  });
+
+  // Issue #2352: no in-flight guard meant a double-tap sent two reset POSTs;
+  // the second deletes votes already deleted and widens sigma again.
+  it("sends exactly one reset when the confirm is tapped twice in flight", async () => {
+    let resetPosts = 0;
+    let resolveReset: (() => void) | null = null;
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && u.includes("/know-player/reset")) {
+        resetPosts++;
+        return new Promise<Response>((resolve) => {
+          resolveReset = () => resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        });
+      }
+      if (method === "GET" && u.includes("/know-player")) {
+        return new Response(JSON.stringify({ done: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(
+      <HistoryCardFull
+        entry={baseEntry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner={true}
+        isAdmin={false}
+        isAuthenticated={true}
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={[{ name: "TF", rating: 1000, gamesPlayed: 1 }]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+
+    // Busy while in flight: the confirm is disabled and labelled Loading…
+    const busyButton = await screen.findByRole("button", { name: /loading/i });
+    expect(busyButton).toBeDisabled();
+    await waitFor(() => expect(resetPosts).toBe(1));
+    fireEvent.click(busyButton);
+    expect(resetPosts).toBe(1);
+    // Neither Cancel nor Escape can abandon the confirm mid-flight.
+    expect(screen.getByRole("button", { name: /cancel/i })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: /loading/i })).toBeInTheDocument();
+
+    await waitFor(() => expect(resolveReset).not.toBeNull());
+    resolveReset!();
+    expect(await screen.findByText(/Re-rank requested for TF/i)).toBeInTheDocument();
+    expect(resetPosts).toBe(1);
   });
 
   it("says the re-rank was requested when the deck has nothing to ask", async () => {

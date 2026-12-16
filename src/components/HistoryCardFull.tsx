@@ -138,6 +138,23 @@ function mapsUrl(location: string, lat: number | null, lng: number | null): stri
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
 }
 
+/**
+ * The rating row for a teamsSnapshot name. Exact first, then normalised
+ * (case/accent): a snapshot keeps the name a player was played under, which
+ * can differ from the ledger name by case or accent ("José" vs "JOSE") and
+ * would otherwise read as "0 games". Exact-first so two players whose names
+ * normalise alike cannot cross-assign each other's counts.
+ */
+export function findPlayerRating(
+  playerRatings: { name: string; rating: number; gamesPlayed: number }[],
+  name: string,
+): { name: string; rating: number; gamesPlayed: number } | undefined {
+  const exact = playerRatings.find((p) => p.name === name);
+  if (exact) return exact;
+  const key = normalizeForMatch(name);
+  return playerRatings.find((p) => normalizeForMatch(p.name) === key);
+}
+
 /** Build a multiline ELO breakdown tooltip string for a player's delta. */
 function eloTooltipText(
   t: TFunction,
@@ -152,8 +169,7 @@ function eloTooltipText(
     return `${delta >= 0 ? "+" : ""}${delta}`;
   }
 
-  const ratingMap = new Map(playerRatings.map((p) => [p.name, p]));
-  const getInfo = (name: string) => ratingMap.get(name) ?? { rating: 1000, gamesPlayed: 0 };
+  const getInfo = (name: string) => findPlayerRating(playerRatings, name) ?? { rating: 1000, gamesPlayed: 0 };
 
   const isTeamOne = teams[0].players.some((p) => p.name === playerName);
   const oppTeamNames = isTeamOne ? teams[1].players.map((p) => p.name) : teams[0].players.map((p) => p.name);
@@ -500,7 +516,25 @@ export function HistoryCardFull({
   // "too many games" refusal — a player who left the group keeps a rating row
   // and their snapshot rows, and the server answers "not in this game".
   const [rerankError, setRerankError] = useState<string | null>(null);
+  const [rerankBusy, setRerankBusy] = useState(false);
+  // Synchronous in-flight guard: state alone cannot stop a second tap that
+  // lands before the busy re-render disables the button. A double POST would
+  // delete votes already deleted and widen sigma again.
+  const rerankInFlight = useRef(false);
+  /** Open a fresh confirm: a previous player's failure must not greet this one. */
+  const openRerankConfirm = (target: { name: string; gamesPlayed: number }) => {
+    setRerankError(null);
+    setRerankTarget(target);
+  };
+  const closeRerankConfirm = () => {
+    if (rerankInFlight.current) return;
+    setRerankTarget(null);
+    setRerankError(null);
+  };
   const requestRerank = async (target: { name: string; gamesPlayed: number }) => {
+    if (rerankInFlight.current) return;
+    rerankInFlight.current = true;
+    setRerankBusy(true);
     setRerankError(null);
     setError(null);
     try {
@@ -512,6 +546,9 @@ export function HistoryCardFull({
       setRerankFor(target.name);
     } catch (requestError) {
       setRerankError(apiErrorMessage(requestError, t("somethingWentWrong")));
+    } finally {
+      rerankInFlight.current = false;
+      setRerankBusy(false);
     }
   };
   const [deleting, setDeleting] = useState(false);
@@ -1245,7 +1282,7 @@ export function HistoryCardFull({
       </Dialog>
 
       {/* Rating re-evaluation confirm — same copy/gate as the roster flow. */}
-      <Dialog open={rerankTarget !== null} onClose={() => setRerankTarget(null)} maxWidth="xs" fullWidth>
+      <Dialog open={rerankTarget !== null} onClose={closeRerankConfirm} maxWidth="xs" fullWidth>
         <DialogTitle>
           {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
         </DialogTitle>
@@ -1258,12 +1295,13 @@ export function HistoryCardFull({
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
+          <Button onClick={closeRerankConfirm} disabled={rerankBusy}>{t("cancel")}</Button>
           <Button
             color="error" variant="contained"
+            disabled={rerankBusy}
             onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
           >
-            {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+            {rerankBusy ? t("loading") : (rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1484,7 +1522,7 @@ export function HistoryCardFull({
                               so "0 games" would promise a reset the server may not do), and on the manager's
                               own row (the reset deletes their votes, then the deck cannot offer them a comparison). */}
                           {(() => {
-                            const rating = playerRatings.find((p) => p.name === row.name);
+                            const rating = findPlayerRating(playerRatings, row.name);
                             // Same rule as the roster's findSelfRosterRow: a LINKED row is
                             // claimed by account id; an UNLINKED row (an organizer-added or
                             // imported name) falls back to the name. A snapshot row keeps the
@@ -1504,7 +1542,7 @@ export function HistoryCardFull({
                                 <IconButton
                                   aria-label={t("knowPlayerRerankAction", { name: row.name })}
                                   data-testid={`rerank-player-${row.name}`}
-                                  onClick={() => setRerankTarget({ name: row.name, gamesPlayed: games })}
+                                  onClick={() => openRerankConfirm({ name: row.name, gamesPlayed: games })}
                                   sx={{ width: 44, height: 44, p: 0 }}
                                 >
                                   <AssessmentIcon fontSize="small" />
