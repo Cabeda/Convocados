@@ -187,7 +187,7 @@ describe("factory issue candidate handoff", () => {
       } finally { f.cleanup(); }
     });
 
-  it("executes the validate inspect step against the captured base", () => {
+  it("validates the downloaded handoff in a fresh shell and extracts the captured base gate", () => {
     const f = fixture();
     try {
       pack(f);
@@ -195,10 +195,11 @@ describe("factory issue candidate handoff", () => {
       symlinkSync(resolve(".factory-runtime/scripts/factory/trusted-handoff.ts"),
         join(f.repo, "scripts/factory/trusted-handoff.ts"));
       const head = f.git("rev-parse", "HEAD");
+      const validateEnv = { ...isolatedEnv, RUNNER_TEMP: f.temp, ISSUE: "2353", BASE_SHA: f.base,
+        GITHUB_OUTPUT: join(f.temp, "output") };
+      delete (validateEnv as NodeJS.ProcessEnv).handoff;
       execFileSync("bash", ["-e", "-c", step("validate", "Check out the bundled candidate")], {
-        cwd: f.repo, encoding: "utf8",
-        env: { ...isolatedEnv, RUNNER_TEMP: f.temp, ISSUE: "2353", BASE_SHA: f.base,
-          GITHUB_OUTPUT: join(f.temp, "output") },
+        cwd: f.repo, encoding: "utf8", env: validateEnv,
       });
       // Provenance: the extracted gate is the BASE version, never the
       // candidate's self-validating `exit 0` rewrite.

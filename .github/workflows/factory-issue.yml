@@ -610,7 +610,9 @@ jobs:
       - name: Check out the bundled candidate
         id: inspect
         run: |
-          classification="$(node scripts/factory/trusted-handoff.ts classify "$RUNNER_TEMP/factory-handoff" . "$ISSUE" "$BASE_SHA")"
+          set -u
+          handoff="$RUNNER_TEMP/factory-handoff"
+          classification="$(node scripts/factory/trusted-handoff.ts classify "$handoff" . "$ISSUE" "$BASE_SHA")"
           head="$(jq -er .head <<< "$classification")"
           git show "$BASE_SHA:scripts/factory/gate.sh" > "$RUNNER_TEMP/factory-gate.sh"
           git -c core.hooksPath=/dev/null switch --detach "$head"
@@ -692,7 +694,7 @@ jobs:
               rm -f -- "$handoff/change.bundle"
               printf '%s\n' blocked > "$handoff/status"
               printf '%s\n' "The retained bundle failed the App publication guard." > "$handoff/validation-failed"
-              printf '\nThe bundle remains in the run artifact. The App publication guard rejected it.\n' >> "$handoff/comment.md"
+              printf '\nThe App publication guard rejected the bundle. Retrieve it from the previously uploaded run artifact.\n' >> "$handoff/comment.md"
             fi
             # Use JS trim(), matching every downstream reader of the file.
             if [[ "$(node -e 'const fs = require("node:fs"); try { process.stdout.write(fs.readFileSync(process.argv[1], "utf8").trim()); } catch {}' "$handoff/status")" == review ]]; then
