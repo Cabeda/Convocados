@@ -233,6 +233,7 @@ describe("factory issue candidate handoff", () => {
     expect(jobs.factory?.outputs).toEqual({
       base: "${{ steps.candidate.outputs.base }}",
       packaged: "${{ steps.package.outputs.packaged }}",
+      "agent-outcome": "${{ steps.agent.outcome }}",
     });
     expect(jobs.validate?.outputs).toEqual({ head: "${{ steps.inspect.outputs.head }}" });
   });

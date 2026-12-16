@@ -172,6 +172,297 @@ describe("setup validation", () => {
     expect(setupProblems(bootstrap, rules(123), 123)).toEqual([]);
   });
 
+  const runDoctor = async (env: Record<string, string>, labels: string[], rules: unknown[] = []) => {
+    const { spawnSync } = await import("node:child_process");
+    const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-doctor-"));
+    try {
+      const labelJson = JSON.stringify([labels.map(name => ({ name }))]);
+      const rulesJson = JSON.stringify(rules);
+      writeFileSync(join(dir, "gh"), `#!${process.execPath}
+const args = process.argv.slice(2);
+const all = args.join(" ");
+if (all.includes("/rules/branches/")) {
+  const expected = process.env.EXPECTED_BRANCH;
+  process.stdout.write(expected && !all.includes("/rules/branches/" + expected) ? "[]" : ${JSON.stringify(rulesJson)});
+} else if (all.includes("/labels")) {
+  // Labels only come back when the caller paginates, like real multi-page repos.
+  process.stdout.write(args.includes("--paginate") && args.includes("--slurp") ? ${JSON.stringify(labelJson)} : "[]");
+} else if (all.includes("installation")) process.stdout.write(process.env.FAIL_INSTALLATION ? (process.exit(1), "") : process.env.INSTALLATION_JSON ?? "[]");
+else if (all.includes("graphql")) {
+  if (process.env.CHECK_GRAPHQL_ARGS && !(args.includes("o=Cabeda") && args.includes("n=Convocados"))) process.exit(1);
+  process.stdout.write(process.env.FAIL_GRAPHQL ? (process.exit(1), "") : process.env.GRAPHQL_JSON ?? "[]");
+}
+else process.stdout.write("[]");
+`, { mode: 0o755 });
+      chmodSync(join(dir, "gh"), 0o755);
+      return spawnSync(process.execPath, [join(process.cwd(), "scripts/factory/doctor.mjs")], {
+        cwd: process.cwd(), encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: "Cabeda/Convocados", DEFAULT_BRANCH: "main", REVIEWER_APP_ID: "123",
+          ...env,
+        },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("resolves doctor delivery labels through the configured ready and blocked labels", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const labels = (env: Record<string, string>) => {
+      const result = spawnSync(process.execPath, [
+        "--input-type=module", "-e",
+        'import { DELIVERY_LABELS } from "./scripts/factory/doctor.mjs"; console.log(DELIVERY_LABELS.join(","));',
+      ], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...env } });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    // DELIVERY_LABELS is evaluated at import time; reverted literals or
+    // untrimmed padded values both fail this exact pin.
+    expect(labels({ FACTORY_READY_LABEL: " custom-ready ", FACTORY_BLOCKED_LABEL: " custom:blocked " }))
+      .toBe("custom-ready,factory:review,custom:blocked,needs-human");
+    expect(labels({ FACTORY_READY_LABEL: "   ", FACTORY_BLOCKED_LABEL: "   " }))
+      .toBe("ready-for-agent,factory:review,factory:blocked,needs-human");
+  });
+
+  it("doctor main reports configured missing labels and exits non-zero", async () => {
+    const result = await runDoctor(
+      { FACTORY_REVIEW_KEY: "k".repeat(40), FACTORY_READY_LABEL: " custom-ready ", FACTORY_BLOCKED_LABEL: " custom:blocked " },
+      ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"],
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Create the custom-ready label");
+    expect(result.stderr).toContain("Create the custom:blocked label");
+    expect(result.stderr).not.toContain("Create the ready-for-agent label");
+    expect(result.stderr).not.toContain("Create the factory:blocked label");
+  });
+
+  it("doctor main requires a separate review signing key only for the reviewer role", async () => {
+    const labels = ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"];
+    for (const key of ["", "k".repeat(31)]) {
+      const bad = await runDoctor({ FACTORY_REVIEW_KEY: key }, labels);
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("Configure a separate repository review signing key");
+    }
+    const implementer = await runDoctor({ FACTORY_REVIEW_KEY: "", FACTORY_DOCTOR_ROLE: "implementer" }, labels);
+    expect(implementer.stderr).not.toContain("Configure a separate repository review signing key");
+  });
+
+  it("doctor main exits zero on a complete configuration", async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-doctor-config-"));
+    try {
+      const configPath = join(dir, "factory.yaml");
+      writeFileSync(configPath, readFileSync("factory.yaml", "utf8"));
+      const rules = [
+        { type: "deletion" },
+        { type: "non_fast_forward" },
+        { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+        { type: "required_status_checks", parameters: { required_status_checks: [
+          { context: "CI", integration_id: 15368 },
+          { context: "Factory Review", integration_id: 123 },
+        ] } },
+      ];
+      const result = await runDoctor(
+        {
+          FACTORY_CONFIG: configPath, FACTORY_REVIEW_KEY: "k".repeat(32),
+          DEFAULT_BRANCH: "release/next", EXPECTED_BRANCH: "release%2Fnext",
+        },
+        ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"],
+        rules,
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("configured");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires pull-request/update rules, the GitHub Actions CI check and no last-push deadlock", async () => {
+    const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
+    const bootstrap = {
+      ...config,
+      roles: { implementer: {}, reviewer: { identity: "reviewer" } },
+      autonomy: { mergeTwoWayDoors: false },
+      limits: { concurrentChanges: 1 },
+    };
+    const valid = [
+      { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+      { type: "update" },
+      { type: "required_status_checks", parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } },
+    ];
+    expect(setupProblems(bootstrap, valid, 123)).toEqual([]);
+    expect(setupProblems(bootstrap, valid.filter(rule => rule.type !== "update"), 123))
+      .toContainEqual(expect.stringContaining("Require pull requests"));
+    expect(setupProblems(bootstrap, valid.filter(rule => rule.type !== "pull_request"), 123))
+      .toContainEqual(expect.stringContaining("Require pull requests"));
+    const wrongCi = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [
+        { context: "CI", integration_id: 999 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } }
+      : rule);
+    expect(setupProblems(bootstrap, wrongCi, 123))
+      .toContainEqual(expect.stringContaining("Require CI from GitHub Actions"));
+    const wrongCiContext = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [
+        { context: "Lint", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } }
+      : rule);
+    expect(setupProblems(bootstrap, wrongCiContext, 123))
+      .toContainEqual(expect.stringContaining("Require CI from GitHub Actions"));
+    const wrongReviewContext = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Other", integration_id: 123 },
+      ] } }
+      : rule);
+    expect(setupProblems(bootstrap, wrongReviewContext, 123))
+      .toContainEqual(expect.stringContaining("Require Factory Review from the configured Reviewer App"));
+    expect(setupProblems({ ...bootstrap, autonomy: { mergeTwoWayDoors: true } }, valid, 123)).toEqual([]);
+    // Steady-state policy: the checked-in config enables two-way-door merges,
+    // and live rulesets protect with deletion + non_fast_forward instead of an
+    // update rule. Setup must pass on that real shape.
+    const { loadConfig } = await import("../../scripts/factory/config.mjs");
+    const liveRules = [
+      { type: "deletion" },
+      { type: "non_fast_forward" },
+      { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+      { type: "required_status_checks", parameters: { required_status_checks: [
+        { context: "CI", integration_id: 15368 },
+        { context: "Factory Review", integration_id: 123 },
+      ] } },
+      { type: "code_scanning" },
+    ];
+    const checkedIn = loadConfig();
+    expect(checkedIn.autonomy?.mergeTwoWayDoors).toBe(true);
+    expect(setupProblems(checkedIn, liveRules, 123)).toEqual([]);
+    expect(setupProblems(checkedIn, liveRules.filter(rule => rule.type !== "non_fast_forward"), 123))
+      .toContainEqual(expect.stringContaining("restrict default branch updates"));
+    expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 0 } }, valid, 123))
+      .toContainEqual(expect.stringContaining("at least one active change"));
+    expect(setupProblems({ ...bootstrap, limits: { concurrentChanges: 1.5 } }, valid, 123))
+      .toContainEqual(expect.stringContaining("at least one active change"));
+    const singleBot = { ...bootstrap, roles: { implementer: {}, reviewer: {} } };
+    const lastPush = valid.map(rule => rule.type === "pull_request"
+      ? { ...rule, parameters: { required_approving_review_count: 0, require_last_push_approval: true } }
+      : rule);
+    expect(setupProblems(singleBot, lastPush, 123))
+      .toContainEqual(expect.stringContaining("Single-bot operation requires native approval count zero"));
+
+    expect(setupProblems({ ...bootstrap, roles: { implementer: { permissions: { discussions: "admin" } }, reviewer: { identity: "reviewer" } }, feedback: { reportFactoryDefects: true } }, valid, 123))
+      .toEqual([]);
+    const feedbackConfig = {
+      ...bootstrap,
+      roles: { implementer: { permissions: { discussions: "read" } }, reviewer: { identity: "reviewer" } },
+      feedback: { reportFactoryDefects: true },
+    };
+    expect(setupProblems(feedbackConfig, valid, 123))
+      .toContainEqual(expect.stringContaining("feedback.reportFactoryDefects requires discussions: write"));
+    const { feedbackProblems } = await import("../../scripts/factory/doctor.mjs");
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, null, null).problems)
+      .toEqual(expect.arrayContaining([
+        expect.stringContaining("Could not read the App installation permissions"),
+        expect.stringContaining("Could not read the repository Discussions settings"),
+      ]));
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "write" }, { hasDiscussionsEnabled: false }).warnings)
+      .toContainEqual(expect.stringContaining("Discussions are disabled"));
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "write" }, {
+      hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Other" }] },
+    }).warnings).toContainEqual(expect.stringContaining('"Factory feedback"'));
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: false } }, null, null))
+      .toEqual({ problems: [], warnings: [] });
+    const validRepo = { hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Factory feedback" }] } };
+    for (const permissions of [{ discussions: "read" }, {}]) {
+      expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, permissions, validRepo).problems)
+        .toContainEqual(expect.stringContaining("Grant the App installation discussions: write"));
+    }
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "write" }, {}).problems)
+      .toContainEqual(expect.stringContaining("Could not read the repository Discussions settings"));
+    const split = { ...bootstrap, roles: { implementer: {}, reviewer: { identity: "reviewer" } } };
+    const splitApprovals = valid.map(rule => rule.type === "pull_request"
+      ? { ...rule, parameters: { required_approving_review_count: 1, require_last_push_approval: false } }
+      : rule);
+    expect(setupProblems(split, splitApprovals, 123)).toEqual([]);
+    const brokenRole = { ...bootstrap, roles: { ...bootstrap.roles, janitor: { identity: "missing" } } };
+    expect(() => setupProblems(brokenRole, valid, 123)).toThrow("Unknown identity");
+    const ciOnly = valid.map(rule => rule.type === "required_status_checks"
+      ? { ...rule, parameters: { required_status_checks: [{ context: "CI", integration_id: 15368 }] } }
+      : rule);
+    expect(setupProblems(bootstrap, ciOnly, 123, "implementer")).toEqual([]);
+    expect(feedbackProblems({ feedback: { reportFactoryDefects: true } }, { discussions: "admin" }, {
+      hasDiscussionsEnabled: true,
+      discussionCategories: { nodes: [{ name: "Other" }, { name: "Factory feedback" }] },
+    })).toEqual({ problems: [], warnings: [] });
+  });
+
+  it("doctor main exercises the implementer feedback validation", async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "factory-feedback-doctor-"));
+    try {
+      const configPath = join(dir, "factory.yaml");
+      const configText = readFileSync("factory.yaml", "utf8")
+        .replace(
+          "  implementer:\n    permissions:\n      contents: write\n      pull_requests: write\n      issues: write",
+          "  implementer:\n    permissions:\n      contents: write\n      pull_requests: write\n      issues: write\n      discussions: write",
+        ) + "\nfeedback:\n  reportFactoryDefects: true\n";
+      writeFileSync(configPath, configText);
+      const rules = [
+        { type: "pull_request", parameters: { required_approving_review_count: 0, require_last_push_approval: false } },
+        { type: "update" },
+        { type: "required_status_checks", parameters: { required_status_checks: [
+          { context: "CI", integration_id: 15368 },
+          { context: "Factory Review", integration_id: 123 },
+        ] } },
+      ];
+      const graphql = JSON.stringify({ data: { repository: { hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: "Factory feedback" }] } } } });
+      const bad = await runDoctor({
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer", CHECK_GRAPHQL_ARGS: "1",
+        INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "read" } }), GRAPHQL_JSON: graphql,
+      }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("Grant the App installation discussions: write");
+      const good = await runDoctor({
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer", CHECK_GRAPHQL_ARGS: "1",
+        INSTALLATION_JSON: JSON.stringify({ permissions: { discussions: "write" } }), GRAPHQL_JSON: graphql,
+      }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
+      expect(good.status, good.stderr).toBe(0);
+      const unavailable = await runDoctor({
+        FACTORY_CONFIG: configPath, FACTORY_DOCTOR_ROLE: "implementer",
+        FAIL_INSTALLATION: "1", FAIL_GRAPHQL: "1",
+      }, ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"], rules);
+      expect(unavailable.status).toBe(1);
+      expect(unavailable.stderr).toContain("Could not verify the App installation");
+      expect(unavailable.stderr).toContain("Could not read the repository Discussions settings");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("doctor main fails fast when the setup context is missing", async () => {
+    const labels = ["ready-for-agent", "factory:review", "factory:blocked", "needs-human"];
+    const missingContexts: Array<Record<string, string>> = [
+      { GITHUB_REPOSITORY: "" }, { DEFAULT_BRANCH: "" }, { REVIEWER_APP_ID: "" },
+    ];
+    for (const env of missingContexts) {
+      const result = await runDoctor(env, labels);
+      expect(result.status, JSON.stringify(env)).not.toBe(0);
+      expect(result.stderr).toContain("Missing GitHub setup context");
+    }
+  });
+
   it("accepts a complete bootstrap configuration", async () => {
     const { setupProblems } = await import("../../scripts/factory/doctor.mjs");
     const bootstrap = {
@@ -198,7 +489,8 @@ describe("repair integration workflow", () => {
     const { execFileSync } = await import("node:child_process");
     const { parse } = await import("yaml");
     const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
-    const script = jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run;
+    const script = String(jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run)
+      .replaceAll("${{ steps.agent.outcome }}", "success");
     const root = mkdtempSync(join(tmpdir(), "factory-gate-"));
     try {
       mkdirSync(join(root, ".factory-handoff"));

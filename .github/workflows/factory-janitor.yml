@@ -78,9 +78,20 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       # admission.ts is TypeScript run by node directly: the picker needs the
       # same Node 24 the other jobs pin, not whatever the image ships.
       - uses: actions/setup-node@v7
@@ -101,7 +112,7 @@ jobs:
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
 
-  # Report-only liveness (Mordecai #74, runtime v1.20.0): runs even when the
+  # Report-only liveness (Mordecai #74, runtime v1.22.0): runs even when the
   # wake path is disabled or paused, so a stranded ready queue reads as a
   # named reason + owner action in the run summary instead of a skipped job.
   # Dispatches nothing, mints nothing; admission --pick is the same read the
@@ -125,9 +136,20 @@ jobs:
           sparse-checkout: |
             scripts/factory
             factory.yaml
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -193,9 +215,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -212,7 +245,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -220,6 +253,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","pull_requests":"write","issues":"write"}'
       - name: Nudge Blocked Issues that have waited seven days
+        if: vars.FACTORY_PAUSED != 'true'
         # Arithmetic, not judgement, so it is a script with a test and not a line
         # of the agent's prompt: the agent posted "no human in 7 days" after one.
         env:
@@ -232,18 +266,21 @@ jobs:
       # behind main. Each is a deterministic rule, so it is a script rather than
       # a paragraph in a prompt (and it runs even when the agent step fails).
       - name: Reconcile queue state
+        if: vars.FACTORY_PAUSED != 'true'
         continue-on-error: true
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: node scripts/factory/housekeep.ts
 
       - name: Verify native V2 permissions
         run: node scripts/factory/opencode-permissions.mjs janitor
 
       - name: Housekeeping
+        if: vars.FACTORY_PAUSED != 'true'
         # The real budget. A step that times out exits non-zero, and this absorbs
         # it, so the job — and therefore the Change's check list — stays green.
         timeout-minutes: 15

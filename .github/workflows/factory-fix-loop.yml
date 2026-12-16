@@ -108,9 +108,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -119,6 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: node scripts/factory/next-fix.ts
 
   # Event -> round. Turns the three events that carry a reason for a round into a
@@ -211,15 +223,27 @@ jobs:
       role: ${{ steps.resolve.outputs.role }}
       state: ${{ steps.snapshot.outputs.state }}
       run: ${{ steps.budget.outputs.run }}
+      reason: ${{ steps.resolve.outputs.reason }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -231,6 +255,7 @@ jobs:
           # The picker verifies the Reviewer's signature.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_PR: ${{ inputs.pr }}
           KICKED: ${{ inputs.kick }}
@@ -272,40 +297,40 @@ jobs:
 
       - name: Check the round budget
         id: budget
-        if: steps.resolve.outputs.pr != ''
+        if: vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.resolve.outputs.pr }}
           FACTORY_ATTEMPT_REASON: ${{ steps.resolve.outputs.reason }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: |
           set -euo pipefail
-          if ! node scripts/factory/attempt.ts "$PR" review; then
+          set +e
+          check_output="$(node scripts/factory/attempt.ts "$PR" review 2>&1)"
+          check=$?
+          set -e
+          printf '%s\n' "$check_output"
+          if [ "$check" -eq 1 ] && printf '%s' "$check_output" | grep -q "budget spent"; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body \
               "factory: three fix rounds are spent. The findings that remain are a disagreement for Cabeda, not another round."
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Exit 1 means this round spent the budget — honest, and the round still
-          # runs. Exit 2 means the Attempt could not be written, and the round
-          # must not: an unrecorded round leaves the count at zero, so the same
-          # Change is picked forever and the three-round handoff never fires.
-          # `|| true` here masked both, which is what made the budget a fiction.
-          set +e
-          node scripts/factory/attempt.ts "$PR" review --set
-          spent=$?
-          set -e
-          if [ "$spent" -ne 0 ] && [ "$spent" -ne 1 ]; then
-            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
-            exit "$spent"
+          if [ "$check" -ne 0 ]; then
+            echo "::error title=Attempt ledger::the round budget could not be read; refusing to run an unrecorded round"
+            exit "$check"
           fi
+          # The spend itself is recorded by the round job's first step, once
+          # that job (and its paused re-check) has committed to run: recording
+          # it here would burn a counted round on a pause-skipped round job.
           echo "run=true" >> "$GITHUB_OUTPUT"
 
   # The round itself. Read-only on purpose: this is the only job that runs code
   # shaped by the Change, so it holds no scope to write anything anywhere.
   round:
     needs: ledger
-    if: needs.ledger.outputs.run == 'true'
+    if: vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'
     runs-on: ubuntu-latest
     # The action requires a write-capable token — it configures git, opens a
     # tracking comment, and pushes the branch itself when the tree is dirty —
@@ -322,9 +347,73 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      # Record the spend from trusted default-branch code before any Change
+      # branch checkout or setup step: the Attempt must advance even when
+      # setup fails, and branch-controlled files must never touch the
+      # write-scoped token minted for this step.
+      # attempt.ts records the spend with a PR comment, which needs
+      # pull_requests: write; the job token below is read-only for the agent.
+      - name: Mint a scoped token to record the round
+        id: record-token
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+        with:
+          role: ${{ needs.ledger.outputs.role || 'repairer' }}
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"pull_requests":"write"}'
+      - name: Record the round attempt
+        id: record
+        if: vars.FACTORY_PAUSED != 'true'
+        env:
+          GH_TOKEN: ${{ steps.record-token.outputs.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+          FACTORY_ATTEMPT_REASON: ${{ needs.ledger.outputs.reason }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
+        run: |
+          set -euo pipefail
+          # Exit 1 means this round spent the budget — honest, and the round still
+          # runs. Exit 2 means the Attempt could not be written, and the round
+          # must not: an unrecorded round leaves the count at zero, so the same
+          # Change is picked forever and the three-round handoff never fires.
+          # `|| true` here masked both, which is what made the budget a fiction.
+          set +e
+          record_output="$(node .factory-runtime/scripts/factory/attempt.ts "$PR" review --set 2>&1)"
+          spent=$?
+          set -e
+          printf '%s\n' "$record_output"
+          if [ "$spent" -eq 1 ] && ! printf '%s' "$record_output" | grep -q "recorded"; then
+            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
+            exit "$spent"
+          fi
+          if [ "$spent" -ne 0 ] && [ "$spent" -ne 1 ]; then
+            echo "::error title=Attempt ledger::the Attempt could not be recorded; refusing to run an unrecorded round"
+            exit "$spent"
+          fi
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -334,14 +423,6 @@ jobs:
           git config user.name "convocarados-factory[bot]"
           git config user.email "convocarados-factory[bot]@users.noreply.github.com"
 
-      - uses: pnpm/action-setup@v6
-        with:
-          run_install: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile --prefer-offline
       - name: Generate Prisma client
         run: pnpm prisma generate
@@ -350,7 +431,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -384,6 +465,7 @@ jobs:
 
       - name: Answer the findings
         id: agent
+        if: vars.FACTORY_PAUSED != 'true' && steps.record.outcome == 'success'
         timeout-minutes: 45
         continue-on-error: true
         env:
@@ -438,12 +520,37 @@ jobs:
             from it, parks this Change, and the factory resumes on its own when that Issue closes.
         run: npm exec --yes --package "$FACTORY_OPENCODE_PACKAGE" -- opencode run --standalone --agent fixer --model "$MODEL" "$REPAIR_PROMPT"
 
+      - name: Mint a scoped token to refund the round
+        id: refund-token
+        # Only when a recorded round's agent never ran (pause landed between
+        # record and agent); no current paused flag needed, and none would be
+        # reachable if a single static paused value gated the record step too.
+        if: steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+        with:
+          role: ${{ needs.ledger.outputs.role || 'repairer' }}
+          identities: ${{ secrets.FACTORY_IDENTITIES }}
+          legacy-id: ${{ vars.FACTORY_APP_ID }}
+          legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+          permissions: '{"pull_requests":"write"}'
+      - name: Refund the round when the agent was paused out
+        if: steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.refund-token.outputs.token }}
+          PR: ${{ needs.ledger.outputs.pr }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."
       - name: Verify the completed integration
         id: validation
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
         run: |
+          # A failed agent leaves its step outcome failure; a skipped
+          # validation would let the round report success and push an
+          # unvalidated commit. Fail loudly so the round takes the failure path.
+          test "${{ steps.agent.outcome }}" = success
           test "$(cat .factory-handoff/status)" = review
           node scripts/factory/round-publication.ts check-body
           test -z "$(git diff --name-only --diff-filter=U)"
@@ -507,8 +614,10 @@ jobs:
   # round's workspace is in the path of the token.
   push:
     needs: [ledger, round]
+    # Re-check paused at publication time: a pause flipped during the round
+    # must not push, comment or label from this job.
     if: >-
-      always() &&
+      always() && vars.FACTORY_PAUSED != 'true' &&
       needs.ledger.outputs.run == 'true'
     # Set when the round published a new description without moving the head.
     # The recheck job starts the review that the missing push event would have.
@@ -525,9 +634,20 @@ jobs:
           # The bundle's prerequisite is the branch tip the round checked out,
           # which a shallow clone cannot satisfy.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
-          ref: v1.20.0
+          ref: v1.22.0
+      # The tag decides which code runs; the variable decides which revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -536,7 +656,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5 # v1.20.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -545,6 +665,7 @@ jobs:
           permissions: '{"contents":"write","issues":"write","pull_requests":"write"}'
       - name: Push the round and post its reply
         id: publish
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.push-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
@@ -554,6 +675,7 @@ jobs:
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
           FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
         run: |
           set -euo pipefail
           set +e
@@ -722,7 +844,17 @@ jobs:
               const read = name => { try { return readFileSync(`${dir}/${name}`, "utf8"); } catch { return ""; } };
               console.log(blockKind(read("status"), read("agent-outcome"), read("owner-question.json")));
             ')"
-            if [ "$kind" = "technical" ] && timeout 30s node scripts/factory/attempt.ts "$PR" review > /dev/null; then
+            if [ "$kind" = "technical" ]; then
+              set +e
+              timeout 30s node scripts/factory/attempt.ts "$PR" review > /dev/null
+              attempt_check=$?
+              set -e
+              if [ "$attempt_check" -ge 2 ]; then
+                echo "::error title=Attempt ledger::the round budget could not be read; refusing to escalate a transient ledger failure"
+                exit "$attempt_check"
+              fi
+            fi
+            if [ "$kind" = "technical" ] && [ "${attempt_check:-1}" -eq 0 ]; then
               {
                 echo "<!-- factory:retry -->"
                 echo "**Round failed mechanically; retrying.** It did not finish, so nothing was published and the review is unanswered. The Attempt it spent is recorded; the next scheduled round picks the Change up again."
@@ -766,7 +898,9 @@ jobs:
           fi
 
           pushed=0
-          if [ -f "$HANDOFF_DIR/round.bundle" ]; then
+          # A bundle is only pushable when Gate 1 validated the round; an
+          # unvalidated bundle stays an artifact.
+          if [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/round.bundle" ]; then
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then
@@ -798,7 +932,7 @@ jobs:
   # of widening the App token that pushes code.
   recheck:
     needs: [ledger, push]
-    if: needs.push.outputs.recheck == 'true'
+    if: vars.FACTORY_PAUSED != 'true' && needs.push.outputs.recheck == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: write

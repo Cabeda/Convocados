@@ -7,7 +7,7 @@
  * scope, and a separate job mints a fresh token afterwards.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,7 @@ interface Job {
     with?: Record<string, unknown>;
     env?: Record<string, unknown>;
     run?: string;
+    "continue-on-error"?: boolean;
   }>;
 }
 
@@ -106,14 +107,42 @@ describe("the work job cannot outlive its credential", () => {
 });
 
 describe("delivery runs after the work, with a fresh token", () => {
+  it("passes --force only on workflow_dispatch", () => {
+    const steps = jobs().admit?.steps ?? [];
+    const admit = steps.find((s) => s.id === "admit");
+    const script = String(admit?.run ?? "");
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-admit-force-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      const log = path.join(dir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CALLS\"\n", { mode: 0o755 });
+      for (const eventName of ["workflow_dispatch", "issues"]) {
+        writeFileSync(log, "");
+        writeFileSync(path.join(dir, "out"), "");
+        const rendered = script.replaceAll("${{ github.event_name }}", eventName);
+        const result = spawnSync("bash", ["-e", "-c", rendered], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, ISSUE_NUMBER: "2271", GITHUB_OUTPUT: path.join(dir, "out") },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        const calls = readFileSync(log, "utf8");
+        expect(calls, eventName).toContain("--issue");
+        expect(calls, eventName).toContain("2271");
+        if (eventName === "workflow_dispatch") expect(calls).toContain("--force");
+        else expect(calls).not.toContain("--force");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("admits only the label that queues work", () => {
     const admit = jobs().admit;
     expect(admit, "factory-issue.yml must have an admit job").toBeDefined();
-    const cond = (admit?.if ?? "").replace(/\s+/g, " ");
-    expect(cond).toContain("github.event_name == 'workflow_dispatch'");
-    expect(cond).toContain("github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')");
-    expect(cond).toContain("needs.intake.outputs.queued == 'true'");
-    expect(cond).toContain("!cancelled()");
+    const cond = (admit?.if ?? "").replace(/\s+/g, " ").trim();
+    expect(cond).toBe("vars.FACTORY_PAUSED != 'true' && !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')) || (github.event.action == 'opened' && needs.intake.outputs.queued == 'true'))");
     expect(admit.needs).toBe("intake");
   });
 
@@ -131,11 +160,11 @@ describe("delivery runs after the work, with a fresh token", () => {
     // An admission skip must be a no-op: without this gate, delivery found no
     // handoff and labelled the Issue Blocked, taking it out of the queue.
     expect((deliver.if ?? "").replace(/\s+/g, " ")).toContain("needs.admit.outputs.run == 'true'");
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@257a58d3152c4356f24475fae082c12e3222a7e5");
+    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921");
   });
 
   it("reserves the attempt before claiming the lease, and gates the run on it", () => {
-    // Mordecai v1.20.0's admission --claim rejects a run with no reservation
+    // Mordecai v1.22.0's admission --claim rejects a run with no reservation
     // marker ("attempt not reserved", exit 65), so without this step every
     // admitted run dies before the factory job starts.
     const admit = jobs().admit;
@@ -143,11 +172,68 @@ describe("delivery runs after the work, with a fresh token", () => {
     const reserve = steps.find((s) => s.id === "reserve");
     const claim = steps.find((s) => s.name === "Lease the issue to this run");
     expect(reserve?.run).toContain("issue-attempt.ts");
-    expect(reserve?.if).toContain("steps.admit.outputs.run == 'true'");
+    expect(String(reserve?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true'");
     expect(String(reserve?.env?.ISSUE ?? "")).toContain("github.event.issue.number");
-    expect(claim?.if).toContain("steps.reserve.outputs.run == 'true'");
+    expect(String(claim?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.reserve.outputs.run == 'true'");
     expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
     expect(admit?.outputs?.run).toBe("${{ steps.reserve.outputs.run }}");
+    // A pause that skips the agent after a successful reservation must refund
+    // the unused attempt instead of leaving the Issue with a burned attempt.
+    const refund = jobs().refund;
+    expect(refund, "factory-issue.yml must have a refund job").toBeDefined();
+    expect(refund?.needs).toEqual(["admit", "factory"]);
+    const refundIf = String(refund?.if ?? "").replace(/\s+/g, " ").trim();
+    expect(refundIf).toContain("always()");
+    expect(refundIf).toContain("needs.admit.outputs.run == 'true'");
+    expect(refundIf).toContain("needs.factory.result == 'skipped'");
+    expect(refundIf).toContain("needs.factory.outputs.agent-outcome == 'skipped'");
+    expect(jobs().factory?.outputs?.["agent-outcome"]).toBe("${{ steps.agent.outcome }}");
+    const refundStep = (refund?.steps ?? []).find((s) => s.name === "Refund the unused reservation and remove its marker");
+    const refundScript = String(refundStep?.run ?? "");
+    expect(refundScript).toContain("factory:issue-attempt:");
+    expect(refundScript).toContain("--method DELETE");
+    expect(refundScript).toContain("factory:attempt-refund");
+    expect(refundStep?.env?.GH_TOKEN).toBe("${{ github.token }}");
+
+    // Execute the refund step: exactly this run's reservation marker is
+    // deleted and the refund audit comment is posted.
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-issue-refund-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      const log = path.join(dir, "calls");
+      writeFileSync(log, "");
+      writeFileSync(path.join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + "\\n");
+if (args.includes("--paginate")) {
+  console.log(JSON.stringify([[
+    { id: 42, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "github-actions[bot]" } },
+    { id: 43, body: "<!-- factory:issue-attempt:7:99:1 -->", user: { login: "visitor" } },
+    { id: 44, body: "unrelated", user: { login: "github-actions[bot]" } },
+  ]]));
+}
+`, { mode: 0o755 });
+      const result = spawnSync("/bin/bash", ["-euc", refundScript], {
+        encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log,
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", ISSUE: "7",
+          RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: dir,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(log, "utf8");
+      expect(calls).toContain('["api","--method","DELETE","repos/owner/repo/issues/comments/42"]');
+      expect(calls).not.toContain("comments/43");
+      expect(calls).not.toContain("comments/44");
+      expect(calls).toContain("factory:attempt-refund");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("surfaces a refused attempt on the Issue instead of stranding it green", () => {
@@ -156,8 +242,28 @@ describe("delivery runs after the work, with a fresh token", () => {
     const steps = jobs().admit?.steps ?? [];
     const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
     expect(deferral).toBeDefined();
-    expect(String(deferral?.if ?? "")).toContain("steps.admit.outputs.run == 'true'");
-    expect(String(deferral?.if ?? "")).toContain("steps.reserve.outputs.run != 'true'");
+    expect(String(deferral?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outcome == 'success' && steps.reserve.outputs.run == 'false'");
+    // Composed pause flip: reserve skipped (pause true at that step) then pause
+    // lifted before deferral evaluates leaves empty outputs; the deferral must
+    // not treat that as a refusal and label the Issue blocked.
+    const runsDeferral = (ctx: { paused: string; admitRun: string; reserveOutcome: string; reserveRun: string }) =>
+      String(deferral?.if ?? "").replace(/\s+/g, " ").trim().split(" && ").every(part => {
+        const m = part.match(/^(vars\.FACTORY_PAUSED|steps\.(admit|reserve)\.(outputs\.run|outcome))\s*(==|!=)\s*'([^']*)'$/);
+        expect(m, `simple conjunct: ${part}`).toBeTruthy();
+        const actual = m![1] === "vars.FACTORY_PAUSED" ? ctx.paused
+          : m![2] === "admit" ? ctx.admitRun
+          : m![3] === "outcome" ? ctx.reserveOutcome : ctx.reserveRun;
+        return m![4] === "==" ? actual === m![5] : actual !== m![5];
+      });
+    expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "skipped", reserveRun: "" }),
+      "paused reserve skip is not a refusal").toBe(false);
+    expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "failure", reserveRun: "" }),
+      "crashed reserve is not a budget refusal").toBe(false);
+    expect(runsDeferral({ paused: "false", admitRun: "true", reserveOutcome: "success", reserveRun: "false" }),
+      "an actual refusal still surfaces").toBe(true);
+    expect(deferral?.env?.BLOCKED_LABEL, "deferral binds the configured blocked label")
+      .toBe("${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}");
     const script = String(deferral?.run ?? "");
     expect(script).toContain("gh issue comment");
     expect(script).toContain("gh issue edit");
@@ -185,9 +291,90 @@ describe("delivery runs after the work, with a fresh token", () => {
         expect(result.status, result.stderr).toBe(0);
         return readFileSync(calls, "utf8");
       };
-      expect(run("   ")).toContain("issue edit 2271 --add-label factory:blocked");
-      expect(run(" custom:blocked ")).toContain("issue edit 2271 --add-label custom:blocked");
-      expect(run("   ")).not.toContain("--add-label    ");
+      // Exact line match: a trailing-space label passes a prefix toContain
+      // but GitHub rejects it as an unknown label.
+      expect(run("   ").split("\n")).toContain("issue edit 2271 --add-label factory:blocked");
+      expect(run(" custom:blocked ").split("\n")).toContain("issue edit 2271 --add-label custom:blocked");
+      expect(run("   ").split("\n").filter(line => line.startsWith("issue edit")))
+        .toEqual(["issue edit 2271 --add-label factory:blocked"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("forwards the reservation refusal reason from the reserve step into the deferral comment", () => {
+    const steps = jobs().admit?.steps ?? [];
+    const reserve = steps.find((s) => s.id === "reserve");
+    const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
+    const agentStep = jobs().factory?.steps?.find((s) => s.id === "agent");
+    expect(String(agentStep?.if ?? "").replace(/\s+/g, " ").trim(), "implementer agent step re-checks paused")
+      .toBe("vars.FACTORY_PAUSED != 'true'");
+    const deliverStep = jobs().deliver?.steps?.find((s) => s.name === "Push the branch, open the Change, and report");
+    expect(deliverStep, "deliver step exists").toBeDefined();
+    expect(String(deliverStep?.if ?? "").replace(/\s+/g, " ").trim(), "deliver step re-checks paused at step time")
+      .toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(reserve?.run).toContain("node scripts/factory/issue-attempt.ts");
+    expect(String(deferral?.run ?? "")).toContain("--body");
+    expect(deferral?.env?.REASON, "deferral reads the reserve step's reason output")
+      .toBe("${{ steps.reserve.outputs.reason }}");
+    expect(deferral?.env?.ISSUE, "deferral targets the event or workflow_dispatch issue")
+      .toBe("${{ github.event.issue.number || inputs.issue }}");
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-reserve-reason-"));
+    try {
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s' \"$FAKE_RESERVE_OUTPUT\"\nif [ -n \"$FAIL_RESERVE\" ]; then exit 1; fi\n", { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$CALLS"
+if [ "$2" = "comment" ] && [ -n "$FAIL_COMMENT" ]; then exit 1; fi
+`, { mode: 0o755 });
+      for (const reason of ["Issue attempt budget exhausted", "Daily issue budget exhausted", "Attempt already reserved"]) {
+        const output = path.join(dir, "output");
+        const calls = path.join(dir, "calls");
+        writeFileSync(output, "");
+        writeFileSync(calls, "");
+        const reserveResult = spawnSync("bash", ["-e", "-c", String(reserve?.run ?? "")], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output, FAKE_RESERVE_OUTPUT: reason },
+        });
+        expect(reserveResult.status, reserveResult.stderr).toBe(0);
+        expect(reserveResult.stdout).toContain(reason);
+        const reasonLine = readFileSync(output, "utf8").match(/^reason=(.*)$/m)?.[1] ?? "";
+        expect(reasonLine).toBe(reason);
+        const deferralResult = spawnSync("bash", ["-e", "-c", String(deferral?.run ?? "")], {
+          encoding: "utf8",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: calls,
+            ISSUE: "2271", BLOCKED_LABEL: "factory:blocked", REASON: reasonLine,
+          },
+        });
+        expect(deferralResult.status, deferralResult.stderr).toBe(0);
+        expect(readFileSync(calls, "utf8")).toContain(reason);
+      }
+      {
+        const output = path.join(dir, "output");
+        writeFileSync(output, "");
+        const failedReserve = spawnSync("bash", ["-e", "-c", String(reserve?.run ?? "")], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output, FAIL_RESERVE: "1" },
+        });
+        expect(failedReserve.status, "a thrown reservation fails loudly").not.toBe(0);
+        expect(readFileSync(output, "utf8")).not.toContain("reason=");
+        expect(reserve?.["continue-on-error"], "reserve step must not swallow a thrown reservation").not.toBe(true);
+      }
+      const calls = path.join(dir, "calls");
+      writeFileSync(calls, "");
+      const failed = spawnSync("bash", ["-e", "-c", String(deferral?.run ?? "")], {
+        encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: calls, FAIL_COMMENT: "1",
+          ISSUE: "2271", BLOCKED_LABEL: "factory:blocked", REASON: "Issue attempt budget exhausted",
+        },
+      });
+      expect(failed.status).not.toBe(0);
+      const order = readFileSync(calls, "utf8").split("\n").filter(Boolean);
+      expect(order.some(line => line.includes("issue comment"))).toBe(true);
+      expect(order.some(line => line.includes("--add-label"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
