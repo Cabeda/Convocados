@@ -627,15 +627,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Create placeholder google-services.json
-        working-directory: android-app
-        run: |
-          cat > app/google-services.json << 'EOF'
-          {
-            "project_info": { "project_number": "000000000000", "project_id": "placeholder", "storage_bucket": "placeholder.appspot.com" },
-            "client": [{ "client_info": { "mobilesdk_app_id": "1:000000000000:android:0000000000000000", "android_client_info": { "package_name": "com.cabeda.Convocados" } }, "api_key": [{ "current_key": "placeholder" }] }],
-            "configuration_version": "1"
-          }
-          EOF
+        run: sh scripts/ci/android-placeholders.sh google-services
 
       # Lint compiles nothing, so it is cheap next to the build it sits beside,
       # and it is the only thing that reads the rules `assembleDebug` cannot see.
@@ -685,8 +677,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Configure local.properties
-        working-directory: android-app
-        run: echo "GOOGLE_SERVER_CLIENT_ID=placeholder.apps.googleusercontent.com" > local.properties
+        run: sh scripts/ci/android-placeholders.sh local-properties
 
       # Wear lint had no guardrail at all: `assembleDebug` compiles, it does not
       # lint, so a WrongConstant sat on main for months with nothing reading it.
