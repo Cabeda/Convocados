@@ -13,7 +13,7 @@ describe("owner decisions run outside advisory housekeeping", () => {
     permissions?: Record<string, string>;
     outputs?: Record<string, string>;
     strategy?: { "fail-fast"?: boolean; "max-parallel"?: number; matrix?: { issue?: string } };
-    steps: Array<{ id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> }>;
+    steps: Array<{ id?: string; name?: string; if?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string>; "continue-on-error"?: boolean }>;
   };
   const workflow = () => parse(readFileSync(path.join(root, ".github/workflows/factory-decisions.yml"), "utf8")) as {
     on: { issue_comment: { types?: string[] }; pull_request_target: { types?: string[] }; issues: { types?: string[] }; schedule?: Array<{ cron: string }>; workflow_dispatch: { inputs: { issue: { required: boolean } } } };
@@ -83,6 +83,8 @@ describe("owner decisions run outside advisory housekeeping", () => {
     expect(wakeStep?.run, "wake reads the pending handoff").toBe("node scripts/factory/decisions.ts --pending");
     expect(doc.jobs.wake.steps.find(step => step.run?.includes("decisions.ts --complete"))?.run)
       .toBe("node scripts/factory/decisions.ts --complete");
+    expect(doc.jobs.wake.steps.find(step => step.run?.includes("decisions.ts --complete"))?.["continue-on-error"],
+      "complete step must not swallow a failed label delete").not.toBe(true);
     // Mutating jobs run under their minted App token, not github.token, and
     // must request the write permissions those mutations need. Read-only
     // steps use github.token.

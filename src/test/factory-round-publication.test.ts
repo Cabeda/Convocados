@@ -1205,6 +1205,7 @@ exit 0
       const equal = execute("factory/7-fix", "0", true);
       expect(equal.result.status, equal.result.stderr).toBe(0);
       expect(equal.calls).not.toContain("git push origin");
+      expect(equal.calls).toContain("git rev-list --count origin/factory/7-fix..factory/7-fix");
       const noBundle = execute("factory/7-fix", "1", false);
       expect(noBundle.result.status, noBundle.result.stderr).toBe(0);
       expect(noBundle.calls).not.toContain("git push origin");
@@ -1232,7 +1233,10 @@ exit 0
 printf '%s\\n' "git $*" >> "$CALLS"
 case "$1" in
   fetch) exit 0 ;;
-  rev-list) echo "$AHEAD_COUNT" ;;
+  rev-list)
+    if [ "$2" = "--count" ] && [ "$3" = "origin/$BRANCH..$BRANCH" ]; then echo "$AHEAD_COUNT";
+    elif [ "$3" = "$BRANCH..origin/$BRANCH" ]; then echo "9";
+    else echo "unexpected rev-list args: $*" >&2; exit 1; fi ;;
   push) exit 0 ;;
   *) exit 0 ;;
 esac
