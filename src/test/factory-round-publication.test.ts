@@ -21,7 +21,7 @@ beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), "factory-round-publicat
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function checkout() {
   mkdirSync(path.join(dir, "cache")); mkdirSync(path.join(dir, ".factory-runtime/scripts/factory"), { recursive: true });
-  for (const file of ["scripts/factory/round-publication.ts", "scripts/factory/sync-round-branch.sh", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(path.join(root, ".factory-runtime", file), path.join(dir, ".factory-runtime", file));
+  for (const file of ["scripts/factory/round-publication.ts", "scripts/factory/sync-round-branch.sh", "scripts/factory/trusted-handoff.ts", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(path.join(root, ".factory-runtime", file), path.join(dir, ".factory-runtime", file));
   writeFileSync(path.join(dir, "cache/types.d.ts"), "base\n"); writeFileSync(path.join(dir, "app.ts"), "base\n");
   writeFileSync(path.join(dir, ".gitignore"), ".factory-handoff/\n");
   git("init", "-q", "-b", "main"); git("add", "."); commit("base");
@@ -75,6 +75,94 @@ describe("repair publication follows validated work", () => {
   it("does not mark a round whose credential-free Gate failed", () => {
     checkout(); packageRound("success", "success", "failure");
     expect(() => readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toThrow();
+  });
+  it("removes pre-existing validated and bundle control files before packaging", () => {
+    checkout();
+    writeFileSync(path.join(dir, ".factory-handoff/validated"), "validated\n");
+    writeFileSync(path.join(dir, ".factory-handoff/round.bundle"), "planted\n");
+    packageRound("success", "failure");
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toThrow();
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/round.bundle"), "utf8")).toThrow();
+    writeFileSync(path.join(dir, ".factory-handoff/validated"), "validated\n");
+    writeFileSync(path.join(dir, ".factory-handoff/round.bundle"), "planted\n");
+    packageRound("success", "success", "failure");
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toThrow();
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/round.bundle"), "utf8")).toThrow();
+  });
+  it("clears a planted bundle even when the round made no commits", () => {
+    checkout();
+    writeFileSync(path.join(dir, ".factory-handoff/round.bundle"), "planted\n");
+    packageRound();
+    expect(readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toBe("validated\n");
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/round.bundle"), "utf8")).toThrow();
+  });
+  it("refuses to bundle a round that touches owner-protected paths", () => {
+    checkout();
+    mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+    writeFileSync(path.join(dir, ".github/workflows/evil.yml"), "name: evil\n");
+    git("add", ".github/workflows/evil.yml"); commit("evil workflow");
+    expect(() => packageRound()).toThrow();
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/round.bundle"), "utf8")).toThrow();
+  });
+  it.each(["workflow", "symlink"])("push job refuses a round that adds a protected %s", kind => {
+    const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
+    const publishRun = String(workflow.jobs.push.steps.find((s: { id?: string }) => s.id === "publish")?.run ?? "");
+    const temp = mkdtempSync(path.join(tmpdir(), "factory-push-guard-"));
+    const repo = path.join(temp, "repo");
+    const remote = path.join(temp, "origin.git");
+    try {
+      mkdirSync(repo);
+      const runGit = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: env(), encoding: "utf8" }).trim();
+      runGit(temp, "init", "--bare", "origin.git");
+      runGit(repo, "init", "--initial-branch=main");
+      runGit(repo, "config", "user.name", "Fixture");
+      runGit(repo, "config", "user.email", "fixture@example.test");
+      writeFileSync(path.join(repo, "README.md"), "base\n");
+      runGit(repo, "add", ".");
+      runGit(repo, "commit", "-m", "base");
+      const base = runGit(repo, "rev-parse", "HEAD");
+      runGit(repo, "update-ref", "refs/remotes/origin/main", base);
+      runGit(repo, "remote", "add", "origin", remote);
+      runGit(repo, "push", "origin", "main");
+      runGit(repo, "switch", "-qc", "factory/7-fix");
+      if (kind === "workflow") {
+        mkdirSync(path.join(repo, ".github/workflows"), { recursive: true });
+        writeFileSync(path.join(repo, ".github/workflows/evil.yml"), "name: evil\n");
+        runGit(repo, "add", ".github/workflows/evil.yml");
+      } else {
+        symlinkSync("/etc/passwd", path.join(repo, "evil-link"));
+        runGit(repo, "add", "evil-link");
+      }
+      runGit(repo, "commit", "-m", "protected change");
+      runGit(repo, "update-ref", "refs/remotes/origin/factory/7-fix", base);
+      mkdirSync(path.join(repo, ".factory-handoff"));
+      runGit(repo, "bundle", "create", path.join(repo, ".factory-handoff/round.bundle"), "refs/heads/factory/7-fix");
+      runGit(repo, "switch", "main");
+      writeFileSync(path.join(repo, ".factory-handoff/reply.md"), "reply\n");
+      writeFileSync(path.join(repo, ".factory-handoff/validated"), "validated\n");
+      symlinkSync(path.join(root, ".factory-runtime"), path.join(repo, ".factory-runtime"));
+      const bin = path.join(temp, "bin");
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "node"), `#!/bin/sh
+case "$1" in *repair-state.ts) exit 0 ;; esac
+exec ${JSON.stringify(process.execPath)} "$@"
+`, { mode: 0o755 });
+      writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const result = spawnSync("/bin/bash", ["-euc", publishRun], {
+        cwd: repo, encoding: "utf8",
+        env: {
+          ...env(), PATH: `${bin}:${env().PATH}`, PR: "7", BRANCH: "factory/7-fix",
+          HANDOFF_DIR: ".factory-handoff", ROUND_RESULT: "success", REPAIR_STATE: "{}",
+          GH_TOKEN: "fixture", GITHUB_REPOSITORY: "owner/repo", GITHUB_OUTPUT: path.join(temp, "out"),
+          FACTORY_READY_LABEL: "", FACTORY_BLOCKED_LABEL: "", FACTORY_ATTEMPTS_PER_TASK: "",
+        },
+      });
+      expect(result.status, "protected paths are refused before push").not.toBe(0);
+      expect(result.stderr).toContain("Owner publication required");
+      expect(runGit(remote, "for-each-ref")).not.toContain("refs/heads/factory/7-fix");
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
   });
   it.each(["success", "failure", "cancelled", "skipped"])("retains the actual agent outcome %s for trusted block reporting", outcome => {
     checkout(); packageRound(outcome);
@@ -1156,13 +1244,14 @@ if (args[0] === "pr" && args[1] === "view") {
         const gateStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "gate");
         expect(gateStep?.if, "the Gate runs after validation without a guard").toBeUndefined();
         expect(gateStep?.env, "the Gate never receives credentials").toBeUndefined();
-        expect(String(gateStep?.run ?? "")).toContain("bash scripts/factory/gate.sh --base main");
+        expect(String(gateStep?.run ?? "")).toContain('bash "$RUNNER_TEMP/factory-gate.sh" --base main');
+        expect(String(gateStep?.run ?? "")).not.toContain("bash scripts/factory/gate.sh");
         const gateRun = spawnSync("/bin/bash", ["-euc", String(gateStep?.run ?? "")], {
           cwd: failDir, encoding: "utf8",
-          env: { ...env(), PATH: `${path.join(failDir, "bin")}:${env().PATH}` },
+          env: { ...env(), RUNNER_TEMP: failDir, PATH: `${path.join(failDir, "bin")}:${env().PATH}` },
         });
         expect(gateRun.status, gateRun.stderr).toBe(0);
-        expect(readFileSync(gateLog, "utf8")).toContain("scripts/factory/gate.sh --base main");
+        expect(readFileSync(gateLog, "utf8")).toContain("factory-gate.sh --base main");
       } finally {
         rmSync(failDir, { recursive: true, force: true });
       }
@@ -1327,6 +1416,20 @@ if (process.env.FAIL_GH) process.exit(1);
     expect(packageStep.run, "package runs the trusted runtime copy").toContain("node .factory-runtime/scripts/factory/round-publication.ts clean-generated");
     expect(packageStep.run).toContain("bash .factory-runtime/scripts/factory/sync-round-branch.sh");
     expect(packageStep.run).not.toContain("node scripts/factory/");
+    expect(packageStep.run).toContain("rm -f .factory-handoff/validated .factory-handoff/round.bundle");
+    expect(packageStep.run.indexOf("rm -f .factory-handoff/validated")).toBeLessThan(packageStep.run.indexOf("printf 'validated"));
+    expect(packageStep.run).toContain('node .factory-runtime/scripts/factory/trusted-handoff.ts guard "origin/$branch" "$branch" "origin/main"');
+    expect(packageStep.run.indexOf("trusted-handoff.ts guard")).toBeLessThan(packageStep.run.indexOf("git bundle create"));
+    const baseGateStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "base-gate");
+    expect(String(baseGateStep?.run ?? ""), "the Gate is extracted before candidate code is checked out")
+      .toContain('git show "origin/main:scripts/factory/gate.sh" > "$RUNNER_TEMP/factory-gate.sh"');
+    const roundNames = workflow.jobs.round.steps.map((s: { name?: string }) => s.name);
+    expect(roundNames.indexOf("Extract the trusted Gate before checking out the Change"))
+      .toBeLessThan(roundNames.indexOf("Check out the Change"));
+    const pushRun = String(workflow.jobs.push.steps.find((s: { id?: string }) => s.id === "publish")?.run ?? "");
+    expect(pushRun.indexOf("trusted-handoff.ts guard")).toBeGreaterThan(pushRun.indexOf('git fetch "$HANDOFF_DIR/round.bundle"'));
+    expect(pushRun.indexOf("trusted-handoff.ts guard")).toBeLessThan(pushRun.indexOf('git push origin "$BRANCH"'));
+    expect(pushRun).toContain('trusted-handoff.ts guard "origin/$BRANCH" "$BRANCH" "origin/main"');
     const integrationStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name?.startsWith("Integrate the current base"));
     expect(integrationStep?.if, "only conflicting Changes merge the base").toBe("needs.ledger.outputs.role == 'integrator'");
     expect(String(refundStep?.run ?? ""), "refund comment body has a real newline, not a literal backslash-n").not.toContain("factory:attempt-refund -->\\n");

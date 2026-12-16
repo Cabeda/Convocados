@@ -1602,6 +1602,7 @@ describe("only the events the agent action supports reach a round", () => {
     const run = (loop().jobs?.ledger?.steps ?? []).map((s) => s.run ?? "").join("\n");
     expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR"');
     expect(run).toContain('[ "$KICKED" = "true" ]');
+    expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT=\'\' node scripts/factory/next-fix.ts --reason');
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {
@@ -2038,6 +2039,15 @@ describe("paused mid-job mints no write credentials", () => {
     for (const job of ["triage", "decide"]) {
       expect(load("factory-decisions.yml").jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
         `${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    for (const [file, job] of [
+      ["factory-janitor.yml", "janitor"],
+      ["factory-merge.yml", "merge"],
+      ["factory-automerge.yml", "automerge"],
+      ["factory-sweep.yml", "sweeper"],
+    ] as const) {
+      expect(load(file).jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
+        `${file} ${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
     }
     const daily = load("factory-daily.yml").jobs.publish;
     expect(daily.steps?.find(s => s.id === "app-token")?.if,

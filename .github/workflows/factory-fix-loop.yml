@@ -445,6 +445,12 @@ jobs:
             echo "OPENCODE_CONFIG_CONTENT=$(node scripts/factory/opencode.mjs config)"
             echo "FACTORY_GENERATED_PATHS=$(node --input-type=module -e 'import {loadConfig} from "./scripts/factory/config.mjs"; console.log(JSON.stringify(loadConfig().workspace?.generatedPaths ?? []))')"
           } >> "$GITHUB_ENV"
+      - name: Extract the trusted Gate before checking out the Change
+        id: base-gate
+        run: |
+          # The candidate can rewrite scripts/factory/gate.sh to exit 0; the
+          # Gate that validates must be the base branch's copy, not the PR's.
+          git show "origin/main:scripts/factory/gate.sh" > "$RUNNER_TEMP/factory-gate.sh"
       - name: Check out the Change
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -569,7 +575,7 @@ jobs:
           test -z "$(git diff --name-only --diff-filter=U)"
           android_args=()
           if git diff --quiet origin/main -- android-app/; then android_args+=(--skip-android); fi
-          bash scripts/factory/gate.sh --base main "${android_args[@]}"
+          bash "$RUNNER_TEMP/factory-gate.sh" --base main "${android_args[@]}"
 
       - name: Package the round
         if: always()
@@ -577,6 +583,7 @@ jobs:
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
         run: |
           set -euo pipefail
+          rm -f .factory-handoff/validated .factory-handoff/round.bundle
           mkdir -p .factory-handoff
           printf '%s\n' "$AGENT_OUTCOME" > .factory-handoff/agent-outcome
           branch="${{ needs.ledger.outputs.branch }}"
@@ -610,6 +617,7 @@ jobs:
           # `refs/heads/$branch` fails with "couldn't find remote ref" — the
           # round is lost after its Attempt was already spent. Reproduced
           # 2026-11-27 on PR #1815's round (run 46033882168, push job).
+          node .factory-runtime/scripts/factory/trusted-handoff.ts guard "origin/$branch" "$branch" "origin/main"
           git bundle create .factory-handoff/round.bundle \
             "refs/heads/$branch" --not "refs/remotes/origin/$branch"
 
@@ -917,6 +925,9 @@ jobs:
           if [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/round.bundle" ]; then
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
+            # A round may not publish workflows, the runtime pin, links or
+            # submodule entries; refuse before the write token touches the remote.
+            node .factory-runtime/scripts/factory/trusted-handoff.ts guard "origin/$BRANCH" "$BRANCH" "origin/main"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then
               gh auth setup-git
               git push origin "$BRANCH"

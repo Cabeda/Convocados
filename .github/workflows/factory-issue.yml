@@ -500,6 +500,7 @@ jobs:
       # The tag decides which code runs; the variable decides which revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
+        id: verify
         env:
           FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
         run: |
@@ -543,7 +544,9 @@ jobs:
         # Runs even when the refund step failed: refunding the reservation and
         # freeing the lease are independent bookkeeping, and a failed DELETE or
         # missing marker must not leave the Issue leased until the TTL.
-        if: always()
+        # Still fenced on the pin verify: a mismatched runtime must not stamp
+        # any marker, including a release.
+        if: always() && steps.verify.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}

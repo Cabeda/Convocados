@@ -280,8 +280,11 @@ if (args.includes("--paginate")) {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+    const verifyStep = (refund?.steps ?? []).find((s) => s.name === "Verify the materialized runtime matches the stamped pin" && s.id === "verify");
+    expect(verifyStep?.id, "verify exposes its outcome to fence the release").toBe("verify");
     const releaseStep = (refund?.steps ?? []).find((s) => s.name === "Release the lease this run took without working");
-    expect(releaseStep?.if, "release still runs after the refund step fails").toBe("always()");
+    expect(releaseStep?.if, "release runs after refund failures but never after a failed pin verify")
+      .toBe("always() && steps.verify.outcome == 'success'");
     expect(releaseStep?.env, "release carries auth and the lease/admission inputs").toEqual({
       GH_TOKEN: "${{ github.token }}",
       ISSUE: "${{ github.event.issue.number || inputs.issue }}",
@@ -317,6 +320,9 @@ if (process.argv.slice(2).some(arg => arg.endsWith("admission.ts"))) {
   fs.writeFileSync(process.env.RELEASED, "released\\n");
 }
 `, { mode: 0o755 });
+      writeFileSync(path.join(bin, "git"), `#!/bin/sh
+echo ${"a".repeat(40)}
+`, { mode: 0o755 });
       const runStep = (run: string) => spawnSync("/bin/bash", ["-euc", run], {
         cwd: jobDir, encoding: "utf8",
         env: {
@@ -325,6 +331,10 @@ if (process.argv.slice(2).some(arg => arg.endsWith("admission.ts"))) {
           RUN_ID: "99", RUN_ATTEMPT: "1", RUNNER_TEMP: jobDir,
         },
       });
+      const releaseExpression = String(releaseStep?.if ?? "").replace(/\s+/g, " ").trim();
+      const releaseRunsAfter = (verifyOutcome: string) =>
+        releaseExpression.includes("always()") &&
+        (!releaseExpression.includes("steps.verify.outcome == 'success'") || verifyOutcome === "success");
       for (const [name, flags] of [
         ["injected DELETE failure", { FAIL_DELETE: "1" }],
         ["zero marker match", { NO_MATCH: "1" }],
@@ -342,13 +352,32 @@ if (process.argv.slice(2).some(arg => arg.endsWith("admission.ts"))) {
         });
         expect(refundRun.status, `${name}: refund fails before release`).not.toBe(0);
         // GitHub's implicit success() skips the release when its predecessor
-        // failed; only an explicit always() keeps the release reachable.
-        const runsOnFailure = String(releaseStep?.if ?? "").includes("always()");
-        expect(runsOnFailure, `${name}: release condition survives failure`).toBe(true);
+        // failed; only an explicit always() ANDed with the verify outcome keeps
+        // the release reachable here without outrunning a pin mismatch.
+        expect(releaseRunsAfter("success"), `${name}: release condition survives refund failure`).toBe(true);
         const releaseRun = runStep(String(releaseStep?.run ?? ""));
         expect(releaseRun.status, releaseRun.stderr).toBe(0);
         expect(readFileSync(released, "utf8"), `${name}: lease released`).toBe("released\n");
       }
+
+      // Composed sequence: a failed pin verify must not stamp a release marker.
+      rmSync(released, { force: true });
+      writeFileSync(log, "");
+      const verifyRun = spawnSync("/bin/bash", ["-euc", String(verifyStep?.run ?? "")], {
+        cwd: jobDir, encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: log, RELEASED: released,
+          FACTORY_RUNTIME_SHA: "b".repeat(40),
+        },
+      });
+      expect(verifyRun.status, "mismatched runtime pin fails verify").not.toBe(0);
+      // Refund has no if: its implicit success() skips on a failed verify. The
+      // release's always() is ANDed with verify success, so it skips too.
+      expect(refundStep?.if).toBeUndefined();
+      expect(releaseRunsAfter(verifyRun.status === 0 ? "success" : "failure"),
+        "a failed verify never releases the lease").toBe(false);
+      expect(() => readFileSync(released)).toThrow();
+      expect(readFileSync(log, "utf8")).toBe("");
     } finally {
       rmSync(jobDir, { recursive: true, force: true });
     }

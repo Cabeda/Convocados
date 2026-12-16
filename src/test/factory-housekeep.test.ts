@@ -226,6 +226,11 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
 
       const behind = run(0, { MERGE_STATE: "BEHIND", REVIEW_DECISION: "APPROVED" });
       expect(behind).toContain("update-branch");
+      const behindHeld = run(0, {
+        MERGE_STATE: "BEHIND", REVIEW_DECISION: "APPROVED",
+        LABELS_JSON: JSON.stringify([{ name: "needs-human" }]),
+      });
+      expect(behindHeld, "an owner-held Change is never auto-updated").not.toContain("update-branch");
 
       const dry = run(5, { REFS_JSON: refs, ALL_PRS: merged }, ["--dry-run"]);
       expect(dry).toContain("would run:");

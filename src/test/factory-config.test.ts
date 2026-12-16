@@ -506,11 +506,12 @@ describe("repair integration workflow", () => {
       writeFileSync(join(root, "bin/bash"), '#!/bin/sh\nprintf "%s " "$@"\n', { mode: 0o700 });
       const run = (script: string) => execFileSync("/bin/bash", ["-e", "-c", script], { cwd: root, env: { ...process.env,
         REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head: "a".repeat(40) }),
+        RUNNER_TEMP: root,
         PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8", stdio: "pipe" });
       if (status === "blocked") expect(() => run(validationScript)).toThrow();
       else {
         expect(run(validationScript)).toBe("");
-        expect(run(gateScript)).toBe(`scripts/factory/gate.sh --base main ${android ? "" : "--skip-android "}`);
+        expect(run(gateScript)).toBe(`${join(root, "factory-gate.sh")} --base main ${android ? "" : "--skip-android "}`);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -519,8 +520,10 @@ describe("repair integration workflow", () => {
     const { parse } = await import("yaml");
     const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
     expect(jobs.round.steps.find((step: { uses?: string }) => step.uses === "actions/checkout@v7").with["fetch-depth"]).toBe(0);
-    expect(jobs.round.steps.find((step: { id?: string }) => step.id === "gate").run).toContain("gate.sh --base main");
+    expect(jobs.round.steps.find((step: { id?: string }) => step.id === "gate").run).toContain('bash "$RUNNER_TEMP/factory-gate.sh" --base main');
     expect(jobs.round.steps.find((step: { id?: string }) => step.id === "gate").env).toBeUndefined();
+    expect(jobs.round.steps.find((step: { name?: string }) => step.name === "Extract the trusted Gate before checking out the Change").run)
+      .toContain('git show "origin/main:scripts/factory/gate.sh" > "$RUNNER_TEMP/factory-gate.sh"');
     expect(jobs.push.steps.find((step: { name?: string }) => step.name === "Push the round and post its reply").run).toContain('[ "$ROUND_RESULT" != "success" ]');
   });
 });

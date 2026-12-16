@@ -60,7 +60,12 @@ else process.exit(71);
     const root = mkdtempSync(join(tmpdir(), "repair-reason-"));
     try {
       mkdirSync(join(root, "bin"));
-      writeFileSync(join(root, "bin/node"), '#!/bin/sh\nprintf "%s\\n" "$REASON"\n', { mode: 0o700 });
+      writeFileSync(join(root, "bin/node"), `#!/bin/sh
+[ "$1" = "scripts/factory/next-fix.ts" ] || exit 72
+[ "$2" = "--reason" ] || exit 73
+[ -z "\${GITHUB_OUTPUT:-}" ] || exit 74
+printf "%s\\n" "$REASON"
+`, { mode: 0o700 });
       writeFileSync(join(root, "bin/gh"), '#!/bin/sh\ncase "$*" in *headRefName*) echo factory/77-repair;; *mergeable*) echo MERGEABLE;; *) exit 71;; esac\n', { mode: 0o700 });
       const step = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "resolve");
       const result = spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { ...process.env,
