@@ -430,7 +430,7 @@ jobs:
           fi
       - name: Answer the findings
         id: agent
-        if: vars.FACTORY_PAUSED != 'true'
+        if: vars.FACTORY_PAUSED != 'true' && steps.record.outcome == 'success'
         timeout-minutes: 45
         continue-on-error: true
         env:

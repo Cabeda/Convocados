@@ -1001,11 +1001,14 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         const runtime = join(dir, ".factory-runtime");
         mkdirSync(runtime, { recursive: true });
         const { execFileSync: runGit, spawnSync: runShell2 } = await import("node:child_process");
-        runGit("git", ["init", "-q", "-b", "main", runtime]);
-        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
-        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
+        // A pre-push hook exports GIT_DIR; without scrubbing, fixture commits
+        // land on the caller's branch instead of the fixture repo.
+        const scrubbedGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+        runGit("git", ["init", "-q", "-b", "main", runtime], { cwd: runtime, env: scrubbedGitEnv });
+        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime, env: scrubbedGitEnv });
+        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { cwd: runtime, encoding: "utf8", env: scrubbedGitEnv }).toString().trim();
         const runDeliverPin = (pin: string) => runShell2("bash", ["-euc", verifyRun], {
-          cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
+          cwd: dir, encoding: "utf8", env: { ...scrubbedGitEnv, FACTORY_RUNTIME_SHA: pin },
         });
         expect(runDeliverPin("").status, "deliver verify unset pin fails closed").not.toBe(0);
         expect(runDeliverPin("b".repeat(40)).status, "deliver verify mismatch fails closed").not.toBe(0);
@@ -1059,11 +1062,12 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         );
         expect(verifyRun).toContain("exit 1");
         const { execFileSync: runGit, spawnSync: runShell } = await import("node:child_process");
-        runGit("git", ["init", "-q", "-b", "main", runtime]);
-        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
-        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
+        const scrubbedGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+        runGit("git", ["init", "-q", "-b", "main", runtime], { cwd: runtime, env: scrubbedGitEnv });
+        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime, env: scrubbedGitEnv });
+        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { cwd: runtime, encoding: "utf8", env: scrubbedGitEnv }).toString().trim();
         const runWithPin = (pin: string) => runShell("bash", ["-euc", verifyRun], {
-          cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
+          cwd: dir, encoding: "utf8", env: { ...scrubbedGitEnv, FACTORY_RUNTIME_SHA: pin },
         });
         expect(runWithPin("").status, "unset pin fails closed").not.toBe(0);
         expect(runWithPin("b".repeat(40)).status, "mismatched pin fails closed").not.toBe(0);

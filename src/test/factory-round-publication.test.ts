@@ -1085,7 +1085,28 @@ if (args[0] === "pr" && args[1] === "view") {
     const budgetStep = workflow.jobs.ledger.steps.find((s: { id?: string }) => s.id === "budget");
     expect(squeeze(budgetStep.if)).toBe("vars.FACTORY_PAUSED != 'true' && steps.resolve.outputs.pr != ''");
     const agentStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "agent");
-    expect(agentStep?.if).toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(agentStep?.if).toBe("vars.FACTORY_PAUSED != 'true' && steps.record.outcome == 'success'");
+    const refundMint = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "refund-token");
+    expect(squeeze(refundMint?.if)).toBe(squeeze(refundStep?.if));
+    // Composed pause/record sequence: the agent never runs an unrecorded
+    // round, and a refund only ever cancels a spend that was recorded.
+    const runsStep = (condition: unknown, ctx: { paused: string; record: string; agent: string }) =>
+      squeeze(condition).split(" && ").every(part => {
+        const match = part.match(/^(vars\.FACTORY_PAUSED|steps\.(record|agent)\.outcome)\s*(==|!=)\s*'([^']*)'$/);
+        expect(match, `simple conjunct: ${part}`).toBeTruthy();
+        const actual = match![1] === "vars.FACTORY_PAUSED" ? ctx.paused
+          : match![2] === "record" ? ctx.record : ctx.agent;
+        return match![3] === "==" ? actual === match![4] : actual !== match![4];
+      });
+    expect(runsStep(agentStep?.if, { paused: "false", record: "skipped", agent: "skipped" }),
+      "record skipped (pause flipped during record, then back) ⇒ no agent run").toBe(false);
+    expect(runsStep(refundStep?.if, { paused: "false", record: "skipped", agent: "skipped" })).toBe(false);
+    expect(runsStep(refundStep?.if, { paused: "true", record: "skipped", agent: "skipped" }),
+      "no recorded spend ⇒ no refund").toBe(false);
+    expect(runsStep(agentStep?.if, { paused: "false", record: "success", agent: "skipped" }),
+      "recorded and unpaused ⇒ agent runs").toBe(true);
+    expect(runsStep(refundStep?.if, { paused: "true", record: "success", agent: "skipped" }),
+      "recorded spend paused out ⇒ exactly the refund step runs").toBe(true);
     const publish = push.steps.find((step: { id?: string }) => step.id === "publish");
     expect(publish.if, "publish step re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
     expect(publish.env).toEqual({
