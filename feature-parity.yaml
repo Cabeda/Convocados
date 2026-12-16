@@ -31,6 +31,8 @@ home:
   wearos: false
   capabilities:
     up-next: { web: true, android: true, wearos: false }
+    # #2382: viewer's RP/Tier, Crew Place and RP to next Tier in the next game's Season, above Up next.
+    stake-card: { web: true, android: true, wearos: false }
     discover-strip: { web: true, android: true, wearos: false }
     needs-you: { web: true, android: true, wearos: false }
     add-games-prompt: { web: true, android: true, wearos: false }

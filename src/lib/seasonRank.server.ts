@@ -23,8 +23,10 @@ import {
   maxSeasonPoints,
   scaledTierEdges,
   tierOf,
+  tierProgress,
   TIER_NAMES,
 } from "./seasonRank";
+import { viewerNameOnRoster } from "./viewerIdentity.server";
 
 /**
  * Written into every snapshot frozen under the Season-points rule. Bumped when
@@ -383,6 +385,78 @@ export async function getViewerRankStanding(
     gamesThisSeason: me.played,
     edges: table.edges,
     crew: viewerCrewStanding(table, membership?.crewId ?? null, game.dateTime),
+  };
+}
+
+/**
+ * The viewer's stake for the Home card (#2382): their current RP and Tier in
+ * the active Season covering `at` (the next Game's day), how far they are from
+ * the next Tier, and their Crew's Place — so opening Home already feels like
+ * a competition instead of only a countdown. Read-only and optional: null
+ * whenever there is nothing honest to show (no active Season covering that
+ * day, Rank disabled, or the viewer is not in the table), so callers hide the
+ * card rather than guess. The viewer is resolved from their linked roster
+ * rows on this Event, never from a client-supplied name.
+ */
+export interface HomeStake {
+  eventId: string;
+  seasonId: string;
+  seasonName: string;
+  /** The viewer's RP in this Season. */
+  rp: number;
+  tierName: string;
+  /** Null at the top Tier. */
+  nextTierName: string | null;
+  /** RP left to the next Tier; null at the top Tier. */
+  toNextRp: number | null;
+  /** The viewer's Crew Place; null with no Crew, or a Crew with no represented round yet. */
+  crew: { name: string; place: number; placeCount: number } | null;
+}
+
+export async function getHomeStake(
+  eventId: string,
+  at: Date,
+  user: { id: string; name?: string | null },
+): Promise<HomeStake | null> {
+  const found = await prisma.season.findFirst({
+    where: seasonCoveringDayWhere(eventId, at, "active"),
+    orderBy: { registrationOpensAt: "desc" },
+    select: { id: true },
+  });
+  if (!found) return null;
+
+  const table = await computeSeasonTable(eventId, found.id);
+  if (!table || !table.enabled) return null;
+  const { season } = table;
+
+  const viewerName = await viewerNameOnRoster(
+    eventId,
+    user,
+    table.standings.players.map((p) => p.name),
+  );
+  if (!viewerName) return null;
+
+  const me = table.standings.players.find((p) => p.name === viewerName);
+  if (!me) return null;
+
+  const tier = tierOf(me.points, table.edges);
+  const progress = tierProgress(me.points, tier, table.edges);
+  const membership = season.memberships.find((m) => m.eventPlayer.name === viewerName);
+  const crewStanding = membership?.crewId
+    ? table.standings.crews.find((c) => c.crewId === membership.crewId) ?? null
+    : null;
+
+  return {
+    eventId,
+    seasonId: season.id,
+    seasonName: season.name,
+    rp: me.points,
+    tierName: TIER_NAMES[tier],
+    nextTierName: progress.nextTier !== null ? (TIER_NAMES[progress.nextTier] ?? null) : null,
+    toNextRp: progress.toNext,
+    crew: crewStanding
+      ? { name: crewStanding.name, place: crewStanding.rank, placeCount: table.standings.crews.length }
+      : null,
   };
 }
 

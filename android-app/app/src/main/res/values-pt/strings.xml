@@ -397,6 +397,7 @@
     <string name="progress_form_wins">%1$d dos últimos %2$d vencidos</string>
     <string name="next_up">A seguir</string>
     <string name="milestone_tier">Faltam %1$d RP para %2$s</string>
+    <string name="home_stake_crew_place">%1$s · #%2$d de %3$d</string>
     <string name="milestone_games50">Faltam %1$d — 50 jogos na carreira</string>
     <string name="milestone_mvp5">Faltam %1$d — cinco prémios MVP</string>
     <string name="milestone_goals5">Faltam %1$d — %2$d golos na carreira</string>

@@ -5,6 +5,8 @@ import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventSummary
 import dev.convocados.data.api.HomeAction
 import dev.convocados.data.api.HomeResponse
+import dev.convocados.data.api.HomeStake
+import dev.convocados.data.api.HomeStakeCrew
 import dev.convocados.data.api.ProfileEvent
 import dev.convocados.data.api.UpNextGame
 import dev.convocados.data.api.UserProfile
@@ -143,6 +145,33 @@ class GamesViewModelTest {
         advanceUntilIdle()
 
         assertEquals("pay_share", viewModel.home.value?.actions?.first()?.type)
+    }
+
+    @Test
+    fun `home exposes the stake from the feed (#2382)`() = runTest {
+        coEvery { repository.getEventsByType(any()) } returns flowOf(emptyList())
+        coEvery { api.fetchHome() } returns HomeResponse(
+            stake = HomeStake(
+                eventId = "ev-1",
+                seasonId = "s1",
+                seasonName = "Spring",
+                rp = 6,
+                tierName = "Gold",
+                nextTierName = "Platinum",
+                toNextRp = 2,
+                crew = HomeStakeCrew(name = "Reds", place = 1, placeCount = 3),
+            ),
+        )
+
+        val viewModel = GamesViewModel(repository, api, tokenStore, settingsStore)
+        advanceUntilIdle()
+
+        val stake = viewModel.home.value?.stake
+        assertEquals("ev-1", stake?.eventId)
+        assertEquals(6, stake?.rp)
+        assertEquals("Gold", stake?.tierName)
+        assertEquals(2, stake?.toNextRp)
+        assertEquals(1, stake?.crew?.place)
     }
 
         @Test

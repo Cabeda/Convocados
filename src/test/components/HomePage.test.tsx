@@ -334,6 +334,52 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     expect(inviteLink).toHaveAttribute("href", "/events/evt-play-1");
   });
 
+  it("renders the stake card with RP, Tier, RP to next Tier and Crew Place (#2382)", async () => {
+    buildFetch({
+      ...homePayload,
+      stake: {
+        eventId: "evt-play-1", seasonId: "season-1", seasonName: "Spring",
+        rp: 6, tierName: "Gold", nextTierName: "Platinum", toNextRp: 2,
+        crew: { name: "Reds", place: 1, placeCount: 3 },
+      },
+    });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText(/What's at stake/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Spring/)).toBeInTheDocument();
+    expect(screen.getByText(/6 RP/)).toBeInTheDocument();
+    expect(screen.getByText("Gold")).toBeInTheDocument();
+    expect(screen.getByText("2 RP to Platinum")).toBeInTheDocument();
+    expect(screen.getByText("Reds · #1 of 3")).toBeInTheDocument();
+    expect(screen.getByText(/6 RP/).closest("a")).toHaveAttribute("href", "/events/evt-play-1");
+  });
+
+  it("shows the top Tier with no next Tier and no Crew line when uncrewed (#2382)", async () => {
+    buildFetch({
+      ...homePayload,
+      stake: {
+        eventId: "evt-play-1", seasonId: "season-1", seasonName: "Spring",
+        rp: 15, tierName: "Master", nextTierName: null, toNextRp: null, crew: null,
+      },
+    });
+    renderWithTheme(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText("Top tier")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Master")).toBeInTheDocument();
+    expect(screen.queryByText(/of 3/)).not.toBeInTheDocument();
+  });
+
+  it("hides the stake card when the feed carries no stake (#2382)", async () => {
+    buildFetch();
+    renderWithTheme(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText("Up next")).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/What's at stake/)).not.toBeInTheDocument();
+  });
+
   it("falls back to a create CTA when there is nothing to show", async () => {    buildFetch({ upNext: [], discover: [] });
     renderWithTheme(<HomePage />);
     await waitFor(() => {

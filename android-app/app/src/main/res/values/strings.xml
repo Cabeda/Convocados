@@ -443,6 +443,7 @@
     <string name="progress_form_wins">%1$d of last %2$d won</string>
     <string name="next_up">Next up</string>
     <string name="milestone_tier">%1$d RP to %2$s</string>
+    <string name="home_stake_crew_place">%1$s · #%2$d of %3$d</string>
     <string name="milestone_games50">%1$d to go — 50 career games</string>
     <string name="milestone_mvp5">%1$d to go — five MVP awards</string>
     <string name="milestone_goals5">%1$d to go — %2$d career goals</string>

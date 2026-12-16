@@ -86,7 +86,20 @@ interface HomeAction {
   currency?: string;
 }
 
+/** The viewer's stake in their next game's Season (#2382), from GET /api/me/home. */
+export interface HomeStakeData {
+  eventId: string;
+  seasonId: string;
+  seasonName: string;
+  rp: number;
+  tierName: string;
+  nextTierName: string | null;
+  toNextRp: number | null;
+  crew: { name: string; place: number; placeCount: number } | null;
+}
+
 interface HomeData {
+  stake?: HomeStakeData | null;
   upNext: UpNextGame[];
   discover: DiscoverGame[];
   actions?: HomeAction[];
@@ -231,6 +244,50 @@ function UpNextCard({ game, locale, t }: { game: UpNextGame; locale: Locale; t: 
           </Box>
           <Chip label={t(sportPreset.labelKey as Parameters<typeof t>[0])} size="small" variant="outlined" color="primary" />
         </Stack>
+      </Stack>
+    </Paper>
+  );
+}
+
+/**
+ * The stake card (#2382): the viewer's RP and Tier in their next game's
+ * Season, their Crew's Place, and how far they are from the next Tier — so
+ * opening Home already feels like a competition. Links to the event, whose
+ * Season page carries the full table.
+ */
+export function StakeCard({ stake, t }: { stake: HomeStakeData; t: TFunction }) {
+  return (
+    <Paper
+      elevation={2}
+      component="a"
+      href={`/events/${stake.eventId}`}
+      sx={{
+        display: "block", p: 2, borderRadius: 3, textDecoration: "none", color: "inherit",
+        borderLeft: 4, borderColor: "warning.main",
+        transition: "transform 0.15s, box-shadow 0.15s",
+        "&:hover": { transform: "translateY(-2px)", boxShadow: 6 },
+      }}
+    >
+      <Stack spacing={0.75}>
+        <Typography variant="caption" fontWeight={700} color="text.secondary">
+          {t("stakesPreviewTitle")} · {stake.seasonName}
+        </Typography>
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Typography variant="h5" fontWeight={800} sx={{ fontVariantNumeric: "tabular-nums" }}>
+            {stake.rp} RP
+          </Typography>
+          <Chip label={stake.tierName} size="small" sx={{ fontWeight: 800, bgcolor: "warning.light", color: "warning.contrastText" }} />
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {stake.nextTierName && stake.toNextRp !== null
+            ? t("seasonRankToNext", { n: stake.toNextRp, tier: stake.nextTierName })
+            : t("seasonRankTopTier")}
+        </Typography>
+        {stake.crew && (
+          <Typography variant="body2" fontWeight={600}>
+            {t("homeStakeCrewPlace", { crew: stake.crew.name, place: stake.crew.place, total: stake.crew.placeCount })}
+          </Typography>
+        )}
       </Stack>
     </Paper>
   );
@@ -461,6 +518,7 @@ export default function HomePage() {
     );
   }
 
+  const stake = home?.stake ?? null;
   const upNext = home?.upNext ?? [];
   const discover = home?.discover ?? [];
   const actions = home?.actions ?? [];
@@ -469,7 +527,7 @@ export default function HomePage() {
   const allArchived = [...(games?.archivedOwned ?? []), ...(games?.archivedAdmin ?? [])];
   const hasActive = !!games && (games.owned.length > 0 || games.admin.length > 0 || games.followed.length > 0);
   const nothingToShow = !homeLoading && upNext.length === 0 && discover.length === 0
-    && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0;
+    && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0 && !stake;
 
   return (
     <ThemeModeProvider>
@@ -517,6 +575,9 @@ export default function HomePage() {
               </Paper>
             ) : (
               <>
+                {/* Stake — the viewer's RP/Tier and Crew Place in the next game's Season (#2382) */}
+                {stake && <StakeCard stake={stake} t={t} />}
+
                 {/* Up next — games the user plays or organizes */}
                 <Box>
                   <Typography variant="h6" fontWeight={600} gutterBottom>

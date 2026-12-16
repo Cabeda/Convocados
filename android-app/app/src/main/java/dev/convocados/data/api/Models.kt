@@ -375,9 +375,32 @@ data class HomeAction(
     val currency: String? = null,
 )
 
+/** The viewer's Crew Place within their next game's Season (#2382). */
+@Serializable
+data class HomeStakeCrew(
+    val name: String,
+    val place: Int,
+    val placeCount: Int,
+)
+
+/** #2382: the viewer's stake — RP/Tier, distance to the next Tier and Crew Place — in their next game's Season. Null when there is no active Season stake to show. */
+@Serializable
+data class HomeStake(
+    val eventId: String,
+    val seasonId: String = "",
+    val seasonName: String = "",
+    val rp: Int = 0,
+    val tierName: String = "",
+    val nextTierName: String? = null,
+    val toNextRp: Int? = null,
+    val crew: HomeStakeCrew? = null,
+)
+
 /** ADR 0041: signed-in Home feed — next games + a glimpse of discoverable games. */
 @Serializable
 data class HomeResponse(
+    /** The viewer's Season stake (#2382); absent on older servers. */
+    val stake: HomeStake? = null,
     val upNext: List<UpNextGame> = emptyList(),
     val discover: List<PublicEvent> = emptyList(),
     val actions: List<HomeAction> = emptyList(),

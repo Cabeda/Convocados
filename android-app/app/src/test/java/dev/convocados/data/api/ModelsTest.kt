@@ -186,6 +186,35 @@ class ModelsTest {
     }
 
     @Test
+    fun `decodes the home stake with RP tier crew place (#2382)`() {
+        val home = json.decodeFromString<HomeResponse>(
+            """
+            {"upNext":[],"discover":[],
+             "stake":{"eventId":"ev-1","seasonId":"s1","seasonName":"Spring","rp":6,
+                      "tierName":"Gold","nextTierName":"Platinum","toNextRp":2,
+                      "crew":{"name":"Reds","place":1,"placeCount":3}}}
+            """.trimIndent()
+        )
+        val stake = home.stake!!
+        assertEquals("ev-1", stake.eventId)
+        assertEquals("s1", stake.seasonId)
+        assertEquals("Spring", stake.seasonName)
+        assertEquals(6, stake.rp)
+        assertEquals("Gold", stake.tierName)
+        assertEquals("Platinum", stake.nextTierName)
+        assertEquals(2, stake.toNextRp)
+        assertEquals("Reds", stake.crew!!.name)
+        assertEquals(1, stake.crew!!.place)
+        assertEquals(3, stake.crew!!.placeCount)
+    }
+
+    @Test
+    fun `defaults the home stake to null when absent (older server) (#2382)`() {
+        val home = json.decodeFromString<HomeResponse>("""{"upNext":[]}""")
+        assertNull(home.stake)
+    }
+
+    @Test
     fun `defaults rankStanding viewerPaymentSettled and score fields when absent`() {
         val status = json.decodeFromString<PostGameStatus>("""{"gameEnded":true}""")
         assertNull(status.rankStanding)

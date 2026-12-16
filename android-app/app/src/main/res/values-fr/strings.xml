@@ -397,6 +397,7 @@
     <string name="progress_form_wins">%1$d des %2$d derniers gagnés</string>
     <string name="next_up">Prochain objectif</string>
     <string name="milestone_tier">Encore %1$d RP avant %2$s</string>
+    <string name="home_stake_crew_place">%1$s · #%2$d sur %3$d</string>
     <string name="milestone_games50">Encore %1$d — 50 matchs au total</string>
     <string name="milestone_mvp5">Encore %1$d — cinq titres de MVP</string>
     <string name="milestone_goals5">Encore %1$d — %2$d buts au total</string>

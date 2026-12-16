@@ -52,6 +52,7 @@
 | Capability | Web | Android | Wear OS |
 |------------|:---:|:-------:|:-------:|
 | Up Next | ✅ | ✅ | ❌ |
+| Stake Card | ✅ | ✅ | ❌ |
 | Discover Strip | ✅ | ✅ | ❌ |
 | Needs You | ✅ | ✅ | ❌ |
 | Add Games Prompt | ✅ | ✅ | ❌ |

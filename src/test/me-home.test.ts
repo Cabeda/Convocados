@@ -23,6 +23,11 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 beforeEach(async () => {
+  await prisma.seasonRankSnapshot.deleteMany();
+  await prisma.seasonMembership.deleteMany();
+  await prisma.crew.deleteMany();
+  await prisma.season.deleteMany();
+  await prisma.gameHistory.deleteMany();
   await prisma.gameParticipant.deleteMany();
   await prisma.game.deleteMany();
   await prisma.eventFollow.deleteMany();
@@ -94,6 +99,108 @@ async function seedEvent(opts: SeedOpts = {}) {
   return event;
 }
 
+/** One played result against the viewer, as GameHistory + the mirrored durable Game loadReplayGames reads. */
+function stakeHistory(dateTime: Date, one: string[], two: string[], s1: number, s2: number) {
+  return {
+    dateTime,
+    status: "played",
+    isFriendly: false,
+    scoreOne: s1,
+    scoreTwo: s2,
+    teamOneName: "T1",
+    teamTwoName: "T2",
+    teamsSnapshot: JSON.stringify([
+      { team: "T1", players: one.map((name, order) => ({ name, order })) },
+      { team: "T2", players: two.map((name, order) => ({ name, order })) },
+    ]),
+  };
+}
+
+async function mirrorStakeGame(eventId: string, row: ReturnType<typeof stakeHistory>) {
+  const teams = JSON.parse(row.teamsSnapshot) as Array<{ team: string; players: { name: string }[] }>;
+  const game = await prisma.game.create({
+    data: { eventId, dateTime: row.dateTime, status: row.status, isFriendly: row.isFriendly, scoreOne: row.scoreOne, scoreTwo: row.scoreTwo, teamOneName: row.teamOneName, teamTwoName: row.teamTwoName },
+  });
+  for (const team of teams) {
+    for (const [slot, p] of team.players.entries()) {
+      const ep = await prisma.eventPlayer.upsert({
+        where: { eventId_name: { eventId, name: p.name } },
+        create: { eventId, name: p.name },
+        update: {},
+      });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: slot, slot, team: team.team } });
+    }
+  }
+  return game;
+}
+
+interface StakeSeedOpts {
+  /** Wins for the viewer (Mate's, when the viewer does not play). Default 2. */
+  wins?: number;
+  viewerPlays?: boolean;
+  /** Whether the viewer is a Season member at all (in the table). Default true. */
+  viewerInTable?: boolean;
+  withCrew?: boolean;
+  seasonStatus?: string;
+  rankEnabled?: boolean;
+  eventDateTime?: Date;
+}
+
+/** An owned upcoming event with an active Season the signed-in viewer plays in. */
+async function seedStakeScenario(opts: StakeSeedOpts = {}) {
+  const user = await seedUser();
+  authAs(user.id);
+  const event = await seedEvent({
+    title: "Sunday Football",
+    ownerId: user.id,
+    dateTime: opts.eventDateTime ?? new Date(Date.now() + DAY),
+  });
+  if (opts.rankEnabled === false) {
+    await prisma.event.update({ where: { id: event.id }, data: { rankEnabled: false } });
+  }
+  const epByName = new Map<string, { id: string; userId: string | null }>();
+  const viewerEp = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+  epByName.set("Home User", viewerEp);
+  for (const name of ["Mate", "Rival", "Foe"]) {
+    const u = await prisma.user.create({ data: { id: `u-${name.toLowerCase()}`, name, email: `${name.toLowerCase()}@test.com`, emailVerified: true } });
+    epByName.set(name, await prisma.eventPlayer.create({ data: { eventId: event.id, name, userId: u.id } }));
+  }
+  const season = await prisma.season.create({
+    data: {
+      eventId: event.id,
+      name: "S1",
+      registrationOpensAt: new Date(Date.now() - 40 * DAY),
+      registrationClosesAt: new Date(Date.now() + 40 * DAY),
+      status: opts.seasonStatus ?? "active",
+    },
+  });
+  const crews = opts.withCrew === false ? null : {
+    red: await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } }),
+    blue: await prisma.crew.create({ data: { seasonId: season.id, name: "Blue", sortOrder: 1 } }),
+  };
+  const crewOf = (name: string) =>
+    !crews ? null : name === "Home User" || name === "Mate" ? crews.red.id : crews.blue.id;
+  for (const name of ["Home User", "Mate", "Rival", "Foe"]) {
+    if (name === "Home User" && opts.viewerInTable === false) continue;
+    const ep = epByName.get(name)!;
+    await prisma.seasonMembership.create({
+      data: { seasonId: season.id, eventPlayerId: ep.id, userId: ep.userId!, status: "active", crewId: crewOf(name) },
+    });
+  }
+  const wins = opts.wins ?? 2;
+  for (let i = 0; i < wins; i++) {
+    const row = stakeHistory(
+      new Date(Date.now() - (10 - i) * DAY),
+      [opts.viewerPlays === false ? "Mate" : "Home User"],
+      ["Rival"],
+      2, 1,
+    );
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...row } });
+    await mirrorStakeGame(event.id, row);
+  }
+  return { user, event, season };
+}
+
 describe("GET /api/me/home", () => {
   it("returns 401 when not authenticated", async () => {
     mockAuthenticateRequest.mockResolvedValue(null);
@@ -111,6 +218,86 @@ describe("GET /api/me/home", () => {
     expect(res.status).toBe(200);
     expect(body.upNext.map((g: { title: string }) => g.title)).toEqual(["My Owned"]);
     expect(Array.isArray(body.actions)).toBe(true);
+  });
+
+  it("returns no stake when no next game has a Season (#2382)", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    await seedEvent({ title: "My Owned", ownerId: user.id });
+    const body = await (await GET(ctx())).json();
+    expect(body.stake).toBeNull();
+  });
+
+  it("returns the viewer's RP, Tier, RP to next Tier and Crew Place as the stake (#2382)", async () => {
+    const { event } = await seedStakeScenario({ wins: 2 });
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    // Non-recurring event: 8 expected games, edges [0, 2, 5, 8, 11, 14]; 2 wins = 6 RP.
+    expect(body.stake).toMatchObject({
+      eventId: event.id,
+      seasonName: "S1",
+      rp: 6,
+      tierName: "Gold",
+      nextTierName: "Platinum",
+      toNextRp: 2,
+      crew: { name: "Red", place: 1, placeCount: 2 },
+    });
+  });
+
+  it("keeps the stake with no Crew line when the viewer is not crewed (#2382)", async () => {
+    await seedStakeScenario({ wins: 2, withCrew: false });
+    const body = await (await GET(ctx())).json();
+    expect(body.stake).toMatchObject({ rp: 6, tierName: "Gold", nextTierName: "Platinum", toNextRp: 2, crew: null });
+  });
+
+  it("reports the top Tier with no next Tier to chase (#2382)", async () => {
+    await seedStakeScenario({ wins: 5 });
+    const body = await (await GET(ctx())).json();
+    // 5 wins = 15 RP, past the Master edge of 14.
+    expect(body.stake).toMatchObject({ rp: 15, tierName: "Master", nextTierName: null, toNextRp: null });
+  });
+
+  it("shows the first Up-next Season with a stake when the soonest game has none (#2382)", async () => {
+    const { user, event } = await seedStakeScenario({ wins: 2, eventDateTime: new Date(Date.now() + 2 * DAY) });
+    await seedEvent({ title: "No Season Soon", ownerId: user.id, dateTime: new Date(Date.now() + DAY) });
+    const body = await (await GET(ctx())).json();
+    expect(body.upNext[0].title).toBe("No Season Soon");
+    expect(body.stake).toMatchObject({ eventId: event.id, rp: 6, tierName: "Gold" });
+  });
+
+  it("returns no stake for a non-active Season, disabled Rank, or a viewer outside the table (#2382)", async () => {
+    await seedStakeScenario({ seasonStatus: "completed" });
+    expect((await (await GET(ctx())).json()).stake).toBeNull();
+
+    await prisma.seasonRankSnapshot.deleteMany();
+    await prisma.seasonMembership.deleteMany();
+    await prisma.crew.deleteMany();
+    await prisma.season.deleteMany();
+    await prisma.gameHistory.deleteMany();
+    await prisma.gameParticipant.deleteMany();
+    await prisma.game.deleteMany();
+    await prisma.eventPlayer.deleteMany();
+    await prisma.event.deleteMany();
+    await prisma.user.deleteMany();
+
+    await seedStakeScenario({ rankEnabled: false });
+    expect((await (await GET(ctx())).json()).stake).toBeNull();
+
+    await prisma.seasonRankSnapshot.deleteMany();
+    await prisma.seasonMembership.deleteMany();
+    await prisma.crew.deleteMany();
+    await prisma.season.deleteMany();
+    await prisma.gameHistory.deleteMany();
+    await prisma.gameParticipant.deleteMany();
+    await prisma.game.deleteMany();
+    await prisma.eventPlayer.deleteMany();
+    await prisma.event.deleteMany();
+    await prisma.user.deleteMany();
+
+    // The viewer owns the game but neither plays in nor belongs to its Season.
+    await seedStakeScenario({ viewerPlays: false, viewerInTable: false });
+    expect((await (await GET(ctx())).json()).stake).toBeNull();
   });
 
   it("includes events the user plays (EventPlayer.userId) and admins", async () => {

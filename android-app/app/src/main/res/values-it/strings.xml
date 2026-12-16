@@ -397,6 +397,7 @@
     <string name="progress_form_wins">%1$d delle ultime %2$d vinte</string>
     <string name="next_up">Prossimo obiettivo</string>
     <string name="milestone_tier">Mancano %1$d RP a %2$s</string>
+    <string name="home_stake_crew_place">%1$s · #%2$d su %3$d</string>
     <string name="milestone_games50">Mancano %1$d — 50 partite in carriera</string>
     <string name="milestone_mvp5">Mancano %1$d — cinque premi MVP</string>
     <string name="milestone_goals5">Mancano %1$d — %2$d gol in carriera</string>
