@@ -52,6 +52,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      checks: read
     outputs:
       pr: ${{ steps.pick.outputs.pr }}
     steps:
@@ -539,6 +540,7 @@ jobs:
           path: .factory-review
       - name: Mint review publishing token
         id: publisher
+        if: vars.FACTORY_PAUSED != 'true'
         uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: reviewer

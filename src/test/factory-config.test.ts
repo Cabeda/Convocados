@@ -489,25 +489,29 @@ describe("repair integration workflow", () => {
     const { execFileSync } = await import("node:child_process");
     const { parse } = await import("yaml");
     const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
-    const script = String(jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run)
+    const validationScript = String(jobs.round.steps.find((step: { id?: string }) => step.id === "validation").run)
       .replaceAll("${{ steps.agent.outcome }}", "success");
+    const gateScript = String(jobs.round.steps.find((step: { id?: string }) => step.id === "gate").run);
     const root = mkdtempSync(join(tmpdir(), "factory-gate-"));
     try {
       mkdirSync(join(root, ".factory-handoff"));
       mkdirSync(join(root, "bin"));
-      mkdirSync(join(root, "scripts/factory"), { recursive: true });
-      for (const file of ["scripts/factory/round-publication.ts", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(file, join(root, file));
+      mkdirSync(join(root, ".factory-runtime/scripts/factory"), { recursive: true });
+      for (const file of ["scripts/factory/round-publication.ts", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(join(".factory-runtime", file), join(root, ".factory-runtime", file));
       const body = "## Summary\nRepair\n## Evidence\nRegression test\n## Merge Danger\nTwo-way\nCloses #7\n";
       writeFileSync(join(root, ".factory-handoff/pr-body.md"), body);
       writeFileSync(join(root, "bin/gh"), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify({ body, headRefOid: "a".repeat(40) })}\nJSON\n`, { mode: 0o700 });
       writeFileSync(join(root, ".factory-handoff/status"), status);
       writeFileSync(join(root, "bin/git"), `#!/bin/sh\ncase "$*" in *--quiet*) exit ${android ? 1 : 0};; esac\n`, { mode: 0o700 });
       writeFileSync(join(root, "bin/bash"), '#!/bin/sh\nprintf "%s " "$@"\n', { mode: 0o700 });
-      const run = () => execFileSync("/bin/bash", ["-e", "-c", script], { cwd: root, env: { ...process.env,
+      const run = (script: string) => execFileSync("/bin/bash", ["-e", "-c", script], { cwd: root, env: { ...process.env,
         REPAIR_STATE: JSON.stringify({ repository: "owner/repo", pr: 11, head: "a".repeat(40) }),
         PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8", stdio: "pipe" });
-      if (status === "blocked") expect(run).toThrow();
-      else expect(run()).toBe(`scripts/factory/gate.sh --base main ${android ? "" : "--skip-android "}`);
+      if (status === "blocked") expect(() => run(validationScript)).toThrow();
+      else {
+        expect(run(validationScript)).toBe("");
+        expect(run(gateScript)).toBe(`scripts/factory/gate.sh --base main ${android ? "" : "--skip-android "}`);
+      }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
   it("retains merge history and stops failed validation before publication", async () => {
@@ -515,7 +519,8 @@ describe("repair integration workflow", () => {
     const { parse } = await import("yaml");
     const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
     expect(jobs.round.steps.find((step: { uses?: string }) => step.uses === "actions/checkout@v7").with["fetch-depth"]).toBe(0);
-    expect(jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run).toContain("gate.sh --base main");
+    expect(jobs.round.steps.find((step: { id?: string }) => step.id === "gate").run).toContain("gate.sh --base main");
+    expect(jobs.round.steps.find((step: { id?: string }) => step.id === "gate").env).toBeUndefined();
     expect(jobs.push.steps.find((step: { name?: string }) => step.name === "Push the round and post its reply").run).toContain('[ "$ROUND_RESULT" != "success" ]');
   });
 });

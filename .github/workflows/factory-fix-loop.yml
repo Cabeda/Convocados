@@ -453,7 +453,12 @@ jobs:
           gh auth setup-git
           gh pr checkout "$PR" --repo "$GITHUB_REPOSITORY"
 
-      - name: Integrate the current base
+      # A clean branch needs no merge to be merged by GitHub, and merging main
+      # anyway moves the head and forces a fresh review of an unchanged diff.
+      # The ledger already marks conflicting Changes as the integrator role;
+      # only those need the base merged before the agent runs.
+      - name: Integrate the current base (conflicted Changes only)
+        if: needs.ledger.outputs.role == 'integrator'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
@@ -539,8 +544,13 @@ jobs:
           GH_TOKEN: ${{ steps.refund-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
         run: |
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."
-      - name: Verify the completed integration
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->
+          The round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."
+      # The candidate tree is checked out here and the job holds a live
+      # (read-only) installation token: validation must execute the trusted
+      # runtime copy, never the PR's `scripts/factory/*`, and the Gate runs
+      # without credentials.
+      - name: Verify the completion and handoff body
         id: validation
         if: vars.FACTORY_PAUSED != 'true'
         env:
@@ -552,7 +562,10 @@ jobs:
           # unvalidated commit. Fail loudly so the round takes the failure path.
           test "${{ steps.agent.outcome }}" = success
           test "$(cat .factory-handoff/status)" = review
-          node scripts/factory/round-publication.ts check-body
+          node .factory-runtime/scripts/factory/round-publication.ts check-body
+      - name: Validate the tree without credentials
+        id: gate
+        run: |
           test -z "$(git diff --name-only --diff-filter=U)"
           android_args=()
           if git diff --quiet origin/main -- android-app/; then android_args+=(--skip-android); fi
@@ -567,7 +580,7 @@ jobs:
           mkdir -p .factory-handoff
           printf '%s\n' "$AGENT_OUTCOME" > .factory-handoff/agent-outcome
           branch="${{ needs.ledger.outputs.branch }}"
-          node scripts/factory/round-publication.ts clean-generated
+          node .factory-runtime/scripts/factory/round-publication.ts clean-generated
           git add -A
           if ! git diff --cached --quiet; then
             git -c user.name="convocarados-factory[bot]" \
@@ -579,13 +592,13 @@ jobs:
           # bundle below would be empty ("Refusing to create empty bundle"):
           # the round's work stranded on a stray branch after its Attempt was
           # spent. Move the Change's branch to HEAD, but only as a fast-forward.
-          bash scripts/factory/sync-round-branch.sh "$branch"
+          bash .factory-runtime/scripts/factory/sync-round-branch.sh "$branch"
           # A round that only rewrote the Change body has nothing to push, and
           # moving the head to publish it would spend a fresh signed review on a
           # tree nobody changed. The push job publishes the body against the
           # head the ledger captured, so only the validation result travels
           # beside it.
-          if [ "${{ steps.validation.outcome }}" = "success" ]; then
+          if [ "${{ steps.validation.outcome }}" = "success" ] && [ "${{ steps.gate.outcome }}" = "success" ]; then
             printf 'validated\n' > .factory-handoff/validated
           fi
           if [ "$(git rev-list --count "origin/$branch..refs/heads/$branch")" = "0" ]; then
@@ -656,6 +669,7 @@ jobs:
 
       - name: Mint a write token for the push
         id: push-token
+        if: vars.FACTORY_PAUSED != 'true'
         uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}

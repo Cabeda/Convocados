@@ -109,6 +109,7 @@ jobs:
           path: .factory-daily
       - uses: Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
         id: app-token
+        if: vars.FACTORY_PAUSED != 'true'
         with:
           role: orchestrator
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -116,6 +117,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"issues":"write","discussions":"write"}'
       - name: Validate, publish and promote
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |

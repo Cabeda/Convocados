@@ -20,8 +20,8 @@ const target = { repository: "other-owner/consumer", pr: 11, head: "a".repeat(40
 beforeEach(() => { dir = mkdtempSync(path.join(tmpdir(), "factory-round-publication-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function checkout() {
-  mkdirSync(path.join(dir, "cache")); mkdirSync(path.join(dir, "scripts/factory"), { recursive: true });
-  for (const file of ["scripts/factory/round-publication.ts", "scripts/factory/sync-round-branch.sh", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(path.join(root, file), path.join(dir, file));
+  mkdirSync(path.join(dir, "cache")); mkdirSync(path.join(dir, ".factory-runtime/scripts/factory"), { recursive: true });
+  for (const file of ["scripts/factory/round-publication.ts", "scripts/factory/sync-round-branch.sh", "scripts/check-pr-closing-keyword.mjs"]) copyFileSync(path.join(root, ".factory-runtime", file), path.join(dir, ".factory-runtime", file));
   writeFileSync(path.join(dir, "cache/types.d.ts"), "base\n"); writeFileSync(path.join(dir, "app.ts"), "base\n");
   writeFileSync(path.join(dir, ".gitignore"), ".factory-handoff/\n");
   git("init", "-q", "-b", "main"); git("add", "."); commit("base");
@@ -29,11 +29,11 @@ function checkout() {
   git("update-ref", "refs/remotes/origin/factory/7-fix", "HEAD");
   mkdirSync(path.join(dir, ".factory-handoff")); writeFileSync(path.join(dir, ".factory-handoff/pr-body.md"), body());
 }
-function packageRound(outcome = "success", validation = "success") {
+function packageRound(outcome = "success", validation = "success", gate = "success") {
   const workflow = parse(readFileSync(path.join(root, ".github/workflows/factory-fix-loop.yml"), "utf8"));
   const script = workflow.jobs.round.steps.find((step: { name?: string }) => step.name === "Package the round").run
     .replaceAll("${{ needs.ledger.outputs.branch }}", "factory/7-fix").replaceAll("${{ needs.ledger.outputs.pr }}", "11")
-    .replaceAll("${{ steps.validation.outcome }}", validation);
+    .replaceAll("${{ steps.validation.outcome }}", validation).replaceAll("${{ steps.gate.outcome }}", gate);
   execFileSync("bash", ["-euc", script], { cwd: dir, env: { ...env(), AGENT_OUTCOME: outcome, FACTORY_GENERATED_PATHS: '["cache/types.d.ts"]' }, stdio: "pipe" });
 }
 
@@ -70,6 +70,10 @@ describe("repair publication follows validated work", () => {
   });
   it("marks only a validated round for publication", () => {
     checkout(); packageRound("success", "failure");
+    expect(() => readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toThrow();
+  });
+  it("does not mark a round whose credential-free Gate failed", () => {
+    checkout(); packageRound("success", "success", "failure");
     expect(() => readFileSync(path.join(dir, ".factory-handoff/validated"), "utf8")).toThrow();
   });
   it.each(["success", "failure", "cancelled", "skipped"])("retains the actual agent outcome %s for trusted block reporting", outcome => {
@@ -1086,9 +1090,9 @@ if (args[0] === "pr" && args[1] === "view") {
       try {
         mkdirSync(path.join(failDir, ".factory-handoff"));
         mkdirSync(path.join(failDir, "bin"));
-        mkdirSync(path.join(failDir, "scripts/factory"), { recursive: true });
+        mkdirSync(path.join(failDir, ".factory-runtime/scripts/factory"), { recursive: true });
         for (const file of ["scripts/factory/round-publication.ts", "scripts/check-pr-closing-keyword.mjs"]) {
-          copyFileSync(path.join(root, file), path.join(failDir, file));
+          copyFileSync(path.join(root, ".factory-runtime", file), path.join(failDir, ".factory-runtime", file));
         }
         const validBody = "## Summary\nRepair\n## Evidence\nRegression test\n## Merge Danger\nTwo-way\nCloses #7\n";
         writeFileSync(path.join(failDir, ".factory-handoff/pr-body.md"), validBody);
@@ -1110,6 +1114,18 @@ if (args[0] === "pr" && args[1] === "view") {
         expect(readFileSync(gateLog, "utf8"), "failed agent never reaches Gate 1").toBe("");
         const passed = runValidation("success");
         expect(passed.status, passed.stderr).toBe(0);
+        expect(String(validationStep?.run ?? ""), "validation runs the trusted runtime copy")
+          .toContain("node .factory-runtime/scripts/factory/round-publication.ts check-body");
+        expect(String(validationStep?.run ?? "")).not.toContain("node scripts/factory/");
+        const gateStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "gate");
+        expect(gateStep?.if, "the Gate runs after validation without a guard").toBeUndefined();
+        expect(gateStep?.env, "the Gate never receives credentials").toBeUndefined();
+        expect(String(gateStep?.run ?? "")).toContain("bash scripts/factory/gate.sh --base main");
+        const gateRun = spawnSync("/bin/bash", ["-euc", String(gateStep?.run ?? "")], {
+          cwd: failDir, encoding: "utf8",
+          env: { ...env(), PATH: `${path.join(failDir, "bin")}:${env().PATH}` },
+        });
+        expect(gateRun.status, gateRun.stderr).toBe(0);
         expect(readFileSync(gateLog, "utf8")).toContain("scripts/factory/gate.sh --base main");
       } finally {
         rmSync(failDir, { recursive: true, force: true });
@@ -1269,6 +1285,12 @@ if (process.env.FAIL_GH) process.exit(1);
     expect(packageStep.if).toBe("always()");
     expect(packageStep.run).toContain('branch="${{ needs.ledger.outputs.branch }}"');
     expect(packageStep.run).toContain("needs.ledger.outputs.pr");
+    expect(packageStep.run, "package runs the trusted runtime copy").toContain("node .factory-runtime/scripts/factory/round-publication.ts clean-generated");
+    expect(packageStep.run).toContain("bash .factory-runtime/scripts/factory/sync-round-branch.sh");
+    expect(packageStep.run).not.toContain("node scripts/factory/");
+    const integrationStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name?.startsWith("Integrate the current base"));
+    expect(integrationStep?.if, "only conflicting Changes merge the base").toBe("needs.ledger.outputs.role == 'integrator'");
+    expect(String(refundStep?.run ?? ""), "refund comment body has a real newline, not a literal backslash-n").not.toContain("factory:attempt-refund -->\\n");
     const upload = workflow.jobs.round.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/upload-artifact"));
     expect(upload?.if).toBe("always()");
     expect(upload?.with?.["include-hidden-files"]).toBe(true);

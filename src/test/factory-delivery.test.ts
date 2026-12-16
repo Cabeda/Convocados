@@ -186,7 +186,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     const refund = jobs().refund;
     expect(refund, "factory-issue.yml must have a refund job").toBeDefined();
     expect(refund?.needs).toEqual(["admit", "factory"]);
-    expect(refund?.permissions, "refund job can delete the reservation and post the refund").toEqual({ issues: "write" });
+    expect(refund?.permissions, "refund job can delete the reservation, post the refund and release the lease").toEqual({ contents: "read", issues: "write", "pull-requests": "read" });
     const refundIf = String(refund?.if ?? "").replace(/\s+/g, " ").trim();
     expect(refundIf, "refund condition matches both skip shapes with OR, not AND").toBe(
       "always() && needs.admit.outputs.run == 'true' && (needs.factory.result == 'skipped' || needs.factory.outputs.agent-outcome == 'skipped')",
@@ -214,6 +214,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect(refundScript).toContain("factory:issue-attempt:");
     expect(refundScript).toContain("--method DELETE");
     expect(refundScript).toContain("factory:attempt-refund");
+    expect(refundScript, "refund comment is truthful for every skip, not only pause").not.toContain("The factory paused before the agent ran");
 
     // Execute the refund step against a multi-page comment list: the marker
     // can sit on a later page on a busy Issue, and exactly this run's marker
@@ -272,6 +273,16 @@ if (args.includes("--paginate")) {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+    const releaseStep = (refund?.steps ?? []).find((s) => s.name === "Release the lease this run took without working");
+    expect(releaseStep?.env, "release carries auth and the lease/admission inputs").toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      ISSUE: "${{ github.event.issue.number || inputs.issue }}",
+      FACTORY_READY_LABEL: "${{ vars.FACTORY_READY_LABEL }}",
+      FACTORY_BLOCKED_LABEL: "${{ vars.FACTORY_BLOCKED_LABEL }}",
+      FACTORY_LEASE_TTL_HOURS: "${{ vars.FACTORY_LEASE_TTL_HOURS }}",
+    });
+    expect(String(releaseStep?.run ?? "")).toBe('node scripts/factory/admission.ts --release "$ISSUE"');
+    expect(refund?.steps?.some((s) => s.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-runtime@")), "release materializes the runtime").toBe(true);
   });
 
   it("surfaces a refused attempt on the Issue instead of stranding it green", () => {

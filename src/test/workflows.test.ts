@@ -837,11 +837,11 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(pinCount, "the pin scans matched the expected population of pins").toBe(70);
+    expect(pinCount, "the pin scans matched the expected population of pins").toBe(71);
     // Per-action populations: swapping factory-runtime <-> factory-token on a
     // step must fail even though the extracted-name expectation would pass.
     const allRaw = workflowFiles.map(file => readFileSync(join(workflowsDir, file), "utf8")).join("\n");
-    expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(52);
+    expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(53);
     expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(18);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
       const source = readFileSync(join(repoRoot, script), "utf8");
@@ -932,7 +932,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         }
       }
     }
-    expect(checked, "the parity scan matched the expected step population").toBe(26);
+    expect(checked, "the parity scan matched the expected step population").toBe(27);
     // The decisions pick trigger must honour the configured blocked label:
     // a dropped fallback silently stops wakeups on the default config.
     const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
@@ -1076,7 +1076,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
           globalRuns.add(String(steps[verifyAt]?.run ?? ""));
         }
       }
-      expect(materializingJobs, "every materializing job was checked").toBe(52);
+      expect(materializingJobs, "every materializing job was checked").toBe(53);
       expect(globalRuns.size, "every verify copy is identical").toBe(1);
     }
     // Mutating janitor/automerge/sweep steps re-check paused at step time.
@@ -1989,3 +1989,35 @@ describe("repair is a round of the fix loop, not a workflow of its own", () => {
   });
 });
 
+describe("paused mid-job mints no write credentials", () => {
+  const load = (file: string) => parse(readFileSync(join(workflowsDir, file), "utf8")) as {
+    jobs: Record<string, { permissions?: Record<string, string>; steps?: Array<{ id?: string; name?: string; if?: string }> }>;
+  };
+  it("guards every write-scoped token mint and the daily publisher at step time", () => {
+    expect(load("factory-issue.yml").jobs.deliver.steps?.find(s => s.id === "app-token")?.if,
+      "issue delivery mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(load("factory-fix-loop.yml").jobs.push.steps?.find(s => s.id === "push-token")?.if,
+      "round push mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(load("factory-reviewer.yml").jobs.publish.steps?.find(s => s.id === "publisher")?.if,
+      "review publishing mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    for (const job of ["triage", "decide"]) {
+      expect(load("factory-decisions.yml").jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
+        `${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    const daily = load("factory-daily.yml").jobs.publish;
+    expect(daily.steps?.find(s => s.id === "app-token")?.if,
+      "daily mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(daily.steps?.find(s => s.name === "Validate, publish and promote")?.if,
+      "daily publish re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
+  });
+
+  it("grants the reviewer picker checks: read for candidate check-run lookups", () => {
+    expect(load("factory-reviewer.yml").jobs.pick?.permissions,
+      "next-review.ts lists check runs when FACTORY_REVIEW_APP_ID is set").toEqual({
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+      checks: "read",
+    });
+  });
+});
