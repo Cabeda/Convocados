@@ -140,9 +140,11 @@ describe("delivery runs after the work, with a fresh token", () => {
     const reserve = steps.find((s) => s.id === "reserve");
     const claim = steps.find((s) => s.name === "Lease the issue to this run");
     expect(reserve?.run).toContain("issue-attempt.ts");
-    expect(reserve?.if).toContain("steps.admit.outputs.run == 'true'");
+    expect(String(reserve?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true'");
     expect(String(reserve?.env?.ISSUE ?? "")).toContain("github.event.issue.number");
-    expect(claim?.if).toContain("steps.reserve.outputs.run == 'true'");
+    expect(String(claim?.if ?? "").replace(/\s+/g, " ").trim())
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.reserve.outputs.run == 'true'");
     expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
     expect(admit?.outputs?.run).toBe("${{ steps.reserve.outputs.run }}");
   });
@@ -154,7 +156,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
     expect(deferral).toBeDefined();
     expect(String(deferral?.if ?? "").replace(/\s+/g, " ").trim())
-      .toBe("steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'");
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'");
     expect(deferral?.env?.BLOCKED_LABEL, "deferral binds the configured blocked label")
       .toBe("${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}");
     const script = String(deferral?.run ?? "");

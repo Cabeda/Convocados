@@ -1003,7 +1003,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
       jobs: Record<string, { steps?: Array<{ id?: string; if?: string; run?: string; env?: Record<string, unknown> }> }>;
     };
     const reserveStep = Object.values(issueDoc.jobs).flatMap(job => job.steps ?? []).find(step => step.id === "reserve");
-    expect(reserveStep?.if, "reserve runs only after an admitted decision").toBe("steps.admit.outputs.run == 'true'");
+    expect(String(reserveStep?.if ?? "").replace(/\s+/g, " ").trim(), "reserve rechecks paused and runs only after admission")
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true'");
     expect(reserveStep?.run).toContain("node scripts/factory/issue-attempt.ts");
     expect(reserveStep?.env?.GH_TOKEN, "reserve uses the workflow token").toBe("${{ github.token }}");
     expect(reserveStep?.env?.ISSUE, "reserve accepts event and workflow_dispatch issue targets").toBe("${{ github.event.issue.number || inputs.issue }}");
