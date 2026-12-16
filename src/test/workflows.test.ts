@@ -1002,7 +1002,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         mkdirSync(runtime, { recursive: true });
         const { execFileSync: runGit, spawnSync: runShell2 } = await import("node:child_process");
         runGit("git", ["init", "-q", "-b", "main", runtime]);
-        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"]);
+        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
         const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
         const runDeliverPin = (pin: string) => runShell2("bash", ["-euc", verifyRun], {
           cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
@@ -1045,7 +1045,7 @@ describe("a review is bounded by minutes that buy a verdict", () => {
         expect(verifyRun).toContain("exit 1");
         const { execFileSync: runGit, spawnSync: runShell } = await import("node:child_process");
         runGit("git", ["init", "-q", "-b", "main", runtime]);
-        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"]);
+        runGit("git", ["-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime });
         const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { encoding: "utf8" }).toString().trim();
         const runWithPin = (pin: string) => runShell("bash", ["-euc", verifyRun], {
           cwd: dir, encoding: "utf8", env: { ...process.env, FACTORY_RUNTIME_SHA: pin },
