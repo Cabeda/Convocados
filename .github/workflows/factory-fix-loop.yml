@@ -212,6 +212,7 @@ jobs:
       role: ${{ steps.resolve.outputs.role }}
       state: ${{ steps.snapshot.outputs.state }}
       run: ${{ steps.budget.outputs.run }}
+      reason: ${{ steps.resolve.outputs.reason }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -486,7 +487,10 @@ jobs:
 
       - name: Mint a scoped token to refund the round
         id: refund-token
-        if: vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
+        # Only when a recorded round's agent never ran (pause landed between
+        # record and agent); no current paused flag needed, and none would be
+        # reachable if a single static paused value gated the record step too.
+        if: steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
         uses: Cabeda/mordecai/.github/actions/factory-token@052881302a939e1a541263ca281474e2922e6847 # v1.21.0
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
@@ -495,7 +499,7 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"pull_requests":"write"}'
       - name: Refund the round when the agent was paused out
-        if: vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
+        if: steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.refund-token.outputs.token }}
           PR: ${{ needs.ledger.outputs.pr }}
@@ -503,11 +507,15 @@ jobs:
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->\nThe round was paused out before the agent ran; the recorded spend is refunded so the budget is not burned on unpublished work."
       - name: Verify the completed integration
         id: validation
-        if: vars.FACTORY_PAUSED != 'true' && steps.agent.outcome == 'success'
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPAIR_STATE: ${{ needs.ledger.outputs.state }}
         run: |
+          # A failed agent leaves its step outcome failure; a skipped
+          # validation would let the round report success and push an
+          # unvalidated commit. Fail loudly so the round takes the failure path.
+          test "${{ steps.agent.outcome }}" = success
           test "$(cat .factory-handoff/status)" = review
           node scripts/factory/round-publication.ts check-body
           test -z "$(git diff --name-only --diff-filter=U)"
@@ -844,7 +852,9 @@ jobs:
           fi
 
           pushed=0
-          if [ -f "$HANDOFF_DIR/round.bundle" ]; then
+          # A bundle is only pushable when Gate 1 validated the round; an
+          # unvalidated bundle stays an artifact.
+          if [ -f "$HANDOFF_DIR/validated" ] && [ -f "$HANDOFF_DIR/round.bundle" ]; then
             git fetch "$HANDOFF_DIR/round.bundle" \
               "+refs/heads/$BRANCH:refs/heads/$BRANCH"
             if [ "$(git rev-list --count "origin/$BRANCH..$BRANCH")" != "0" ]; then

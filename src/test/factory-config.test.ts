@@ -471,7 +471,8 @@ describe("repair integration workflow", () => {
     const { execFileSync } = await import("node:child_process");
     const { parse } = await import("yaml");
     const { jobs } = parse(readFileSync(".github/workflows/factory-fix-loop.yml", "utf8"));
-    const script = jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run;
+    const script = String(jobs.round.steps.find((step: { name?: string }) => step.name === "Verify the completed integration").run)
+      .replaceAll("${{ steps.agent.outcome }}", "success");
     const root = mkdtempSync(join(tmpdir(), "factory-gate-"));
     try {
       mkdirSync(join(root, ".factory-handoff"));

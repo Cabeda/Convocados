@@ -1938,4 +1938,19 @@ describe("repair is a round of the fix loop, not a workflow of its own", () => {
     expect(doc.jobs?.kick?.if).toContain("github.event.check_suite.conclusion == 'failure'");
     expect(doc.jobs?.kick?.if).toContain("startsWith(github.event.check_suite.head_branch, 'factory/')");
   });
+
+  it("every needs.<job>.outputs.<name> reference resolves to a declared job output", () => {
+    let references = 0;
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      const doc = parse(raw) as { jobs?: Record<string, { outputs?: Record<string, string> }> };
+      for (const match of raw.matchAll(/needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)/g)) {
+        references += 1;
+        const [, jobName, output] = match;
+        const declared = doc.jobs?.[jobName]?.outputs?.[output];
+        expect(declared, `${file}: needs.${jobName}.outputs.${output} must be declared`).toBeDefined();
+      }
+    }
+    expect(references, "the output scan matched the expected population").toBeGreaterThan(20);
+  });
 });

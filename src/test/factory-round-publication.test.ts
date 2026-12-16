@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { netAttempts } from "../../scripts/factory/decisions.ts";
 import { cleanGenerated, repairBody } from "../../scripts/factory/round-publication.ts";
 import { waitingOnHumanLabels } from "../../scripts/factory/admission.ts";
 
@@ -1070,11 +1071,23 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(workflow.jobs.recheck.if).toBe("vars.FACTORY_PAUSED != 'true' && needs.push.outputs.recheck == 'true'");
     expect(squeeze(workflow.jobs.round.if)).toBe("vars.FACTORY_PAUSED != 'true' && needs.ledger.outputs.run == 'true'");
     const validationStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "validation");
-    expect(validationStep?.if, "validation requires a completed agent and re-checks paused")
-      .toBe("vars.FACTORY_PAUSED != 'true' && steps.agent.outcome == 'success'");
+    expect(validationStep?.if, "validation re-checks paused; agent failure fails it inside the run")
+      .toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(String(validationStep?.run ?? ""), "a failed agent fails validation rather than skipping it")
+      .toContain('test "${{ steps.agent.outcome }}" = success');
+    {
+      const failDir = mkdtempSync(path.join(tmpdir(), "factory-validation-agent-"));
+      try {
+        const failedRun = String(validationStep?.run ?? "").replace("${{ steps.agent.outcome }}", "failure");
+        const result = spawnSync("bash", ["-euc", failedRun], { cwd: failDir, encoding: "utf8", env: env() });
+        expect(result.status, "agent failure fails the validation step").not.toBe(0);
+      } finally {
+        rmSync(failDir, { recursive: true, force: true });
+      }
+    }
     const refundStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Refund the round when the agent was paused out");
     expect(String(refundStep?.if ?? "").replace(/\s+/g, " ").trim())
-      .toBe("vars.FACTORY_PAUSED == 'true' && steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'");
+      .toBe("steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'");
     expect(refundStep?.env).toEqual({
       GH_TOKEN: "${{ steps.refund-token.outputs.token }}",
       PR: "${{ needs.ledger.outputs.pr }}",
@@ -1102,25 +1115,43 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(agentStep?.if).toBe("vars.FACTORY_PAUSED != 'true' && steps.record.outcome == 'success'");
     const refundMint = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "refund-token");
     expect(squeeze(refundMint?.if)).toBe(squeeze(refundStep?.if));
-    // Composed pause/record sequence: the agent never runs an unrecorded
-    // round, and a refund only ever cancels a spend that was recorded.
-    const runsStep = (condition: unknown, ctx: { paused: string; record: string; agent: string }) =>
+    // Composed pause/record sequence: evaluate record, agent and refund
+    // conditions together under one paused value for each step, so an
+    // impossible combination cannot be asserted in isolation.
+    const runsStep = (condition: unknown, ctx: { paused: string; record?: string; agent?: string }) =>
       squeeze(condition).split(" && ").every(part => {
         const match = part.match(/^(vars\.FACTORY_PAUSED|steps\.(record|agent)\.outcome)\s*(==|!=)\s*'([^']*)'$/);
         expect(match, `simple conjunct: ${part}`).toBeTruthy();
         const actual = match![1] === "vars.FACTORY_PAUSED" ? ctx.paused
-          : match![2] === "record" ? ctx.record : ctx.agent;
+          : match![2] === "record" ? ctx.record! : ctx.agent!;
         return match![3] === "==" ? actual === match![4] : actual !== match![4];
       });
-    expect(runsStep(agentStep?.if, { paused: "false", record: "skipped", agent: "skipped" }),
-      "record skipped (pause flipped during record, then back) ⇒ no agent run").toBe(false);
-    expect(runsStep(refundStep?.if, { paused: "false", record: "skipped", agent: "skipped" })).toBe(false);
-    expect(runsStep(refundStep?.if, { paused: "true", record: "skipped", agent: "skipped" }),
-      "no recorded spend ⇒ no refund").toBe(false);
-    expect(runsStep(agentStep?.if, { paused: "false", record: "success", agent: "skipped" }),
-      "recorded and unpaused ⇒ agent runs").toBe(true);
-    expect(runsStep(refundStep?.if, { paused: "true", record: "success", agent: "skipped" }),
-      "recorded spend paused out ⇒ exactly the refund step runs").toBe(true);
+    const recordStep = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "record");
+    const outcome = (condition: unknown, ctx: { paused: string; record?: string; agent?: string }) =>
+      runsStep(condition, ctx) ? "success" : "skipped";
+    const pausedStatic = (paused: string) => {
+      const record = outcome(recordStep?.if, { paused });
+      const agent = outcome(agentStep?.if, { paused, record });
+      const refund = runsStep(refundStep?.if, { paused, record, agent });
+      return { record, agent, refund };
+    };
+    expect(pausedStatic("true"), "paused throughout: nothing records, runs or refunds")
+      .toEqual({ record: "skipped", agent: "skipped", refund: false });
+    expect(pausedStatic("false"), "unpaused throughout: record and agent run, refund never")
+      .toEqual({ record: "success", agent: "success", refund: false });
+    // A pause landing between record and agent leaves the spend recorded and
+    // the agent skipped: exactly the refund step runs.
+    const flipped = (() => {
+      const record = outcome(recordStep?.if, { paused: "false" });
+      const agent = outcome(agentStep?.if, { paused: "true", record });
+      return { record, agent, refund: runsStep(refundStep?.if, { paused: "true", record, agent }) };
+    })();
+    expect(flipped).toEqual({ record: "success", agent: "skipped", refund: true });
+    // Recorded spend + refund nets to zero used attempts.
+    expect(netAttempts([
+      { body: "factory: attempt <review> (1/10)", author: { login: "github-actions" } },
+      { body: "<!-- factory:attempt-refund -->", author: { login: "github-actions" } },
+    ], "Cabeda", "factory: attempt")).toBe(0);
     const publish = push.steps.find((step: { id?: string }) => step.id === "publish");
     expect(publish.if, "publish step re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
     expect(publish.env).toEqual({
@@ -1244,8 +1275,13 @@ exit 0
       writeFileSync(path.join(bin, "node"), "#!/bin/sh\nprintf '%s\\n' \"node $*\" >> \"$CALLS\"\n", { mode: 0o755 });
       const execute = (branch: string, ahead: string, bundle: boolean, extraEnv: Record<string, string> = {}) => {
         writeFileSync(log, "");
-        if (bundle) writeFileSync(path.join(handoff, "round.bundle"), "x");
-        else rmSync(path.join(handoff, "round.bundle"), { force: true });
+        if (bundle) {
+          writeFileSync(path.join(handoff, "round.bundle"), "x");
+          writeFileSync(path.join(handoff, "validated"), "validated\n");
+        } else {
+          rmSync(path.join(handoff, "round.bundle"), { force: true });
+          rmSync(path.join(handoff, "validated"), { force: true });
+        }
         writeFileSync(path.join(handoff, "reply.md"), "round reply\n");
         const script = `set -euo pipefail\n${branchGuard}\n${bundleBlock}\n`;
         const result = spawnSync("bash", ["-euc", script], {
@@ -1331,20 +1367,20 @@ esac
       expect(ahead.output).toBe("");
       expect(ahead.calls).toContain("git push origin factory/7-fix");
       expect(ahead.calls).toContain("node scripts/factory/round-publication.ts publish-body");
+      expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).toContain("Pushed factory/7-fix.");
+      expect(ahead.calls).toContain("retire factory/7-fix");
       const noBody = execute("factory/7-fix", "1", ["round.bundle", "validated"]);
       expect(noBody.result.status, noBody.result.stderr).toBe(0);
       expect(noBody.calls).toContain("git push origin factory/7-fix");
       expect(noBody.calls).not.toContain("publish-body");
       const noValidated = execute("factory/7-fix", "1", ["round.bundle", "pr-body.md"]);
       expect(noValidated.result.status, noValidated.result.stderr).toBe(0);
-      expect(noValidated.calls).toContain("git push origin factory/7-fix");
+      expect(noValidated.calls, "an unvalidated bundle is never pushed").not.toContain("git push origin");
       expect(noValidated.calls).not.toContain("publish-body");
       expect(ahead.calls).toContain('git fetch .factory-handoff/round.bundle +refs/heads/factory/7-fix:refs/heads/factory/7-fix');
       expect(ahead.calls.indexOf("gh auth setup-git")).toBeGreaterThan(-1);
       expect(ahead.calls.indexOf("gh auth setup-git")).toBeLessThan(ahead.calls.indexOf("git push origin"));
-      expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).toContain("Pushed factory/7-fix.");
-      expect(ahead.calls).toContain("retire factory/7-fix");
-      const equal = execute("factory/7-fix", "0", ["round.bundle"]);
+      const equal = execute("factory/7-fix", "0", ["round.bundle", "validated"]);
       expect(equal.result.status, equal.result.stderr).toBe(0);
       expect(equal.calls).not.toContain("git push origin");
       expect(readFileSync(path.join(handoff, "reply.md"), "utf8"), "no push ⇒ no Pushed note").not.toContain("Pushed");
@@ -1397,6 +1433,8 @@ esac
       }
       const recordStep = workflow.jobs.round.steps.find((s: { name?: string }) => s.name === "Record the round attempt");
       expect(recordStep?.if).toBe("vars.FACTORY_PAUSED != 'true'");
+      expect(workflow.jobs.ledger.outputs?.reason, "ledger exports the resolve reason for the recorded Attempt")
+        .toBe("${{ steps.resolve.outputs.reason }}");
       expect(recordStep?.env).toEqual({
         GH_TOKEN: "${{ steps.record-token.outputs.token }}",
         PR: "${{ needs.ledger.outputs.pr }}",
