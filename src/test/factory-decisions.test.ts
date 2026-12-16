@@ -9,9 +9,12 @@ describe("owner decision authorisation", () => {
     expect(activeAttempts([old, { ...other, author: { login: "Cabeda" } }, old], "Cabeda")).toEqual([old]);
     expect(activeAttempts([old, { ...other, body: "Please /factory resume", author: { login: "Cabeda" } }], "Cabeda")).toHaveLength(2);
   });
-  it("does not let a stranger-supplied malformed unblocked ack suppress the pending handoff in --pending", () => {
+  it("does not let a stranger-supplied malformed unblocked ack reset the attempt window", () => {
+    const attempt = { body: "factory: attempt <review>" };
     const body = "<!-- factory:unblocked: -->";
-    expect(activeAttempts([{ body, author: { login: "github-actions[bot]" } }], "Cabeda")).toEqual([]);
+    const result = activeAttempts([attempt, { body, author: { login: "stranger" } }], "Cabeda");
+    expect(result).toHaveLength(2);
+    expect(result[0]).toBe(attempt);
   });
   it("renews on acks authored with bare or app-prefixed publisher logins", () => {
     const attempt = { body: "factory: attempt <review>" };

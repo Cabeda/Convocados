@@ -233,6 +233,10 @@ describe("delivery runs after the work, with a fresh token", () => {
     const steps = jobs().admit?.steps ?? [];
     const reserve = steps.find((s) => s.id === "reserve");
     const deferral = steps.find((s) => s.name === "Surface a refused attempt on the Issue");
+    const deliverStep = jobs().deliver?.steps?.find((s) => s.name === "Push the branch, open the Change, and report");
+    expect(deliverStep, "deliver step exists").toBeDefined();
+    expect(String(deliverStep?.if ?? "").replace(/\s+/g, " ").trim(), "deliver step re-checks paused at step time")
+      .toBe("vars.FACTORY_PAUSED != 'true'");
     expect(reserve?.run).toContain("node scripts/factory/issue-attempt.ts");
     expect(String(deferral?.run ?? "")).toContain("--body");
     expect(deferral?.env?.REASON, "deferral reads the reserve step's reason output")
