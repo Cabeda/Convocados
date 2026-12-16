@@ -53,6 +53,18 @@ async function mirrorGame(eventId: string, row: ReturnType<typeof history>) {
   return game;
 }
 
+/** A Game whose roll exists but carries no team assignment (the #2348 prod shape). */
+async function mirrorUndrawnGame(eventId: string, row: ReturnType<typeof history>) {
+  const teams = JSON.parse(row.teamsSnapshot) as Array<{ team: string; players: { name: string }[] }>;
+  const game = await prisma.game.create({ data: { eventId, dateTime: row.dateTime, status: row.status, isFriendly: row.isFriendly, scoreOne: row.scoreOne, scoreTwo: row.scoreTwo, teamOneName: row.teamOneName, teamTwoName: row.teamTwoName } });
+  let order = 0;
+  for (const team of teams) for (const p of team.players) {
+    const ep = await prisma.eventPlayer.upsert({ where: { eventId_name: { eventId, name: p.name } }, create: { eventId, name: p.name }, update: {} });
+    await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: order++, team: null } });
+  }
+  return game;
+}
+
 async function seed(eventExtra: Record<string, unknown> = {}, seasonExtra: Record<string, unknown> = {}) {
   const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "owner@test" } });
   const event = await prisma.event.create({
@@ -100,6 +112,18 @@ describe("deriveSeasonRank (RP are Season points)", () => {
 
     const payload = await deriveSeasonRank(event.id, season.id);
     expect(payload!.players.find((p) => p.name === "Outsider")).toMatchObject({ display: 3, games: 1, place: 2 });
+  });
+
+  it("counts a played Game whose roll was never drawn but whose snapshot groups its names", async () => {
+    const { event, season } = await seed();
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...history(4, ["A"], ["D"], 2, 2) } });
+    await mirrorUndrawnGame(event.id, history(4, ["A"], ["D"], 2, 2));
+
+    const payload = await deriveSeasonRank(event.id, season.id);
+
+    expect(payload!.gamesCount).toBe(3);
+    expect(payload!.players.find((p) => p.name === "A")).toMatchObject({ display: 7, games: 3 });
+    expect(payload!.players.find((p) => p.name === "D")).toMatchObject({ display: 1, games: 1 });
   });
 
   it("ignores lifetime Skill Rating completely", async () => {
@@ -187,7 +211,7 @@ describe("Season Rank snapshots", () => {
     const snap = await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } });
     expect(snap).not.toBeNull();
     const stored = JSON.parse(snap!.payload);
-    expect(stored).toMatchObject({ ruleVersion: "rp-v3", expectedGames: 8, edges: payload!.edges });
+    expect(stored).toMatchObject({ ruleVersion: "rp-v4", expectedGames: 8, edges: payload!.edges });
     expect(stored.players[0]).toMatchObject({ name: "A", display: 6, place: 1 });
   });
 
@@ -213,9 +237,37 @@ describe("Season Rank snapshots", () => {
     expect(payload!.players.find((p) => p.name === "A")).toMatchObject({ display: 6, place: 1, provisional: false });
     expect(payload!.edges).toEqual(scaledTierEdges(8));
     const stored = JSON.parse((await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } }))!.payload);
-    expect(stored.ruleVersion).toBe("rp-v3");
+    expect(stored.ruleVersion).toBe("rp-v4");
     expect(stored.crews).toEqual(legacyCrews);
     expect(stored.winner).toBe("Reds");
+  });
+
+  it("re-freezes an rp-v3 snapshot so a completed Season counts a game whose roll was never drawn", async () => {
+    const { event, season } = await seed();
+    await prisma.season.update({ where: { id: season.id }, data: { status: "completed", completedAt: new Date("2026-02-01T00:00:00Z") } });
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...history(4, ["A"], ["D"], 2, 2) } });
+    await mirrorUndrawnGame(event.id, history(4, ["A"], ["D"], 2, 2));
+    await prisma.seasonRankSnapshot.create({
+      data: {
+        seasonId: season.id,
+        eventId: event.id,
+        payload: JSON.stringify({
+          ruleVersion: "rp-v3",
+          players: [{ name: "A", hidden: 6, display: 6, tier: 0, games: 2 }],
+          edges: [0],
+          crews: [],
+          winner: null,
+        }),
+      },
+    });
+
+    const payload = await getSeasonRankPayload(event.id, season.id);
+
+    expect(payload!.gamesCount).toBe(3);
+    expect(payload!.players.find((p) => p.name === "A")).toMatchObject({ display: 7, games: 3 });
+    expect(payload!.players.find((p) => p.name === "D")).toMatchObject({ display: 1, games: 1 });
+    const stored = JSON.parse((await prisma.seasonRankSnapshot.findUnique({ where: { seasonId: season.id } }))!.payload);
+    expect(stored.ruleVersion).toBe("rp-v4");
   });
 
   it("falls back to a live derive when the stored snapshot is unreadable", async () => {
@@ -307,6 +359,17 @@ describe("getViewerGameRank", () => {
   it("returns null when the viewer did not play the game", async () => {
     const { event } = await seed();
     expect(await getViewerGameRank(event.id, finalGame, "D")).toBeNull();
+  });
+
+  it("resolves the reveal for a played game whose roll was never drawn", async () => {
+    const { event } = await seed();
+    const draw = history(4, ["A"], ["D"], 2, 2);
+    await prisma.gameHistory.create({ data: { eventId: event.id, ...draw } });
+    await mirrorUndrawnGame(event.id, draw);
+
+    const rank = await getViewerGameRank(event.id, { dateTime: draw.dateTime, status: "played", isFriendly: false, scoreOne: 2, scoreTwo: 2 }, "D");
+
+    expect(rank).toMatchObject({ counted: true, delta: 1, before: 0, after: 1, gamesThisSeason: 1 });
   });
 
   it("returns null when the game did not count", async () => {

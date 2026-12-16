@@ -140,7 +140,7 @@ export async function computeLeaderboardPayload(
   ]);
 
   // Game is the one occurrence record: its participants carry the lineups, and
-  // a Game whose teams were never drawn is filtered out (see `loadReplayGames`).
+  // a Game with no two-sided lineup in either store is filtered out (see `loadReplayGames`).
   const allGames = await loadReplayGames(eventId, history);
   const eligibleGames = filterLeaderboardGames(allGames);
   const latestGameTime = eligibleGames.length ? new Date(eligibleGames[eligibleGames.length - 1].dateTime).getTime() : null;

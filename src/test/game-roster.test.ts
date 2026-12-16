@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { prisma } from "~/lib/db.server";
-import { occurrenceRoster, occurrenceRosterNamesMap, servedTeamsSnapshot, withRosterNames } from "~/lib/gameRoster.server";
+import { loadReplayGames, loadReplayLineup, occurrenceRoster, occurrenceRosterNamesMap, servedTeamsSnapshot, withRosterNames } from "~/lib/gameRoster.server";
 import { calculateAttendance } from "~/lib/attendance";
+import { calculateLeaderboard } from "~/lib/leaderboard";
 
 async function seedEvent() {
   return prisma.event.create({
@@ -34,6 +35,26 @@ async function addParticipant(
   });
   return prisma.gameParticipant.create({
     data: { gameId, eventPlayerId: ep.id, order, status, team, slot },
+  });
+}
+
+async function seedHistory(
+  eventId: string,
+  at: Date,
+  teamsSnapshot: string | null,
+  scores: { scoreOne?: number; scoreTwo?: number } = {},
+) {
+  return prisma.gameHistory.create({
+    data: {
+      eventId,
+      dateTime: at,
+      status: "played",
+      teamOneName: "Ninjas",
+      teamTwoName: "Gunas",
+      teamsSnapshot,
+      scoreOne: scores.scoreOne ?? 11,
+      scoreTwo: scores.scoreTwo ?? 11,
+    },
   });
 }
 
@@ -312,6 +333,154 @@ describe("servedTeamsSnapshot", () => {
     const names = (JSON.parse(served ?? "[]") as Array<{ players: Array<{ name: string }> }>)
       .flatMap((team) => team.players.map((p) => p.name));
     expect(names).toEqual(["Sam", "Kim"]);
+  });
+});
+
+describe("loadReplayGames", () => {
+  it("replays a played game whose roll has no team assignment, grouping durable names by the frozen snapshot", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await addParticipant(game.id, event.id, "Carla", 2);
+    await addParticipant(game.id, event.id, "Diogo", 3);
+    const history = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0 }, { name: "Bruno", order: 1 }] },
+      { team: "Gunas", players: [{ name: "Carla", order: 0 }, { name: "Diogo", order: 1 }] },
+    ]));
+
+    const games = await loadReplayGames(event.id, [history]);
+
+    expect(games).toHaveLength(1);
+    expect(games[0].teams).toEqual([
+      { name: "Ninjas", players: ["Ana", "Bruno"] },
+      { name: "Gunas", players: ["Carla", "Diogo"] },
+    ]);
+    // The 11-11 draw the history card shows is credited once per player.
+    const standings = calculateLeaderboard(games);
+    expect(standings.gamesCount).toBe(1);
+    for (const name of ["Ana", "Bruno", "Carla", "Diogo"]) {
+      expect(standings.players.find((p) => p.name === name)).toMatchObject({ played: 1, draws: 1, points: 1 });
+    }
+    // The single-lineup reader behind the Season Rank reveal sees it too.
+    expect(await loadReplayLineup(event.id, { id: history.id, dateTime: history.dateTime })).toEqual(games[0].teams);
+  });
+
+  it("does not put a rolled name the frozen snapshot never drew onto a team, nor resurrect a frozen-only name", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    await addParticipant(game.id, event.id, "Bench Ben", 2);
+    const history = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bruno", order: 0 }, { name: "Ghost Gary", order: 1 }] },
+    ]));
+
+    const games = await loadReplayGames(event.id, [history]);
+
+    expect(games).toHaveLength(1);
+    expect(games[0].teams).toEqual([
+      { name: "Ninjas", players: ["Ana"] },
+      { name: "Gunas", players: ["Bruno"] },
+    ]);
+    const standings = calculateLeaderboard(games);
+    expect(standings.players.map((p) => p.name)).not.toContain("Bench Ben");
+    expect(standings.players.map((p) => p.name)).not.toContain("Ghost Gary");
+  });
+
+  it("still yields nothing for a game with no teams and no frozen snapshot", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    const history = await seedHistory(event.id, event.dateTime, null);
+
+    expect(await loadReplayGames(event.id, [history])).toEqual([]);
+    expect(await loadReplayLineup(event.id, { id: history.id, dateTime: history.dateTime })).toBeNull();
+  });
+
+  it("does not fall back to the frozen snapshot for a one-sided durable draw", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    await addParticipant(game.id, event.id, "Ana", 0, "active", "Ninjas");
+    await addParticipant(game.id, event.id, "Bruno", 1, "active", "Ninjas");
+    await addParticipant(game.id, event.id, "Carla", 2);
+    const history = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0 }, { name: "Bruno", order: 1 }] },
+      { team: "Gunas", players: [{ name: "Carla", order: 0 }] },
+    ]));
+
+    // Any assigned side is a draw: the stale complete snapshot must not
+    // promote the unassigned Carla onto the other side, as in occurrenceRoster.
+    expect(await loadReplayGames(event.id, [history])).toEqual([]);
+  });
+
+  it("does not resurrect frozen names onto an empty (purged) roll", async () => {
+    const event = await seedEvent();
+    await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    const history = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bruno", order: 0 }] },
+    ]));
+
+    expect(await loadReplayGames(event.id, [history])).toEqual([]);
+  });
+
+  it("keeps the durable two-sided roll authoritative over a disagreeing frozen snapshot", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    await addParticipant(game.id, event.id, "Ana", 0, "active", "Ninjas");
+    await addParticipant(game.id, event.id, "Bruno", 1, "active", "Gunas");
+    const history = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Bruno", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Ana", order: 0 }] },
+    ]));
+
+    const games = await loadReplayGames(event.id, [history]);
+
+    expect(games[0].teams).toEqual([
+      { name: "Ninjas", players: ["Ana"] },
+      { name: "Gunas", players: ["Bruno"] },
+    ]);
+  });
+
+  it("collapses duplicate history siblings sharing one undrawn Game onto the snapshot sibling, credited once", async () => {
+    const event = await seedEvent();
+    const game = await seedGame(event.id, event.dateTime, "played", { teamOneName: "Ninjas", teamTwoName: "Gunas" });
+    await addParticipant(game.id, event.id, "Ana", 0);
+    await addParticipant(game.id, event.id, "Bruno", 1);
+    const plain = await seedHistory(event.id, event.dateTime, null, { scoreOne: 0, scoreTwo: 1 });
+    const snapshotSibling = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bruno", order: 0 }] },
+    ]));
+
+    const games = await loadReplayGames(event.id, [plain, snapshotSibling]);
+
+    expect(games).toHaveLength(1);
+    expect(games[0].id).toBe(snapshotSibling.id);
+    const standings = calculateLeaderboard(games);
+    expect(standings.gamesCount).toBe(1);
+    for (const name of ["Ana", "Bruno"]) {
+      expect(standings.players.find((p) => p.name === name)).toMatchObject({ played: 1, draws: 1, points: 1 });
+    }
+  });
+
+  it("still replays the frozen snapshot outright when the occurrence has no Game", async () => {
+    const event = await seedEvent();
+    const history = await seedHistory(event.id, event.dateTime, JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Ana", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bruno", order: 0 }] },
+    ]));
+
+    const games = await loadReplayGames(event.id, [history]);
+
+    expect(games).toHaveLength(1);
+    expect(games[0].teams).toEqual([
+      { name: "Ninjas", players: ["Ana"] },
+      { name: "Gunas", players: ["Bruno"] },
+    ]);
   });
 });
 

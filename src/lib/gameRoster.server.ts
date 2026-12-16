@@ -529,12 +529,20 @@ function lineupFromGame(row: {
 
 const LINEUP_SELECT = {
   id: true, dateTime: true, createdAt: true, teamOneName: true, teamTwoName: true,
-  participants: { where: { archivedAt: null, status: { not: "pending" } }, orderBy: [{ slot: "asc" as const }, { order: "asc" as const }], select: { team: true, eventPlayer: { select: { name: true } } } },
+  participants: { where: { archivedAt: null, status: { not: "pending" } }, orderBy: [{ slot: "asc" as const }, { order: "asc" as const }], select: { team: true, slot: true, order: true, eventPlayer: { select: { name: true } } } },
 };
 
 /**
- * Replay games from the Game lineup; a Game whose teams were never drawn is
- * omitted. Only an occurrence with no Game falls back to the frozen snapshot.
+ * Replay games from the Game lineup. When the roll yields no two-sided
+ * lineup, fall back to the same reconstruction the history UI serves
+ * (`teamsSnapshotFromGame` over the frozen copy, restricted to durable rows)
+ * before dropping the game, so a played game the card shows cannot vanish
+ * from the standings, Season Rank and ELO. The reconstruction is accepted
+ * only as exactly two non-empty sides (`parseTeamsSnapshot`), which keeps
+ * the guards the served snapshot already has: a one-sided durable draw
+ * groups to one side, an empty (purged) roll groups to none, and a roll the
+ * frozen copy never drew is never placed on a team. Only an occurrence with
+ * no Game falls back to the frozen snapshot outright.
  * `id` stays the GameHistory id: Match Events, MVP votes and ELO key off it.
  */
 export async function loadReplayGames(
@@ -572,7 +580,9 @@ export async function loadReplayGames(
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
     const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
-    const teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    const teams = game
+      ? (lineupFromGame(game) ?? parseTeamsSnapshot(teamsSnapshotFromGame(game, frozen)))
+      : parseTeamsSnapshot(frozen);
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);

@@ -54,8 +54,10 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   // Who played comes from the durable Game lineup (the same read the replay
-  // uses); the frozen snapshot is residue and only serves a pre-backfill row.
-  // Approving from the snapshot after a purge/merge credits the removed name.
+  // uses; a never-drawn roll may borrow the frozen grouping, restricted to
+  // durable rows); the frozen snapshot outright only serves a pre-backfill
+  // row. Approving from the snapshot names after a purge/merge credits the
+  // removed name.
   const lineup = await loadReplayLineup(params.id ?? "", {
     id: historyEntry.id,
     dateTime: historyEntry.dateTime,

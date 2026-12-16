@@ -86,8 +86,10 @@ async function buildSnapshotForGame(eventId: string, game: { id: string; dateTim
 
 /**
  * The lineups ELO processing must credit: the durable Game roll when the
- * occurrence has a Game, the frozen snapshot only for a pre-backfill row.
- * Reading the snapshot after a purge/merge credits the removed identity.
+ * occurrence has a Game (its frozen snapshot only grouping a roll that was
+ * never drawn, restricted to durable rows), the frozen snapshot outright
+ * only for a pre-backfill row. Reading the snapshot names after a
+ * purge/merge would credit the removed identity.
  */
 async function processLineups(eventId: string, entry: { id: string; dateTime: Date }) {
   const lineup = await loadReplayLineup(eventId, { id: entry.id, dateTime: entry.dateTime });
@@ -849,8 +851,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     !updated.eloProcessed
   ) {
     try {
-      // The durable Game lineup is the authority; the frozen snapshot is only
-      // the fallback for an occurrence that has no Game yet.
+      // The durable Game lineup is the authority; the frozen snapshot outright
+      // is only the fallback for an occurrence that has no Game yet.
       const teams = await processLineups(params.id ?? "", updated);
       if (teams) await processGame((params.id ?? ""), updated.id, teams, finalScoreOne, finalScoreTwo);
     } catch { /* ELO processing is best-effort */ }

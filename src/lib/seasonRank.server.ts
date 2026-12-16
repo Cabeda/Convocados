@@ -30,8 +30,10 @@ import {
  * Written into every snapshot frozen under the Season-points rule. Bumped when
  * the table's population changed (everyone who played, not only members), so a
  * completed Season re-freezes on its next read instead of serving the old rows.
+ * rp-v4 admits a played Game whose roll was never drawn but whose frozen
+ * snapshot groups its durable names (#2348), which rp-v3 snapshots omit.
  */
-export const SNAPSHOT_RULE_VERSION = "rp-v3";
+export const SNAPSHOT_RULE_VERSION = "rp-v4";
 
 export interface SeasonRankPlayer {
   name: string;

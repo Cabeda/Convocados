@@ -13,7 +13,9 @@ export type SnapshotTeams = [LeaderboardGame["teams"][0], LeaderboardGame["teams
  * Parse a frozen team snapshot into the two match lineups.
  *
  * Still read by the history, stats and MVP slices that hold old records; replay
- * reads Game rows and only falls back here when no Game exists. Returns null on
+ * reads Game rows, falling back here when no Game exists or the roll carries
+ * no two-sided lineup (through the served reconstruction, restricted to
+ * durable names). Returns null on
  * null, malformed, or incomplete input so callers can filter the game out.
  */
 export function parseTeamsSnapshot(value: string | null): SnapshotTeams | null {

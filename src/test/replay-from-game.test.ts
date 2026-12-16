@@ -60,6 +60,24 @@ describe("replay reads the durable Game lineup, not the frozen snapshot", () => 
     expect((await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => r.gamesPlayed)).toEqual([1, 1]);
   });
 
+  it("replays ELO for a Game with no team assignment whose roll matches the frozen snapshot", async () => {
+    const dateTime = new Date("2026-01-05T00:00:00Z");
+    const event = await prisma.event.create({ data: { title: "Replay undrawn", location: "Pitch", dateTime, maxPlayers: 10, eloEnabled: true, rankEnabled: true } });
+    const liveSnapshot = JSON.stringify([{ team: "T1", players: [{ name: "LiveOne", order: 0 }] }, { team: "T2", players: [{ name: "LiveTwo", order: 0 }] }]);
+    const history = await prisma.gameHistory.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: liveSnapshot } });
+    const game = await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2" } });
+    for (const [index, name] of ["LiveOne", "LiveTwo"].entries()) {
+      const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ep.id, order: index, slot: 0, team: null } });
+    }
+
+    expect(await recalculateAllRatings(event.id)).toBe(1);
+
+    const rated = (await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => r.name).sort();
+    expect(rated).toEqual(["LiveOne", "LiveTwo"]);
+    expect((await prisma.gameHistory.findUnique({ where: { id: history.id } }))!.eloProcessed).toBe(true);
+  });
+
   it("filters out a Game with no team assignment instead of resurrecting the snapshot", async () => {
     const { event, season } = await seed(false);
     const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
