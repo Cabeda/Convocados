@@ -1061,6 +1061,7 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(push.outputs?.recheck).toBe("${{ steps.publish.outputs.recheck }}");
     expect(workflow.jobs.recheck.if).toBe("needs.push.outputs.recheck == 'true'");
     const publish = push.steps.find((step: { id?: string }) => step.id === "publish");
+    expect(publish.if, "publish step re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
     expect(publish.env).toEqual({
       GH_TOKEN: "${{ steps.push-token.outputs.token }}",
       PR: "${{ needs.ledger.outputs.pr }}",
