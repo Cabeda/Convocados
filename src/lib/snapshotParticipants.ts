@@ -109,6 +109,34 @@ export function isNameInList(
  * ambiguous collision admits neither. Returns roster spellings, in roster
  * order.
  */
+/**
+ * The canonical roster spelling for a name carried by a frozen snapshot (or
+ * any other denormalized name): an exact trimmed match names its own row; a
+ * case-variant match counts only when it resolves to exactly one row in the
+ * pool — so a single player renamed in case alone resolves to their roster
+ * spelling, while an ambiguous collision (Sam beside SAM) keeps the raw
+ * trimmed name rather than guessing an identity. Pools are tried in order
+ * and the first pool with a normalized match decides, so the current
+ * EventPlayer roster outranks legacy Player residue. Returns the trimmed
+ * input when no pool matches (a guest the roster never recorded).
+ */
+export function canonicalSnapshotName(
+  snapshotName: string,
+  rosterPools: readonly (readonly string[])[],
+): string {
+  const raw = snapshotName.trim();
+  if (!raw) return raw;
+  for (const pool of rosterPools) {
+    const exact = pool.find((name) => name?.trim() === raw);
+    if (exact) return exact.trim();
+    const needle = normalizeName(raw);
+    const normalized = pool.filter((name) => normalizeName(name) === needle);
+    if (normalized.length === 1) return normalized[0].trim();
+    if (normalized.length > 1) return raw;
+  }
+  return raw;
+}
+
 export function drawnNamesFromSnapshot(
   rosterNames: readonly string[],
   snapshotNames: readonly string[],

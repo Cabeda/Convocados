@@ -14,6 +14,7 @@ import { Randomize } from "./random";
 import type { Imatch } from "./random";
 import { applyFormationLayout } from "./teams";
 import { logEvent } from "./eventLog.server";
+import { ratingRowForName } from "./skill.server";
 
 /** Minimal client shape the reconcile needs — a `prisma` instance or the transaction a caller already opened. */
 type DbClient = Prisma.TransactionClient | typeof prisma;
@@ -97,10 +98,14 @@ export async function reconcileFormations(eventId: string, sport: string | null,
   }
 }
 
-/** Event's ELO ratings as a name to rating map; unrated players score 1000. */
-async function loadRatingMap(eventId: string): Promise<Map<string, number>> {
-  const ratings = await prisma.playerRating.findMany({ where: { eventId } });
-  return new Map(ratings.map((r) => [r.name, r.rating]));
+/**
+ * Event's ELO rating rows. Lookups go through `ratingRowForName`: an exact
+ * row names its player, and a case-variant row written before snapshot names
+ * canonicalized to the roster still rates its roster player (unique
+ * normalized match) instead of silently defaulting to 1000.
+ */
+async function loadRatingRows(eventId: string) {
+  return prisma.playerRating.findMany({ where: { eventId } });
 }
 
 /**
@@ -164,9 +169,9 @@ function sidesOf(teams: { name: string; members: { name: string }[] }[], teamNam
  * they already had unless a swap is needed to stay within the balance band.
  */
 async function rebalanceTeams(eventId: string, teams: { id: string; name: string; members: { name: string }[] }[], playerNames: string[], teamNames: [string, string], sport: string | null): Promise<void> {
-  const ratingMap = await loadRatingMap(eventId);
+  const ratingRows = await loadRatingRows(eventId);
   const { teams: newMatches } = stableBalance(
-    playerNames.map((name) => ({ name, rating: ratingMap.get(name) ?? 1000 })),
+    playerNames.map((name) => ({ name, rating: ratingRowForName(ratingRows, name)?.rating ?? 1000 })),
     sidesOf(teams, teamNames),
     teamNames,
   );
@@ -257,9 +262,9 @@ export async function autoRandomizeIfFull(eventId: string, maxPlayers: number, c
   let matches: Imatch[];
 
   if (event.balanced) {
-    const ratingMap = await loadRatingMap(eventId);
+    const ratingRows = await loadRatingRows(eventId);
     matches = stableBalance(
-      players.map((name) => ({ name, rating: ratingMap.get(name) ?? 1000 })),
+      players.map((name) => ({ name, rating: ratingRowForName(ratingRows, name)?.rating ?? 1000 })),
       await lastLineupSides(eventId, [event.teamOneName, event.teamTwoName]),
       [event.teamOneName, event.teamTwoName],
     ).teams;

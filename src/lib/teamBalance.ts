@@ -10,6 +10,7 @@
  */
 import { expectedScore } from "./elo";
 import type { Imatch } from "./random";
+import { canonicalSnapshotName } from "./snapshotParticipants";
 
 /** Teams count as balanced when each side's win chance is within 50% ± this. */
 export const BALANCE_BAND = 0.05;
@@ -129,7 +130,12 @@ export function teamBalanceView(
   ratings: ReadonlyMap<string, number>,
 ): TeamBalanceView | null {
   if (teams.length !== 2 || teams.some((t) => t.members.length === 0)) return null;
-  const of = (i: number) => teams[i].members.map((m) => ratings.get(m.name) ?? 1000);
+  // Exact row first; a case-variant row (snapshot casing) counts only when it
+  // is the one row with that normalized name — the same resolution the
+  // rating writer and formation draws use, so the displayed balance cannot
+  // disagree with the draw that was actually made.
+  const ratingKeys = [...ratings.keys()];
+  const of = (i: number) => teams[i].members.map((m) => ratings.get(canonicalSnapshotName(m.name, [ratingKeys])) ?? 1000);
   const chance = winChance(of(0), of(1));
   const one = Math.round(chance * 100);
   // Judge the percentages as shown, so "45% · 55%" never reads as unbalanced.

@@ -5,6 +5,7 @@ import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { authorizeSeasonRequest, getSeasonForEvent, requireSeasonAdmin, seasonWindowsOverlapByDay, isSeasonCurrent } from "~/lib/seasonSetup.server";
 import { computeLeaderboardPayload } from "~/lib/leaderboard.server";
 import { clearSeasonRankSnapshot, computeSeasonExpectedGames, snapshotSeasonRank } from "~/lib/seasonRank.server";
+import { canonicalSnapshotName } from "~/lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -75,9 +76,10 @@ export const GET: APIRoute = async ({ params, request }) => {
     : [];
   const ratingByUserId = new Map(ratings.flatMap((rating) => rating.userId ? [[rating.userId, rating.rating] as const] : []));
   const ratingByName = new Map(ratings.map((rating) => [rating.name, rating.rating]));
+  const ratingNames = [...ratingByName.keys()];
   const ratingFor = (membership: (typeof memberships)[number]) =>
     ratingByUserId.get(membership.eventPlayer.userId ?? membership.userId)
-      ?? ratingByName.get(membership.eventPlayer.name)
+      ?? ratingByName.get(canonicalSnapshotName(membership.eventPlayer.name, [ratingNames]))
       ?? membership.eventPlayer.rating;
 
   const publicCrews = crews.map((crew) => ({

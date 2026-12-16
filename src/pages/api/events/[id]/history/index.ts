@@ -14,6 +14,7 @@ import { occurrencePlayedNamesMap, servedTeamsSnapshots } from "../../../../../l
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
+import { normalizeName } from "../../../../../lib/snapshotParticipants";
 
 // GET /api/events/[id]/history — paginated history entries
 export const GET: APIRoute = async ({ params, request }) => {
@@ -417,21 +418,44 @@ export function computeHistoryDeltas(
     try { teams = JSON.parse(game.teamsSnapshot); } catch { continue; }
     if (teams.length !== 2) continue;
 
+    // The served snapshot keeps its stored casing, so the same person can be
+    // replayed under different spellings across games ("sam" then "Sam").
+    // Carry their posterior across by exact name first, then a unique
+    // normalized match — the same rule the rating writer canonicalizes by —
+    // while the emitted delta keeps this game's served spelling, which is
+    // what the history card matches chips against.
+    const infoFor = (servedName: string): SkillPlayerInfo => {
+      const exact = state.get(servedName);
+      if (exact) return exact;
+      const needle = normalizeName(servedName);
+      const matches = [...new Set(state.values())].filter((i) => normalizeName(i.name) === needle);
+      if (matches.length === 1) return matches[0];
+      let seeded = initialRatings?.get(servedName);
+      if (seeded === undefined && initialRatings) {
+        const seedMatches = [...initialRatings.entries()].filter(([k]) => normalizeName(k) === needle);
+        if (seedMatches.length === 1) seeded = seedMatches[0][1];
+      }
+      const info: SkillPlayerInfo = { name: servedName, rating: seeded ?? 1000, gamesPlayed: 0 };
+      state.set(servedName, info);
+      return info;
+    };
+
     const infos: SkillPlayerInfo[] = [];
     for (const team of teams) {
       for (const p of team.players) {
-        let info = state.get(p.name);
-        if (!info) {
-          info = { name: p.name, rating: initialRatings?.get(p.name) ?? 1000, gamesPlayed: 0 };
-          state.set(p.name, info);
-        }
-        infos.push(info);
+        infos.push(infoFor(p.name));
       }
     }
 
     const updates = computeSkillUpdates(infos, teams, game.scoreOne, game.scoreTwo);
     for (const u of updates) {
-      const prev = state.get(u.name);
+      const needle = normalizeName(u.name);
+      const prev = infos.find((i) => normalizeName(i.name) === needle) ?? state.get(u.name);
+      // One tracked posterior per normalized name: supersede any entry kept
+      // under an earlier spelling so the next lookup stays unambiguous.
+      for (const key of [...state.keys()]) {
+        if (key !== u.name && normalizeName(key) === needle) state.delete(key);
+      }
       state.set(u.name, { name: u.name, rating: u.newRating, gamesPlayed: (prev?.gamesPlayed ?? 0) + 1, mu: u.mu, sigma: u.sigma });
     }
     result.set(game.id, updates.map((u) => ({ name: u.name, delta: Math.round(u.delta) })));

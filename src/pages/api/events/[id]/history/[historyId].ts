@@ -27,6 +27,7 @@ import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore
 import { isGameEnded } from "../../../../../lib/gameStatus";
 import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
 import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
+import { canonicalSnapshotName } from "../../../../../lib/snapshotParticipants";
 
 const log = createLogger("history-patch");
 
@@ -895,8 +896,13 @@ export const PATCH: APIRoute = async ({ params, request }) => {
         });
         if (votes.length > 0) {
           const tally = new Map<string, number>();
+          const lineupNames = snapshot.flatMap((t) => t.players.map((p) => p.name));
           for (const v of votes) {
-            tally.set(v.votedForName, (tally.get(v.votedForName) ?? 0) + 1);
+            // Resolve a vote stored under a case-variant spelling against the
+            // canonical lineup names, as the rating writer does, so the
+            // displayed bonus lands on the same player it was credited to.
+            const key = canonicalSnapshotName(v.votedForName, [lineupNames]);
+            tally.set(key, (tally.get(key) ?? 0) + 1);
           }
           const maxVotes = Math.max(...tally.values());
           const mvpNames = new Set(

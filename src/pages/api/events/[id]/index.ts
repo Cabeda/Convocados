@@ -9,6 +9,7 @@ import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
 import { teamBalanceView } from "../../../../lib/teamBalance";
+import { ratingRowForName } from "../../../../lib/skill.server";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({
@@ -305,8 +306,11 @@ export const GET: APIRoute = async ({ params, request }) => {
   const viewerManages = isAdmin || (!!event.ownerId && viewerSession?.user?.id === event.ownerId);
   let teamBalance = null;
   if (event.eloEnabled && filteredTeamResults.length === 2 && (event.showCompetitiveData || viewerManages)) {
-    const names = filteredTeamResults.flatMap((tr) => tr.members.map((m) => m.name));
-    const rows = await prisma.playerRating.findMany({ where: { eventId: event.id, name: { in: names } }, select: { name: true, rating: true } });
+    // Every rating row for the event, not an exact-name filter: a row stored
+    // under a snapshot's case-variant spelling still belongs to its roster
+    // player, and `teamBalanceView` resolves it (exact, else unique
+    // normalized) instead of pricing them at the 1000 default.
+    const rows = await prisma.playerRating.findMany({ where: { eventId: event.id }, select: { name: true, rating: true } });
     teamBalance = teamBalanceView(filteredTeamResults, new Map(rows.map((r) => [r.name, r.rating])));
   }
 
@@ -315,11 +319,10 @@ export const GET: APIRoute = async ({ params, request }) => {
   // ratings — and only where competitive data or management already shows.
   if (event.eloEnabled && (event.showCompetitiveData || viewerManages)) {
     const gpRows = await prisma.playerRating.findMany({
-      where: { eventId: event.id, name: { in: playersPayload.map((p) => p.name) } },
+      where: { eventId: event.id },
       select: { name: true, gamesPlayed: true },
     });
-    const gpByName = new Map(gpRows.map((r) => [r.name, r.gamesPlayed]));
-    playersPayload = playersPayload.map((p) => ({ ...p, gamesPlayed: gpByName.get(p.name) ?? 0 }));
+    playersPayload = playersPayload.map((p) => ({ ...p, gamesPlayed: ratingRowForName(gpRows, p.name)?.gamesPlayed ?? 0 }));
   }
 
   // Post-game wrap-up status rides the initial payload so the UI can decide

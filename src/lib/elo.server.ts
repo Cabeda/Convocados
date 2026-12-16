@@ -9,7 +9,8 @@ import {
   type SkillUpdate,
 } from "./skill";
 import { MVP_ELO_BONUS } from "./mvp.constants";
-import { loadReplayGames } from "./gameRoster.server";
+import { loadCanonicalRosterPools, loadReplayGames } from "./gameRoster.server";
+import { canonicalSnapshotName } from "./snapshotParticipants";
 
 interface TeamSnapshot {
   team: string;
@@ -30,6 +31,10 @@ export async function processGame(
   lineups: TeamSnapshot[],
   scoreOne: number,
   scoreTwo: number,
+  // Optional pre-loaded roster pools (see `loadCanonicalRosterPools`): the
+  // replay passes the snapshot it canonicalized its initial ratings with so
+  // a long recalculation does not re-query the roster for every game.
+  preloadedRosterPools?: readonly (readonly string[])[],
 ): Promise<SkillUpdate[]> {
   // Defensive: never apply ratings to a friendly game, even if a caller forgets.
   const entry = await prisma.gameHistory.findUnique({
@@ -39,8 +44,22 @@ export async function processGame(
   if (entry?.isFriendly || entry?.eloProcessed) return [];
   if (lineups.length !== 2) return [];
 
-  const teamOnePlayers = lineups[0].players.map((p) => p.name);
-  const teamTwoPlayers = lineups[1].players.map((p) => p.name);
+  // Canonicalize snapshot-to-roster identity at the rating seam: a frozen
+  // snapshot keeps its stored casing, but ratings are keyed by the canonical
+  // roster name (the name formation looks up), so a case-variant spelling
+  // must resolve to its roster player here — otherwise it writes a separate
+  // PlayerRating row that formation treats as unrated. Callers that already
+  // fed canonical names (the replay) are unaffected: exact matches resolve
+  // to themselves. This is the one rating writer every ELO path funnels
+  // through, including the MCP score save that parses the snapshot directly.
+  const rosterPools = preloadedRosterPools ?? (await loadCanonicalRosterPools(eventId));
+  const canonicalLineups: TeamSnapshot[] = lineups.map((team) => ({
+    team: team.team,
+    players: team.players.map((p) => ({ name: canonicalSnapshotName(p.name, rosterPools), order: p.order })),
+  }));
+
+  const teamOnePlayers = canonicalLineups[0].players.map((p) => p.name);
+  const teamTwoPlayers = canonicalLineups[1].players.map((p) => p.name);
   const allNames = [...teamOnePlayers, ...teamTwoPlayers];
 
   // Get or create the OpenSkill posterior for all players.
@@ -72,7 +91,7 @@ export async function processGame(
       mu: r.ratingMu ?? undefined,
       sigma: r.ratingSigma ?? undefined,
     })),
-    lineups,
+    canonicalLineups,
     scoreOne,
     scoreTwo,
   );
@@ -131,7 +150,11 @@ export async function processGame(
     if (votes.length > 0) {
       const tally = new Map<string, number>();
       for (const v of votes) {
-        tally.set(v.votedForName, (tally.get(v.votedForName) ?? 0) + 1);
+        // A vote stored under a case-variant spelling is still that player's
+        // vote: resolve it against the (canonical) lineup names before
+        // tallying, with the same exact-first/unique-normalized rule.
+        const key = canonicalSnapshotName(v.votedForName, [allNames]);
+        tally.set(key, (tally.get(key) ?? 0) + 1);
       }
       const maxVotes = Math.max(...tally.values());
       const mvpNames = Array.from(tally.entries())
@@ -197,10 +220,15 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     where: { eventId, initialRating: { not: null } },
     select: { name: true, initialRating: true },
   });
+  // A manual initial seeded under a case-variant snapshot spelling belongs
+  // to the canonical roster player: canonicalize the seed names against the
+  // roster pools so the recreated row is the one the replay (and formation)
+  // reads, not an orphaned variant row.
+  const rosterPools = await loadCanonicalRosterPools(eventId);
   const initialRatings = new Map(
     existingRatings
       .filter((r): r is typeof r & { initialRating: number } => r.initialRating !== null)
-      .map((r) => [r.name, r.initialRating])
+      .map((r) => [canonicalSnapshotName(r.name, rosterPools), r.initialRating])
   );
 
   // Reset all ratings and processed flags. The EventPlayer counters are a
@@ -254,7 +282,7 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     const occurrence = replay.get(game.id);
     if (!occurrence) continue;
     const lineups: TeamSnapshot[] = occurrence.teams.map(({ name, players }) => ({ team: name, players: players.map((player, order) => ({ name: player, order })) }));
-    await processGame(eventId, game.id, lineups, game.scoreOne, game.scoreTwo);
+    await processGame(eventId, game.id, lineups, game.scoreOne, game.scoreTwo, rosterPools);
     processed++;
   }
 

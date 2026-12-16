@@ -85,6 +85,22 @@ describe("teamBalanceView", () => {
     expect(teamBalanceView([team("A"), team("B")], ratings)!.balanced).toBe(false);
   });
 
+  it("resolves a case-variant rating row to its roster player instead of pricing them at 1000", () => {
+    // The row was written under a snapshot's stored casing ("sam"); the
+    // drawn member is the canonical roster name ("Sam"). The displayed
+    // balance must use the row's 1400 or it contradicts the draw itself.
+    const view = teamBalanceView([team("Sam"), team("Bob")], new Map([["sam", 1400], ["Bob", 800]]))!;
+    expect(view.balanced).toBe(false);
+    expect(view.percent[0]).toBeGreaterThan(50);
+
+    // Ambiguous rows (Sam beside SAM): neither spelling is guessed at.
+    const ambiguous = teamBalanceView(
+      [team("Sam"), team("Bob")],
+      new Map([["sam", 1400], ["SAM", 600], ["Bob", 1000]]),
+    )!;
+    expect(ambiguous.percent).toEqual([50, 50]);
+  });
+
   it("treats unrated players as 1000 and needs two non-empty sides", () => {
     expect(teamBalanceView([team("X"), team("Y")], new Map())).toEqual({ percent: [50, 50], balanced: true });
     expect(teamBalanceView([team("X"), team()], new Map())).toBeNull();

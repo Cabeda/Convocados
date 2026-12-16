@@ -7,6 +7,8 @@ import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { recalculateAllRatings } from "../../../../../lib/elo.server";
 import { DEFAULT_SIGMA, ratingToMu } from "../../../../../lib/skill";
+import { loadCanonicalRosterPools } from "../../../../../lib/gameRoster.server";
+import { canonicalSnapshotName } from "../../../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const event = await prisma.event.findUnique({ where: { id: params.id } });
@@ -101,9 +103,16 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "initialRating must be a number." }, { status: 400 });
   }
 
+  // A manual initial belongs to the canonical roster player: resolve a
+  // case-variant spelling against the roster pools (exact, else unique
+  // normalized) so the seed lands on the row the replay and formation read,
+  // and the post-recalc re-fetch below finds it. An unrecorded name keeps
+  // its trimmed spelling, as before.
+  const canonicalName = canonicalSnapshotName(name.trim(), await loadCanonicalRosterPools(eventId));
+
   // Upsert: create if not exists, update if exists
   const existing = await prisma.playerRating.findUnique({
-    where: { eventId_name: { eventId, name } },
+    where: { eventId_name: { eventId, name: canonicalName } },
   });
 
   // Tighter range for players with 0 games (800-1200), wider for experienced (500-1500)
@@ -132,7 +141,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
 
     // Audit log
     logEvent(eventId, "rating_initial_set", actorName, actorId, {
-      player: name,
+      player: canonicalName,
       oldInitialRating: oldInitial,
       newInitialRating: clamped,
       oldRating,
@@ -150,7 +159,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
 
     // Re-fetch the rating after potential recalculation
     const final = recalculated
-      ? await prisma.playerRating.findUnique({ where: { eventId_name: { eventId, name } } })
+      ? await prisma.playerRating.findUnique({ where: { eventId_name: { eventId, name: canonicalName } } })
       : updated;
 
     const finalInitial = final?.initialRating ?? updated.initialRating;
@@ -166,7 +175,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const created = await prisma.playerRating.create({
       data: {
         eventId,
-        name,
+        name: canonicalName,
         rating: clamped,
         ratingMu: ratingToMu(clamped),
         ratingSigma: DEFAULT_SIGMA,
@@ -176,7 +185,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
 
     // Audit log
     logEvent(eventId, "rating_initial_set", actorName, actorId, {
-      player: name,
+      player: canonicalName,
       oldInitialRating: null,
       newInitialRating: clamped,
       oldRating: null,

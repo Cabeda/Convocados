@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalSnapshotName,
   namesFromPaymentsSnapshot,
   namesFromTeamsSnapshot,
   isHistoryParticipant,
@@ -76,6 +77,35 @@ describe("isNameInPaymentsSnapshot", () => {
   it("returns false for null snapshot or empty name", () => {
     expect(isNameInPaymentsSnapshot(null, "Bob")).toBe(false);
     expect(isNameInPaymentsSnapshot(snapshotFor(""), "Bob")).toBe(false);
+  });
+});
+
+describe("canonicalSnapshotName", () => {
+  it("resolves a case-variant snapshot spelling to the canonical roster name", () => {
+    expect(canonicalSnapshotName("sam", [["Sam", "Bob"]])).toBe("Sam");
+    expect(canonicalSnapshotName("  SAM  ", [["Sam", "Bob"]])).toBe("Sam");
+  });
+
+  it("names the exact row when the spelling already matches", () => {
+    expect(canonicalSnapshotName("Sam", [["Sam", "SAM"]])).toBe("Sam");
+    expect(canonicalSnapshotName("SAM", [["Sam", "SAM"]])).toBe("SAM");
+  });
+
+  it("keeps the raw trimmed name when the normalized match is ambiguous", () => {
+    // Sam beside SAM are two roster rows: guessing either spelling would
+    // credit the wrong person, so a neither-exact "sam" resolves to nobody.
+    expect(canonicalSnapshotName("sam", [["Sam", "SAM"]])).toBe("sam");
+  });
+
+  it("tries pools in order: the first pool with a normalized match decides", () => {
+    // The EventPlayer roster outranks legacy Player residue of another casing.
+    expect(canonicalSnapshotName("SAM", [["Sam"], ["SAM"]])).toBe("Sam");
+    expect(canonicalSnapshotName("sam", [["Bob"], ["Sam"]])).toBe("Sam");
+  });
+
+  it("keeps the trimmed spelling when no pool matches, and empties stay empty", () => {
+    expect(canonicalSnapshotName("  Zed ", [["Sam"], ["Bob"]])).toBe("Zed");
+    expect(canonicalSnapshotName("   ", [["Sam"]])).toBe("");
   });
 });
 

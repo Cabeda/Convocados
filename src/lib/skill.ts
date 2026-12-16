@@ -13,6 +13,7 @@
 
 import { predictWin, rate, rating, type Rating } from "openskill";
 import { expectedScore } from "./elo";
+import { normalizeName } from "./snapshotParticipants";
 
 /** Scalar rating a brand-new player starts at (the app's Elo origin). */
 export const DEFAULT_RATING = 1000;
@@ -149,8 +150,25 @@ export function computeSkillUpdates(
   if (teams.length !== 2) return [];
 
   const byName = new Map(players.map((p) => [p.name, p]));
-  const resolve = (name: string): SkillPlayerInfo =>
-    byName.get(name) ?? { name, rating: DEFAULT_RATING, gamesPlayed: 0 };
+  const byNormalized = new Map<string, SkillPlayerInfo[]>();
+  for (const p of players) {
+    const key = normalizeName(p.name);
+    if (!key) continue;
+    byNormalized.set(key, [...(byNormalized.get(key) ?? []), p]);
+  }
+  // Exact name first; a case-variant lineup name (a served snapshot spelling
+  // against a canonically-keyed rating row) resolves only when exactly one
+  // tracked player carries that normalized name — the same unique-match rule
+  // everywhere else names are bridged. The emitted update keeps the
+  // lineup's own spelling, so displays keyed by that spelling still attach.
+  const resolve = (name: string): SkillPlayerInfo => {
+    const exact = byName.get(name);
+    if (exact) return exact;
+    const matches = [...new Set(byNormalized.get(normalizeName(name)) ?? [])];
+    return matches.length === 1
+      ? matches[0]
+      : { name, rating: DEFAULT_RATING, gamesPlayed: 0 };
+  };
 
   const teamOneNames = teams[0].players.map((p) => p.name);
   const teamTwoNames = teams[1].players.map((p) => p.name);

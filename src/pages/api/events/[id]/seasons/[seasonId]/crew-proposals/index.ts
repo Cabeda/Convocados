@@ -6,6 +6,7 @@ import { sendPlayerInviteToRegister } from "~/lib/email.server";
 import { authorizeSeasonRequest, getSeasonForEvent, isSeasonRegistrationOpen } from "~/lib/seasonSetup.server";
 import { notifyCaptainNominated, proposalInclude, serializeProposal } from "~/lib/crewProposals.server";
 import { movePlayerLedger, systemUserId } from "~/lib/payerIdentity.server";
+import { canonicalSnapshotName } from "~/lib/snapshotParticipants";
 
 type ProposalMemberInput = {
   membershipId?: string;
@@ -257,8 +258,11 @@ export const GET: APIRoute = async ({ params, request }) => {
   ]);
   const ratingByUserId = new Map(ratings.flatMap((rating) => rating.userId ? [[rating.userId, rating.rating] as const] : []));
   const ratingByName = new Map(ratings.map((rating) => [rating.name, rating.rating]));
+  const ratingNames = [...ratingByName.keys()];
   const ratingFor = (userId: string | null, name: string, fallback: number) =>
-    ratingByUserId.get(userId ?? "") ?? ratingByName.get(name) ?? fallback;
+    ratingByUserId.get(userId ?? "") ??
+    ratingByName.get(canonicalSnapshotName(name, [ratingNames])) ??
+    fallback;
   const showRating = authz.isAdmin;
   const assignedUserIds = new Set(assignedMemberships.map((membership) => membership.userId));
   const withdrawnUserIds = new Set(seasonMemberships.filter((membership) => membership.status === "withdrawn").map((membership) => membership.userId));

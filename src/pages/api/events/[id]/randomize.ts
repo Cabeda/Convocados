@@ -13,6 +13,7 @@ import { applyFormationLayout } from "../../../../lib/teams";
 import { syncGamePayments } from "../../../../lib/settlement.server";
 import { syncGameFromTeamResults } from "../../../../lib/gameDualWrite.server";
 import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
+import { ratingRowForName } from "../../../../lib/skill.server";
 
 const log = createLogger("randomize");
 
@@ -48,10 +49,9 @@ export const POST: APIRoute = async ({ params, url, request }) => {
 
   if (balanced) {
     const ratings = await prisma.playerRating.findMany({ where: { eventId } });
-    const ratingMap = new Map(ratings.map((r) => [r.name, r.rating]));
     const playersWithRatings = players.map((p) => ({
       name: p.name,
-      rating: ratingMap.get(p.name) ?? 1000,
+      rating: ratingRowForName(ratings, p.name)?.rating ?? 1000,
     }));
     matches = balanceTeams(playersWithRatings, [event.teamOneName, event.teamTwoName]);
   } else {

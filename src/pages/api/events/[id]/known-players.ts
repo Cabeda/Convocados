@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
 import { matchesWithName } from "../../../../lib/stringMatch";
+import { canonicalSnapshotName } from "../../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ params, request }) => {
   const eventId = params.id ?? "";
@@ -57,8 +58,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     where: { eventId },
     select: { name: true, gamesPlayed: true },
   });
+  const eventPlayerNames = [...nameCounts.keys()];
   for (const r of ratings) {
-    const entry = nameCounts.get(r.name);
+    // A rating row stored under a snapshot's case-variant spelling overlays
+    // its roster player the same way an exact row does.
+    const entry = nameCounts.get(canonicalSnapshotName(r.name, [eventPlayerNames]));
     if (entry) entry.gamesPlayed = Math.max(entry.gamesPlayed, r.gamesPlayed);
   }
 

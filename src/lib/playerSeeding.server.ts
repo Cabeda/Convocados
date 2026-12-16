@@ -28,6 +28,7 @@ import {
 import { DEFAULT_MU, DEFAULT_SIGMA, ratingToMu } from "./skill";
 import { logEvent } from "./eventLog.server";
 import { hasEventPasswordAccess } from "./eventAuthz.server";
+import { canonicalSnapshotName } from "./snapshotParticipants";
 
 export interface SeedingVoter {
   userId: string;
@@ -184,20 +185,34 @@ async function loadContext(eventId: string, voterUserId: string): Promise<Seedin
     prisma.knowPlayerVote.findMany({ where: { eventId }, orderBy: { createdAt: "asc" } }),
   ]);
 
-  const ratingByName = new Map(
-    ratingRows.map((r) => [
-      r.name,
-      {
-        rating: r.rating,
-        mu: r.ratingMu ?? ratingToMu(r.rating),
-        sigma: r.ratingSigma ?? DEFAULT_SIGMA,
-        gamesPlayed: r.gamesPlayed,
-        needsRerank: r.needsRerank,
-        priorMu: r.rerankPriorMu,
-        priorSigma: r.rerankPriorSigma,
-      },
-    ]),
-  );
+  // Key rows by the canonical roster name they resolve to (exact, else
+  // unique normalized against the roster above): a row stored under a
+  // snapshot's case-variant spelling is still this candidate's rating, so
+  // the deck must not re-seed them as a newcomer. Exact-name rows are
+  // written last so a canonical row wins over a variant namesake row.
+  const rosterNames = roster.map((p) => p.name);
+  const ratingByName = new Map<string, {
+    rating: number;
+    mu: number;
+    sigma: number;
+    gamesPlayed: number;
+    needsRerank: boolean;
+    priorMu: number | null;
+    priorSigma: number | null;
+  }>();
+  const putRatingRow = (r: (typeof ratingRows)[number]) => {
+    ratingByName.set(canonicalSnapshotName(r.name, [rosterNames]), {
+      rating: r.rating,
+      mu: r.ratingMu ?? ratingToMu(r.rating),
+      sigma: r.ratingSigma ?? DEFAULT_SIGMA,
+      gamesPlayed: r.gamesPlayed,
+      needsRerank: r.needsRerank,
+      priorMu: r.rerankPriorMu,
+      priorSigma: r.rerankPriorSigma,
+    });
+  };
+  for (const r of ratingRows.filter((r) => !rosterNames.includes(r.name))) putRatingRow(r);
+  for (const r of ratingRows.filter((r) => rosterNames.includes(r.name))) putRatingRow(r);
 
   const votesByCandidate = new Map<string, SeedingVote[]>();
   const voterSeenPairs = new Set<string>();

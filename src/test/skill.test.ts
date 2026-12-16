@@ -162,6 +162,37 @@ describe("computeSkillUpdates", () => {
     expect(unknown.delta).toBeLessThan(0);
   });
 
+  it("resolves a case-variant lineup name to its unique tracked rating", () => {
+    // The lineup carries the served snapshot spelling ("Sam"); the tracked
+    // row is keyed by the snapshot-era spelling ("sam"). The update keeps
+    // the lineup's spelling but must price from the tracked 1600, not the
+    // 1000 prior a miss would silently substitute.
+    const updates = computeSkillUpdates(
+      [
+        { name: "sam", rating: 1600, gamesPlayed: 10 },
+        { name: "Bob", rating: DEFAULT_RATING, gamesPlayed: 10 },
+      ],
+      teamsOf(["Sam"], ["Bob"]),
+      1,
+      0,
+    );
+    expect(updates.find((u) => u.name === "Sam")!.oldRating).toBe(1600);
+
+    // Two tracked rows share the normalized name (Sam beside SAM): neither
+    // is guessed at, so the variant falls back to the fresh prior.
+    const ambiguous = computeSkillUpdates(
+      [
+        { name: "sam", rating: 1600, gamesPlayed: 10 },
+        { name: "SAM", rating: 1200, gamesPlayed: 10 },
+        { name: "Bob", rating: DEFAULT_RATING, gamesPlayed: 10 },
+      ],
+      teamsOf(["Sam"], ["Bob"]),
+      1,
+      0,
+    );
+    expect(ambiguous.find((u) => u.name === "Sam")!.oldRating).toBe(DEFAULT_RATING);
+  });
+
   it("keeps the persisted mu precise while exposing a rounded scalar", () => {
     const updates = computeSkillUpdates(
       playersAt(["A", "B"], DEFAULT_RATING),

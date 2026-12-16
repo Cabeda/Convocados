@@ -32,6 +32,7 @@ import { setEventCost } from "../eventCost.server";
 import { claimPlayer as claimPlayerFn } from "../claimPlayer.server";
 import { applyNoShowTransition } from "../priority.server";
 import { lineupLocked, LINEUP_LOCKED_MESSAGE } from "../lineupLock.server";
+import { ratingRowForName } from "../skill.server";
 
 /**
  * MCP write tools (V1.5). All mutations reuse the same server-side libs as
@@ -205,9 +206,8 @@ async function randomizeTeams(args: Record<string, unknown>, ctx: AuthContext) {
   let matches: Imatch[];
   if (balanced) {
     const ratings = await prisma.playerRating.findMany({ where: { eventId } });
-    const ratingMap = new Map(ratings.map((r) => [r.name, r.rating]));
     matches = balanceTeams(
-      players.map((p) => ({ name: p.name, rating: ratingMap.get(p.name) ?? 1000 })),
+      players.map((p) => ({ name: p.name, rating: ratingRowForName(ratings, p.name)?.rating ?? 1000 })),
       [event.teamOneName, event.teamTwoName],
     );
   } else {

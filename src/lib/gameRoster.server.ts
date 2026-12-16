@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
-import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
+import { canonicalSnapshotName, drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import type { LeaderboardGame } from "./leaderboard";
 import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
@@ -303,6 +303,30 @@ export async function withRosterNames<T extends { id: string; dateTime: Date; te
 
 type LineupDb = Pick<typeof prisma, "game" | "gameHistory" | "gameParticipant">;
 
+/** A LineupDb that can also read the roster name pools the replay canonicalizes against. */
+type ReplayDb = LineupDb & Pick<typeof prisma, "eventPlayer" | "player">;
+
+/**
+ * The roster name pools a frozen snapshot name canonicalizes against, in
+ * authority order: the current EventPlayer roster first, then the legacy
+ * Player roster (the storage `getRosterCapacity` falls back to). Shared by
+ * the replay read below and the rating writer (`processGame`), so both
+ * seams answer "whose name is this snapshot spelling?" identically.
+ */
+export async function loadCanonicalRosterPools(
+  eventId: string,
+  db: ReplayDb = prisma,
+): Promise<readonly (readonly string[])[]> {
+  const [eventPlayers, players] = await Promise.all([
+    db.eventPlayer.findMany({ where: { eventId }, select: { name: true } }),
+    db.player.findMany({ where: { eventId, archivedAt: null }, select: { name: true } }),
+  ]);
+  return [
+    eventPlayers.map((p) => p.name),
+    players.map((p) => p.name),
+  ];
+}
+
 interface DurableParticipant {
   team: string | null;
   slot: number | null;
@@ -540,7 +564,7 @@ const LINEUP_SELECT = {
 export async function loadReplayGames(
   eventId: string,
   occurrences: ReadonlyArray<{ id: string; dateTime: Date; status: string; isFriendly: boolean; scoreOne: number | null; scoreTwo: number | null }>,
-  db: LineupDb = prisma,
+  db: ReplayDb = prisma,
 ): Promise<LeaderboardGame[]> {
   if (occurrences.length === 0) return [];
   const ids = occurrences.map((o) => o.id);
@@ -569,11 +593,29 @@ export async function loadReplayGames(
   // sibling carrying the frozen snapshot, since ELO flags and MVP votes are
   // keyed by that history id.
   const replay = new Map<string, LeaderboardGame>();
+  // Roster pools are loaded lazily, only when an occurrence actually falls
+  // back to its frozen snapshot (a Game lineup already carries canonical
+  // EventPlayer names).
+  let rosterPools: readonly (readonly string[])[] | null = null;
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
     const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
-    const teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    let teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
     if (!teams) continue;
+    if (!game) {
+      // The frozen snapshot keeps its stored casing, but every replay
+      // consumer (standings, Season Rank, the ELO replay, formation seeding)
+      // keys identity on the canonical roster name. A case-variant snapshot
+      // spelling therefore resolved to nobody downstream — most expensively
+      // the ELO replay, which wrote it a separate rating row formation then
+      // treated as unrated. Canonicalize at this seam, once, with the same
+      // exact-first/unique-normalized rule the snapshot bridges use.
+      const pools = rosterPools ??= await loadCanonicalRosterPools(eventId, db);
+      teams = teams.map((team) => ({
+        name: team.name,
+        players: team.players.map((name) => canonicalSnapshotName(name, pools)),
+      })) as SnapshotTeams;
+    }
     const key = game?.id ?? o.id;
     const kept = replay.get(key);
     if (kept && (snapshotById.get(kept.id) !== null || snapshotById.get(o.id) === null)) continue;
@@ -586,7 +628,7 @@ export async function loadReplayGames(
 export async function loadReplayLineup(
   eventId: string,
   occurrence: { id?: string | null; dateTime: Date },
-  db: LineupDb = prisma,
+  db: ReplayDb = prisma,
 ): Promise<SnapshotTeams | null> {
   const games = await loadReplayGames(
     eventId,

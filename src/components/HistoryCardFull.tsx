@@ -41,6 +41,7 @@ import { type TFunction } from "~/lib/i18n";
 import { matchesWithName, normalizeForMatch } from "~/lib/stringMatch";
 import { expectedScore } from "~/lib/elo";
 import { computeSkillUpdates, type SkillUpdate } from "~/lib/skill";
+import { canonicalSnapshotName } from "~/lib/snapshotParticipants";
 import { formatDateInTz } from "~/lib/timezones";
 import { formatSetScore, hasCompletedMatch, matchScoreFromSets, type SetScore } from "~/lib/scoring";
 import { formatMoney, toCents } from "~/lib/money";
@@ -153,7 +154,12 @@ function eloTooltipText(
   }
 
   const ratingMap = new Map(playerRatings.map((p) => [p.name, p]));
-  const getInfo = (name: string) => ratingMap.get(name) ?? { rating: 1000, gamesPlayed: 0 };
+  const ratingNames = [...ratingMap.keys()];
+  // A served snapshot spelling resolves to its rating row the same way the
+  // engine does (exact, else unique normalized), so the tooltip never
+  // prices a case-variant player at the 1000 default.
+  const getInfo = (name: string) =>
+    ratingMap.get(canonicalSnapshotName(name, [ratingNames])) ?? { rating: 1000, gamesPlayed: 0 };
 
   const isTeamOne = teams[0].players.some((p) => p.name === playerName);
   const oppTeamNames = isTeamOne ? teams[1].players.map((p) => p.name) : teams[0].players.map((p) => p.name);

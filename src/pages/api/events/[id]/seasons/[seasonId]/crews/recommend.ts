@@ -4,6 +4,7 @@ import { getSession } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
 import { recommendCrews, keptTogetherByCrew } from "~/lib/crewRecommendation";
 import { getSeasonForEvent, requireSeasonAdmin, seasonAttendanceWindow } from "~/lib/seasonSetup.server";
+import { canonicalSnapshotName } from "~/lib/snapshotParticipants";
 
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write");
@@ -42,9 +43,10 @@ export const POST: APIRoute = async ({ params, request }) => {
   });
   const ratingByUserId = new Map(ratings.flatMap((rating) => rating.userId ? [[rating.userId, rating.rating] as const] : []));
   const ratingByName = new Map(ratings.map((rating) => [rating.name, rating.rating]));
+  const ratingNames = [...ratingByName.keys()];
   const ratingFor = (membership: (typeof memberships)[number]) =>
     ratingByUserId.get(membership.eventPlayer.userId ?? membership.userId)
-      ?? ratingByName.get(membership.eventPlayer.name)
+      ?? ratingByName.get(canonicalSnapshotName(membership.eventPlayer.name, [ratingNames]))
       ?? membership.eventPlayer.rating;
 
   // ── History for smarter recommendations (GH-917) ──────────────────────────
