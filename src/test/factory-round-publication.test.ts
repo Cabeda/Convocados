@@ -1082,9 +1082,14 @@ if (args[0] === "pr" && args[1] === "view") {
     expect(refundStep?.run).toContain("factory:attempt-refund");
     for (const mintId of ["record-token", "refund-token"]) {
       const mint = workflow.jobs.round.steps.find((s: { id?: string }) => s.id === mintId);
+      const consumer = mintId === "record-token"
+        ? workflow.jobs.round.steps.find((s: { id?: string }) => s.id === "record")
+        : refundStep;
       expect(JSON.parse(String(mint?.with?.permissions ?? "{}")), `${mintId} is scoped to PR writes`)
         .toEqual({ pull_requests: "write" });
       expect(mint?.with?.role).toBe("${{ needs.ledger.outputs.role || 'repairer' }}");
+      expect(workflow.jobs.round.steps.indexOf(mint), `${mintId} mints before its consumer`)
+        .toBeLessThan(workflow.jobs.round.steps.indexOf(consumer));
     }
     const roundStepsNow = workflow.jobs.round.steps;
     const recordIdx = roundStepsNow.findIndex((s: { name?: string }) => s.name === "Record the round attempt");
@@ -1288,7 +1293,7 @@ exit 0
       mkdirSync(handoff, { recursive: true });
       const scriptDir = path.join(caseDir, "scripts/factory");
       mkdirSync(scriptDir, { recursive: true });
-      writeFileSync(path.join(scriptDir, "retire-stray-round-prs.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(path.join(scriptDir, "retire-stray-round-prs.sh"), "#!/bin/sh\nprintf 'retire %s\\n' \"$*\" >> \"$CALLS\"\nexit 0\n", { mode: 0o755 });
       writeFileSync(path.join(bin, "git"), `#!/bin/sh
 printf '%s\\n' "git $*" >> "$CALLS"
 case "$1" in
@@ -1338,13 +1343,18 @@ esac
       expect(ahead.calls.indexOf("gh auth setup-git")).toBeGreaterThan(-1);
       expect(ahead.calls.indexOf("gh auth setup-git")).toBeLessThan(ahead.calls.indexOf("git push origin"));
       expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).toContain("Pushed factory/7-fix.");
+      expect(ahead.calls).toContain("retire factory/7-fix");
       const equal = execute("factory/7-fix", "0", ["round.bundle"]);
       expect(equal.result.status, equal.result.stderr).toBe(0);
       expect(equal.calls).not.toContain("git push origin");
+      expect(readFileSync(path.join(handoff, "reply.md"), "utf8"), "no push ⇒ no Pushed note").not.toContain("Pushed");
+      expect(equal.calls, "no push ⇒ no stray-PR retirement").not.toContain("retire");
       const bodyOnly = execute("factory/7-fix", "0", ["validated", "pr-body.md"]);
       expect(bodyOnly.result.status, bodyOnly.result.stderr).toBe(0);
       expect(bodyOnly.output).toBe("recheck=true\n");
       expect(bodyOnly.calls).not.toContain("git push origin");
+      expect(readFileSync(path.join(handoff, "reply.md"), "utf8")).not.toContain("Pushed");
+      expect(bodyOnly.calls).not.toContain("retire");
       const refused = execute("main", "1", ["round.bundle"]);
       expect(refused.result.status).toBe(1);
       expect(refused.calls).not.toContain("git push origin");
@@ -1604,8 +1614,9 @@ process.exit(0);
   });
 
   it("publishes when closing references are merely reordered or duplicated, and refuses oversized bodies", () => {
-    const previous = `${body()}Fixes #9\nCloses #7\n`;
-    writeFileSync(path.join(dir, "pr-body.md"), `${body()}Closes #7\nFixes #9\nCloses #7\n`);
+    const sections = body().slice(0, body().indexOf("Closes"));
+    const previous = `${sections}Fixes #9\nCloses #7\n`;
+    writeFileSync(path.join(dir, "pr-body.md"), `${sections}Closes #7\nFixes #9\nCloses #7\n`);
     const calls: string[][] = [];
     const run = (_command: string, args: string[]) => {
       calls.push(args);

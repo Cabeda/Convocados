@@ -312,6 +312,14 @@ process.stderr.write("unexpected: " + all + "\\n"); process.exit(1);
       });
       expect(twoPrs).toContain("--add-label");
 
+      const human = run(5, {
+        OPEN_PRS: JSON.stringify([
+          { number: 12, reviewDecision: "CHANGES_REQUESTED", labels: [], mergeStateStatus: "DIRTY", headRefName: "human/topic" },
+        ]),
+      });
+      expect(human, "human Changes are never labelled needs-human").not.toContain("--add-label");
+      expect(human).not.toContain("Needs a human");
+
       const listCalls = run(0).split("\n").filter(line => line.startsWith("["));
       expect(listCalls).toContain('["pr","list","--repo","owner/repo","--state","all","--limit","200","--json","headRefName,state,isCrossRepository"]');
       expect(listCalls).toContain('["pr","list","--repo","owner/repo","--state","open","--limit","100","--json","number,reviewDecision,labels,mergeStateStatus,headRefName"]');
