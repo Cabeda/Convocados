@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../scripts/factory/config.mjs";
 import { opencodeConfig } from "../../scripts/factory/opencode.mjs";
@@ -43,6 +44,16 @@ describe("factory model chain parsing", () => {
     const config = loadConfig();
     expect(() => opencodeConfig({ ...config, runtime: { ...config.runtime, modelChain: ["bogus"] } })).toThrow("modelChain");
     expect(() => opencodeConfig(config)).not.toThrow();
+  });
+
+  it("every model workflow binds FACTORY_MODEL_CHAIN from the repo variable", () => {
+    for (const name of [
+      "factory-daily.yml", "factory-fix.yml", "factory-fix-loop.yml", "factory-issue.yml",
+      "factory-janitor.yml", "factory-reviewer.yml", "factory-sweep.yml",
+    ]) {
+      const workflow = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+      expect(workflow, name).toContain("FACTORY_MODEL_CHAIN: ${{ vars.FACTORY_MODEL_CHAIN }}");
+    }
   });
 });
 

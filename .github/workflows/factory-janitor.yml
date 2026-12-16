@@ -255,6 +255,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_MODEL_CHAIN: ${{ vars.FACTORY_MODEL_CHAIN }}
           JANITOR_PROMPT: |
             Run one janitor pass over the factory's runtime state, following
             `.opencode/agents/janitor.md`: reclaim stale Claims, and comment on
