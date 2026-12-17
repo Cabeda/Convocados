@@ -1640,6 +1640,19 @@ internal fun spotsLabelOf(e: EventDetail): String {
 
 // ── HERO Event Detail Screen ────────────────────────────────────────────
 
+/**
+ * The post-add offer is ViewModel state, which survives a configuration change;
+ * the add panel is composition state, which does not. Clear the offer when the
+ * panel leaves composition, so a recreated page cannot strand a pending pair
+ * with no card to answer it.
+ */
+@Composable
+internal fun DisposeKnowPlayerOfferOnExit(onExit: () -> Unit) {
+    DisposableEffect(Unit) {
+        onDispose { onExit() }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class, ExperimentalPermissionsApi::class)
 @Composable
 fun EventDetailScreen(
@@ -2321,6 +2334,10 @@ fun EventDetailScreen(
                             // A signed-out viewer gets the quiet "add just your name" entry above instead.
                             if (rosterOpen && ev.maxPlayers > 0 && signedIn) {
                                 if (adding) {
+                                    // The offer must not outlive this panel: on rotation it is
+                                    // disposed while the ViewModel keeps knowPreferred, which
+                                    // would hide both cards until the panel was reopened.
+                                    DisposeKnowPlayerOfferOnExit { viewModel.dismissKnowPlayerOffer(eventId) }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
                                         // Post-add deck: the player just added owns the shared deck,

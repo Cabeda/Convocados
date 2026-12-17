@@ -16,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -55,7 +57,14 @@ class EventDetailViewModelKnowPlayerTest {
     )
     private val done = KnowPlayerNext(done = true)
 
-    private fun viewModel() = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+    /**
+     * `state` is a `stateIn(WhileSubscribed)` flow: reading `.value` without a
+     * subscriber only ever returns its initial value. Keep a background collector
+     * alive so assertions observe the state the screen actually sees.
+     */
+    private fun TestScope.viewModel() = EventDetailViewModel(repository, api, tokenStore, client, settingsStore).also { vm ->
+        backgroundScope.launch { vm.state.collect { } }
+    }
 
     @Before
     fun setup() {

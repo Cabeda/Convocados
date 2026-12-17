@@ -1,5 +1,11 @@
 package dev.convocados.ui.screen.event
 
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -74,5 +80,25 @@ class KnowPlayerParticipantCardTest {
         composeRule.onNodeWithText("Done — thanks! Teams just got fairer.").assertExists()
         composeRule.onNodeWithText("Continue").performClick()
         assertEquals(true, dismissed)
+    }
+
+    @Test
+    fun `disposing the add panel clears a pending post-add offer`() {
+        var exits = 0
+        composeRule.setContent {
+            var adding by remember { mutableStateOf(true) }
+            if (adding) {
+                DisposeKnowPlayerOfferOnExit { exits++ }
+                Button(onClick = { adding = false }) { Text("Close") }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, exits)
+
+        // Rotation recreates the page with adding = false: the panel is disposed,
+        // so the ViewModel's pending offer must be cleared, not stranded.
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, exits)
     }
 }
