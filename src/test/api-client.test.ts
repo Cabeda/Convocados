@@ -171,6 +171,12 @@ describe("generated API client", () => {
     expect(checkApiClient(committed, openApiSpec)).toBeNull();
   });
 
+  it("the event read's generated response carries the autoConfirmed marker", () => {
+    const committed = readFileSync(path.join(repoRoot, "src/lib/api/generated.ts"), "utf-8");
+    expect(committed).toContain('"GET /api/events/{id}"');
+    expect(committed).toMatch(/"GET \/api\/events\/\{id\}":[\s\S]*?autoConfirmed\?: boolean/);
+  });
+
   it("rejects a request body that drifts from the description at compile time", () => {
     const call = () =>
       // @ts-expect-error `title` is a string in the description

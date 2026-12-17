@@ -96,7 +96,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (event.currentGameId) {
     // Use shared helper for active roster (status != pending) and a parallel
     // query for pending ghosts (ADR 0025). Single where shape kept in one place (#803).
-    const [activeParticipants, pendingRows] = await Promise.all([
+    const [activeParticipants, pendingRows, autoRsvps] = await Promise.all([
       prisma.gameParticipant.findMany({
         where: activeParticipantsWhere(event.currentGameId),
         include: { eventPlayer: true },
@@ -107,7 +107,16 @@ export const GET: APIRoute = async ({ params, request }) => {
         include: { eventPlayer: true },
         orderBy: [{ order: "asc" }, { createdAt: "asc" }],
       }),
+      // ADR 0018: applyAutoConfirm writes exactly this row — status "yes" with
+      // null respondedAt/respondedByUserId. Every explicit RSVP write stamps
+      // respondedAt, so this one predicate separates assumed from answered
+      // attendance without a new column or a write-path change.
+      prisma.rsvp.findMany({
+        where: { gameId: event.currentGameId, status: "yes", respondedAt: null },
+        select: { eventPlayerId: true },
+      }),
     ]);
+    const autoConfirmedEpIds = new Set(autoRsvps.map((r) => r.eventPlayerId));
     pendingParticipants = pendingRows;
     const participants = [...activeParticipants, ...pendingRows].sort(
       (a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime(),
@@ -142,15 +151,18 @@ export const GET: APIRoute = async ({ params, request }) => {
         image: userId ? (imageByUserId.get(userId) ?? null) : null,
         createdAt: gp.createdAt.toISOString(),
         invitationOptOutAt: gp.eventPlayer.invitationOptOutAt?.toISOString() ?? null,
+        autoConfirmed: autoConfirmedEpIds.has(gp.eventPlayer.id),
       };
     });
   } else {
+    // No current game means no current-game RSVP to auto-confirm against.
     playersPayload = event.players.map(({ user, ...p }) => ({
       ...p,
       userId: p.userId ?? null,
       image: user?.image ?? null,
       createdAt: p.createdAt.toISOString(),
       invitationOptOutAt: null,
+      autoConfirmed: false,
     }));
   }
 

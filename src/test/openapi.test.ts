@@ -87,6 +87,14 @@ describe("OpenAPI spec", () => {
     }
   });
 
+  it("declares autoConfirmed on the event players payload", () => {
+    const op = (openApiSpec.paths as Record<string, any>)["/api/events/{id}"]?.get;
+    const schema = op?.responses?.["200"]?.content?.["application/json"]?.schema;
+    const players = schema?.properties?.players;
+    expect(players?.type).toBe("array");
+    expect(players?.items?.properties?.autoConfirmed?.type).toBe("boolean");
+  });
+
   it("marks the anonymous read operations with an empty security array", () => {
     const anonymousPaths = [
       "/api/health",

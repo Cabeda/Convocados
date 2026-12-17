@@ -67,7 +67,11 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
         const me = !!viewerId && player.userId === viewerId;
         const pressable = !!onPress && !!canPress?.(player);
         const selected = selectedId === player.id;
-        const label = me ? `${player.name} (${t("ngYouTag")})` : player.name;
+        // ADR 0018: an auto-confirmed row is assumed attendance, not an answer.
+        // It carries a visible marker and says so in a pressable row's name too,
+        // so it never reads as an explicit "yes" to a screen reader.
+        const autoTag = player.autoConfirmed ? t("ngConfirmedAuto") : null;
+        const label = (me ? `${player.name} (${t("ngYouTag")})` : player.name) + (autoTag ? ` ${autoTag}` : "");
         const body = (
           <>
             {numbered && (
@@ -82,6 +86,7 @@ export function RosterRows({ players, viewerId, positionsEnabled, numbered = tru
             {positionsEnabled && player.position && POSITION_KEYS[player.position] && (
               <Chip size="small" label={t(POSITION_KEYS[player.position])} sx={{ flex: "none", bgcolor: tonal, fontWeight: 700 }} />
             )}
+            {autoTag && <Chip size="small" label={autoTag} data-testid="confirmed-auto" sx={{ flex: "none", bgcolor: tonal, fontWeight: 700 }} />}
           </>
         );
         const rowSx = {

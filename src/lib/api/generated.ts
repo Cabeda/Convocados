@@ -42,6 +42,11 @@ export interface ApiOperations {
     query: {
       inviteToken?: string;
     };
+    response: {
+      id?: string;
+      title?: string;
+      players?: { id?: string; name?: string; autoConfirmed?: boolean }[];
+    };
   };
   "PUT /api/events/{id}/title": {
     params: {
