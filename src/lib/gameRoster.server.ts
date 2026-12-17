@@ -151,23 +151,26 @@ export async function occurrenceRoster(eventId: string, occurrence: Occurrence):
   return { gameId: null, teams, names, playedNames: names, fromGame: false };
 }
 
+type OccurrenceBatchInput<K extends string> = {
+  key: K;
+  gameId?: string | null;
+  historyId?: string | null;
+  dateTime?: Date | null;
+  teamsSnapshot?: string | null;
+};
+
 /**
- * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
- * was already resolved (e.g. by the settled-game chooser): two reads for the
- * Games and their participants, plus one for any frozen snapshot the caller
- * did not carry — never a query per occurrence.
+ * One batched resolution of many already-resolved occurrences: who played and
+ * the drawn sides, under the same rule as `occurrenceRoster`/`loadReplayGames`.
+ * Shared so the ballot reader and the side readers cannot disagree about the
+ * same occurrence — two reads for the Games and their participants, plus one
+ * for any frozen snapshot the caller did not carry, never a query per row.
  */
-export async function occurrencePlayedNamesMap<K extends string>(
+async function resolveOccurrenceLineups<K extends string>(
   eventId: string,
-  occurrences: Array<{
-    key: K;
-    gameId?: string | null;
-    historyId?: string | null;
-    dateTime?: Date | null;
-    teamsSnapshot?: string | null;
-  }>,
-): Promise<Map<K, string[]>> {
-  const out = new Map<K, string[]>();
+  occurrences: OccurrenceBatchInput<K>[],
+): Promise<Map<K, { playedNames: string[]; teams: SnapshotTeams | null }>> {
+  const out = new Map<K, { playedNames: string[]; teams: SnapshotTeams | null }>();
   if (occurrences.length === 0) return out;
 
   // Frozen snapshots the caller did not carry, by history id in one read.
@@ -261,24 +264,51 @@ export async function occurrencePlayedNamesMap<K extends string>(
     const frozen = frozenByKey.get(o.key) ?? null;
     if (!game) {
       // No Game yet (pre-backfill): the frozen snapshot is the only record.
-      out.set(o.key, lineupNames(parseTeamsSnapshot(frozen), namesFromTeamsSnapshot(frozen)));
+      // A duplicate-player snapshot parses as null (the standings rule), so it
+      // keeps its names for who-played but offers no side to any form/banner.
+      const teams = parseTeamsSnapshot(frozen);
+      out.set(o.key, { playedNames: lineupNames(teams, namesFromTeamsSnapshot(frozen)), teams });
       continue;
     }
-    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen).playedNames);
+    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen));
   }
+  return out;
+}
+
+/**
+ * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
+ * was already resolved (e.g. by the settled-game chooser).
+ */
+export async function occurrencePlayedNamesMap<K extends string>(
+  eventId: string,
+  occurrences: OccurrenceBatchInput<K>[],
+): Promise<Map<K, string[]>> {
+  const resolved = await resolveOccurrenceLineups(eventId, occurrences);
+  const out = new Map<K, string[]>();
+  for (const [key, value] of resolved) out.set(key, value.playedNames);
+  return out;
+}
+
+/**
+ * Batched drawn sides for the same occurrences: the replay/roster seam for
+ * readers (e.g. the stats form) that must fall back to a Game's durable lineup
+ * instead of re-parsing a served snapshot string a duplicate player made
+ * unparseable. A no-Game duplicate snapshot has no side, matching replay.
+ */
+export async function occurrenceTeamsMap<K extends string>(
+  eventId: string,
+  occurrences: OccurrenceBatchInput<K>[],
+): Promise<Map<K, SnapshotTeams | null>> {
+  const resolved = await resolveOccurrenceLineups(eventId, occurrences);
+  const out = new Map<K, SnapshotTeams | null>();
+  for (const [key, value] of resolved) out.set(key, value.teams);
   return out;
 }
 
 /** Batch variant: names per occurrence, keyed by the caller's own key. */
 export async function occurrenceRosterNamesMap<K extends string>(
   eventId: string,
-  occurrences: Array<{
-    key: K;
-    gameId?: string | null;
-    historyId?: string | null;
-    dateTime?: Date | null;
-    teamsSnapshot?: string | null;
-  }>,
+  occurrences: OccurrenceBatchInput<K>[],
 ): Promise<Map<K, string[]>> {
   // `names` is the who-played resolution, so the batched played-names read is
   // the same answer in a fixed number of queries.
