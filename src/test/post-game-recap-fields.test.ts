@@ -38,6 +38,48 @@ async function seedLastGame(opts: { status?: string; scored?: boolean } = {}) {
   return event;
 }
 
+/**
+ * A settled occurrence whose frozen snapshot lists Ana on both sides — the
+ * malformed record replay/standings reject — with the Game roster as the only
+ * clean source of a side. `drawn: false` leaves that Game's roll undrawn and
+ * `withGame: false` removes it entirely.
+ */
+async function seedDuplicateSnapshotRecap(opts: { withGame?: boolean; drawn?: boolean } = {}) {
+  const withGame = opts.withGame ?? true;
+  const drawn = opts.drawn ?? true;
+  const event = await prisma.event.create({
+    data: { title: "Duplicate recap", location: "Pitch", dateTime: kickoff, isRecurring: true, teamOneName: "Foxes", teamTwoName: "Lions" },
+  });
+  await prisma.user.create({ data: { id: "u-ana-dup", name: "Ana", email: "ana-dup@example.com", emailVerified: true } });
+  const ana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: "u-ana-dup" } });
+  const rui = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Rui" } });
+  // The Game precedes its history: the chooser would otherwise treat a
+  // history-first Game as a later occurrence and refuse to settle it.
+  if (withGame) {
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 5, scoreTwo: 3, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    if (drawn) {
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ana.id, order: 0, team: "Foxes" } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: rui.id, order: 1, team: "Lions" } });
+    }
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+  }
+  await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 5, scoreTwo: 3,
+      teamOneName: "Foxes", teamTwoName: "Lions",
+      teamsSnapshot: JSON.stringify([
+        { team: "Foxes", players: [{ name: "Ana", order: 0 }, { name: "Rui", order: 1 }] },
+        { team: "Lions", players: [{ name: "Ana", order: 0 }, { name: "Bob", order: 1 }] },
+      ]),
+    },
+  });
+  mockGetSession.mockResolvedValue({ user: { id: "u-ana-dup", name: "Ana" } } as any);
+  mockCheckOwnership.mockResolvedValue(null as any);
+  return event;
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
   mockGetSession.mockResolvedValue(null);
@@ -62,6 +104,28 @@ describe("post-game-status: recap fields", () => {
     mockGetSession.mockResolvedValue({ user: { id: "u-ana", name: " ANA " } } as any);
     mockCheckOwnership.mockResolvedValue(null as any);
     expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).viewerTeam).toBe(0);
+  });
+
+  it("places the viewer on the Game side behind a duplicate frozen snapshot", async () => {
+    const event = await seedDuplicateSnapshotRecap();
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    // Ana is on both frozen sides; only the Game's drawn Foxes side places her.
+    expect(json.viewerTeam).toBe(0);
+    expect(json.lastGamePlayerCount).toBe(2);
+  });
+
+  it("has no viewerTeam for an undrawn Game behind a duplicate snapshot, but still counts who played", async () => {
+    const event = await seedDuplicateSnapshotRecap({ drawn: false });
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(json.viewerTeam).toBeNull();
+    expect(json.lastGamePlayerCount).toBe(2);
+  });
+
+  it("has no viewerTeam for a duplicate snapshot with no Game, but still counts who played", async () => {
+    const event = await seedDuplicateSnapshotRecap({ withGame: false });
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(json.viewerTeam).toBeNull();
+    expect(json.lastGamePlayerCount).toBe(3);
   });
 
   it("has no viewerTeam for someone who did not play", async () => {

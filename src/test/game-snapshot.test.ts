@@ -50,5 +50,27 @@ describe("gameSnapshot", () => {
         ),
       ).toBeNull();
     });
+
+    it("rejects a duplicate player, within one side or across both sides", () => {
+      // Same normalized name twice is the malformed record standings rejects,
+      // so replay falls back to the Game instead of crediting a first-listed
+      // side. Case and whitespace are normalized the same way there.
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }, { name: " alice " }] },
+            { team: "Gunas", players: [{ name: "Dan" }] },
+          ]),
+        ),
+      ).toBeNull();
+      expect(
+        parseTeamsSnapshot(
+          JSON.stringify([
+            { team: "Ninjas", players: [{ name: "Alice" }, { name: "Bob" }] },
+            { team: "Gunas", players: [{ name: "alice" }, { name: "Dan" }] },
+          ]),
+        ),
+      ).toBeNull();
+    });
   });
 });

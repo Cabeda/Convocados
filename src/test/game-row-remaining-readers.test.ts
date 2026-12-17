@@ -131,6 +131,74 @@ async function seedDisagreeingOccurrence() {
 }
 
 /**
+ * A played occurrence whose frozen snapshot lists Real Rita on BOTH sides —
+ * the malformed record replay/standings reject. The served read still carries
+ * that frozen copy (an occurrence whose Game the chooser did not resolve can
+ * serve it), while the Game carries a clean drawn lineup. Form must read the
+ * Game's sides; with no drawn Game (or none at all) it earns no letter.
+ */
+async function seedDuplicateSnapshotOccurrence(
+  opts: { withGame?: boolean; drawn?: boolean } = {},
+) {
+  const withGame = opts.withGame ?? true;
+  const drawn = opts.drawn ?? true;
+  const rita = await seedUser("rita-dup-snap", "Real Rita");
+  const at = new Date(Date.now() - 2 * HOUR);
+  const event = await prisma.event.create({
+    data: { title: "Duplicate snapshot readers", location: "Pitch", dateTime: at, maxPlayers: 10, ownerId: rita.id },
+  });
+  const ritaEp = await seedEventPlayer(event.id, "Real Rita", rita.id);
+  const bobEp = await seedEventPlayer(event.id, "Bob");
+  await seedEventPlayer(event.id, "Ghost Gary", (await seedUser("ghost-dup-snap", "Ghost Gary")).id);
+
+  if (withGame) {
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: at, status: "played", teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1 },
+    });
+    if (drawn) {
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: ritaEp.id, order: 0, team: "A" } });
+      await prisma.gameParticipant.create({ data: { gameId: game.id, eventPlayerId: bobEp.id, order: 0, team: "B" } });
+    }
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+  }
+
+  const served = snapshot([["A", ["Real Rita", "Bob"]], ["B", ["Real Rita", "Ghost Gary"]]]);
+  const history = await prisma.gameHistory.create({
+    data: {
+      eventId: event.id, dateTime: at, status: "played",
+      teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 1,
+      teamsSnapshot: served,
+    },
+  });
+  await prisma.playerRating.create({
+    data: { eventId: event.id, userId: rita.id, name: "Real Rita", rating: 1200, gamesPlayed: 1, wins: 1, draws: 0, losses: 0 },
+  });
+  return { rita, event, historyId: history.id, served };
+}
+
+/** Serve the given frozen snapshots in place of the Game-built ones for one stats call. */
+async function statsWithServed(
+  rita: Awaited<ReturnType<typeof seedUser>>,
+  servedByHistory: Map<string, string>,
+) {
+  const actual = mockServedTeamsSnapshots.getMockImplementation();
+  mockServedTeamsSnapshots.mockImplementation(async (_eventId: string, occurrences: any) =>
+    new Map(occurrences.map((o: any) => [o.key, servedByHistory.get(o.key) ?? null])));
+  try {
+    mockAuthenticateRequest.mockResolvedValue(null);
+    mockGetSession.mockResolvedValue({ user: { id: rita.id, name: rita.name } } as any);
+    const res = await getMeStats({
+      request: new Request("http://localhost/api/me/stats"),
+      url: new URL("http://localhost/api/me/stats"),
+    } as any);
+    expect(res.status).toBe(200);
+    return res.json();
+  } finally {
+    if (actual) mockServedTeamsSnapshots.mockImplementation(actual);
+  }
+}
+
+/**
  * The disagreeing occurrence after a backward kickoff edit, as in the
  * autoConfirm re-timed regression: the played Game sits a day before its
  * GameHistory (Rita on durable side A, which won 3-1) while the frozen
@@ -407,6 +475,32 @@ describe("Game-row remaining readers (#2176)", () => {
     // snapshot parse yielded no form. The durable A side won 3-1.
     expect(body.progress.form).toEqual(["W"]);
     expect(body.progress.formWins).toBe(1);
+  });
+
+  it("/api/me/stats counts a drawn Game in the form behind a duplicate served snapshot", async () => {
+    const { rita, historyId, served } = await seedDuplicateSnapshotOccurrence();
+    const body = await statsWithServed(rita, new Map([[historyId, served]]));
+    // Parsing the served string would reject the duplicate name and drop the
+    // letter; the Game's own drawn A side won 3-1, so form still reads W.
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+    expect(body.progress.form).toEqual(["W"]);
+    expect(body.progress.formWins).toBe(1);
+  });
+
+  it("/api/me/stats gives no form letter for an undrawn Game behind a duplicate snapshot", async () => {
+    const { rita, historyId, served } = await seedDuplicateSnapshotOccurrence({ drawn: false });
+    const body = await statsWithServed(rita, new Map([[historyId, served]]));
+    // Who-played is still counted from the Game roster, but no side was drawn
+    // and the frozen copy is malformed: no letter can be credited.
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+    expect(body.progress.form).toEqual([]);
+  });
+
+  it("/api/me/stats gives no form letter for a duplicate snapshot with no Game", async () => {
+    const { rita, historyId, served } = await seedDuplicateSnapshotOccurrence({ withGame: false });
+    const body = await statsWithServed(rita, new Map([[historyId, served]]));
+    expect(body.events[0].attendance).toMatchObject({ gamesPlayed: 1, totalGames: 1 });
+    expect(body.progress.form).toEqual([]);
   });
 
   it("MCP get_history serves the Game roster, with the score shape unchanged", async () => {

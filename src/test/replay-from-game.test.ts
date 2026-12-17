@@ -6,16 +6,22 @@ import { recalculateAllRatings } from "~/lib/elo.server";
 import { resolveGameLineups } from "~/lib/settlement.server";
 
 const SNAPSHOT = JSON.stringify([{ team: "T1", players: [{ name: "SnapOne", order: 0 }] }, { team: "T2", players: [{ name: "SnapTwo", order: 0 }] }]);
+// A normalized name listed twice (same side here) is the malformed record
+// standings rejects; replay must fall back to the Game instead of it.
+const DUPLICATE_SNAPSHOT = JSON.stringify([
+  { team: "T1", players: [{ name: "SnapOne", order: 0 }, { name: " snapone ", order: 1 }] },
+  { team: "T2", players: [{ name: "SnapTwo", order: 0 }] },
+]);
 
 beforeEach(async () => {
   await prisma.event.deleteMany();
   await prisma.user.deleteMany();
 });
 
-async function seed(teamsAssigned = true) {
+async function seed(teamsAssigned = true, snapshot = SNAPSHOT) {
   const dateTime = new Date("2026-01-05T00:00:00Z");
   const event = await prisma.event.create({ data: { title: "Replay", location: "Pitch", dateTime, maxPlayers: 10, eloEnabled: true, rankEnabled: true } });
-  await prisma.gameHistory.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: SNAPSHOT } });
+  await prisma.gameHistory.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: snapshot } });
   const game = await prisma.game.create({ data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2" } });
   const eventPlayer = new Map<string, string>();
   for (const name of ["LiveOne", "LiveTwo", "SnapOne", "SnapTwo"]) {
@@ -66,5 +72,27 @@ describe("replay reads the durable Game lineup, not the frozen snapshot", () => 
     expect(board?.gamesCount).toBe(0);
     expect(board!.players).toEqual([]);
     expect((await deriveSeasonRank(event.id, season.id))?.gamesCount).toBe(0);
+  });
+
+  it("uses the Game lineup for standings and ELO behind a duplicate frozen snapshot", async () => {
+    const { event } = await seed(true, DUPLICATE_SNAPSHOT);
+    const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
+    expect(board?.gamesCount).toBe(1);
+    expect(board!.players.map((p) => p.name).sort()).toEqual(["LiveOne", "LiveTwo"]);
+    expect(await recalculateAllRatings(event.id)).toBe(1);
+  });
+
+  it("skips a duplicate frozen snapshot when no Game exists to fall back to", async () => {
+    const dateTime = new Date("2026-01-06T00:00:00Z");
+    const event = await prisma.event.create({
+      data: { title: "Replay duplicate", location: "Pitch", dateTime, maxPlayers: 10, eloEnabled: true, rankEnabled: true },
+    });
+    await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime, status: "played", scoreOne: 1, scoreTwo: 0, teamOneName: "T1", teamTwoName: "T2", teamsSnapshot: DUPLICATE_SNAPSHOT },
+    });
+    const board = await computeLeaderboardPayload(event.id, null, new Request("http://localhost"));
+    expect(board?.gamesCount).toBe(0);
+    expect(board!.players).toEqual([]);
+    expect(await recalculateAllRatings(event.id)).toBe(0);
   });
 });

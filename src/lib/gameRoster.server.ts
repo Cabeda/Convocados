@@ -151,13 +151,18 @@ export async function occurrenceRoster(eventId: string, occurrence: Occurrence):
   return { gameId: null, teams, names, playedNames: names, fromGame: false };
 }
 
+type OccurrenceLineup = { playedNames: string[]; teams: SnapshotTeams | null };
+
 /**
- * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
- * was already resolved (e.g. by the settled-game chooser): two reads for the
- * Games and their participants, plus one for any frozen snapshot the caller
- * did not carry — never a query per occurrence.
+ * The one batched resolution behind `occurrencePlayedNamesMap` and
+ * `occurrenceTeamsMap`: who played and the drawn sides, with the same
+ * `playedFromGame` rule as `occurrenceRoster`/`loadReplayGames`. Two reads for
+ * the Games and their participants, plus one for any frozen snapshot the
+ * caller did not carry — never a query per occurrence. Callers that already
+ * resolved a no-Game pass `gameId: null`; only an absent `gameId` pairs by
+ * dateTime, so an excluded Game is never resurrected here.
  */
-export async function occurrencePlayedNamesMap<K extends string>(
+async function occurrenceLineupsMap<K extends string>(
   eventId: string,
   occurrences: Array<{
     key: K;
@@ -166,8 +171,8 @@ export async function occurrencePlayedNamesMap<K extends string>(
     dateTime?: Date | null;
     teamsSnapshot?: string | null;
   }>,
-): Promise<Map<K, string[]>> {
-  const out = new Map<K, string[]>();
+): Promise<Map<K, OccurrenceLineup>> {
+  const out = new Map<K, OccurrenceLineup>();
   if (occurrences.length === 0) return out;
 
   // Frozen snapshots the caller did not carry, by history id in one read.
@@ -261,11 +266,54 @@ export async function occurrencePlayedNamesMap<K extends string>(
     const frozen = frozenByKey.get(o.key) ?? null;
     if (!game) {
       // No Game yet (pre-backfill): the frozen snapshot is the only record.
-      out.set(o.key, lineupNames(parseTeamsSnapshot(frozen), namesFromTeamsSnapshot(frozen)));
+      const teams = parseTeamsSnapshot(frozen);
+      out.set(o.key, { playedNames: lineupNames(teams, namesFromTeamsSnapshot(frozen)), teams });
       continue;
     }
-    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen).playedNames);
+    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen));
   }
+  return out;
+}
+
+/**
+ * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
+ * was already resolved (e.g. by the settled-game chooser).
+ */
+export async function occurrencePlayedNamesMap<K extends string>(
+  eventId: string,
+  occurrences: Array<{
+    key: K;
+    gameId?: string | null;
+    historyId?: string | null;
+    dateTime?: Date | null;
+    teamsSnapshot?: string | null;
+  }>,
+): Promise<Map<K, string[]>> {
+  const lineups = await occurrenceLineupsMap(eventId, occurrences);
+  const out = new Map<K, string[]>();
+  for (const [key, value] of lineups) out.set(key, value.playedNames);
+  return out;
+}
+
+/**
+ * Batched `occurrenceRoster(...).teams` — the durable Game sides for readers
+ * that need a result letter (form), not just who played. A Game whose teams
+ * were never drawn, or a no-Game whose frozen snapshot is malformed, has no
+ * sides: the reader must skip its letter instead of inventing one.
+ */
+export async function occurrenceTeamsMap<K extends string>(
+  eventId: string,
+  occurrences: Array<{
+    key: K;
+    gameId?: string | null;
+    historyId?: string | null;
+    dateTime?: Date | null;
+    teamsSnapshot?: string | null;
+  }>,
+): Promise<Map<K, SnapshotTeams | null>> {
+  const lineups = await occurrenceLineupsMap(eventId, occurrences);
+  const out = new Map<K, SnapshotTeams | null>();
+  for (const [key, value] of lineups) out.set(key, value.teams);
   return out;
 }
 
