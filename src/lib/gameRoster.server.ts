@@ -559,13 +559,22 @@ function lineupFromGame(row: {
 
 const LINEUP_SELECT = {
   id: true, dateTime: true, createdAt: true, teamOneName: true, teamTwoName: true,
-  participants: { where: { archivedAt: null, status: { not: "pending" } }, orderBy: [{ slot: "asc" as const }, { order: "asc" as const }], select: { team: true, eventPlayer: { select: { name: true } } } },
+  participants: {
+    where: { archivedAt: null, status: { not: "pending" } },
+    orderBy: [{ slot: "asc" as const }, { order: "asc" as const }],
+    // slot/order are carried so the row shape satisfies `teamsSnapshotFromGame`
+    // when a never-drawn roll borrows its sides from the frozen snapshot.
+    select: { team: true, slot: true, order: true, eventPlayer: { select: { name: true } } },
+  },
 };
 
 /**
- * Replay games from the Game lineup; a Game whose teams were never drawn is
- * omitted. Only an occurrence with no Game falls back to the frozen snapshot.
- * `id` stays the GameHistory id: Match Events, MVP votes and ELO key off it.
+ * Replay games from the Game lineup. A Game whose roll was never drawn is
+ * reconstructed from its durable rows, borrowing the frozen copy only as a
+ * grouping hint (the same rule the history UI serves), and is omitted only
+ * when no two-sided lineup can be recovered. An occurrence with no Game falls
+ * back to the frozen snapshot. `id` stays the GameHistory id: Match Events,
+ * MVP votes and ELO key off it.
  */
 export async function loadReplayGames(
   eventId: string,
@@ -602,7 +611,16 @@ export async function loadReplayGames(
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
     const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
-    const teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    let teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    if (game && !teams) {
+      // The roll was never drawn (no row carries a team). Reconstruct its two
+      // sides the same way the history UI does: names come only from durable
+      // GameParticipant rows, with the frozen copy a grouping hint for the
+      // sides — never a source of names. `parseTeamsSnapshot` rejects a
+      // one-sided or duplicate-name result, so a game with no real lineup
+      // stays dropped instead of being invented.
+      teams = parseTeamsSnapshot(teamsSnapshotFromGame(game, frozen));
+    }
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);
