@@ -1049,6 +1049,39 @@ describe("MCP write tools — additional validation and auth gaps", () => {
     expect(updated?.eloProcessed).toBe(true);
   });
 
+  it("set_score credits the Game lineup, not a stale frozen snapshot", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id);
+    const game = await prisma.game.findUniqueOrThrow({ where: { id: event.currentGameId! } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: event.dateTime,
+        teamOneName: "A",
+        teamTwoName: "B",
+        status: "played",
+        eloProcessed: false,
+        teamsSnapshot: JSON.stringify([
+          { team: "A", players: [{ name: "Stale", order: 0 }] },
+          { team: "B", players: [{ name: "Old", order: 0 }] },
+        ]),
+      },
+    });
+    for (const [name, team] of [["LiveOne", "A"], ["LiveTwo", "B"]] as const) {
+      await addActivePlayer(event.id, game.id, name);
+      const ep = await prisma.eventPlayer.findUniqueOrThrow({ where: { eventId_name: { eventId: event.id, name } } });
+      await prisma.gameParticipant.update({
+        where: { gameId_eventPlayerId: { gameId: game.id, eventPlayerId: ep.id } },
+        data: { team },
+      });
+    }
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+    const res = await POST(ctx(callTool("convocados_set_score", { eventId: event.id, scoreOne: 1, scoreTwo: 0 })));
+    expect(res.status).toBe(200);
+    const rated = (await prisma.playerRating.findMany({ where: { eventId: event.id } })).map((r) => r.name).sort();
+    expect(rated).toEqual(["LiveOne", "LiveTwo"]);
+  });
+
   it("create_event errors when dateTime is missing", async () => {
     const owner = await createOwner();
     mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["create:events"], authMethod: "oauth", clientId: "c1" });

@@ -639,7 +639,7 @@ describe("historical POST dual-write to Game", () => {
 // ── teams PUT / randomize → GameParticipant + Game ──────────────────────────
 
 describe("teams assignment dual-write to Game", () => {
-  it("PUT teams syncs GameParticipant team/slot, Game formations, and a materialized GameHistory snapshot", async () => {
+  it("PUT teams syncs GameParticipant team/slot and Game formations without re-freezing the snapshot", async () => {
     const event = await seedEvent({ maxPlayers: 4, sport: "football-11v11" });
     const game = await seedGame(event.id, { status: "upcoming" });
     await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
@@ -672,11 +672,13 @@ describe("teams assignment dual-write to Game", () => {
     expect(alice!.team).toBe("Lions");
     expect(alice!.slot).toBe(0);
 
+    // #2341: Game + GameParticipant are the only lineup writer. The frozen
+    // copy is vestigial — it must not be re-frozen from the live draw.
     const history = await prisma.gameHistory.findUnique({ where: { id: game.id } });
     expect(history).not.toBeNull();
     const snapshot = JSON.parse(history!.teamsSnapshot!);
-    expect(snapshot[0].team).toBe("Lions");
-    expect(snapshot[1].team).toBe("Tigers");
+    expect(snapshot[0].team).toBe("Reds");
+    expect(snapshot[1].team).toBe("Blues");
   });
 
   it("keeps the GameParticipant queue order when a teams snapshot carries per-team orders", async () => {

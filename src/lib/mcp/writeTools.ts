@@ -6,6 +6,7 @@ import { resolveRosterTarget } from "../rosterCore.server";
 import { getRosterCapacity } from "../roster.server";
 import { syncGamePayments } from "../settlement.server";
 import { syncGameFromTeamResults } from "../gameDualWrite.server";
+import { loadReplayLineup } from "../gameRoster.server";
 import { splitRoster } from "../rosterCapacity";
 import { archiveAndLeave } from "../leave.server";
 import { Randomize } from "../random";
@@ -328,9 +329,13 @@ async function setScore(args: Record<string, unknown>, ctx: AuthContext) {
     data: { scoreOne, scoreTwo },
   });
 
-  if (updated.status === "played" && updated.teamsSnapshot && !updated.eloProcessed) {
+  // #2341: the frozen snapshot is no longer refreshed by live draws, so ELO
+  // must read the canonical Game roll (with the no-Game snapshot fallback)
+  // rather than a copy that can now be stale.
+  if (updated.status === "played" && !updated.eloProcessed) {
     try {
-      await processGame(eventId, updated.id, JSON.parse(updated.teamsSnapshot), scoreOne, scoreTwo);
+      const teams = await loadReplayLineup(eventId, { id: updated.id, dateTime: updated.dateTime });
+      if (teams) await processGame(eventId, updated.id, teams, scoreOne, scoreTwo);
     } catch {
       // ELO processing is best-effort — never fail the score save for it.
     }

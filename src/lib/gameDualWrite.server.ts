@@ -131,11 +131,16 @@ export async function applyTeamsSnapshotToGame(
     data: { team: null, slot: null },
   });
 
+  // Game + GameParticipant are the only lineup writer (#2341). The frozen
+  // `GameHistory.teamsSnapshot` is vestigial for serving: it survives as a
+  // legacy grouping hint, but this mirror must never re-freeze a second copy
+  // of the lineup it just wrote to the durable roll — that dual write was the
+  // source of the two stores disagreeing. Only the history entity's own
+  // lifecycle still writes the snapshot (legacy rows with no Game at all).
   if (teamOne?.team || teamTwo?.team) {
     await db.gameHistory.updateMany({
       where: { eventId: game.eventId, dateTime: game.dateTime },
       data: {
-        teamsSnapshot: rawSnapshot ?? undefined,
         ...(teamOne?.team ? { teamOneName: teamOne.team } : {}),
         ...(teamTwo?.team ? { teamTwoName: teamTwo.team } : {}),
       },
