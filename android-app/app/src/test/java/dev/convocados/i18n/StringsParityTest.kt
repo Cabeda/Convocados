@@ -1,6 +1,8 @@
 package dev.convocados.i18n
 
 import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -122,6 +124,23 @@ class StringsParityTest {
         val parsed = parseResources(readStringsFile("-it"))
         for (key in newKeys) {
             assertTrue("Missing key in values-it/strings.xml: $key", parsed.containsKey(key))
+        }
+    }
+
+    @Test
+    fun `elo_explainer describes OpenSkill in every locale`() {
+        for (suffix in listOf("", "-pt", "-es", "-fr", "-de", "-it")) {
+            val parsed = parseResources(readStringsFile(suffix))
+            val explainer = parsed["elo_explainer"]
+            assertNotNull("Missing elo_explainer in values$suffix/strings.xml", explainer)
+            assertTrue(
+                "values$suffix/elo_explainer must name the OpenSkill engine",
+                explainer!!.contains("OpenSkill"),
+            )
+            assertFalse(
+                "values$suffix/elo_explainer must not teach a K= constant",
+                Regex("K\\s*=").containsMatchIn(explainer),
+            )
         }
     }
 
