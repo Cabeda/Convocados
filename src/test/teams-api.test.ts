@@ -75,6 +75,28 @@ async function seedOAuthToken(userId: string, scopes = "write:events manage:play
 	return accessToken;
 }
 
+/** Two drawn sides with per-player ratings, so the shared balance view has real data. */
+async function seedRatedTeams(
+	eventId: string,
+	specs: { name: string; rating: number; team: 1 | 2 }[],
+) {
+	const players = [];
+	for (const [i, spec] of specs.entries()) {
+		players.push(await prisma.player.create({ data: { name: spec.name, eventId, order: i } }));
+		await prisma.playerRating.create({ data: { eventId, name: spec.name, rating: spec.rating } });
+	}
+	const one = await prisma.teamResult.create({ data: { name: "Red", eventId } });
+	const two = await prisma.teamResult.create({ data: { name: "Blue", eventId } });
+	await prisma.teamMember.createMany({
+		data: specs.map((spec, i) => ({
+			name: spec.name,
+			order: i,
+			teamResultId: spec.team === 1 ? one.id : two.id,
+		})),
+	});
+	return players;
+}
+
 // ── GET /api/events/[id]/teams ─────────────────────────────────────────────
 
 describe("GET /api/events/[id]/teams", () => {
@@ -82,9 +104,12 @@ describe("GET /api/events/[id]/teams", () => {
 		resetApiRateLimitStore();
 		await prisma.teamMember.deleteMany();
 		await prisma.teamResult.deleteMany();
+		await prisma.playerRating.deleteMany();
 		await prisma.player.deleteMany();
+		await prisma.oauthAccessToken.deleteMany();
 		await prisma.event.deleteMany();
 		await prisma.user.deleteMany();
+		await prisma.oauthClient.deleteMany();
 	});
 
 	it("returns empty teams for an event with no players", async () => {
@@ -239,6 +264,118 @@ describe("GET /api/events/[id]/teams", () => {
 		expect(body.unassigned).toHaveLength(1);
 		expect(body.unassigned[0].name).toBe("Alice");
 	});
+
+	// ── teamBalance: the same gated line the public event payload carries ──
+
+	it("carries each side's win chance when ratings are tracked and competitive data is public", async () => {
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: true });
+		await seedRatedTeams(event.id, [
+			{ name: "Strong", rating: 1300, team: 1 },
+			{ name: "Weak", rating: 1000, team: 2 },
+		]);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance.percent).toHaveLength(2);
+		expect(body.teamBalance.percent[0] + body.teamBalance.percent[1]).toBe(100);
+		expect(body.teamBalance.percent[0]).toBeGreaterThan(80);
+		expect(body.teamBalance.balanced).toBe(false);
+	});
+
+	it("marks an even draw balanced", async () => {
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: true });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1000, team: 1 },
+			{ name: "Bob", rating: 1000, team: 2 },
+		]);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance.percent).toEqual([50, 50]);
+		expect(body.teamBalance.balanced).toBe(true);
+	});
+
+	it("hides the balance when ratings are not tracked", async () => {
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: false, showCompetitiveData: true });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1300, team: 1 },
+			{ name: "Bob", rating: 1000, team: 2 },
+		]);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("hides the balance when a side is empty", async () => {
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: true });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1300, team: 1 },
+			{ name: "Bob", rating: 1000, team: 1 },
+		]);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("hides the balance from players when competitive data is hidden", async () => {
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: false });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1300, team: 1 },
+			{ name: "Bob", rating: 1000, team: 2 },
+		]);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("still shows the balance to the organizer's bearer token when competitive data is hidden", async () => {
+		await seedOAuthApp();
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: false });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1300, team: 1 },
+			{ name: "Bob", rating: 1000, team: 2 },
+		]);
+		const token = await seedOAuthToken(owner.id);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET", undefined, { authorization: `Bearer ${token}` }))).json();
+		expect(body.teamBalance).not.toBeNull();
+		expect(body.teamBalance.balanced).toBe(false);
+	});
+
+	it("hides the balance from a non-manager bearer when competitive data is hidden", async () => {
+		await seedOAuthApp();
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: false });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1300, team: 1 },
+			{ name: "Bob", rating: 1000, team: 2 },
+		]);
+		const player = await seedUser({ name: "Player", email: "player-balance@test.com" });
+		const playerToken = await seedOAuthToken(player.id);
+
+		const body = await (await GET(getContext({ id: event.id }, "GET", undefined, { authorization: `Bearer ${playerToken}` }))).json();
+		expect(body.teamBalance).toBeNull();
+	});
+
+	it("still shows the balance to an admin's bearer token when competitive data is hidden", async () => {
+		await seedOAuthApp();
+		const owner = await seedUser();
+		const event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: false });
+		await seedRatedTeams(event.id, [
+			{ name: "Alice", rating: 1300, team: 1 },
+			{ name: "Bob", rating: 1000, team: 2 },
+		]);
+		const admin = await seedUser({ name: "Admin", email: "admin-balance@test.com" });
+		const adminToken = await seedOAuthToken(admin.id);
+		await prisma.eventAdmin.create({ data: { eventId: event.id, userId: admin.id } });
+
+		const body = await (await GET(getContext({ id: event.id }, "GET", undefined, { authorization: `Bearer ${adminToken}` }))).json();
+		expect(body.teamBalance).not.toBeNull();
+	});
 });
 
 // ── PATCH /api/events/[id]/teams ──────────────────────────────────────────
@@ -252,6 +389,7 @@ describe("PATCH /api/events/[id]/teams", () => {
 		resetApiRateLimitStore();
 		await prisma.teamMember.deleteMany();
 		await prisma.teamResult.deleteMany();
+		await prisma.playerRating.deleteMany();
 		await prisma.player.deleteMany();
 		await prisma.oauthAccessToken.deleteMany();
 		await prisma.event.deleteMany();
@@ -260,7 +398,7 @@ describe("PATCH /api/events/[id]/teams", () => {
 
 		await seedOAuthApp();
 		owner = await seedUser();
-		event = await seedEvent({ ownerId: owner.id });
+		event = await seedEvent({ ownerId: owner.id, eloEnabled: true, showCompetitiveData: true });
 		accessToken = await seedOAuthToken(owner.id);
 	});
 
@@ -509,6 +647,39 @@ it("rejects bench players from team assignment", async () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.maxPlayers).toBe(5);
+	});
+
+	it("returns a fresh balance after a move swaps the two sides", async () => {
+		const [strong, weak] = await seedRatedTeams(event.id, [
+			{ name: "Strong", rating: 1300, team: 1 },
+			{ name: "Weak", rating: 1000, team: 2 },
+		]);
+		const before = await (await GET(getContext({ id: event.id }, "GET"))).json();
+		expect(before.teamBalance.percent[0]).toBeGreaterThan(80);
+
+		const res = await PATCH(getContext({ id: event.id }, "PATCH", {
+			teamOnePlayerIds: [weak.id],
+			teamTwoPlayerIds: [strong.id],
+		}, { authorization: `Bearer ${accessToken}` }));
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.teamBalance.percent[0]).toBeLessThan(20);
+		expect(body.teamBalance.balanced).toBe(false);
+	});
+
+	it("returns no balance when a move leaves a side empty", async () => {
+		const [strong] = await seedRatedTeams(event.id, [
+			{ name: "Strong", rating: 1300, team: 1 },
+			{ name: "Weak", rating: 1000, team: 2 },
+		]);
+
+		const body = await (await PATCH(getContext({ id: event.id }, "PATCH", {
+			teamOnePlayerIds: [strong.id],
+			teamTwoPlayerIds: [],
+		}, { authorization: `Bearer ${accessToken}` }))).json();
+
+		expect(body.teamBalance).toBeNull();
 	});
 });
 

@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.wear.data.api.ApiException
 import dev.convocados.wear.data.api.StakesPreview
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.data.local.CheckInStore
 import dev.convocados.wear.data.repository.WearGameRepository
@@ -34,6 +35,8 @@ data class TeamsUiState(
     val saved: Boolean = false,
     val isReadOnly: Boolean = false, // true when showing snapshot from active game
     val error: String? = null,
+    /** Server-gated win chance for the current draw; null hides the line (offline, snapshot, or gated). */
+    val teamBalance: TeamBalance? = null,
     val stakes: StakesPreview? = null,
     val stakesScenario: Int = 0,
 )
@@ -101,7 +104,7 @@ class TeamsViewModel @Inject constructor(
         val teams = try {
             json.decodeFromString<List<SnapshotTeam>>(snapshot)
         } catch (_: Exception) {
-            _uiState.update { it.copy(isLoading = false, isReadOnly = true) }
+            _uiState.update { it.copy(isLoading = false, isReadOnly = true, teamBalance = null) }
             return
         }
 
@@ -122,6 +125,8 @@ class TeamsViewModel @Inject constructor(
                 bench = emptyList(),
                 isLoading = false,
                 isReadOnly = true,
+                // A played game is final: never show the next draw's chance on its lineup.
+                teamBalance = null,
             )
         }
     }
@@ -151,6 +156,7 @@ class TeamsViewModel @Inject constructor(
                         it.copy(
                             teamOneName = response.teamOne.name.ifBlank { it.teamOneName },
                             teamTwoName = response.teamTwo.name.ifBlank { it.teamTwoName },
+                            teamBalance = response.teamBalance,
                         )
                     }
                 }
@@ -167,6 +173,9 @@ class TeamsViewModel @Inject constructor(
             teamTwoPlayers = current.teamTwoPlayers.filter { it.id != player.id },
             isSaving = true,
             error = null,
+            // The old percent belongs to the previous draw; clear it until the
+            // server answers with the balance for the new lineup.
+            teamBalance = null,
         )
         _uiState.value = optimisticState
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
@@ -181,6 +190,9 @@ class TeamsViewModel @Inject constructor(
             teamOnePlayers = current.teamOnePlayers.filter { it.id != player.id },
             isSaving = true,
             error = null,
+            // The old percent belongs to the previous draw; clear it until the
+            // server answers with the balance for the new lineup.
+            teamBalance = null,
         )
         _uiState.value = optimisticState
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
@@ -195,6 +207,9 @@ class TeamsViewModel @Inject constructor(
             teamTwoPlayers = current.teamTwoPlayers.filter { it.id != player.id },
             isSaving = true,
             error = null,
+            // The old percent belongs to the previous draw; clear it until the
+            // server answers with the balance for the new lineup.
+            teamBalance = null,
         )
         _uiState.value = optimisticState
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
@@ -238,6 +253,15 @@ class TeamsViewModel @Inject constructor(
                     saved = result.isSuccess,
                     error = result.exceptionOrNull()?.let { e -> parseTeamError(e) },
                 )
+            }
+            if (result.isSuccess) {
+                // The draw changed, so the percent did too. `updateTeams`
+                // refreshed the local roster but not this server-computed line:
+                // read it back. On failure the optimistic clear above stands —
+                // never show a stale percent beside a roster the server refused.
+                repository.refreshTeams(eventId).onSuccess { response ->
+                    _uiState.update { it.copy(teamBalance = response.teamBalance) }
+                }
             }
         }
     }

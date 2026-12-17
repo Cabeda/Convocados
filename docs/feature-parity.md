@@ -96,6 +96,7 @@
 | Balanced Randomize | ✅ | ✅ | ❌ |
 | Manual Drag Assign | ✅ | ✅ | ❌ |
 | View Teams | ✅ | ✅ | ✅ |
+| Team Balance | ✅ | ✅ | ✅ |
 | Field View | ✅ | ✅ | ❌ |
 | Player Positions | ✅ | ✅ | ❌ |
 | Flat Teams Block | ✅ | ✅ | ❌ |

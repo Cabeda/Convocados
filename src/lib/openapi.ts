@@ -1657,7 +1657,7 @@ export const openApiSpec = {
         summary: "Get current team assignments",
         tags: ["Teams"],
         parameters: [eventIdParam],
-        responses: { "200": { description: "Team assignments" } },
+        responses: { "200": { description: "Team assignments, with teamBalance (each side's win chance and whether the draw is even) when ratings are tracked and competitive data is visible to the viewer" } },
       },
       put: {
         summary: "Replace team assignments (owner, admin, or player)",
@@ -1705,7 +1705,7 @@ export const openApiSpec = {
         summary: "Manually update team assignments",
         tags: ["Teams"],
         parameters: [eventIdParam],
-        responses: { "200": { description: "Teams updated" }, ...errorResponses },
+        responses: { "200": { description: "Teams updated, with the recomputed teamBalance" }, ...errorResponses },
       },
     },
     "/api/events/{id}/randomize": {

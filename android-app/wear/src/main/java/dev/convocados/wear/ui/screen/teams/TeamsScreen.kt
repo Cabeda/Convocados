@@ -15,6 +15,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -119,6 +120,26 @@ fun TeamsScreen(
                                     text = stringResource(R.string.teams_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        // One short line under the Teams header: each side's win
+                        // chance, matching web and phone. Server-gated (null when
+                        // unavailable), and a whole-line percent is never a
+                        // single player's rating. Wraps inside the round-safe
+                        // inset on both display shapes.
+                        state.teamBalance?.takeIf { it.percent.size == 2 }?.let { balance ->
+                            item {
+                                val one = state.teamOneName.ifBlank { stringResource(R.string.team_default_1) }
+                                val two = state.teamTwoName.ifBlank { stringResource(R.string.team_default_2) }
+                                val line = "$one ${balance.percent[0]}% · ${balance.percent[1]}% $two"
+                                Text(
+                                    text = if (balance.balanced) "$line · ${stringResource(R.string.teams_balanced)}" else line,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset().testTag("team-balance"),
                                 )
                             }
                         }

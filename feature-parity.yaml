@@ -94,6 +94,9 @@ teams:
     balanced-randomize: { web: true, android: true, wearos: false }
     manual-drag-assign: { web: true, android: true, wearos: false }
     view-teams: { web: true, android: true, wearos: true }
+    # Each side's win chance and whether the draw is even, on the teams screen on
+    # all three decks (#2070). Gated server-side; shows no single player's rating.
+    team-balance: { web: true, android: true, wearos: true }
     field-view: { web: true, android: true, wearos: false }
     player-positions: { web: true, android: true, wearos: false }
     # Slice 4 of the event-page redesign. Android: the flat two-column teams section (Team 1 / Team 2, whole names, the

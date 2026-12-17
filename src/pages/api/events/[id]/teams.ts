@@ -2,7 +2,8 @@ import type { APIRoute } from "astro";
 import { prisma } from "../../../../lib/db.server";
 import { authenticateRequest, requireScope } from "../../../../lib/authenticate.server";
 import { insufficientScopeChallenge } from "../../../../lib/mcp/protocol";
-import { getSession } from "../../../../lib/auth.helpers.server";
+import { checkEventAdmin, getSession } from "../../../../lib/auth.helpers.server";
+import { teamBalanceView, type TeamBalanceView } from "../../../../lib/teamBalance";
 import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../lib/eventAuthz.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { applyFormationLayout } from "../../../../lib/teams";
@@ -10,6 +11,41 @@ import { splitRoster } from "../../../../lib/rosterCapacity";
 import { assignTeams, getActivePlayers, dualWriteCurrentGameTeams } from "../../../../lib/teamAssignment.server";
 import { lineupLocked, lineupLockedResponse } from "../../../../lib/lineupLock.server";
 
+
+/**
+ * The balance line carried by the public team payloads. It is the same value the
+ * event payload exposes (same pure `teamBalanceView`, same gate): it shows no
+ * single player's rating, so `hideEloInTeams` does not apply, but it is
+ * competitive data — visible to everyone only when the event shows competitive
+ * data, otherwise to the organizer/admin only. Gated here, not in a client,
+ * because these responses are served to anonymous watch requests too.
+ *
+ * `viewerManages` is passed by PATCH, which has already authorized the caller;
+ * GET leaves it null so it is derived from the request's session/bearer token.
+ */
+async function teamBalanceFor(
+  event: { id: string; eloEnabled: boolean; showCompetitiveData: boolean; ownerId: string | null },
+  request: Request,
+  teams: readonly { members: readonly { name: string }[] }[],
+  viewerManages: boolean | null = null,
+): Promise<TeamBalanceView | null> {
+  if (!event.eloEnabled) return null;
+  if (viewerManages === null) {
+    const session = await getSession(request).catch(() => null);
+    const userId = session?.user?.id;
+    viewerManages = userId
+      ? (!!event.ownerId && userId === event.ownerId) || await checkEventAdmin(event.id, userId)
+      : false;
+  }
+  if (!event.showCompetitiveData && !viewerManages) return null;
+
+  const names = teams.flatMap((team) => team.members.map((member) => member.name));
+  const rows = await prisma.playerRating.findMany({
+    where: { eventId: event.id, name: { in: names } },
+    select: { name: true, rating: true },
+  });
+  return teamBalanceView(teams, new Map(rows.map((row) => [row.name, row.rating])));
+}
 
 /**
  * GET /api/events/[id]/teams
@@ -64,6 +100,12 @@ export const GET: APIRoute = async ({ params, request }) => {
 		(p) => !memberLookup.has(p.name),
 	);
 
+	const teamBalance = await teamBalanceFor(
+		event,
+		request,
+		[{ members: teamOnePlayers }, { members: teamTwoPlayers }],
+	);
+
 	return Response.json({
 		teamOne: {
 			name: event.teamOneName || "Team 1",
@@ -92,6 +134,7 @@ export const GET: APIRoute = async ({ params, request }) => {
 			order: p.order,
 		})),
 		maxPlayers,
+		teamBalance,
 	});
 };
 
@@ -277,24 +320,36 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const t1Id = updatedEvent.teamResults[0]?.id;
     const t2Id = updatedEvent.teamResults[1]?.id;
 
+    const teamOnePlayers = activeUpdated
+      .filter((p) => t1Id && updatedMemberLookup.get(p.name) === t1Id)
+      .map((p) => ({ id: p.id, name: p.name, order: p.order }));
+    const teamTwoPlayers = activeUpdated
+      .filter((p) => t2Id && updatedMemberLookup.get(p.name) === t2Id)
+      .map((p) => ({ id: p.id, name: p.name, order: p.order }));
+    // The caller is already authorized as owner/admin, so it always sees the
+    // balance (the organizer case of the event payload's gate).
+    const teamBalance = await teamBalanceFor(
+      updatedEvent,
+      request,
+      [{ members: teamOnePlayers }, { members: teamTwoPlayers }],
+      true,
+    );
+
     return Response.json({
       teamOne: {
         name: updatedEvent.teamOneName || "Team 1",
-        players: activeUpdated
-          .filter((p) => t1Id && updatedMemberLookup.get(p.name) === t1Id)
-          .map((p) => ({ id: p.id, name: p.name, order: p.order })),
+        players: teamOnePlayers,
       },
       teamTwo: {
         name: updatedEvent.teamTwoName || "Team 2",
-        players: activeUpdated
-          .filter((p) => t2Id && updatedMemberLookup.get(p.name) === t2Id)
-          .map((p) => ({ id: p.id, name: p.name, order: p.order })),
+        players: teamTwoPlayers,
       },
       unassigned: activeUpdated
         .filter((p) => !updatedMemberLookup.has(p.name))
         .map((p) => ({ id: p.id, name: p.name, order: p.order })),
       bench: benchUpdated.map((p) => ({ id: p.id, name: p.name, order: p.order })),
       maxPlayers: updatedEvent.maxPlayers,
+      teamBalance,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error";
