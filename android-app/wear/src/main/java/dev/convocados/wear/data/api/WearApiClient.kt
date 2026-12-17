@@ -184,6 +184,10 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
     suspend fun getTeams(eventId: String): TeamsResponse =
         get("/api/events/$eventId/teams")
 
+    /** The event payload carries the server-computed, server-gated balance line. */
+    suspend fun getEventBalance(eventId: String): EventBalanceResponse =
+        get("/api/events/$eventId")
+
     suspend fun fetchStakesPreview(eventId: String, request: StakesPreviewRequest): StakesPreviewResponse =
         postForResult("/api/events/$eventId/stakes-preview", request)
 
