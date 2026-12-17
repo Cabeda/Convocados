@@ -1,7 +1,9 @@
 package dev.convocados.data.api
 
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -210,5 +212,33 @@ class ModelsTest {
             """{"id":"e1","title":"Monday Futsal","dateTime":"2026-12-17T19:00:00Z","maxPlayers":10,"playerCount":6,"status":"upcoming"}"""
         )
         assertNull(game.currentGameId)
+    }
+
+    // ── ADR 0059: Season cadence wire format (issue #2249) ─────────────────
+
+    @Test
+    fun `manual cadence goes out as an explicit null`() {
+        assertEquals("""{"cadence":null}""", json.encodeToString(SetSeasonCadenceRequest(cadence = null)))
+    }
+
+    @Test
+    fun `a calendar cadence goes out as its server value`() {
+        assertEquals(
+            """{"cadence":"portuguese-league"}""",
+            json.encodeToString(SetSeasonCadenceRequest(cadence = "portuguese-league")),
+        )
+    }
+
+    @Test
+    fun `seasons response reads cadence and locked with safe defaults`() {
+        val response = json.decodeFromString<SeasonsResponse>(
+            """{"seasons":[],"canManage":true,"seasonCadence":"quarterly","locked":false}"""
+        )
+        assertEquals("quarterly", response.seasonCadence)
+        assertFalse(response.locked)
+        val locked = json.decodeFromString<SeasonsResponse>("""{"locked":true}""")
+        assertEquals(null, locked.seasonCadence)
+        assertEquals(true, locked.locked)
+        assertEquals(emptyList<SeasonSummary>(), locked.seasons)
     }
 }
