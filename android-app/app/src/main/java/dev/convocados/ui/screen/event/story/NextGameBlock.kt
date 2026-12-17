@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
+import dev.convocados.data.api.SetScore
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.theme.style
@@ -441,4 +443,80 @@ fun LiveScore(
         confirmButton = { TextButton(onClick = { value.toIntOrNull()?.takeIf { it >= 0 }?.let { onCorrect(correcting!!, it); correcting = null } }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/**
+ * The set-scored twin of [LiveScore]: +/- per set and per tiebreak, reporting the whole list so the
+ * shared write path stores it as one value. The optimistic ViewModel write feeds `scoreSets` back, so
+ * a failed save restores the last confirmed list here too.
+ */
+@Composable
+fun LiveSetsScore(
+    scoreSets: List<SetScore>,
+    canScore: Boolean,
+    onChange: (List<SetScore>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var sets by remember { mutableStateOf(scoreSets) }
+    LaunchedEffect(scoreSets) { sets = scoreSets }
+    fun update(next: List<SetScore>) {
+        sets = next
+        onChange(next)
+    }
+    fun updateSet(index: Int, transform: (SetScore) -> SetScore) {
+        update(sets.mapIndexed { i, set -> if (i == index) transform(set) else set })
+    }
+    Column(modifier.fillMaxWidth().padding(top = 12.dp).testTag("live-sets-score"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        sets.forEachIndexed { index, set ->
+            val hasTiebreak = set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null
+            Text("Set ${index + 1}", style = StoryTextRole.Label.style())
+            listOf("one" to set.teamOne, "two" to set.teamTwo).forEach { (side, value) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(side, style = StoryTextRole.Label.style())
+                    if (canScore) TextButton(
+                        onClick = { updateSet(index) { set -> if (side == "one") set.copy(teamOne = kotlin.math.max(0, value - 1)) else set.copy(teamTwo = kotlin.math.max(0, value - 1)) } },
+                        modifier = Modifier.testTag("live-sets-$index-$side-decrease"),
+                    ) { Text("−") }
+                    Text(value.toString(), style = StoryNumeralRole.Xl.style(), modifier = Modifier.testTag("live-sets-$index-$side"))
+                    if (canScore) TextButton(
+                        onClick = { updateSet(index) { set -> if (side == "one") set.copy(teamOne = value + 1) else set.copy(teamTwo = value + 1) } },
+                        modifier = Modifier.testTag("live-sets-$index-$side-increase"),
+                    ) { Text("+") }
+                }
+            }
+            if (canScore) TextButton(
+                onClick = {
+                    updateSet(index) {
+                        if (hasTiebreak) it.copy(tiebreakTeamOne = null, tiebreakTeamTwo = null)
+                        else it.copy(tiebreakTeamOne = 0, tiebreakTeamTwo = 0)
+                    }
+                },
+                modifier = Modifier.testTag("live-sets-$index-tiebreak"),
+            ) { Text(if (hasTiebreak) "× Tiebreak" else "Tiebreak") }
+            if (hasTiebreak) {
+                listOf(
+                    "one" to (set.tiebreakTeamOne ?: 0),
+                    "two" to (set.tiebreakTeamTwo ?: 0),
+                ).forEach { (side, value) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("$side tiebreak", style = StoryTextRole.Label.style())
+                        if (canScore) TextButton(
+                            onClick = { updateSet(index) { set -> if (side == "one") set.copy(tiebreakTeamOne = kotlin.math.max(0, value - 1)) else set.copy(tiebreakTeamTwo = kotlin.math.max(0, value - 1)) } },
+                            modifier = Modifier.testTag("live-sets-$index-tiebreak-$side-decrease"),
+                        ) { Text("−") }
+                        Text(value.toString(), modifier = Modifier.testTag("live-sets-$index-tiebreak-$side"))
+                        if (canScore) TextButton(
+                            onClick = { updateSet(index) { set -> if (side == "one") set.copy(tiebreakTeamOne = value + 1) else set.copy(tiebreakTeamTwo = value + 1) } },
+                            modifier = Modifier.testTag("live-sets-$index-tiebreak-$side-increase"),
+                        ) { Text("+") }
+                    }
+                }
+            }
+        }
+        if (canScore) Button(
+            onClick = { update(sets + SetScore(0, 0)) },
+            enabled = sets.size < 5,
+            modifier = Modifier.testTag("live-sets-add-set"),
+        ) { Text("Add set") }
+    }
 }

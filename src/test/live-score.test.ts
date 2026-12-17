@@ -59,3 +59,62 @@ it("refuses set sports, a game that is not in progress, and a missing current ga
   await prisma.event.update({ where: { id: "e1" }, data: { currentGameId: null } }); expect((await POST(ctx({ side: "one", delta: 1 }))).status).toBe(409);
   await prisma.event.deleteMany(); expect((await POST(ctx({ side: "one", delta: 1 }))).status).toBe(404);
 });
+it("stores a valid set list for a set sport and derives the scalar only for a complete match", async () => {
+  await seed("tennis");
+  const sets = [{ teamOne: 6, teamTwo: 4 }, { teamOne: 7, teamTwo: 6, tiebreakTeamOne: 8, tiebreakTeamTwo: 6 }];
+  const res = await POST(ctx({ scoreSets: sets }));
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ scoreOne: 2, scoreTwo: 0, scoreSets: sets });
+  const game = await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } });
+  expect(JSON.parse(game.scoreSets!)).toEqual(sets);
+  expect([game.scoreOne, game.scoreTwo]).toEqual([2, 0]);
+  // A third set still in play is not a final match: the derived scalar clears.
+  const partial = [...sets, { teamOne: 1, teamTwo: 0 }];
+  const partialRes = await POST(ctx({ scoreSets: partial }));
+  expect([partialRes.status, await partialRes.json()]).toEqual([200, { scoreOne: null, scoreTwo: null, scoreSets: partial }]);
+  const updated = await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } });
+  expect(JSON.parse(updated.scoreSets!)).toEqual(partial);
+  expect([updated.scoreOne, updated.scoreTwo]).toEqual([null, null]);
+  // An event player (not just the owner) keeps #1480's write authority on set sports.
+  await prisma.user.create({ data: { id: "player-1", name: "Player", email: "setplayer@test.com", emailVerified: true } });
+  await prisma.player.create({ data: { eventId: "e1", name: "Player", userId: "player-1" } });
+  asUser("player-1");
+  const asPlayer = await POST(ctx({ scoreSets: sets }));
+  expect([asPlayer.status, (await asPlayer.json() as { scoreOne: number }).scoreOne]).toEqual([200, 2]);
+});
+it("rejects an invalid set-list matrix and set/scalar writes on the wrong sport", async () => {
+  await seed("padel");
+  const bad = [
+    { scoreSets: "not an array" },
+    { scoreSets: [{ teamOne: -1, teamTwo: 4 }] },
+    { scoreSets: Array.from({ length: 6 }, () => ({ teamOne: 1, teamTwo: 0 })) },
+    { scoreSets: [{ teamOne: 6, teamTwo: 6, tiebreakTeamOne: 7 }] },
+    { scoreSets: [{ teamOne: 0, teamTwo: 0, pointTeamOne: 2 }] },
+    { side: "one", delta: 1 },
+  ];
+  for (const body of bad) expect((await POST(ctx(body))).status).toBe(400);
+  expect((await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } })).scoreSets).toBeNull();
+  await prisma.event.update({ where: { id: "e1" }, data: { sport: "football-5v5" } });
+  expect((await POST(ctx({ scoreSets: [] }))).status).toBe(400);
+});
+it("clears sets, exposes them on GET, and keeps the auth and game-state guards on set writes", async () => {
+  await seed("tennis");
+  const empty = await POST(ctx({ scoreSets: [] }));
+  expect([empty.status, await empty.json()]).toEqual([200, { scoreOne: null, scoreTwo: null, scoreSets: [] }]);
+  const sets = [{ teamOne: 6, teamTwo: 4 }];
+  await POST(ctx({ scoreSets: sets }));
+  asUser(null);
+  expect(await (await GET(getCtx)).json()).toEqual({ scoreOne: 1, scoreTwo: 0, scoreSets: sets });
+  asUser("owner-1", true);
+  const cleared = await POST(ctx({ scoreSets: null }));
+  expect([cleared.status, await cleared.json()]).toEqual([200, { scoreOne: null, scoreTwo: null, scoreSets: null }]);
+  const game = await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } });
+  expect([game.scoreSets, game.scoreOne, game.scoreTwo]).toEqual([null, null, null]);
+  asUser(null); expect((await POST(ctx({ scoreSets: [] }))).status).toBe(401);
+  asUser("x"); expect((await POST(ctx({ scoreSets: [] }))).status).toBe(403);
+  asUser("owner-1", true);
+  await prisma.game.updateMany({ data: { status: "cancelled" } }); expect((await POST(ctx({ scoreSets: [] }))).status).toBe(409);
+  await prisma.game.updateMany({ data: { status: "played" } }); expect((await POST(ctx({ scoreSets: [] }))).status).toBe(409);
+  await prisma.game.updateMany({ data: { status: "upcoming" } });
+  await prisma.event.update({ where: { id: "e1" }, data: { currentGameId: null } }); expect((await POST(ctx({ scoreSets: [] }))).status).toBe(409);
+});

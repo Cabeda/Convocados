@@ -149,6 +149,7 @@ import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGameUi
 import dev.convocados.ui.screen.event.story.isSetsScoringSport
@@ -196,6 +197,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 data class EventScreenState(
@@ -402,6 +405,8 @@ class EventDetailViewModel @Inject constructor(
 ) : ViewModel() {
     private val _eventId = MutableStateFlow<String?>(null)
     private val _optimisticTeamResults = MutableStateFlow<List<TeamResult>?>(null)
+    /** Whole-list set writes are serialized so two quick taps cannot overwrite each other. */
+    private val liveSetsWrite = Mutex()
 
     /** Names this device added to the event (guest rows): closes the signed-out entry and lets the visitor take the row back. */
     private val addedHere = _eventId.flatMapLatest { id ->
@@ -1177,6 +1182,24 @@ class EventDetailViewModel @Inject constructor(
 
     fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
     fun correctLiveScore(eventId: String, side: String, score: Int) = pushLiveScore { api.correctLiveScore(eventId, side, score) }
+
+    /** Optimistically shows the tapped list, then the server's answer — or the previous list when the write fails. */
+    fun saveSetsLiveScore(eventId: String, scoreSets: List<SetScore>) {
+        viewModelScope.launch {
+            liveSetsWrite.withLock {
+                val previous = _state.value.liveScore
+                _state.value = _state.value.copy(liveScore = LiveScore(scoreSets = scoreSets))
+                runCatching { api.saveSetsLiveScore(eventId, scoreSets) }
+                    .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                    .onFailure { e ->
+                        _state.value = _state.value.copy(
+                            liveScore = previous,
+                            error = parseApiErrorMessage(e) ?: "Failed to update score",
+                        )
+                    }
+            }
+        }
+    }
 
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
@@ -1962,6 +1985,13 @@ fun EventDetailScreen(
                                             ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
                                             { viewModel.incrementLiveScore(eventId, it) },
                                             { side, score -> viewModel.correctLiveScore(eventId, side, score) },
+                                        )
+                                    }
+                                    if (gamePhase == NextGamePhase.Live && isSetsScoringSport(ev.sport)) {
+                                        val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
+                                        LiveSetsScore(
+                                            ds.liveScore?.scoreSets ?: emptyList(), canScore,
+                                            { viewModel.saveSetsLiveScore(eventId, it) },
                                         )
                                     }
                                     WhoCollects(

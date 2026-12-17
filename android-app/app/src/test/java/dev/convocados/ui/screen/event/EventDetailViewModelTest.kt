@@ -1905,4 +1905,49 @@ class EventDetailViewModelTest {
         }
     }
 
+    @Test
+    fun `a set tap writes optimistically then takes the server's set list`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        val before = LiveScore(scoreSets = listOf(SetScore(6, 4)))
+        coEvery { api.fetchLiveScore(eventId) } returns before
+        val saved = LiveScore(scoreOne = 1, scoreTwo = 0, scoreSets = listOf(SetScore(7, 4)))
+        coEvery { api.saveSetsLiveScore(eventId, any()) } returns saved
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(before, expectMostRecentItem().liveScore)
+            val tapped = listOf(SetScore(7, 4))
+            viewModel.saveSetsLiveScore(eventId, tapped)
+            advanceUntilIdle()
+            assertEquals(saved, expectMostRecentItem().liveScore)
+            coVerify { api.saveSetsLiveScore(eventId, tapped) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a failed set write restores the last confirmed list and reports the error`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        val before = LiveScore(scoreSets = listOf(SetScore(6, 4)))
+        coEvery { api.fetchLiveScore(eventId) } returns before
+        coEvery { api.saveSetsLiveScore(eventId, any()) } throws RuntimeException("offline")
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(before, expectMostRecentItem().liveScore)
+            viewModel.saveSetsLiveScore(eventId, listOf(SetScore(7, 4)))
+            advanceUntilIdle()
+            val state = expectMostRecentItem()
+            assertEquals(before, state.liveScore)
+            assertNotNull(state.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
 }

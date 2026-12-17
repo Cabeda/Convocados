@@ -270,6 +270,17 @@ describe("GET /api/events/[id]", () => {
     expect(body.title).toBe("Test Event");
   });
 
+  it("carries the current Game's set list for a set-scored event", async () => {
+    const id = await seedEvent();
+    await prisma.event.update({ where: { id }, data: { sport: "tennis" } });
+    const game = await prisma.game.create({
+      data: { eventId: id, dateTime: new Date(), status: "upcoming", scoreSets: JSON.stringify([{ teamOne: 6, teamTwo: 4 }]) },
+    });
+    await prisma.event.update({ where: { id }, data: { currentGameId: game.id } });
+    const body = await (await getEvent(ctx({ id }))).json();
+    expect(body.gameScoreSets).toEqual([{ teamOne: 6, teamTwo: 4 }]);
+  });
+
   it("returns 404 for unknown id", async () => {
     const res = await getEvent(ctx({ id: "nonexistent-id" }));
     expect(res.status).toBe(404);
