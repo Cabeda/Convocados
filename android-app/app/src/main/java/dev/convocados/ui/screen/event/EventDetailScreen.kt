@@ -126,6 +126,7 @@ import dev.convocados.ui.screen.event.story.ManageLineupSheet
 import dev.convocados.ui.screen.event.story.TeamsSection
 import dev.convocados.ui.screen.event.story.WhoCollects
 import dev.convocados.ui.screen.payments.PayerCardViewModel
+import dev.convocados.ui.screen.seasons.PollWhileResumed
 import dev.convocados.ui.screen.event.story.paymentDetailsUrl
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.screen.event.story.benchWithoutDrawn
@@ -195,6 +196,9 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+
+/** Web `EventPage` re-reads the event every 10s while visible; the phone matches that cadence for the live score. */
+private const val LIVE_SCORE_POLL_MS = 10_000L
 
 data class EventScreenState(
     val loading: Boolean = true,
@@ -401,6 +405,13 @@ class EventDetailViewModel @Inject constructor(
     private val _eventId = MutableStateFlow<String?>(null)
     private val _optimisticTeamResults = MutableStateFlow<List<TeamResult>?>(null)
 
+    /**
+     * Monotonic generation for the live score. Every write that lands (initial load, a local tap, a
+     * successful background read) bumps it; a read that began before a newer write landed is dropped
+     * so an older answer can never overwrite a newer score on screen.
+     */
+    private var scoreGeneration = 0
+
     /** Names this device added to the event (guest rows): closes the signed-out entry and lets the visitor take the row back. */
     private val addedHere = _eventId.flatMapLatest { id ->
         if (id == null) flowOf(emptySet()) else settingsStore.addedHereNames(id)
@@ -556,6 +567,8 @@ class EventDetailViewModel @Inject constructor(
             val seededPayments = if (_state.value.postGamePaymentsDirty)
                 _state.value.postGamePayments
             else postGame?.paymentsSnapshot
+            // A load is authoritative: invalidate any score read that began before this snapshot.
+            scoreGeneration++
             _state.value = _state.value.copy(
                 loading = false, refreshing = false, postGame = postGame, myRsvp = myRsvp, knownPlayers = known,
                 refreshFailed = !refreshed,
@@ -1174,8 +1187,27 @@ class EventDetailViewModel @Inject constructor(
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
             runCatching { call() }
-                .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                .onSuccess {
+                    scoreGeneration++
+                    _state.value = _state.value.copy(liveScore = it)
+                }
                 .onFailure { e -> _state.value = _state.value.copy(error = parseApiErrorMessage(e) ?: "Failed to update score") }
+        }
+    }
+
+    /**
+     * Re-read just the score while the event screen is in the foreground, so a goal tapped on another
+     * phone lands without leaving and reopening the screen. A failed read keeps the score already on
+     * screen silently; a read that began before a newer write landed is dropped rather than
+     * overwriting it.
+     */
+    fun refreshLiveScore(eventId: String) {
+        viewModelScope.launch {
+            val startedAtGeneration = scoreGeneration
+            val fresh = runCatching { api.fetchLiveScore(eventId) }.getOrNull() ?: return@launch
+            if (startedAtGeneration != scoreGeneration) return@launch
+            scoreGeneration++
+            _state.value = _state.value.copy(liveScore = fresh)
         }
     }
 
@@ -1939,6 +1971,9 @@ fun EventDetailScreen(
                                         onSetPrice = onPayments,
                                     )
                                     if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport)) {
+                                        // Shares the score block's own gate: no needless reads for set-scored sports,
+                                        // and the loop stops when the screen leaves the foreground.
+                                        PollWhileResumed(intervalMs = LIVE_SCORE_POLL_MS) { viewModel.refreshLiveScore(eventId) }
                                         val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
                                         LiveScore(
                                             ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
