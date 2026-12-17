@@ -116,7 +116,7 @@ export async function computeSeasonExpectedGames(eventId: string, season: Season
  * none yet — computed now and stored in the background. A read never waits for,
  * or fails on, the write.
  */
-async function resolveExpectedGames(
+export async function resolveExpectedGames(
   eventId: string,
   season: SeasonWindowInput & { id: string; expectedGames: number | null },
 ): Promise<number> {

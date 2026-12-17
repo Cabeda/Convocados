@@ -331,6 +331,35 @@ describe("getStakesPreview (server assembly)", () => {
     expect(after!.scenarios).toEqual([]);
   });
 
+  it("closes the Stakes gate at the resolved cadence of a brand-new v3 Season with no persisted count", async () => {
+    const { event, season } = await seedSeason();
+    // A v3 Season is stamped at creation with no expectedGames; the cadence
+    // (monthly over this window) resolves to four but is not persisted yet.
+    await prisma.event.update({
+      where: { id: event.id },
+      data: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "monthly", interval: 1 }) },
+    });
+    await prisma.season.update({ where: { id: season.id }, data: { ruleVersion: "season-v3" } });
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))!.expectedGames).toBeNull();
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (const day of [2, 3, 4, 5]) {
+      await seedPlayedGame(event.id, `2026-01-${String(day).padStart(2, "0")}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-02-15T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Rival"] },
+      "Ana",
+    );
+
+    // The projection and the gate must use the same resolved 3+1 window as the
+    // Rank table; a raw null count would leave the gate at the 6+2 fallback's 8.
+    expect(preview!.roundsCounted).toBe(4);
+    expect(preview!.roundAvailable).toBe(false);
+    expect(preview!.scenarios).toEqual([]);
+  });
+
   it("returns null when no active Season covers the Game", async () => {
     const { event } = await seedSeason({ active: false });
     const preview = await getStakesPreview(event.id, GAME_DATE, { teamOne: ["Ana"], teamTwo: ["Bia"] }, "Ana");

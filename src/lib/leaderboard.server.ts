@@ -9,6 +9,7 @@ import {
   type SeasonMember,
 } from "./leaderboard";
 import { seasonCompetitiveWindow } from "./seasonSetup.server";
+import { resolveExpectedGames } from "./seasonRank.server";
 import { loadReplayGames } from "./gameRoster.server";
 
 export interface LeaderboardScope {
@@ -179,7 +180,9 @@ export async function computeLeaderboardPayload(
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
   const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
-  const expectedGames = selectedSeason?.expectedGames ?? null;
+  // Resolve the cadence the same way the Rank table does, so a newly stamped
+  // Season with no persisted count scores under its real window on every surface.
+  const expectedGames = selectedSeason ? await resolveExpectedGames(eventId, selectedSeason) : null;
   const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion, expectedGames });
 
   return {

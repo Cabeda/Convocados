@@ -62,7 +62,7 @@ export async function getStakesPreview(
   // v1/v2 keep the pilot's best-six-of-eight window: a Crew can still improve
   // its best six and its all-games tie-break through games 7 and 8, so their
   // gate stays at eight. Only v3 closes at its own scaled Season length.
-  const scoringWindow = crewScoringWindow(season.ruleVersion, season.expectedGames);
+  const scoringWindow = crewScoringWindow(season.ruleVersion, table.expectedGames);
   const roundsAvailable =
     season.ruleVersion === CURRENT_RULE_VERSION ? scoringWindow.full + scoringWindow.half : SEASON_ROUNDS;
   const roundAvailable = roundsCounted < roundsAvailable;
@@ -136,7 +136,7 @@ export async function getStakesPreview(
         crews,
         edges: table.edges,
         ruleVersion: season.ruleVersion,
-        expectedGames: season.expectedGames,
+        expectedGames: table.expectedGames,
       })
     : [];
 
