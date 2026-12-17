@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
-import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
+import { canonicalSnapshotName, drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import type { LeaderboardGame } from "./leaderboard";
 import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
@@ -532,10 +532,18 @@ const LINEUP_SELECT = {
   participants: { where: { archivedAt: null, status: { not: "pending" } }, orderBy: [{ slot: "asc" as const }, { order: "asc" as const }], select: { team: true, eventPlayer: { select: { name: true } } } },
 };
 
+/** Every EventPlayer spelling in the event — the roster a snapshot resolves against. */
+export async function eventRosterNames(eventId: string): Promise<string[]> {
+  const rows = await prisma.eventPlayer.findMany({ where: { eventId }, select: { name: true } });
+  return rows.map((r) => r.name);
+}
+
 /**
  * Replay games from the Game lineup; a Game whose teams were never drawn is
  * omitted. Only an occurrence with no Game falls back to the frozen snapshot.
  * `id` stays the GameHistory id: Match Events, MVP votes and ELO key off it.
+ * Snapshot spellings are canonicalized against the roster so standings show the
+ * player's current name, not a case variant frozen into an old snapshot.
  */
 export async function loadReplayGames(
   eventId: string,
@@ -578,6 +586,15 @@ export async function loadReplayGames(
     const kept = replay.get(key);
     if (kept && (snapshotById.get(kept.id) !== null || snapshotById.get(o.id) === null)) continue;
     replay.set(key, { ...o, teams });
+  }
+  if (replay.size > 0) {
+    const rosterNames = await eventRosterNames(eventId);
+    for (const game of replay.values()) {
+      game.teams = game.teams.map((team) => ({
+        name: team.name,
+        players: team.players.map((name) => canonicalSnapshotName(rosterNames, name)),
+      })) as LeaderboardGame["teams"];
+    }
   }
   return [...replay.values()];
 }

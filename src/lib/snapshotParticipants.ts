@@ -132,6 +132,27 @@ export function drawnNamesFromSnapshot(
   return rosterNames.filter((_, i) => admitted.has(i));
 }
 
+/**
+ * The roster spelling a snapshot name denotes — the shared rule for the
+ * replay/rating seam. Exact trimmed match names its own row (a drawn Sam never
+ * resolves to a distinct SAM on another account); a normalized match counts
+ * only when it resolves to one roster row, so a participant renamed in case
+ * alone still resolves while an ambiguous pair is never guessed. Unmatched
+ * names keep the stored spelling.
+ */
+export function canonicalSnapshotName(
+  rosterNames: readonly string[],
+  snapshotName: string | null | undefined,
+): string {
+  const trimmed = snapshotName?.trim();
+  if (!trimmed) return snapshotName ?? "";
+  const exact = rosterNames.find((name) => name?.trim() === trimmed);
+  if (exact) return exact;
+  const needle = normalizeName(snapshotName);
+  const normalized = rosterNames.filter((name) => normalizeName(name) === needle);
+  return normalized.length === 1 ? normalized[0] : snapshotName;
+}
+
 export interface BallotRow {
   id: string;
   name: string;
