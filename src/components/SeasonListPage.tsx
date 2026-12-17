@@ -7,10 +7,11 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
-import { useT } from "~/lib/useT";
-import type { TFunction } from "~/lib/i18n";
+import { useLocale } from "~/lib/useT";
+import type { Locale, TFunction } from "~/lib/i18n";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 import { SEASON_RANKINGS_REQUIRED_CODE } from "~/lib/seasonCadence";
+import { formatDateInTz } from "~/lib/timezones";
 
 interface SeasonSummary {
   id: string;
@@ -22,6 +23,16 @@ interface SeasonSummary {
 }
 
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
+
+/**
+ * A Season window is a UTC calendar day (ADR 0059), the same day the detail
+ * page shows through `value.slice(0, 10)` and Android prints. Formatting it in
+ * the browser's zone moved both boundaries a day earlier west of UTC, so pin
+ * UTC and use the app locale instead of the browser's.
+ */
+function formatSeasonDay(iso: string, locale: Locale): string {
+  return formatDateInTz(new Date(iso), locale, "UTC", { dateStyle: "medium" });
+}
 
 /** The rankings refusal has a stable code; the visible copy is ours, not the API's. */
 function writeErrorMessage(reason: unknown, t: TFunction): string {
@@ -40,7 +51,7 @@ const CADENCE_CHOICES = ["manual", "quarterly", "yearly", "portuguese-league"] a
 type CadenceChoice = (typeof CADENCE_CHOICES)[number];
 
 export default function SeasonListPage({ eventId }: { eventId: string }) {
-  const t = useT();
+  const { locale, t } = useLocale();
   const [seasons, setSeasons] = useState<SeasonSummary[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [cadence, setCadence] = useState<CadenceChoice>("manual");
@@ -175,7 +186,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
             <Chip size="small" label={statusLabel(season.status)} />
             <Typography variant="body2" color="text.secondary">
               {[season.registrationOpensAt
-                ? `${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(season.registrationOpensAt))} – ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(season.registrationClosesAt))}`
+                ? `${formatSeasonDay(season.registrationOpensAt, locale)} – ${formatSeasonDay(season.registrationClosesAt, locale)}`
                 : null,
                 t("seasonMemberCount", { n: season.memberCount })].filter(Boolean).join(" · ")}
             </Typography>
