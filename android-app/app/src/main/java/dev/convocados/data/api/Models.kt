@@ -1158,7 +1158,9 @@ data class CreateSeasonRequest(
 /** ADR 0059: `manual` goes to the server as an explicit JSON null, not an omitted field. */
 @Serializable
 data class SetSeasonCadenceRequest(
-    val cadence: String? = null,
+    // No default: encodeDefaults=false would omit a null-valued default as `{}`,
+    // but the server requires an explicit `{"cadence":null}` to turn the cadence off.
+    val cadence: String?,
 )
 
 @Serializable
