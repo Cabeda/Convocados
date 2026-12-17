@@ -167,7 +167,7 @@ A User granted management privileges for a Game by the Owner (via `EventAdmin`).
 
 ## Follow
 An explicit relationship between a User and a Game (stored in `EventFollow`). Following a Game means:
-1. It appears on the User's "My games" dashboard.
+1. It appears under **Manage my games** on the User's **Home**.
 2. It is the **gating condition** for receiving notifications from that Game — only followers receive push notifications (web + mobile), subject to per-event overrides and notification tiers.
 
 Each `EventFollow` carries nullable per-type override columns (`mutePlayerActivity`, `muteReminders`, `mutePostGame`, `muteEventDetails`). Tri-state semantics with **role-aware defaults**:
@@ -183,10 +183,10 @@ Distinct from "joined" (participation via Player record). A user can follow with
 - Auto-link (owner adds, system recognizes user) → no follow
 - Owner/admin adds you → no follow
 
-Declining push permission does not prevent following — the user still sees the game on their dashboard, they just won't receive notifications until they grant permission later.
+Declining push permission does not prevent following — the user still sees the game under **Manage my games** on **Home**, they just won't receive notifications until they grant permission later.
 
 ### Push permission prompt (web/iOS)
-Triggered on dashboard load when:
+Triggered on Home load when:
 1. User follows ≥ 1 game, AND
 2. This device has no active PushSubscription, AND
 3. User hasn't dismissed the prompt in the last 30 days (tracked in localStorage)
@@ -259,7 +259,7 @@ The time-ordered list on **Home** of Games the user is *playing or organizing*: 
 _Avoid_: my games (that's the relationship-grouped Manage view), followed games
 
 ## Discover
-The glimpse on **Home** of **Discoverable Events** the user could join: public, not archived, kickoff in the future, spots remaining, excluding Events the user is already involved in (playing, organizing, or following). Ordered soonest-first, capped, ending with a link to the full public listing (`/public`).
+The glimpse on **Home** of **Discoverable Events** the user could join: public, not archived, kickoff in the future, spots remaining, excluding Events the user is already involved in (playing, organizing, or following). Ranked region-first (ADR 0041), not global soonest-first: the endpoint infers a home region from the user's located Events and ranks by distance, with a 25 km-equivalent bonus for a preferred sport; with no located Events it falls back to preferred-sport-first, then soonest. Capped, ending with a link to the full public listing (`/public`) — the viewer-less `/public` listing stays soonest-first.
 _Avoid_: public games (the full listing), recruitment
 
 ## Home action item
