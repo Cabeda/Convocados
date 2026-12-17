@@ -30,19 +30,67 @@ export interface DigestWindow {
   opensAt: Date;
 }
 
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+
 /** The browser's IANA zone is the only zone database the runtime carries. */
-function zonedWallClock(now: Date, timeZone: string): { hour: number; minute: number } | null {
+function zonedParts(at: Date, timeZone: string): ZonedParts | null {
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone, hour: "2-digit", minute: "2-digit", hour12: false,
-    }).formatToParts(now);
-    const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0") % 24;
-    const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-    return { hour, minute };
+    let formatter = zonedFormatters.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      });
+      zonedFormatters.set(timeZone, formatter);
+    }
+    const parts = formatter.formatToParts(at);
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    // `hour` can read "24" at midnight in some ICU builds.
+    return {
+      year: get("year"), month: get("month"), day: get("day"),
+      hour: get("hour") % 24, minute: get("minute"), second: get("second"),
+    };
   } catch {
     // A hand-edited row must not take down the whole cron tick.
     return null;
   }
+}
+
+function asUtcMillis(p: ZonedParts): number {
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+}
+
+/**
+ * UTC instant of a wall-clock time on a local date. On a fall-back the same
+ * wall clock occurs twice; verification keeps both instants and we return the
+ * first (earliest), so the claim boundary does not move when the hour repeats.
+ * A time inside a spring-forward gap matches nothing and returns null.
+ */
+function wallTimeToUtc(target: ZonedParts, timeZone: string): Date | null {
+  const wallAsUtc = asUtcMillis({ ...target, second: 0 });
+  const matches = new Set<number>();
+  // Zone offsets span roughly -12h..+14h; probing across that range also finds
+  // the two offsets on either side of a transition near the chosen time.
+  for (let h = -12; h <= 14; h++) {
+    const probe = new Date(wallAsUtc + h * 3_600_000);
+    const seen = zonedParts(probe, timeZone);
+    if (!seen) return null;
+    const candidate = wallAsUtc - (asUtcMillis(seen) - probe.getTime());
+    const check = zonedParts(new Date(candidate), timeZone);
+    if (check && asUtcMillis(check) === wallAsUtc) matches.add(candidate);
+  }
+  if (matches.size === 0) return null;
+  return new Date(Math.min(...matches));
 }
 
 /**
@@ -58,13 +106,23 @@ export function digestWindow(now: Date, digestTime: string, timeZone?: string | 
   const minuteStart = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
 
   if (timeZone) {
-    const zoned = zonedWallClock(now, timeZone);
+    const zoned = zonedParts(now, timeZone);
     if (zoned) {
       const currentMin = zoned.hour * 60 + zoned.minute;
       const elapsed = (((currentMin - targetMin) % 1440) + 1440) % 1440;
+      // The window opened at the chosen wall clock on the local date whose
+      // clock is past it: today, or yesterday when it wrapped past midnight.
+      const openingMs = Date.UTC(zoned.year, zoned.month - 1, zoned.day);
+      const openingDay = new Date(openingMs - (currentMin < targetMin ? 86_400_000 : 0));
+      const anchored = wallTimeToUtc({
+        year: openingDay.getUTCFullYear(), month: openingDay.getUTCMonth() + 1,
+        day: openingDay.getUTCDate(), hour: hh || 0, minute: mm || 0, second: 0,
+      }, timeZone);
       return {
         inWindow: elapsed < 30,
-        opensAt: new Date(minuteStart.getTime() - elapsed * 60_000),
+        // A spring-forward gap has no such instant; keep the minute-anchored
+        // reading so a corrupt or transitioning zone cannot throw the tick.
+        opensAt: anchored ?? new Date(minuteStart.getTime() - elapsed * 60_000),
       };
     }
   }

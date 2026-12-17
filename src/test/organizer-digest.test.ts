@@ -320,6 +320,17 @@ describe("digestWindow — the wall-clock seam", () => {
     expect(digestWindow(now, "09:00", "Mars/Olympus").inWindow)
       .toBe(digestWindow(now, "09:00", null).inWindow);
   });
+
+  it("keeps a stable claim boundary across a DST fall-back", () => {
+    // 01:30 reads twice on fall-back day in New York (EDT then EST). The claim
+    // must anchor to the first occurrence so the second tick cannot re-claim it.
+    const first = digestWindow(at("2026-11-01T05:30:00Z"), "01:30", "America/New_York");
+    const second = digestWindow(at("2026-11-01T06:30:00Z"), "01:30", "America/New_York");
+    expect(first.inWindow).toBe(true);
+    expect(second.inWindow).toBe(true);
+    expect(first.opensAt.toISOString()).toBe("2026-11-01T05:30:00.000Z");
+    expect(second.opensAt.toISOString()).toBe("2026-11-01T05:30:00.000Z");
+  });
 });
 
 describe("processOrganizerDigests — zone and wrap regressions", () => {
@@ -383,5 +394,20 @@ describe("processOrganizerDigests — zone and wrap regressions", () => {
     expect(result.sent).toContain(early.id);
     expect(result.sent).not.toContain(late.id);
     expect(mockSendPush).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends only once when a fall-back repeats the chosen wall-clock hour", async () => {
+    vi.setSystemTime(new Date("2026-11-01T05:30:00Z")); // 01:30 EDT in New York
+    const user = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime: "01:30", digestTimezone: "America/New_York" },
+    });
+    await seedEvent(user.id);
+
+    expect((await processOrganizerDigests()).sent).toContain(user.id);
+
+    vi.setSystemTime(new Date("2026-11-01T06:30:00Z")); // 01:30 EST — same wall clock again
+    expect((await processOrganizerDigests()).sent).not.toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
   });
 });
