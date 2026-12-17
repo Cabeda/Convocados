@@ -1,118 +1,71 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+/**
+ * Regression guard for #2326: magic-link sign-in was removed from every seam.
+ *
+ * The old file asserted the plugin, client method, email sender and i18n keys
+ * existed. It now asserts the opposite, so reintroducing any one of them in a
+ * future change fails here rather than silently widening the sign-in surface.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "fs";
+import { resolve } from "path";
+import en from "~/lib/i18n/en";
+import pt from "~/lib/i18n/pt";
+import es from "~/lib/i18n/es";
+import fr from "~/lib/i18n/fr";
+import de from "~/lib/i18n/de";
+import it from "~/lib/i18n/it";
 
-// Track magic link emails sent
-const sentEmails: { to: string; url: string }[] = [];
+const ROOT = resolve(__dirname, "../..");
+const source = (path: string) => readFileSync(resolve(ROOT, path), "utf-8");
 
-// Mock email.server to capture magic link sends
-vi.mock("~/lib/email.server", () => ({
-  sendMagicLinkEmail: vi.fn(async (to: string, url: string) => {
-    sentEmails.push({ to, url });
-  }),
-  sendVerificationEmail: vi.fn(),
-  sendChangeEmailVerification: vi.fn(),
-}));
+const LOCALES = {
+  en, pt, es, fr, de, it,
+} as const;
 
-// Mock logger
-vi.mock("~/lib/logger.server", () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
-}));
-
-// ── i18n key tests ──────────────────────────────────────────────────────────
-
-describe("Magic link i18n keys", () => {
-  it("has all magic link keys in en locale", async () => {
-    const en = (await import("~/lib/i18n/en")).default;
-    expect(en.magicLinkTitle).toBeTruthy();
-    expect(en.magicLinkDesc).toBeTruthy();
-    expect(en.magicLinkBtn).toBeTruthy();
-    expect(en.magicLinkSent).toBeTruthy();
-    expect(en.magicLinkError).toBeTruthy();
-    expect(en.sendingMagicLink).toBeTruthy();
-    expect(en.signInWithEmail).toBeTruthy();
-    expect(en.signInWithPassword).toBeTruthy();
+describe("#2326 magic-link removal — no producer remains in source", () => {
+  it.each([
+    "src/lib/auth.server.ts",
+    "src/lib/auth.client.ts",
+    "scripts/auth-schema.config.ts",
+    "src/pages/api/auth/mobile-native.ts",
+    "src/lib/email.server.ts",
+    "src/components/SignInForm.tsx",
+  ])("%s has no magic-link code", (path) => {
+    const text = source(path);
+    expect(text).not.toMatch(/magicLink|magic-link|magic_link|MagicLink/i);
   });
 
-  it("has all magic link keys in pt locale", async () => {
-    const pt = (await import("~/lib/i18n/pt")).default;
-    expect(pt.magicLinkTitle).toBeTruthy();
-    expect(pt.magicLinkDesc).toBeTruthy();
-    expect(pt.magicLinkBtn).toBeTruthy();
-    expect(pt.magicLinkSent).toBeTruthy();
-    expect(pt.magicLinkError).toBeTruthy();
-    expect(pt.sendingMagicLink).toBeTruthy();
-    expect(pt.signInWithEmail).toBeTruthy();
-    expect(pt.signInWithPassword).toBeTruthy();
+  it("does not register the magic-link send rate-limit rule", () => {
+    expect(source("src/lib/auth.server.ts")).not.toContain("/magic-link/send");
   });
 
-  it("has all magic link keys in es locale", async () => {
-    const es = (await import("~/lib/i18n/es")).default;
-    expect(es.magicLinkTitle).toBeTruthy();
-    expect(es.magicLinkBtn).toBeTruthy();
-    expect(es.magicLinkSent).toBeTruthy();
+  it("does not advertise the magic-link bridge action", () => {
+    const text = source("src/pages/api/auth/mobile-native.ts");
+    expect(text).not.toContain('"magic-link"');
+    expect(text).toContain("Invalid action. Use:");
   });
 
-  it("has all magic link keys in fr locale", async () => {
-    const fr = (await import("~/lib/i18n/fr")).default;
-    expect(fr.magicLinkTitle).toBeTruthy();
-    expect(fr.magicLinkBtn).toBeTruthy();
-    expect(fr.magicLinkSent).toBeTruthy();
-  });
-
-  it("has all magic link keys in de locale", async () => {
-    const de = (await import("~/lib/i18n/de")).default;
-    expect(de.magicLinkTitle).toBeTruthy();
-    expect(de.magicLinkBtn).toBeTruthy();
-    expect(de.magicLinkSent).toBeTruthy();
-  });
-
-  it("has all magic link keys in it locale", async () => {
-    const it = (await import("~/lib/i18n/it")).default;
-    expect(it.magicLinkTitle).toBeTruthy();
-    expect(it.magicLinkBtn).toBeTruthy();
-    expect(it.magicLinkSent).toBeTruthy();
+  it("no longer claims email-magic-link in the parity manifest or its generated doc", () => {
+    expect(source("feature-parity.yaml")).not.toMatch(/email-magic-link/i);
+    expect(source("docs/feature-parity.md")).not.toMatch(/Email Magic Link/i);
   });
 });
 
-// ── sendMagicLinkEmail function tests ───────────────────────────────────────
-
-describe("sendMagicLinkEmail", () => {
-  beforeEach(() => {
-    sentEmails.length = 0;
-    vi.clearAllMocks();
-  });
-
-  it("is exported from email.server", async () => {
-    // We mocked it above, but verify the real module exports it
-    // by checking the mock was set up correctly
-    const { sendMagicLinkEmail } = await import("~/lib/email.server");
-    expect(typeof sendMagicLinkEmail).toBe("function");
-  });
+describe("#2326 magic-link removal — no keys in any shipped web locale", () => {
+  for (const [locale, messages] of Object.entries(LOCALES)) {
+    it(`${locale} exposes no magic-link translation key`, () => {
+      const leaked = Object.keys(messages).filter((key) => /magiclink|signinwithemail|sendingmagic/i.test(key));
+      expect(leaked).toEqual([]);
+    });
+  }
 });
 
-// ── Auth server config tests ────────────────────────────────────────────────
-
-describe("Auth server config", () => {
-  it("includes magic-link plugin", async () => {
-    // The auth config should have the magic-link plugin registered.
-    // We verify by checking that the auth handler can handle magic link routes.
-    // Since better-auth registers plugins at init time, we just verify the
-    // config file imports and uses the magicLink plugin.
-    const authSource = await import("~/lib/auth.server");
-    expect(authSource.auth).toBeDefined();
-    // The auth object should have the magic link endpoints registered
-    // We can verify by checking the API methods exist
-    expect(typeof authSource.auth.api.signInMagicLink).toBe("function");
-  });
-});
-
-// ── Auth client config tests ────────────────────────────────────────────────
-
-describe("Auth client config", () => {
-  it("exports signIn with magicLink method", async () => {
+describe("#2326 magic-link removal — the client has no magicLink method", () => {
+  it("does not export signIn.magicLink", async () => {
     const { signIn } = await import("~/lib/auth.client");
     expect(signIn).toBeDefined();
-    // The magicLink method should be available on signIn
-    expect(typeof (signIn as any).magicLink).toBe("function");
+    expect((signIn as unknown as Record<string, unknown>).magicLink).toBeUndefined();
+    expect(typeof signIn.email).toBe("function");
+    expect(typeof signIn.social).toBe("function");
   });
 });

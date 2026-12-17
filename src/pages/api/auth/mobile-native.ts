@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 
 // ponytail: single endpoint for all native mobile auth flows.
 // Dispatches on `action` field: google-id-token, email-signin, email-signup,
-// magic-link, refresh, google-link, passkey-signin-options, passkey-signin.
+// refresh, google-link, passkey-signin-options, passkey-signin.
 // Returns OAuth tokens directly (same format as mobile-callback POST).
 
 const MOBILE_CLIENT_ID = "convocados-mobile-app";
@@ -265,48 +265,6 @@ async function handleEmailSignUp(body: Record<string, unknown>) {
   }, { status: 201 });
 }
 
-/** Handle magic link request. */
-async function handleMagicLink(body: Record<string, unknown>) {
-  const email = String(body.email ?? "").trim().toLowerCase();
-  if (!email) {
-    return Response.json({ error: "Email is required" }, { status: 400 });
-  }
-
-  // The magic link lands on mobile-callback, which now requires PKCE. The app
-  // mints the verifier locally and sends only the S256 challenge here.
-  const codeChallenge = String(body.code_challenge ?? "").trim();
-  const codeChallengeMethod = String(body.code_challenge_method ?? "").trim();
-  if (codeChallengeMethod !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) {
-    return Response.json(
-      { error: "PKCE code_challenge with code_challenge_method=S256 is required" },
-      { status: 400 },
-    );
-  }
-
-  const callbackUrl =
-    `/api/auth/mobile-callback?redirect_uri=convocados://auth` +
-    `&code_challenge=${encodeURIComponent(codeChallenge)}` +
-    `&code_challenge_method=S256`;
-
-  // Use better-auth's magic link endpoint
-  const internalReq = new Request("http://localhost/api/auth/magic-link/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email,
-      // The callback URL will go to our mobile-callback flow
-      callbackURL: callbackUrl,
-    }),
-  });
-
-  const res = await auth.handler(internalReq);
-  if (!res.ok) {
-    return Response.json({ error: "Could not send magic link" }, { status: 400 });
-  }
-
-  return Response.json({ success: true, message: "Magic link sent to your email" });
-}
-
 /**
  * Passkey sign-in options for Android Credential Manager (#2311 PR-2).
  *
@@ -429,8 +387,6 @@ export const POST: APIRoute = async ({ request }) => {
         return handleEmailSignIn(body);
       case "email-signup":
         return handleEmailSignUp(body);
-      case "magic-link":
-        return handleMagicLink(body);
       case "refresh":
         return handleRefresh(body);
       case "google-link":
@@ -443,7 +399,7 @@ export const POST: APIRoute = async ({ request }) => {
         return Response.json(
           {
             error:
-              "Invalid action. Use: google-id-token, email-signin, email-signup, magic-link, refresh, google-link, passkey-signin-options, passkey-signin",
+              "Invalid action. Use: google-id-token, email-signin, email-signup, refresh, google-link, passkey-signin-options, passkey-signin",
           },
           { status: 400 },
         );

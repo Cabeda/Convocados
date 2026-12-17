@@ -43,7 +43,7 @@ Most sports organizers use a WhatsApp group and a spreadsheet. Convocados replac
 | 🔔 Push notifications | Web Push + native mobile when players join/leave |
 | 🌍 Public events | Browse open games with filters, table view, and Leaflet map |
 | 🔗 Webhooks | HTTP callbacks for all event lifecycle events |
-| 🔐 OAuth 2.1 / OIDC | Full provider with PKCE, magic link, Google SSO, MCP-ready |
+| 🔐 OAuth 2.1 / OIDC | Full provider with PKCE, Google SSO, MCP-ready |
 | 📱 Android app | Native Kotlin + Jetpack Compose (phone + Wear OS) — [get it on Google Play](https://play.google.com/store/apps/details?id=com.cabeda.Convocados) |
 
 ---

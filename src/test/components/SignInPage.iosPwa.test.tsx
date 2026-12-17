@@ -6,14 +6,12 @@ import "@testing-library/jest-dom/vitest";
 
 // Mock auth.client BEFORE importing the component
 const mockSignInEmail = vi.fn();
-const mockSignInMagicLink = vi.fn();
 const mockSignInSocial = vi.fn();
 const mockUseSession = vi.fn();
 
 vi.mock("~/lib/auth.client", () => ({
   signIn: {
     email: (...args: unknown[]) => mockSignInEmail(...args),
-    magicLink: (...args: unknown[]) => mockSignInMagicLink(...args),
     social: (...args: unknown[]) => mockSignInSocial(...args),
   },
   useSession: () => mockUseSession(),
@@ -49,7 +47,6 @@ afterEach(() => {
 beforeEach(() => {
   mockUseSession.mockReturnValue({ data: null, isPending: false });
   mockSignInEmail.mockResolvedValue({ error: null });
-  mockSignInMagicLink.mockResolvedValue({ error: null });
   mockSignInSocial.mockResolvedValue({ redirect: true, url: "https://google.test" });
   vi.mocked(isIosPwa).mockReturnValue(false);
   vi.mocked(isIosSafariStandalone).mockReturnValue(false);

@@ -1046,16 +1046,6 @@ sportBadmintonSingles: "Badminton (singles)",
   mergeSuccess: "Contas fundidas.",
   mergeError: "Não foi possível fundir as contas.",
 
-  // Magic link (#44)
-  magicLinkTitle: "Entrar com link por email",
-  magicLinkDesc: "Enviamos-te um link para entrar — sem precisar de palavra-passe.",
-  magicLinkBtn: "Enviar link mágico",
-  sendingMagicLink: "A enviar...",
-  magicLinkSent: "Verifica a tua caixa de entrada! Enviámos um link de acesso para {email}.",
-  magicLinkError: "Não foi possível enviar o link. Tenta novamente.",
-  signInWithEmail: "Link por email",
-  signInWithPassword: "Palavra-passe",
-
   // PWA install prompt (#135)
   installApp: "Instalar Convocados",
   installAppDesc: "Adiciona ao ecrã inicial para acesso rápido — sem app store.",

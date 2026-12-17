@@ -7,7 +7,6 @@ auth:
   android: true
   wearos: true
   capabilities:
-    email-magic-link: { web: true, android: true, wearos: false }
     google-sso: { web: true, android: true, wearos: true }
     oauth2-pkce: { web: true, android: true, wearos: true }
     # Passkey sign-in (#2311): web (add/manage on web) + Android Credential

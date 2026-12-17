@@ -32,7 +32,6 @@ import {
   sendPaymentReminder,
   sendWeeklySummary,
   sendVerificationEmail,
-  sendMagicLinkEmail,
   sendChangeEmailVerification,
 } from "~/lib/email.server";
 
@@ -250,7 +249,6 @@ describe("email footer links", () => {
     await getOrCreateUnsubscribeToken(user.id);
 
     await sendVerificationEmail(user.email, "http://x/verify");
-    await sendMagicLinkEmail(user.email, "http://x/magic");
     await sendChangeEmailVerification(user.email, "http://x/change");
 
     for (const [payload] of mockSend.mock.calls) {

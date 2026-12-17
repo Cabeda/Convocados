@@ -1,12 +1,11 @@
 
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { magicLink } from "better-auth/plugins/magic-link";
 import { jwt } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { passkey } from "@better-auth/passkey";
 import { prisma } from "./db.server";
-import { sendVerificationEmail, sendChangeEmailVerification, sendMagicLinkEmail } from "./email.server";
+import { sendVerificationEmail, sendChangeEmailVerification } from "./email.server";
 import { OAUTH_SCOPES } from "./scopes";
 import { hashTrustedClientSecret } from "./trustedClient.server";
 import { repairStaleJwks } from "./jwksRepair.server";
@@ -163,14 +162,13 @@ export const auth = betterAuth({
   },
   // Per-IP auth rate limiting (better-auth built-in). Enabled only in
   // production to avoid throttling the test suite. customRules tighten the
-  // bot-farm choke points: account creation and magic-link sending.
+  // bot-farm choke point: account creation.
   rateLimit: {
     enabled: process.env.NODE_ENV === "production",
     window: 60,
     max: 30,
     customRules: {
       "/sign-up/email": { window: 3600, max: 5 },
-      "/magic-link/send": { window: 3600, max: 5 },
       "/sign-in/social": { window: 60, max: 10 },
       "/callback/google": { window: 60, max: 20 },
       // Passkey ceremony (#2311): options generation is the cheap probe,
@@ -207,11 +205,6 @@ export const auth = betterAuth({
       }
     : {},
   plugins: [
-    magicLink({
-      sendMagicLink: async ({ email, url }) => {
-        await sendMagicLinkEmail(email, url);
-      },
-    }),
     // Passkeys (#2311): registration requires the current session (plugin
     // default), so a passkey only ever attaches to its signed-in owner —
     // never linked by email/name (ADR 0040). userVerification "required"

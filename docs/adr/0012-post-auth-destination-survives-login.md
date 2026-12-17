@@ -37,7 +37,7 @@ Treat the post-auth destination as a **first-class field on the auth flow**, not
 - Removing the dead `onLoginSuccess` callback tightens the mental model: post-login navigation has exactly one implementation site.
 - A user who arrives via a link with a stale or missing `callbackURL` is routed to the dashboard (web) or Games (Android) as before, with a warn-level log line so we can detect the upstream link rot.
 - The `better-auth.state` cookie contract is unchanged. The fix is purely on the client side; no server changes.
-- Future additions (e.g. iOS deep links, passwordless magic links on Android) plug into the same `(deepLink, isAuthenticated)` effect.
+- Future additions (e.g. iOS deep links) plug into the same `(deepLink, isAuthenticated)` effect.
 
 ## Alternatives considered
 

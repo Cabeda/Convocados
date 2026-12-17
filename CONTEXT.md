@@ -510,7 +510,7 @@ _Avoid_: deeplink (one word), intent URL, app link
 
 ## Auth Callback URL
 The URL the user lands on after a successful sign-in. Three transport paths, all converging on the same shape — a **relative path** on the app's own origin (validated against the open-redirect pattern `//evil`):
-1. **Email/password or magic-link** (`web`) — read from `?callbackURL=` on the signin page, used by `SignInPage.handlePasswordSubmit` and the already-authenticated `useEffect` redirect.
+1. **Email/password** (`web`) — read from `?callbackURL=` on the signin page, used by `SignInForm.handlePasswordSubmit` and the already-authenticated `useEffect` redirect.
 2. **Google OAuth** (`web`) — passed to `signIn.social({callbackURL})`, written into the `better-auth.state` cookie, and read back server-side on the `/api/auth/callback/google` handler to issue the final 302. The state is the single source of truth for the destination.
 3. **Mobile OAuth** (`android`) — there is no per-flow callback URL: `AuthManager.startLogin` hardcodes `convocados://auth`. Navigation to a deep-linked screen is a separate concern (see App Deep Link).
 
@@ -584,7 +584,7 @@ The person record — one per human, holding name, **Primary email**, profile se
 _Avoid_: account (overloaded: OAuth client, Player account, billing), member
 
 **Credential**:
-One way of proving you are a given **User**: a password, a Google identity, or a magic-link trip to the Primary email. Multiple Credentials may attach to one User; each is independently revocable while at least one remains.
+One way of proving you are a given **User**: a password, a Google identity, or a passkey. Multiple Credentials may attach to one User; each is independently revocable while at least one remains.
 _Avoid_: login method, auth provider (too technical for product talk), account
 
 **Primary email**:

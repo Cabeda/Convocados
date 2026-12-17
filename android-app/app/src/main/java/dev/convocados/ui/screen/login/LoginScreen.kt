@@ -47,12 +47,12 @@ import javax.inject.Inject
 
 // ── ViewModel ────────────────────────────────────────────────────────────────
 
-enum class LoginMode { SIGN_IN, SIGN_UP, MAGIC_LINK }
+enum class LoginMode { SIGN_IN, SIGN_UP }
 
 data class LoginUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
-    val message: String? = null, // success messages (verification needed, magic link sent)
+    val message: String? = null, // success message (email verification needed)
 )
 
 @HiltViewModel
@@ -124,14 +124,6 @@ class LoginViewModel @Inject constructor(
         }
     }
 
-    fun sendMagicLink(email: String) {
-        viewModelScope.launch {
-            _uiState.value = LoginUiState(isLoading = true)
-            val result = authManager.sendMagicLink(email)
-            handleResult(result)
-        }
-    }
-
     fun clearError() {
         _uiState.value = _uiState.value.copy(error = null)
     }
@@ -144,7 +136,6 @@ class LoginViewModel @Inject constructor(
         _uiState.value = when (result) {
             is AuthResult.Success -> LoginUiState() // isAuthenticated flow will navigate away
             is AuthResult.NeedsVerification -> LoginUiState(message = result.message)
-            is AuthResult.MagicLinkSent -> LoginUiState(message = result.message)
             is AuthResult.Error -> LoginUiState(error = result.message)
             is AuthResult.Cancelled -> LoginUiState()
         }
@@ -168,7 +159,6 @@ fun LoginScreen(
         onPasskeySignIn = { viewModel.signInWithPasskey(credentialManager, activity) },
         onSignIn = viewModel::signInWithEmail,
         onSignUp = viewModel::signUpWithEmail,
-        onSendMagicLink = viewModel::sendMagicLink,
         onClearMessages = {
             viewModel.clearError()
             viewModel.clearMessage()
@@ -185,7 +175,6 @@ fun LoginContent(
     onPasskeySignIn: () -> Unit = {},
     onSignIn: (email: String, password: String) -> Unit,
     onSignUp: (name: String, email: String, password: String) -> Unit,
-    onSendMagicLink: (email: String) -> Unit,
     onClearMessages: () -> Unit,
     getServerUrl: () -> String,
     setServerUrl: (url: String) -> Unit,
@@ -297,12 +286,6 @@ fun LoginContent(
                     onClick = { mode = LoginMode.SIGN_UP; onClearMessages() },
                     label = { Text(stringResource(R.string.sign_up)) },
                 )
-                Spacer(Modifier.width(8.dp))
-                FilterChip(
-                    selected = mode == LoginMode.MAGIC_LINK,
-                    onClick = { mode = LoginMode.MAGIC_LINK; onClearMessages() },
-                    label = { Text(stringResource(R.string.magic_link)) },
-                )
             }
 
             Spacer(Modifier.height(20.dp))
@@ -334,53 +317,44 @@ fun LoginContent(
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email,
-                    imeAction = if (mode == LoginMode.MAGIC_LINK) ImeAction.Done else ImeAction.Next,
+                    imeAction = ImeAction.Next,
                 ),
                 keyboardActions = KeyboardActions(
                     onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                    onDone = {
-                        if (mode == LoginMode.MAGIC_LINK) {
-                            focusManager.clearFocus()
-                            onSendMagicLink(email.trim())
-                        }
-                    },
                 ),
             )
 
-            // ── Password field (sign-in and sign-up) ─────────────────────
-            AnimatedVisibility(visible = mode != LoginMode.MAGIC_LINK) {
-                Column {
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text(stringResource(R.string.password)) },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = null,
-                                )
-                            }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = {
-                            focusManager.clearFocus()
-                            when (mode) {
-                                LoginMode.SIGN_IN -> onSignIn(email.trim(), password)
-                                LoginMode.SIGN_UP -> onSignUp(name.trim(), email.trim(), password)
-                                else -> {}
-                            }
-                        }),
-                    )
-                }
+            // ── Password field ───────────────────────────────────────────
+            Column {
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.password)) },
+                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = {
+                        focusManager.clearFocus()
+                        when (mode) {
+                            LoginMode.SIGN_IN -> onSignIn(email.trim(), password)
+                            LoginMode.SIGN_UP -> onSignUp(name.trim(), email.trim(), password)
+                        }
+                    }),
+                )
             }
 
             Spacer(Modifier.height(20.dp))
@@ -392,11 +366,9 @@ fun LoginContent(
                     when (mode) {
                         LoginMode.SIGN_IN -> onSignIn(email.trim(), password)
                         LoginMode.SIGN_UP -> onSignUp(name.trim(), email.trim(), password)
-                        LoginMode.MAGIC_LINK -> onSendMagicLink(email.trim())
                     }
                 },
-                enabled = !uiState.isLoading && email.isNotBlank() &&
-                    (mode == LoginMode.MAGIC_LINK || password.isNotBlank()) &&
+                enabled = !uiState.isLoading && email.isNotBlank() && password.isNotBlank() &&
                     (mode != LoginMode.SIGN_UP || name.isNotBlank()),
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = MaterialTheme.shapes.medium,
@@ -412,7 +384,6 @@ fun LoginContent(
                         when (mode) {
                             LoginMode.SIGN_IN -> stringResource(R.string.sign_in)
                             LoginMode.SIGN_UP -> stringResource(R.string.sign_up)
-                            LoginMode.MAGIC_LINK -> stringResource(R.string.send_magic_link)
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
