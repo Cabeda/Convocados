@@ -1,5 +1,7 @@
 package dev.convocados.ui.screen.seasons
 
+import dev.convocados.data.api.CoPlayer
+import dev.convocados.data.api.CoPlayersResponse
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.CrewCaptain
 import dev.convocados.data.api.CrewCaptainMember
@@ -7,7 +9,9 @@ import dev.convocados.data.api.CrewProposal
 import dev.convocados.data.api.CrewProposalCandidate
 import dev.convocados.data.api.CrewProposalResponse
 import dev.convocados.data.api.CrewProposalsResponse
+import dev.convocados.data.api.CrewDraftInput
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.RecommendCrewsResponse
 import dev.convocados.data.api.SeasonDetailResponse
 import dev.convocados.data.api.SeasonRankPayload
 import dev.convocados.data.api.SeasonRankPlayer
@@ -24,6 +28,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -43,6 +48,7 @@ class SeasonDetailViewModelTest {
         coEvery { api.fetchEvent(any()) } returns EventDetail(id = "e1", title = "Event", dateTime = "2026-01-01T10:00:00Z", maxPlayers = 10)
         coEvery { api.fetchSeasonDetail(any(), any()) } returns SeasonDetailResponse()
         coEvery { api.fetchCrewProposals(any(), any()) } returns proposals
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse()
     }
 
     @Test
@@ -235,5 +241,125 @@ class SeasonDetailViewModelTest {
         advanceUntilIdle()
 
         assertEquals(null, vm.message.value)
+    }
+
+    @Test
+    fun `recommendCrews records the kept hint and its draft signature`() = runTest {
+        stubLoad()
+        val drafts = listOf(
+            CrewDraftInput(name = "Red", membershipIds = listOf("m1", "m2", "m3"), keptFromPreviousSeason = 2),
+            CrewDraftInput(name = "Blue", membershipIds = listOf("m4", "m5", "m6"), keptFromPreviousSeason = 1),
+        )
+        coEvery { api.recommendCrews(any(), any(), any()) } returns RecommendCrewsResponse(crews = drafts)
+
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        assertEquals(3, vm.recommendKept.value?.kept)
+        assertEquals(crewDraftsSignature(drafts), vm.recommendKept.value?.signature)
+        assertEquals(drafts, vm.crewDrafts.value)
+    }
+
+    @Test
+    fun `a failed re-recommend keeps the previous kept hint`() = runTest {
+        stubLoad()
+        val drafts = listOf(CrewDraftInput(name = "Red", membershipIds = listOf("m1", "m2", "m3"), keptFromPreviousSeason = 2))
+        coEvery { api.recommendCrews(any(), any(), any()) } returns RecommendCrewsResponse(crews = drafts)
+
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+        val before = vm.recommendKept.value
+
+        coEvery { api.recommendCrews(any(), any(), any()) } throws RuntimeException("offline")
+        vm.recommendCrews("e1", "s1", 3)
+        advanceUntilIdle()
+
+        assertEquals(before, vm.recommendKept.value)
+        assertEquals("offline", vm.message.value)
+    }
+
+    @Test
+    fun `saveCrews clears the drafts and the kept hint`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns RecommendCrewsResponse(
+            crews = listOf(CrewDraftInput(name = "Red", membershipIds = listOf("m1", "m2", "m3"), keptFromPreviousSeason = 2)),
+        )
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        vm.saveCrews("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(emptyList<CrewDraftInput>(), vm.crewDrafts.value)
+        assertNull(vm.recommendKept.value)
+    }
+
+    @Test
+    fun `a proposer gets co-play counts merged by user id while guests are skipped`() = runTest {
+        stubLoad(
+            CrewProposalsResponse(
+                candidates = listOf(CrewProposalCandidate(membershipId = "m1", userId = "u1", name = "Alice")),
+                canPropose = true,
+            ),
+        )
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse(
+            players = listOf(
+                CoPlayer(name = "Alice", userId = "u1", coPlayCount = 3),
+                CoPlayer(name = "Guest", userId = null, coPlayCount = 2),
+            ),
+        )
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(mapOf("u1" to 3), vm.coPlayCounts.value)
+    }
+
+    @Test
+    fun `a non-proposer never fetches co-players`() = runTest {
+        stubLoad(CrewProposalsResponse(canPropose = false, canReview = true))
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { api.fetchCoPlayers() }
+        assertEquals(emptyMap<String, Int>(), vm.coPlayCounts.value)
+    }
+
+    @Test
+    fun `a failed proposals reload drops a stale co-play hint`() = runTest {
+        stubLoad(CrewProposalsResponse(canPropose = true))
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse(
+            players = listOf(CoPlayer(name = "Alice", userId = "u1", coPlayCount = 3)),
+        )
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+        assertEquals(mapOf("u1" to 3), vm.coPlayCounts.value)
+
+        coEvery { api.fetchCrewProposals(any(), any()) } throws RuntimeException("offline")
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(emptyMap<String, Int>(), vm.coPlayCounts.value)
+    }
+
+    @Test
+    fun `a co-players failure leaves no hint and no error message`() = runTest {
+        stubLoad(CrewProposalsResponse(canPropose = true))
+        coEvery { api.fetchCoPlayers() } throws RuntimeException("offline")
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(emptyMap<String, Int>(), vm.coPlayCounts.value)
+        assertNull(vm.message.value)
     }
 }

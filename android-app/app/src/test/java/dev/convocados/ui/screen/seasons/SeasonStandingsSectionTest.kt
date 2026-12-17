@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import dev.convocados.data.api.LeaderboardCrew
+import dev.convocados.data.api.LeaderboardCrewScore
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,11 +38,15 @@ class SeasonStandingsSectionTest {
         LeaderboardCrew(rank = 2, crewId = "crew-2", name = "Blue", points = 8.0),
     )
 
-    private fun show(showPlayers: Boolean = true) {
+    private fun show(
+        showPlayers: Boolean = true,
+        ruleVersion: String? = null,
+        data: List<LeaderboardCrew> = crews,
+    ) {
         composeRule.setContent {
             var tab by remember { mutableIntStateOf(0) }
             MaterialTheme {
-                SeasonStandingsSection(table, showPlayers, crews, "Ana", tab, { tab = it })
+                SeasonStandingsSection(table, showPlayers, data, ruleVersion, "Ana", tab, { tab = it })
             }
         }
     }
@@ -80,5 +85,64 @@ class SeasonStandingsSectionTest {
         composeRule.onNodeWithTag("season-standings-player").assertDoesNotExist()
         composeRule.onNodeWithTag("season-standings-crew-crew-1").assertExists()
         composeRule.onNodeWithText("Red").assertIsDisplayed()
+    }
+
+    @Test
+    fun `season-v2 labels half rounds as Half and a ninth round as Not counted`() {
+        val v2Crew = LeaderboardCrew(
+            rank = 1,
+            crewId = "crew-v2",
+            name = "Red",
+            points = 9.0,
+            roundsCounted = 6,
+            roundsRepresented = 9,
+            gameScores = listOf(
+                LeaderboardCrewScore("g1", 3.0, true, 1.0),
+                LeaderboardCrewScore("g7", 2.0, false, 0.5),
+                LeaderboardCrewScore("g8", 2.0, false, 0.5),
+                LeaderboardCrewScore("g9", 1.0, false, 0.0),
+            ),
+        )
+        show(showPlayers = false, ruleVersion = "season-v2", data = listOf(v2Crew))
+
+        composeRule.onNodeWithText("Full").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Half").assertCountEquals(2)
+        composeRule.onNodeWithText("Not counted").assertIsDisplayed()
+        // v2 rounds = every credited round (full + half), not the counted/represented fraction.
+        composeRule.onNodeWithText("3 Rounds").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("The best six count fully, the next two count half").assertIsDisplayed()
+    }
+
+    @Test
+    fun `season-v1 keeps the counted-represented rounds and the legacy counted flag`() {
+        val v1Crew = LeaderboardCrew(
+            rank = 1,
+            crewId = "crew-v1",
+            name = "Blue",
+            points = 12.0,
+            roundsCounted = 6,
+            roundsRepresented = 8,
+            gameScores = listOf(
+                LeaderboardCrewScore("g1", 3.0, true, null),
+                LeaderboardCrewScore("g9", 1.0, false, null),
+            ),
+        )
+        show(showPlayers = false, ruleVersion = "season-v1", data = listOf(v1Crew))
+
+        composeRule.onNodeWithText("Full").assertIsDisplayed()
+        composeRule.onNodeWithText("Not counted").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Half").assertCountEquals(0)
+        composeRule.onNodeWithText("6/8 Rounds").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Games counted / games represented").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a Crew with no game scores renders no round chips`() {
+        show(showPlayers = false, data = listOf(LeaderboardCrew(rank = 1, crewId = "empty", name = "Empty")))
+
+        composeRule.onAllNodesWithText("Full").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Half").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Not counted").assertCountEquals(0)
+        composeRule.onNodeWithText("0/0 Rounds").assertIsDisplayed()
     }
 }

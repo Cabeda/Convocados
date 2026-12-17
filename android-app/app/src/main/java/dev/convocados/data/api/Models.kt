@@ -1271,6 +1271,8 @@ data class LeaderboardCrewScore(
     val gameId: String = "",
     val score: Double = 0.0,
     val counted: Boolean = false,
+    /** Share of this score that reaches the Season total: 1, 0.5 or 0. Null on a server that predates the field. */
+    val credit: Double? = null,
 )
 
 @Serializable
@@ -1292,6 +1294,8 @@ data class LeaderboardPayload(
     val crews: List<LeaderboardCrew> = emptyList(),
     val gamesCount: Int = 0,
     val hidden: Boolean = false,
+    /** Season scoring rule: "season-v2" credits the rounds beyond the best six at half weight. */
+    val ruleVersion: String? = null,
 )
 
 @Serializable
@@ -1334,6 +1338,8 @@ data class CrewDraftInput(
     val id: String? = null,
     val name: String,
     val membershipIds: List<String>,
+    /** Display-only hint from Recommend: members kept together from last Season. Ignored on save. */
+    val keptFromPreviousSeason: Int = 0,
 )
 
 @Serializable

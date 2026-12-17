@@ -36,6 +36,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/** Display-only hint from Recommend, tied to the drafts it described. */
+data class RecommendKept(val kept: Int, val signature: String)
+
 @HiltViewModel
 class SeasonDetailViewModel @Inject constructor(
     private val api: ConvocadosApi,
@@ -71,6 +74,12 @@ class SeasonDetailViewModel @Inject constructor(
     val captainOf: StateFlow<CrewCaptain?> = _captainOf
     private val _crewChangeSent = MutableStateFlow(false)
     val crewChangeSent: StateFlow<Boolean> = _crewChangeSent
+    /** The "N kept from last Season" hint; shown only while the drafts still match its signature. */
+    private val _recommendKept = MutableStateFlow<RecommendKept?>(null)
+    val recommendKept: StateFlow<RecommendKept?> = _recommendKept
+    /** userId -> games already played together, merged into proposal candidates for a proposer only. */
+    private val _coPlayCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val coPlayCounts: StateFlow<Map<String, Int>> = _coPlayCounts
 
     fun load(eventId: String, seasonId: String) {
         viewModelScope.launch {
@@ -129,7 +138,14 @@ class SeasonDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _busy.value = true
             runCatching { api.recommendCrews(eventId, seasonId, crewCount) }
-                .onSuccess { _crewDrafts.value = it.crews }
+                .onSuccess { result ->
+                    _crewDrafts.value = result.crews
+                    // A failed re-recommend leaves the previous hint intact; only a fresh draft replaces it.
+                    _recommendKept.value = RecommendKept(
+                        kept = result.crews.sumOf { it.keptFromPreviousSeason },
+                        signature = crewDraftsSignature(result.crews),
+                    )
+                }
                 .onFailure { _message.value = it.message }
             _busy.value = false
         }
@@ -139,7 +155,7 @@ class SeasonDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _busy.value = true
             runCatching { api.saveCrews(eventId, seasonId, _crewDrafts.value) }
-                .onSuccess { _crewDrafts.value = emptyList(); load(eventId, seasonId) }
+                .onSuccess { _crewDrafts.value = emptyList(); _recommendKept.value = null; load(eventId, seasonId) }
                 .onFailure { _message.value = it.message }
             _busy.value = false
         }
@@ -161,14 +177,26 @@ class SeasonDetailViewModel @Inject constructor(
 
     private suspend fun loadProposals(eventId: String, seasonId: String) {
         runCatching { api.fetchCrewProposals(eventId, seasonId) }
-            .onSuccess {
-                _proposals.value = it.proposals
-                _proposalCandidates.value = it.candidates
-                _canPropose.value = it.canPropose
-                _canReview.value = it.canReview
-                _proposerMembershipId.value = it.proposerMembershipId
-                _captainOf.value = it.captainOf
+            .onSuccess { result ->
+                _proposals.value = result.proposals
+                _proposalCandidates.value = result.candidates
+                _canPropose.value = result.canPropose
+                _canReview.value = result.canReview
+                _proposerMembershipId.value = result.proposerMembershipId
+                _captainOf.value = result.captainOf
+                _coPlayCounts.value = emptyMap()
+                // Only a proposer sees the candidate picker, so only they need the co-play hint.
+                if (result.canPropose) {
+                    runCatching { api.fetchCoPlayers() }
+                        .onSuccess { co ->
+                            _coPlayCounts.value = co.players.mapNotNull { player ->
+                                player.userId?.let { id -> id to player.coPlayCount }
+                            }.toMap()
+                        }
+                        .onFailure { _coPlayCounts.value = emptyMap() }
+                }
             }
+            .onFailure { _coPlayCounts.value = emptyMap() }
     }
 
     fun submitCrewChange(eventId: String, seasonId: String, action: String, targetCrewId: String, membershipIds: List<String>) {
@@ -232,6 +260,8 @@ fun SeasonDetailScreen(
     val canReview by viewModel.canReview.collectAsStateWithLifecycle()
     val captainOf by viewModel.captainOf.collectAsStateWithLifecycle()
     val crewChangeSent by viewModel.crewChangeSent.collectAsStateWithLifecycle()
+    val recommendKept by viewModel.recommendKept.collectAsStateWithLifecycle()
+    val coPlayCounts by viewModel.coPlayCounts.collectAsStateWithLifecycle()
     var showPropose by remember { mutableStateOf(false) }
     var proposalName by remember { mutableStateOf("") }
     val selectedMembers = remember { mutableStateListOf<String>() }
@@ -283,7 +313,7 @@ fun SeasonDetailScreen(
                                     },
                                     enabled = selectable,
                                 )
-                                Text(candidate.name, modifier = Modifier.weight(1f))
+                                ProposalCandidateLabel(candidate.name, candidate.userId?.let { coPlayCounts[it] }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -413,6 +443,7 @@ fun SeasonDetailScreen(
                             playerTable = playerTable,
                             showPlayers = showPlayers,
                             crews = crews,
+                            ruleVersion = s.leaderboard?.ruleVersion,
                             youName = seasonRank?.youName,
                             selectedTab = standingsTab,
                             onTabSelected = { standingsTab = it },
@@ -538,6 +569,12 @@ fun SeasonDetailScreen(
                             crewDrafts.forEach { draft ->
                                 Text("${draft.name} \u00B7 ${draft.membershipIds.size}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             }
+                            // No balance model: one rounded average per draft Crew and their spread.
+                            val balance = crewRatingSpread(crewDrafts.map { draft ->
+                                crewAverageRating(draft.membershipIds.mapNotNull { id -> s.activeMembers.firstOrNull { it.membershipId == id }?.rating })
+                            })
+                            val kept = recommendKept?.takeIf { it.signature == crewDraftsSignature(crewDrafts) }
+                            CrewSetupHints(balance, kept?.kept)
                             if (crewDrafts.isNotEmpty()) {
                                 Button(onClick = { viewModel.saveCrews(eventId, seasonId) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                     Text(stringResource(R.string.season_save_crews))
@@ -576,6 +613,35 @@ fun SeasonDetailScreen(
             }
         }
     }
+}
+
+/** The admin-only balance readout and the "N kept" hint, shown only when there is something to say. */
+@Composable
+internal fun CrewSetupHints(balance: CrewRatingSpread?, kept: Int?) {
+    if (balance != null) {
+        Text(
+            stringResource(R.string.crew_balance_summary, balance.strongest, balance.weakest, balance.spread),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (kept != null) {
+        Text(
+            stringResource(R.string.crew_recommendation_kept, kept),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** A proposal candidate name with the co-play hint; never a rating. */
+@Composable
+internal fun ProposalCandidateLabel(name: String, coPlayCount: Int?, modifier: Modifier = Modifier) {
+    val together = coPlayHint(coPlayCount)
+    Text(
+        if (together != null) "$name · ${stringResource(R.string.crew_games_together, together)}" else name,
+        modifier = modifier,
+    )
 }
 
 @Composable

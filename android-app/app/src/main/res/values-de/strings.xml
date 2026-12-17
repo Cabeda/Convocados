@@ -650,6 +650,15 @@
     <string name="season_standings">Saisonwertung</string>
     <string name="season_standings_players">Spieler</string>
     <string name="season_standings_crews">Crews</string>
+    <string name="crew_rounds">Runden</string>
+    <string name="crew_rounds_tooltip_v1">Gezählte Spiele / vertretene Spiele</string>
+    <string name="crew_rounds_tooltip_v2">Die besten sechs zählen voll, die nächsten zwei halb</string>
+    <string name="crew_round_full">Voll</string>
+    <string name="crew_round_half">Hälfte</string>
+    <string name="crew_round_not_counted">Nicht gezählt</string>
+    <string name="crew_balance_summary">Stärkste %1$d · schwächste %2$d · %3$d Abstand</string>
+    <string name="crew_recommendation_kept">%1$d aus der letzten Saison gehalten</string>
+    <string name="crew_games_together">%1$d Spiele zusammen</string>
     <string name="post_game_rank_place">Platz %1$d</string>
     <string name="post_game_rank_place_move">Platz %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
