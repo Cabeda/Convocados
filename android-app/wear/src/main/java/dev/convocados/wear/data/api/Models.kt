@@ -205,7 +205,12 @@ data class PostGameStatus(
 @Serializable
 data class SeasonRankMovement(
     val seasonId: String = "",
+    val seasonName: String = "",
     val counted: Boolean = false,
+    /** RP this game paid the viewer (3/1/0). */
+    val delta: Double = 0.0,
     val tierBefore: Int = 0,
     val tierAfter: Int = 0,
+    /** The viewer's shared Place after this game; 0 from a server that predates Places. */
+    val place: Int = 0,
 )

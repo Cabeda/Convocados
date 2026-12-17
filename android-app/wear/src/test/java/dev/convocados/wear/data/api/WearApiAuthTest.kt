@@ -87,6 +87,17 @@ class WearApiAuthTest {
         assertTrue(request.jsonBody(), request.jsonBody().contains("\"email\":\"player@example.com\""))
     }
 
+    @Test
+    fun `a result share is counted through the share endpoint only`() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+
+        client(requests).recordResultShare("evt-42")
+
+        val request = requests.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("https://convocados.test/api/events/evt-42/share", request.url.toString())
+    }
+
     private companion object {
         const val TOKENS =
             """{"access_token":"access-123","refresh_token":"refresh-456",""" +

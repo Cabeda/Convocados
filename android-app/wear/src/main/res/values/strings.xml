@@ -111,6 +111,11 @@
     <string name="history_title">History</string>
     <string name="no_history">No games yet</string>
     <string name="finish_game">Finish</string>
+    <!-- Post-game recap and result sharing (#2320) -->
+    <string name="recap_title">Recap</string>
+    <string name="share_result">Share result</string>
+    <string name="share_result_chooser">Share result via</string>
+    <string name="share_result_no_target">No app can share — nothing sent</string>
     <string name="add_player_title">Add player</string>
     <string name="add_player_button">Add player</string>
     <string name="no_known_players">No known players</string>

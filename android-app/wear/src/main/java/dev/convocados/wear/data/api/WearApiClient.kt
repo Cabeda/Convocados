@@ -202,6 +202,11 @@ class WearApiClient @Inject constructor(private val tokenStore: WearTokenStore) 
     suspend fun getPostGameStatus(eventId: String): PostGameStatus =
         get("/api/events/$eventId/post-game-status")
 
+    /** Count a result share once the chooser has launched — never before. */
+    suspend fun recordResultShare(eventId: String) {
+        post("/api/events/$eventId/share")
+    }
+
     suspend fun castMvpVote(
         eventId: String,
         historyId: String,

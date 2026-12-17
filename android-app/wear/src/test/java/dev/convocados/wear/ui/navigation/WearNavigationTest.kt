@@ -43,6 +43,34 @@ class WearNavigationTest {
     }
 
     @Test
+    fun `recap route carries the event id`() {
+        assertEquals("recap/evt-42", WearRoutes.recap("evt-42"))
+    }
+
+    @Test
+    fun `finishing a recap reuses the Games entry behind it`() {
+        val navController = mockk<NavController>(relaxed = true)
+        every { navController.popBackStack(WearRoutes.GAMES, false) } returns true
+
+        returnToGames(navController)
+
+        verify(exactly = 1) { navController.popBackStack(WearRoutes.GAMES, false) }
+    }
+
+    @Test
+    fun `finishing a recap from a deep link creates a Games entry`() {
+        val navController = mockk<NavController>(relaxed = true)
+        every { navController.popBackStack(WearRoutes.GAMES, false) } returns false
+
+        returnToGames(navController)
+
+        val options = slot<NavOptions>()
+        verify(exactly = 1) { navController.navigate(eq(WearRoutes.GAMES), capture(options)) }
+        assertEquals(WearRoutes.AUTH, options.captured.popUpToRoute)
+        assertTrue(options.captured.isPopUpToInclusive())
+    }
+
+    @Test
     fun `successful save pops back to existing Games destination`() {
         val navController = mockk<NavController>(relaxed = true)
         every { navController.popBackStack(WearRoutes.GAMES, false) } returns true

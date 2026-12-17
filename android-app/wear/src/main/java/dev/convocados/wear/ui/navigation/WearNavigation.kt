@@ -29,6 +29,8 @@ import dev.convocados.wear.ui.screen.quick.QuickScoreViewModel
 import dev.convocados.wear.ui.screen.quick.QuickSetupScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameViewModel
+import dev.convocados.wear.ui.screen.recap.RecapScreen
+import dev.convocados.wear.ui.screen.recap.RecapViewModel
 import dev.convocados.wear.ui.screen.score.ScoreScreen
 import dev.convocados.wear.ui.screen.score.ScoreViewModel
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
@@ -142,7 +144,20 @@ fun WearNavigation(
                     },
                     onFinish = {
                         WearOngoingActivity.stop(context)
-                        navController.popBackStack()
+                        navController.navigate(WearRoutes.recap(eventId))
+                    },
+                )
+            }
+
+            composable(WearRoutes.RECAP) { backStackEntry ->
+                val eventId = backStackEntry.arguments?.getString("eventId") ?: return@composable
+                val viewModel: RecapViewModel = hiltViewModel()
+                RecapScreen(
+                    eventId = eventId,
+                    viewModel = viewModel,
+                    onFinish = {
+                        WearOngoingActivity.stop(context)
+                        returnToGames(navController)
                     },
                 )
             }
@@ -271,8 +286,12 @@ internal fun startDestinationFor(isAuthenticated: Boolean, launch: OngoingLaunch
         else -> WearRoutes.GAMES
     }
 
-/** Return to Games after a successful quick-game save, removing the quick-game flow. */
-internal fun finishQuickGame(navController: androidx.navigation.NavController) {
+/**
+ * Return to Games from a finished game's recap or a saved quick game. Both flows
+ * share one answer: reuse the Games entry when there is one, otherwise create it
+ * (a deep link from the ongoing chip can start on Score with no Games behind it).
+ */
+internal fun returnToGames(navController: androidx.navigation.NavController) {
     if (navController.popBackStack(WearRoutes.GAMES, false)) return
 
     navController.navigate(
@@ -282,6 +301,9 @@ internal fun finishQuickGame(navController: androidx.navigation.NavController) {
             .build(),
     )
 }
+
+internal fun finishQuickGame(navController: androidx.navigation.NavController) =
+    returnToGames(navController)
 
 /** Navigate to the quick score, tagging the entry with how to (re)start it. */
 private fun launchQuickGame(
