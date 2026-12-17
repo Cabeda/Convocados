@@ -473,7 +473,7 @@ const it: TranslationKeys = {
   notifyKnowPlayer: "Conosci {name}? Classificalo in meno di un minuto",
   editRating: "Modifica",
   eloHowItWorks: "Come funziona l'ELO",
-  eloExplainer: "La valutazione abilità si aggiorna dopo ogni partita con il sistema ELO. Guadagni più punti battendo avversari più forti e ne perdi di più perdendo contro i più deboli. I nuovi giocatori (K=48) si stabilizzano dopo 6 partite (K=32).",
+  eloExplainer: "Il tuo Rating è la proiezione visibile di una stima nascosta di OpenSkill che tiene conto dell'incertezza. I giocatori nuovi o meno noti si muovono più velocemente mentre il sistema li conosce, poi si stabilizzano quando acquista certezza. Battere avversari più forti lo alza di più; perdere contro più deboli lo abbassa di più.",
   eloTooltipRating: "Il tuo rating: {rating}",
   eloTooltipOpponent: "Media avversario: {rating}",
   eloTooltipExpected: "Probabilità di vittoria: {pct}%",

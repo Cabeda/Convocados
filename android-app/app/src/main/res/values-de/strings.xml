@@ -344,7 +344,7 @@
     <string name="purge_player">Spieler entfernen</string>
     <string name="purge_player_confirm">%1$s aus der Wertung entfernen? Der Verlauf wird gelöscht.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Wertungen werden aus Spielergebnissen per ELO berechnet. Neue Spieler starten ohne Wertung, bis eine festgelegt oder berechnet wird.</string>
+    <string name="elo_explainer">Deine Wertung ist die sichtbare Projektion einer verborgenen, unsicherheitsbewussten OpenSkill-Schätzung. Neue oder weniger bekannte Spieler bewegen sich schneller, während das System sie kennenlernt, und pendeln sich ein, sobald es sicherer wird. Gegen stärkere Gegner zu gewinnen hebt sie stärker; gegen schwächere zu verlieren senkt sie stärker.</string>
 
     <string name="event_settings">Ereigniseinstellungen</string>
     <string name="location">Ort</string>

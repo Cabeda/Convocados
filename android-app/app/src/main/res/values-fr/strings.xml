@@ -344,7 +344,7 @@
     <string name="purge_player">Supprimer le joueur</string>
     <string name="purge_player_confirm">Supprimer %1$s du classement ? Son historique sera supprimé.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Les classements sont calculés à partir des résultats via ELO. Les nouveaux joueurs commencent sans classement jusqu\'à ce qu\'il soit attribué ou calculé.</string>
+    <string name="elo_explainer">Ton classement est la projection visible d\'une estimation cachée OpenSkill qui tient compte de l\'incertitude. Les joueurs nouveaux ou peu connus évoluent plus vite pendant que le système les découvre, puis se stabilisent à mesure qu\'il gagne en certitude. Battre des adversaires plus forts le fait monter davantage ; perdre contre plus faibles le fait davantage baisser.</string>
 
     <string name="event_settings">Paramètres de l\'événement</string>
     <string name="location">Lieu</string>

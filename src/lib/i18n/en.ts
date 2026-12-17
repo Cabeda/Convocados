@@ -501,7 +501,7 @@ const en = {
   notifyKnowPlayer: "Know {name}? Rank them in under a minute",
   editRating: "Edit",
   eloHowItWorks: "How ELO works",
-  eloExplainer: "Skill Rating updates after each game using the ELO system. You gain more points for beating stronger opponents and lose more for losing to weaker ones. New players' ratings move faster (K=48) until they play 6 games, then stabilize (K=32).",
+  eloExplainer: "Your visible Rating is the projection of a hidden, uncertainty-aware OpenSkill estimate. New or less-known players move faster while the system learns them, then settle as it grows more certain. Beating stronger opponents lifts it more; losing to weaker ones drops it more.",
   eloTooltipRating: "Your rating: {rating}",
   eloTooltipOpponent: "Opponent avg: {rating}",
   eloTooltipExpected: "Win probability: {pct}%",
