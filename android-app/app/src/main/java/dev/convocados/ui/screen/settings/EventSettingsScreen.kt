@@ -30,9 +30,13 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.R
 import dev.convocados.data.api.ApiException
+import dev.convocados.data.api.AutoConfirmEnabledRequest
+import dev.convocados.data.api.AutoConfirmRequest
+import dev.convocados.data.api.AutoConfirmThresholdRequest
 import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.OrganizerAutomation
 import dev.convocados.data.api.Player
 import dev.convocados.data.repository.UserRepository
 import dev.convocados.ui.screen.create.SPORT_PRESETS
@@ -93,6 +97,20 @@ class EventSettingsViewModel @Inject constructor(
     fun toggleHideEloInTeams(id: String, v: Boolean) = exec { api.updateHideEloInTeams(id, v); load(id) }
     fun toggleSplitCosts(id: String, v: Boolean) = exec { api.updateSplitCosts(id, v); load(id) }
     fun toggleReminder(id: String, field: String, v: Boolean) = exec { api.updateReminderTiming(id, field, v); load(id) }
+
+    fun toggleAutoConfirm(id: String, enabled: Boolean) =
+        writeAutoConfirm(id, AutoConfirmEnabledRequest(enabled))
+
+    /** Clamped before the write, so the client never sends a threshold the route would 400. */
+    fun saveAutoConfirmThreshold(id: String, threshold: Int) =
+        writeAutoConfirm(id, AutoConfirmThresholdRequest(OrganizerAutomation.clampThreshold(threshold)))
+
+    /** Re-read the persisted event even when the write failed — a rejected toggle must not stick. */
+    private fun writeAutoConfirm(id: String, request: AutoConfirmRequest) = viewModelScope.launch {
+        runCatching { api.updateAutoConfirm(id, request) }
+        load(id)
+    }
+
     fun toggleBalanced(id: String, v: Boolean) = exec { api.updateBalanced(id, v); load(id) }
     fun toggleShowCompetitiveData(id: String, v: Boolean) = exec { api.updateShowCompetitiveData(id, v); load(id) }
     fun toggleManualRating(id: String, v: Boolean) = exec { api.updateAllowManualRating(id, v); load(id) }
@@ -183,6 +201,10 @@ fun EventSettingsScreen(
     var reminder24h by remember(event) { mutableStateOf(event?.reminder24h ?: true) }
     var reminder2h by remember(event) { mutableStateOf(event?.reminder2h ?: true) }
     var reminder1h by remember(event) { mutableStateOf(event?.reminder1h ?: false) }
+    var autoConfirmEnabled by remember(event) { mutableStateOf(event?.autoConfirmEnabled ?: false) }
+    var autoConfirmThreshold by remember(event) {
+        mutableStateOf(OrganizerAutomation.clampThreshold(event?.autoConfirmThreshold ?: OrganizerAutomation.AUTO_CONFIRM_DEFAULT))
+    }
     var durationMinutes by remember(event) { mutableStateOf(event?.durationMinutes?.toString() ?: "60") }
     var showPassword by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -300,6 +322,32 @@ fun EventSettingsScreen(
             ToggleRow(stringResource(R.string.split_costs), splitCosts) { splitCosts = it; viewModel.toggleSplitCosts(eventId, it) }
             ToggleRow(stringResource(R.string.mvp_voting), mvpEnabled) { mvpEnabled = it; viewModel.toggleMvp(eventId, it) }
             ToggleRow(stringResource(R.string.mvp_elo), mvpEloEnabled, enabled = mvpEnabled) { mvpEloEnabled = it; viewModel.toggleMvpElo(eventId, it) }
+
+            // ADR 0018 — the server only honours auto-confirm on a recurring game;
+            // the web hides the surface on a one-off, so :app does the same.
+            if (ev.isRecurring) {
+                ToggleRow(stringResource(R.string.auto_confirm_enabled), autoConfirmEnabled) {
+                    autoConfirmEnabled = it
+                    viewModel.toggleAutoConfirm(eventId, it)
+                }
+                Text(
+                    stringResource(R.string.auto_confirm_tooltip),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                if (autoConfirmEnabled) {
+                    SettingsLabel("${stringResource(R.string.auto_confirm_threshold)}: $autoConfirmThreshold")
+                    Slider(
+                        value = autoConfirmThreshold.toFloat(),
+                        onValueChange = { autoConfirmThreshold = it.toInt() },
+                        onValueChangeFinished = { viewModel.saveAutoConfirmThreshold(eventId, autoConfirmThreshold) },
+                        valueRange = OrganizerAutomation.AUTO_CONFIRM_MIN.toFloat()..OrganizerAutomation.AUTO_CONFIRM_MAX.toFloat(),
+                        steps = OrganizerAutomation.AUTO_CONFIRM_STEPS,
+                        modifier = Modifier.testTag("auto-confirm-threshold"),
+                    )
+                }
+            }
 
             // Reminders
             SectionTitle(stringResource(R.string.game_reminders))

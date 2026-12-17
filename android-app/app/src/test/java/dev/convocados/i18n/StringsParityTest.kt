@@ -77,6 +77,13 @@ class StringsParityTest {
         "sign_in_with_passkey_unavailable",
         "no_passkey_on_device",
         "passkey_signin_failed",
+        // ADR 0018 organizer automation (:app auto-confirm + digest).
+        "auto_confirm_enabled",
+        "auto_confirm_tooltip",
+        "auto_confirm_threshold",
+        "digest_mode",
+        "digest_mode_hint",
+        "digest_time",
     )
 
     @Test

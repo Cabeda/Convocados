@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { calculateLeaderboard, type LeaderboardGame, type SeasonMember } from "~/lib/leaderboard";
+import {
+  calculateLeaderboard,
+  crewPoints,
+  crewScoringWindow,
+  CURRENT_RULE_VERSION,
+  type LeaderboardGame,
+  type SeasonMember,
+} from "~/lib/leaderboard";
 import { projectStakes } from "~/lib/stakesPreview";
 
 /**
@@ -256,6 +263,109 @@ describe("crew scoring (season-v2 half credit)", () => {
       edges: [],
       crews: standings.map((crew) => ({ crewId: crew.crewId, name: crew.name, scores: crew.gameScores.map((entry) => entry.score) })),
       ruleVersion: "season-v2",
+    });
+    const projected = new Map(scenario.crews.map((crew) => [crew.crewId, crew.positionBefore]));
+    for (const crew of standings) expect(projected.get(crew.crewId)).toBe(crew.rank);
+  });
+});
+
+/**
+ * ADR 0060: new Seasons scale the pilot's 6-full + 2-half window to the
+ * expected Games. `crewScoringWindow` is the one answer every caller shares.
+ */
+describe("crew scoring (season-v3 scaled window)", () => {
+  it("scales the pilot split to the owner's example Season lengths", () => {
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 4)).toEqual({ full: 3, half: 1 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 8)).toEqual({ full: 6, half: 2 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 52)).toEqual({ full: 39, half: 13 });
+  });
+
+  it("rounds an odd expected count so the two parts still sum to the whole", () => {
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 5)).toEqual({ full: 4, half: 1 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 7)).toEqual({ full: 5, half: 2 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 11)).toEqual({ full: 8, half: 3 });
+  });
+
+  it("falls back to the pilot 6+2 when the expected count is missing or invalid", () => {
+    expect(crewScoringWindow(CURRENT_RULE_VERSION)).toEqual({ full: 6, half: 2 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, null)).toEqual({ full: 6, half: 2 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, Number.NaN)).toEqual({ full: 6, half: 2 });
+    expect(crewScoringWindow(CURRENT_RULE_VERSION, 2)).toEqual({ full: 6, half: 2 });
+  });
+
+  it("leaves the stamped season-v1 and season-v2 windows unchanged", () => {
+    expect(crewScoringWindow("season-v1", 52)).toEqual({ full: 6, half: 0 });
+    expect(crewScoringWindow("season-v2", 52)).toEqual({ full: 6, half: 2 });
+  });
+
+  it("sums the scaled window at full and half weight", () => {
+    const eightWins = Array.from({ length: 8 }, () => 3);
+    expect(crewPoints(eightWins, CURRENT_RULE_VERSION, 4)).toBeCloseTo(10.5, 5);
+    expect(crewPoints(eightWins, CURRENT_RULE_VERSION, 8)).toBeCloseTo(21, 5);
+    expect(crewPoints(Array.from({ length: 52 }, () => 3), CURRENT_RULE_VERSION, 52)).toBeCloseTo(136.5, 5);
+    expect(crewPoints(eightWins, CURRENT_RULE_VERSION)).toBeCloseTo(21, 5);
+    expect(crewPoints([1, 2, 3], CURRENT_RULE_VERSION, 4)).toBeCloseTo(6, 5);
+  });
+
+  it("labels the scaled full and half rounds in the Crew standings", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 8 }, (_, index) =>
+      game(`g${index + 1}`, `2026-02-${String(index + 1).padStart(2, "0")}`, 1, 0, ["Alice"], ["X"]));
+    const red = crewByName(calculateLeaderboard(games, members, { ruleVersion: CURRENT_RULE_VERSION, expectedGames: 4 }), "Red");
+    expect(red.points).toBeCloseTo(10.5, 5);
+    expect(red.roundsCounted).toBe(3);
+    expect(red.tieBreakTotal).toBeCloseTo(24, 5);
+    expect(red.gameScores.filter((entry) => entry.credit === 1)).toHaveLength(3);
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(1);
+    expect(red.gameScores.filter((entry) => entry.credit === 0)).toHaveLength(4);
+  });
+
+  it("keeps a started Season's stamped total whatever the expected count is", () => {
+    const members = [member("m-a", "Alice", "red", "Red")];
+    const games = Array.from({ length: 8 }, (_, index) =>
+      game(`g${index + 1}`, `2026-02-${String(index + 1).padStart(2, "0")}`, 1, 0, ["Alice"], ["X"]));
+    expect(crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v1", expectedGames: 52 }), "Red").points).toBeCloseTo(18, 5);
+    expect(crewByName(calculateLeaderboard(games, members, { ruleVersion: "season-v2", expectedGames: 52 }), "Red").points).toBeCloseTo(21, 5);
+  });
+
+  it("breaks a scaled-window tie on the all-games total", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    const games = [
+      ...Array.from({ length: 4 }, (_, index) =>
+        game(`shared${index + 1}`, `2026-03-0${index + 1}`, 1, 0, ["Alice", "Bob"], ["X"])),
+      game("extra1", "2026-03-05", 1, 0, ["Alice"], ["Bob"]),
+      game("extra2", "2026-03-06", 1, 0, ["Alice"], ["Bob"]),
+    ];
+    const result = calculateLeaderboard(games, members, { ruleVersion: CURRENT_RULE_VERSION, expectedGames: 4 });
+    expect(result.crews.map((crew) => [crew.name, crew.points, crew.tieBreakTotal])).toEqual([
+      ["Red", 10.5, 18],
+      ["Blue", 10.5, 12],
+    ]);
+    expect(result.crews.map((crew) => crew.rank)).toEqual([1, 2]);
+  });
+
+  it("ranks the Stakes Preview with the same scaled window as the standings", () => {
+    const members = [
+      member("m-a", "Alice", "red", "Red"),
+      member("m-b", "Bob", "blue", "Blue"),
+    ];
+    const games = [
+      game("g1", "2026-04-01", 3, 0, ["Alice"], ["Bob"]),
+      game("g2", "2026-04-02", 1, 1, ["Alice"], ["Bob"]),
+      game("g3", "2026-04-03", 0, 2, ["Alice"], ["Bob"]),
+    ];
+    const standings = calculateLeaderboard(games, members, { ruleVersion: CURRENT_RULE_VERSION, expectedGames: 4 }).crews;
+    const [scenario] = projectStakes({
+      teamOne: { players: [] },
+      teamTwo: { players: [] },
+      players: [],
+      edges: [],
+      crews: standings.map((crew) => ({ crewId: crew.crewId, name: crew.name, scores: crew.gameScores.map((entry) => entry.score) })),
+      ruleVersion: CURRENT_RULE_VERSION,
+      expectedGames: 4,
     });
     const projected = new Map(scenario.crews.map((crew) => [crew.crewId, crew.positionBefore]));
     for (const crew of standings) expect(projected.get(crew.crewId)).toBe(crew.rank);

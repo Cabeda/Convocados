@@ -7,6 +7,7 @@
  * RP, so the projection is exact and needs no Skill Rating.
  */
 import { prisma } from "./db.server";
+import { CURRENT_RULE_VERSION, crewScoringWindow } from "./leaderboard";
 import { computeSeasonTable } from "./seasonRank.server";
 import { seasonCoveringDayWhere } from "./seasonSetup.server";
 import {
@@ -18,7 +19,7 @@ import {
   type StakesPreviewData,
 } from "./stakesPreview";
 
-/** Max eligible Games a Season counts as rounds (pilot format). */
+/** Max eligible Games a pilot Season counts as rounds; v3 scales this to the Season. */
 export const SEASON_ROUNDS = 8;
 
 export interface StakesLineup {
@@ -58,7 +59,13 @@ export async function getStakesPreview(
   const { season } = table;
 
   const roundsCounted = table.standings.gamesCount;
-  const roundAvailable = roundsCounted < SEASON_ROUNDS;
+  // v1/v2 keep the pilot's best-six-of-eight window: a Crew can still improve
+  // its best six and its all-games tie-break through games 7 and 8, so their
+  // gate stays at eight. Only v3 closes at its own scaled Season length.
+  const scoringWindow = crewScoringWindow(season.ruleVersion, table.expectedGames);
+  const roundsAvailable =
+    season.ruleVersion === CURRENT_RULE_VERSION ? scoringWindow.full + scoringWindow.half : SEASON_ROUNDS;
+  const roundAvailable = roundsCounted < roundsAvailable;
 
   // Withdrawal stops Crew contribution from the withdrawal instant onward
   // (pilot: withdrawal stops contributing but not attending), so a withdrawn
@@ -129,6 +136,7 @@ export async function getStakesPreview(
         crews,
         edges: table.edges,
         ruleVersion: season.ruleVersion,
+        expectedGames: table.expectedGames,
       })
     : [];
 

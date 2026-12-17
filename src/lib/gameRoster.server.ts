@@ -151,23 +151,26 @@ export async function occurrenceRoster(eventId: string, occurrence: Occurrence):
   return { gameId: null, teams, names, playedNames: names, fromGame: false };
 }
 
+type OccurrenceBatchInput<K extends string> = {
+  key: K;
+  gameId?: string | null;
+  historyId?: string | null;
+  dateTime?: Date | null;
+  teamsSnapshot?: string | null;
+};
+
 /**
- * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
- * was already resolved (e.g. by the settled-game chooser): two reads for the
- * Games and their participants, plus one for any frozen snapshot the caller
- * did not carry — never a query per occurrence.
+ * One batched resolution of many already-resolved occurrences: who played and
+ * the drawn sides, under the same rule as `occurrenceRoster`/`loadReplayGames`.
+ * Shared so the ballot reader and the side readers cannot disagree about the
+ * same occurrence — two reads for the Games and their participants, plus one
+ * for any frozen snapshot the caller did not carry, never a query per row.
  */
-export async function occurrencePlayedNamesMap<K extends string>(
+async function resolveOccurrenceLineups<K extends string>(
   eventId: string,
-  occurrences: Array<{
-    key: K;
-    gameId?: string | null;
-    historyId?: string | null;
-    dateTime?: Date | null;
-    teamsSnapshot?: string | null;
-  }>,
-): Promise<Map<K, string[]>> {
-  const out = new Map<K, string[]>();
+  occurrences: OccurrenceBatchInput<K>[],
+): Promise<Map<K, { playedNames: string[]; teams: SnapshotTeams | null }>> {
+  const out = new Map<K, { playedNames: string[]; teams: SnapshotTeams | null }>();
   if (occurrences.length === 0) return out;
 
   // Frozen snapshots the caller did not carry, by history id in one read.
@@ -261,24 +264,51 @@ export async function occurrencePlayedNamesMap<K extends string>(
     const frozen = frozenByKey.get(o.key) ?? null;
     if (!game) {
       // No Game yet (pre-backfill): the frozen snapshot is the only record.
-      out.set(o.key, lineupNames(parseTeamsSnapshot(frozen), namesFromTeamsSnapshot(frozen)));
+      // A duplicate-player snapshot parses as null (the standings rule), so it
+      // keeps its names for who-played but offers no side to any form/banner.
+      const teams = parseTeamsSnapshot(frozen);
+      out.set(o.key, { playedNames: lineupNames(teams, namesFromTeamsSnapshot(frozen)), teams });
       continue;
     }
-    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen).playedNames);
+    out.set(o.key, playedFromGame(game, participantsByGame.get(game.id) ?? [], frozen));
   }
+  return out;
+}
+
+/**
+ * Batched `occurrenceRoster(...).playedNames` for many occurrences whose Game
+ * was already resolved (e.g. by the settled-game chooser).
+ */
+export async function occurrencePlayedNamesMap<K extends string>(
+  eventId: string,
+  occurrences: OccurrenceBatchInput<K>[],
+): Promise<Map<K, string[]>> {
+  const resolved = await resolveOccurrenceLineups(eventId, occurrences);
+  const out = new Map<K, string[]>();
+  for (const [key, value] of resolved) out.set(key, value.playedNames);
+  return out;
+}
+
+/**
+ * Batched drawn sides for the same occurrences: the replay/roster seam for
+ * readers (e.g. the stats form) that must fall back to a Game's durable lineup
+ * instead of re-parsing a served snapshot string a duplicate player made
+ * unparseable. A no-Game duplicate snapshot has no side, matching replay.
+ */
+export async function occurrenceTeamsMap<K extends string>(
+  eventId: string,
+  occurrences: OccurrenceBatchInput<K>[],
+): Promise<Map<K, SnapshotTeams | null>> {
+  const resolved = await resolveOccurrenceLineups(eventId, occurrences);
+  const out = new Map<K, SnapshotTeams | null>();
+  for (const [key, value] of resolved) out.set(key, value.teams);
   return out;
 }
 
 /** Batch variant: names per occurrence, keyed by the caller's own key. */
 export async function occurrenceRosterNamesMap<K extends string>(
   eventId: string,
-  occurrences: Array<{
-    key: K;
-    gameId?: string | null;
-    historyId?: string | null;
-    dateTime?: Date | null;
-    teamsSnapshot?: string | null;
-  }>,
+  occurrences: OccurrenceBatchInput<K>[],
 ): Promise<Map<K, string[]>> {
   // `names` is the who-played resolution, so the batched played-names read is
   // the same answer in a fixed number of queries.
@@ -529,13 +559,22 @@ function lineupFromGame(row: {
 
 const LINEUP_SELECT = {
   id: true, dateTime: true, createdAt: true, teamOneName: true, teamTwoName: true,
-  participants: { where: { archivedAt: null, status: { not: "pending" } }, orderBy: [{ slot: "asc" as const }, { order: "asc" as const }], select: { team: true, eventPlayer: { select: { name: true } } } },
+  participants: {
+    where: { archivedAt: null, status: { not: "pending" } },
+    orderBy: [{ slot: "asc" as const }, { order: "asc" as const }],
+    // slot/order are carried so the row shape satisfies `teamsSnapshotFromGame`
+    // when a never-drawn roll borrows its sides from the frozen snapshot.
+    select: { team: true, slot: true, order: true, eventPlayer: { select: { name: true } } },
+  },
 };
 
 /**
- * Replay games from the Game lineup; a Game whose teams were never drawn is
- * omitted. Only an occurrence with no Game falls back to the frozen snapshot.
- * `id` stays the GameHistory id: Match Events, MVP votes and ELO key off it.
+ * Replay games from the Game lineup. A Game whose roll was never drawn is
+ * reconstructed from its durable rows, borrowing the frozen copy only as a
+ * grouping hint (the same rule the history UI serves), and is omitted only
+ * when no two-sided lineup can be recovered. An occurrence with no Game falls
+ * back to the frozen snapshot. `id` stays the GameHistory id: Match Events,
+ * MVP votes and ELO key off it.
  */
 export async function loadReplayGames(
   eventId: string,
@@ -572,7 +611,16 @@ export async function loadReplayGames(
   for (const o of occurrences) {
     const game = gameById.get(o.id) ?? gameByTime.get(o.dateTime.getTime());
     const frozen = snapshotById.get(o.id) ?? snapshotByTime.get(o.dateTime.getTime()) ?? null;
-    const teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    let teams = game ? lineupFromGame(game) : parseTeamsSnapshot(frozen);
+    if (game && !teams) {
+      // The roll was never drawn (no row carries a team). Reconstruct its two
+      // sides the same way the history UI does: names come only from durable
+      // GameParticipant rows, with the frozen copy a grouping hint for the
+      // sides — never a source of names. `parseTeamsSnapshot` rejects a
+      // one-sided or duplicate-name result, so a game with no real lineup
+      // stays dropped instead of being invented.
+      teams = parseTeamsSnapshot(teamsSnapshotFromGame(game, frozen));
+    }
     if (!teams) continue;
     const key = game?.id ?? o.id;
     const kept = replay.get(key);

@@ -1,4 +1,4 @@
-import { rankPointsFor } from "./seasonRank";
+import { MIN_EXPECTED_GAMES, rankPointsFor } from "./seasonRank";
 
 export interface LeaderboardTeam {
   name: string;
@@ -40,9 +40,15 @@ export interface LeaderboardOptions {
   gameStats?: GameStatsByGame;
   /**
    * Season rule version. "season-v1" (default) counts only a Crew's best six
-   * Games; "season-v2" credits the next two Games at half weight.
+   * Games; "season-v2" credits the next two at half weight; "season-v3"
+   * (current) scales that 6+2 split to the Season's `expectedGames`.
    */
   ruleVersion?: string;
+  /**
+   * Expected Games frozen on the Season. Read only by "season-v3"; a missing
+   * or invalid count falls back to the pilot's 6+2 window.
+   */
+  expectedGames?: number | null;
 }
 
 /** The criteria that order the player table, in the order they are applied. */
@@ -93,9 +99,9 @@ export interface PlayerStanding {
 export interface CrewGameScore {
   gameId: string;
   score: number;
-  /** Whether this Game is among the best six and counts at full weight. */
+  /** Whether this Game is among the Crew's best full-weight Games. */
   counted: boolean;
-  /** Share of the score that reaches the Season total: 1, 0.5 (season-v2, 7th-8th) or 0. */
+  /** Share of the score that reaches the Season total: 1, 0.5 (half-credit Games) or 0. */
   credit: number;
 }
 
@@ -105,7 +111,7 @@ export interface CrewGameScore {
  * and the Crew's per-game score is the mean of its participating members.
  * `points` is the Crew's Season total (see `crewPoints`) and is the value the
  * Crew ranks on. `tieBreakTotal` sums every represented game (including the
- * ones outside the best six) and breaks ties on an equal total.
+ * ones outside the scoring window) and breaks ties on an equal total.
  */
 export interface CrewStanding {
   rank: number;
@@ -114,33 +120,67 @@ export interface CrewStanding {
   points: number;
   tieBreakTotal: number;
   roundsRepresented: number;
-  /** Rounds counted at full weight: the best six. Under season-v2 the next two count at half. */
+  /** Rounds counted at full weight: the best `full` of the scoring window. */
   roundsCounted: number;
   gameScores: CrewGameScore[];
 }
 
-/** Games a Crew's total counts at full weight. */
+/** Games a Crew's pilot total counts at full weight (the best six). */
 export const CREW_BEST_OF = 6;
-/** Games beyond the best six that season-v2 still credits, at half weight (the pilot Season is eight rounds). */
+/** Games beyond the best six that season-v2 credits, at half weight (the pilot Season is eight rounds). */
 const CREW_HALF_ROUNDS = 2;
-/** Weight of the Games beyond the best six under season-v2. */
+/** Weight of the Games beyond the full-weight window under a half-credit rule. */
 const CREW_HALF_WEIGHT = 0.5;
 export const DEFAULT_RULE_VERSION = "season-v1";
-/** The rule new Seasons are created with. */
-export const CURRENT_RULE_VERSION = "season-v2";
+/** The rule new Seasons are created with: the Crew window scaled to expected Games (ADR 0060). */
+export const CURRENT_RULE_VERSION = "season-v3";
+
+export interface CrewScoringWindow {
+  /** Best Games counted at full weight. */
+  full: number;
+  /** Next-best Games counted at half weight. */
+  half: number;
+}
 
 /**
- * A Crew's Season total from its per-Game scores. season-v1 sums the best six.
- * season-v2 sums the best six and credits the next two at half, so a Crew that
- * plays more Games together can never score less and can always improve.
- * Beyond eight Games the total is capped, so extra Games cannot inflate it.
+ * The one answer to "how many of a Crew's best Games count, and at what
+ * weight" for a Season rule. v1 counts six at full weight; v2 adds two at
+ * half; v3 scales the pilot's 6+2 split to the Season's expected Games — three
+ * quarters full, the rest half, rounded so the two parts always sum to the
+ * whole (4 → 3+1, 8 → 6+2, 52 → 39+13). A missing or invalid count falls back
+ * to 6+2, so a Season created before `expectedGames` exists still scores as
+ * the pilot did.
  */
-export function crewPoints(scores: readonly number[], ruleVersion: string = DEFAULT_RULE_VERSION): number {
+export function crewScoringWindow(
+  ruleVersion: string = DEFAULT_RULE_VERSION,
+  expectedGames?: number | null,
+): CrewScoringWindow {
+  if (ruleVersion === CURRENT_RULE_VERSION) {
+    if (typeof expectedGames === "number" && Number.isInteger(expectedGames) && expectedGames >= MIN_EXPECTED_GAMES) {
+      const full = Math.round((expectedGames * 3) / 4);
+      return { full, half: expectedGames - full };
+    }
+    return { full: CREW_BEST_OF, half: CREW_HALF_ROUNDS };
+  }
+  if (ruleVersion === "season-v2") return { full: CREW_BEST_OF, half: CREW_HALF_ROUNDS };
+  return { full: CREW_BEST_OF, half: 0 };
+}
+
+/**
+ * A Crew's Season total from its per-Game scores. Scores are sorted best
+ * first: `full` of them sum at weight 1, the next `half` at weight 0.5. v1
+ * sums six, v2 sums six plus two at half, and v3 scales that split to the
+ * Season's expected Games. Ties are broken separately on all Games.
+ */
+export function crewPoints(
+  scores: readonly number[],
+  ruleVersion: string = DEFAULT_RULE_VERSION,
+  expectedGames?: number | null,
+): number {
+  const { full, half } = crewScoringWindow(ruleVersion, expectedGames);
   const sorted = [...scores].sort((a, b) => b - a);
   const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
-  if (ruleVersion !== "season-v2") return sum(sorted.slice(0, CREW_BEST_OF));
-  const scored = sorted.slice(0, CREW_BEST_OF + CREW_HALF_ROUNDS);
-  return sum(scored.slice(0, CREW_BEST_OF)) + CREW_HALF_WEIGHT * sum(scored.slice(CREW_BEST_OF));
+  return sum(sorted.slice(0, full)) + CREW_HALF_WEIGHT * sum(sorted.slice(full, full + half));
 }
 
 export interface LeaderboardResult {
@@ -350,12 +390,18 @@ function finalizePlayer(
   };
 }
 
-function finalizeCrew(standing: MutableCrewStanding, rank: number, ruleVersion: string): CrewStanding {
+function finalizeCrew(
+  standing: MutableCrewStanding,
+  rank: number,
+  ruleVersion: string,
+  expectedGames?: number | null,
+): CrewStanding {
   // Rank on the Season total; break ties on all represented games.
+  const { full, half } = crewScoringWindow(ruleVersion, expectedGames);
   const sorted = [...standing.gameScores].sort((a, b) => b.score - a.score);
-  const counted = new Set(sorted.slice(0, CREW_BEST_OF).map((entry) => entry.gameId));
-  const scored = new Set(sorted.slice(0, CREW_BEST_OF + CREW_HALF_ROUNDS).map((entry) => entry.gameId));
-  const points = crewPoints(standing.gameScores.map((entry) => entry.score), ruleVersion);
+  const counted = new Set(sorted.slice(0, full).map((entry) => entry.gameId));
+  const halfCredited = new Set(sorted.slice(0, full + half).map((entry) => entry.gameId));
+  const points = crewPoints(standing.gameScores.map((entry) => entry.score), ruleVersion, expectedGames);
   const tieBreakTotal = standing.gameScores.reduce((sum, entry) => sum + entry.score, 0);
   return {
     rank,
@@ -364,11 +410,11 @@ function finalizeCrew(standing: MutableCrewStanding, rank: number, ruleVersion: 
     points,
     tieBreakTotal,
     roundsRepresented: standing.gameScores.length,
-    roundsCounted: Math.min(CREW_BEST_OF, standing.gameScores.length),
+    roundsCounted: Math.min(full, standing.gameScores.length),
     gameScores: standing.gameScores.map((entry) => ({
       ...entry,
       counted: counted.has(entry.gameId),
-      credit: counted.has(entry.gameId) ? 1 : ruleVersion === "season-v2" && scored.has(entry.gameId) ? CREW_HALF_WEIGHT : 0,
+      credit: counted.has(entry.gameId) ? 1 : halfCredited.has(entry.gameId) ? CREW_HALF_WEIGHT : 0,
     })),
   };
 }
@@ -406,12 +452,12 @@ export function filterLeaderboardGames(
  * Player standings are Rank Points (win 3, draw 1, loss 0) aggregated
  * from immutable match snapshots, for everyone who played a qualifying game
  * in the window — Season members and guests alike — plus members who have
- * not played yet, seeded at zero. Crew standings follow season-v1: each
- * effective member scores from their own side, a Crew's per-game score is
- * the mean of its participating members, and the Crew total counts its best
- * six of eight eligible games. Only effective Crew members contribute to a
- * Crew; `members` carries that roster (and the seeded zero rows) — when it
- * is omitted no crews are produced.
+ * not played yet, seeded at zero. Crew standings use the same mean-of-members
+ * per-Game score under every rule; the Season's rule version decides how many
+ * of a Crew's best Games count at full weight and how many at half (see
+ * `crewScoringWindow`). Only effective Crew members contribute to a Crew;
+ * `members` carries that roster (and the seeded zero rows) — when it is
+ * omitted no crews are produced.
  */
 export function calculateLeaderboard(
   games: readonly LeaderboardGame[],
@@ -491,7 +537,7 @@ export function calculateLeaderboard(
   );
   const crews = [...crewStandings.values()]
     .filter((standing) => standing.gameScores.length > 0)
-    .map((standing) => finalizeCrew(standing, 0, options.ruleVersion ?? DEFAULT_RULE_VERSION))
+    .map((standing) => finalizeCrew(standing, 0, options.ruleVersion ?? DEFAULT_RULE_VERSION, options.expectedGames))
     .sort(compareCrews);
   crews.forEach((crew, index) => { crew.rank = index + 1; });
 
