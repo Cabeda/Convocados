@@ -170,4 +170,69 @@ describe("googleCalendarUrl", () => {
     const url = googleCalendarUrl(event);
     expect(url).not.toContain("recur=");
   });
+
+  it("emits ctz and a floating local DTSTART for a zoned event", () => {
+    const params = new URL(googleCalendarUrl({
+      ...event,
+      timezone: "America/New_York",
+      dateTime: new Date("2026-03-24T23:00:00Z"), // 19:00 EDT
+    })).searchParams;
+    expect(params.get("ctz")).toBe("America/New_York");
+    expect(params.get("dates")).toBe("20260324T190000/20260324T203000");
+    expect(params.get("dates")).not.toContain("Z");
+  });
+
+  it("anchors a New York month-end series to the local civil day", () => {
+    const params = new URL(googleCalendarUrl({
+      ...event,
+      timezone: "America/New_York",
+      dateTime: new Date("2026-02-01T00:00:00Z"), // 31 Jan, 19:00 EST
+      recurrence: { freq: "monthly", interval: 1, anchorDay: 31 },
+    })).searchParams;
+    expect(params.get("ctz")).toBe("America/New_York");
+    expect(params.get("dates")).toBe("20260131T190000/20260131T203000");
+    expect(params.get("recur")).toBe(
+      "RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+    );
+  });
+
+  it("anchors a Tokyo month-end series to the local civil day", () => {
+    const params = new URL(googleCalendarUrl({
+      ...event,
+      timezone: "Asia/Tokyo",
+      dateTime: new Date("2026-01-30T22:00:00Z"), // 31 Jan, 07:00 JST
+      recurrence: { freq: "monthly", interval: 1 },
+    })).searchParams;
+    expect(params.get("ctz")).toBe("Asia/Tokyo");
+    expect(params.get("dates")).toBe("20260131T070000/20260131T083000");
+    expect(params.get("recur")).toBe(
+      "RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+    );
+  });
+
+  it("keeps a New York weekly game at the same local time across DST", () => {
+    const weekly = { freq: "weekly", interval: 1, byDay: "TU" } as const;
+    const summer = new URL(googleCalendarUrl({
+      ...event, timezone: "America/New_York",
+      dateTime: new Date("2026-07-14T23:00:00Z"), recurrence: weekly, // 19:00 EDT
+    })).searchParams;
+    const winter = new URL(googleCalendarUrl({
+      ...event, timezone: "America/New_York",
+      dateTime: new Date("2026-01-14T00:00:00Z"), recurrence: weekly, // 19:00 EST
+    })).searchParams;
+    expect(summer.get("ctz")).toBe("America/New_York");
+    expect(winter.get("ctz")).toBe("America/New_York");
+    expect(summer.get("dates")).toBe("20260714T190000/20260714T203000");
+    expect(winter.get("dates")).toBe("20260113T190000/20260113T203000");
+    expect(summer.get("recur")).toBe("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU");
+    expect(winter.get("recur")).toBe("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=TU");
+  });
+
+  it("keeps UTC dates and no ctz for UTC, missing and invalid zones", () => {
+    for (const timezone of [undefined, "UTC", "Not/AZone"]) {
+      const params = new URL(googleCalendarUrl({ ...event, timezone })).searchParams;
+      expect(params.get("dates")).toBe("20260324T190000Z/20260324T203000Z");
+      expect(params.has("ctz")).toBe(false);
+    }
+  });
 });
