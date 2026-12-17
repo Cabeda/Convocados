@@ -1951,7 +1951,8 @@ class EventDetailViewModelTest {
 
             viewModel.refreshLiveScore(eventId)
             advanceUntilIdle()
-            val after = expectMostRecentItem()
+            // A failed read emits nothing on purpose — assert the flow's current value, not a new item.
+            val after = viewModel.state.value
             assertEquals(LiveScore(2, 1), after.liveScore)
             assertNull(after.error)
             cancelAndIgnoreRemainingEvents()
@@ -1987,7 +1988,8 @@ class EventDetailViewModelTest {
 
             stalledRead.complete(LiveScore(1, 0)) // pre-tap answer arrives late
             advanceUntilIdle()
-            assertEquals(LiveScore(5, 0), expectMostRecentItem().liveScore)
+            // The stale read is dropped without emitting — assert the flow's current value.
+            assertEquals(LiveScore(5, 0), viewModel.state.value.liveScore)
             cancelAndIgnoreRemainingEvents()
         }
     }
