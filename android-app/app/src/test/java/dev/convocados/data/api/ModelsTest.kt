@@ -195,4 +195,20 @@ class ModelsTest {
         assertEquals("", status.teamOneName)
         assertEquals("", status.teamTwoName)
     }
+
+    @Test
+    fun `decodes currentGameId on an up-next game`() {
+        val game = json.decodeFromString<UpNextGame>(
+            """{"id":"e1","title":"Monday Futsal","dateTime":"2026-12-17T19:00:00Z","maxPlayers":10,"playerCount":6,"status":"upcoming","currentGameId":"g-1"}"""
+        )
+        assertEquals("g-1", game.currentGameId)
+    }
+
+    @Test
+    fun `defaults currentGameId to null when absent`() {
+        val game = json.decodeFromString<UpNextGame>(
+            """{"id":"e1","title":"Monday Futsal","dateTime":"2026-12-17T19:00:00Z","maxPlayers":10,"playerCount":6,"status":"upcoming"}"""
+        )
+        assertNull(game.currentGameId)
+    }
 }
