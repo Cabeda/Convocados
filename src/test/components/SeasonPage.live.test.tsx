@@ -74,4 +74,16 @@ describe("SeasonPage — live standings", () => {
     expect(seasonGets()).toBe(before.season);
     expect(rankGets()).toBe(before.rank);
   });
+
+  it("keeps Crew standings visible when the embedded leaderboard hides player detail", async () => {
+    vi.mocked(fetch).mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/rank")) return Promise.resolve(json(rank));
+      if (url.includes("crew-proposals")) return Promise.resolve(json({ canPropose: false, canReview: false, candidates: [], proposals: [] }));
+      return Promise.resolve(json(season("active", 3, true)));
+    });
+    renderWithTheme(<SeasonPage eventId="event-1" seasonId="season-1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("Brothers")).toBeInTheDocument();
+  });
 });

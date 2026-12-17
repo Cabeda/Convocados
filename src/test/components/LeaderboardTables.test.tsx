@@ -112,9 +112,19 @@ describe("LeaderboardTables", () => {
     expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
-  it("explains when competitive data is hidden", () => {
+  it("keeps Crew standings visible and hides player detail for a hidden Season scope", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByText("Individual stats and per-game details are hidden for this event. Crew standings remain visible.")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  });
+
+  it("hides all standings for a hidden event-wide scope", () => {
+    const eventWide = { ...data, hidden: true, scope: { ...data.scope, type: "event" as const, seasonId: null } };
+    renderWithTheme(<LeaderboardTables data={eventWide} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     expect(screen.getByText("Competitive standings are hidden for this event.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
   });
 
   it("does not offer cancelled Seasons as a leaderboard scope", () => {

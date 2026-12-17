@@ -129,10 +129,16 @@ export async function computeLeaderboardPayload(
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, showCompetitiveData: true } });
   if (!event) return null;
 
+  // `showCompetitiveData` gates individual/per-game detail, not a Season the
+  // organizer explicitly enabled: its Crew standings stay visible to anyone
+  // with Event access (friendly-competition-pilot.md). Only the event-wide
+  // scope is hidden wholesale from non-admins.
+  let privileged = false;
   if (!event.showCompetitiveData) {
     const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, eventId);
-    if (!isOwner && !isAdmin) return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
+    privileged = isOwner || isAdmin;
   }
+  const hideDetails = !event.showCompetitiveData && !privileged;
 
   const [history, seasons] = await Promise.all([
     prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } }),
@@ -158,6 +164,10 @@ export async function computeLeaderboardPayload(
     return null;
   }
 
+  if (hideDetails && !selectedSeason) {
+    return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
+  }
+
   const seasonMembers: SeasonMember[] = selectedSeason
     ? selectedSeason.memberships.map((membership) => ({
         membershipId: membership.id,
@@ -175,19 +185,24 @@ export async function computeLeaderboardPayload(
   const startsAt = window?.startsAt ?? null;
   const endsAt = window?.endsAt ?? null;
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
-  const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
+  // A viewer restricted to public Crew standings never loads goals/assists/MVP.
+  const gameStats: GameStatsByGame = hideDetails
+    ? new Map()
+    : await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
   const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
 
-  return {
-    scope: {
-      type: selectedSeason ? "season" : "event",
-      seasonId: selectedSeason?.id ?? null,
-      name: selectedSeason?.name ?? null,
-      startsAt: toIso(startsAt),
-      endsAt: toIso(endsAt),
-    },
-    ruleVersion,
-    ...standings,
+  const scope: LeaderboardScope = {
+    type: selectedSeason ? "season" : "event",
+    seasonId: selectedSeason?.id ?? null,
+    name: selectedSeason?.name ?? null,
+    startsAt: toIso(startsAt),
+    endsAt: toIso(endsAt),
   };
+
+  if (hideDetails) {
+    return { scope, ruleVersion, hidden: true, players: [], crews: standings.crews, gamesCount: standings.gamesCount };
+  }
+
+  return { scope, ruleVersion, ...standings };
 }

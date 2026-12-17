@@ -1,7 +1,9 @@
-import { describe, expect, it, beforeEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
+import { auth } from "~/lib/auth.server";
 import { GET as getLeaderboard } from "~/pages/api/events/[id]/history/leaderboard/index";
+import { GET as getSeason } from "~/pages/api/events/[id]/seasons/[seasonId]/index";
 
 function context(eventId: string, query = "") {
   return {
@@ -21,6 +23,10 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     await prisma.eventPlayer.deleteMany();
     await prisma.event.deleteMany();
     await prisma.user.deleteMany();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("returns player and Crew football standings for the selected Season", async () => {
@@ -439,5 +445,112 @@ describe("GET /api/events/:id/history/leaderboard", () => {
       const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
       expect(body).toMatchObject({ hidden: true, players: [], crews: [] });
     });
+  });
+});
+
+// A `showCompetitiveData` off switch hides individual/per-game detail, not an
+// explicitly enabled Season's Crew standings (owner decision, #2228).
+describe("GET /api/events/:id/history/leaderboard — showCompetitiveData and Season scope", () => {
+  async function seedHiddenSeason() {
+    const owner = await prisma.user.create({ data: { id: "hidden-owner", name: "Owner", email: "hidden-owner@test.com" } });
+    const viewer = await prisma.user.create({ data: { id: "hidden-viewer", name: "Viewer", email: "hidden-viewer@test.com" } });
+    const event = await prisma.event.create({
+      data: { title: "Hidden", location: "Pitch", dateTime: new Date("2026-02-01"), ownerId: owner.id, showCompetitiveData: false },
+    });
+    const alice = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: viewer.id } });
+    const season = await prisma.season.create({
+      data: { eventId: event.id, name: "Hidden League", status: "active", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-01-31") },
+    });
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: alice.id, userId: viewer.id, crewId: red.id } });
+    const snapshot = JSON.stringify([{ team: "A", players: [{ name: "Alice" }] }, { team: "B", players: [{ name: "Bob" }] }]);
+    await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: new Date("2026-01-10"), status: "played", scoreOne: 3, scoreTwo: 0, teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot },
+    });
+    return { event, owner, viewer, season, red };
+  }
+
+  it("keeps the explicit Season's Crew standings and hides player detail", async () => {
+    const { event, season } = await seedHiddenSeason();
+    const res = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ hidden: true, gamesCount: 1, scope: { type: "season", seasonId: season.id, name: "Hidden League" } });
+    expect(body.players).toEqual([]);
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 3 });
+  });
+
+  it("keeps the auto-selected Season's Crew standings and hides player detail", async () => {
+    const { event, season } = await seedHiddenSeason();
+    const res = await getLeaderboard(context(event.id));
+    const body = await res.json();
+    expect(body).toMatchObject({ hidden: true, scope: { type: "season", seasonId: season.id } });
+    expect(body.players).toEqual([]);
+    expect(body.crews[0]).toMatchObject({ name: "Red" });
+  });
+
+  it("embeds the same Crew-only surface in the Season detail payload", async () => {
+    const { event, season } = await seedHiddenSeason();
+    const request = new Request(`http://localhost/api/events/${event.id}/seasons/${season.id}`);
+    const res = await getSeason({ params: { id: event.id, seasonId: season.id }, request } as any);
+    expect(res.status).toBe(200);
+    const board = (await res.json()).season.leaderboard;
+    expect(board).toMatchObject({ hidden: true, gamesCount: 1, scope: { type: "season", seasonId: season.id } });
+    expect(board.players).toEqual([]);
+    expect(board.crews[0]).toMatchObject({ name: "Red" });
+  });
+
+  it("still hides event-wide scope completely", async () => {
+    const { event } = await seedHiddenSeason();
+    const res = await getLeaderboard(context(event.id, "?seasonId=all"));
+    const body = await res.json();
+    expect(body).toMatchObject({ hidden: true, gamesCount: 0, players: [], crews: [], scope: { type: "event", seasonId: null } });
+  });
+
+  it("404s an unknown or cancelled Season even with competitive data hidden", async () => {
+    const { event } = await seedHiddenSeason();
+    expect((await getLeaderboard(context(event.id, "?seasonId=does-not-exist"))).status).toBe(404);
+    const cancelled = await prisma.season.create({
+      data: { eventId: event.id, name: "Cancelled", status: "cancelled", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-01-31"), cancelledAt: new Date("2026-01-05") },
+    });
+    expect((await getLeaderboard(context(event.id, `?seasonId=${cancelled.id}`))).status).toBe(404);
+  });
+
+  it("still serves full detail to the owner with competitive data hidden", async () => {
+    const { event, season, owner } = await seedHiddenSeason();
+    vi.spyOn(auth.api, "getSession").mockResolvedValue({ user: { id: owner.id, name: "Owner" } } as any);
+    const res = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+    const body = await res.json();
+    expect(body.hidden).toBeUndefined();
+    expect(body.players[0]).toMatchObject({ name: "Alice" });
+    expect(body.crews[0]).toMatchObject({ name: "Red" });
+  });
+
+  it("restores full detail when the flag is turned back on", async () => {
+    const { event, season } = await seedHiddenSeason();
+    await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: true } });
+    const res = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+    const body = await res.json();
+    expect(body.hidden).toBeUndefined();
+    expect(body.players[0]).toMatchObject({ name: "Alice", points: 3 });
+    expect(body.crews[0]).toMatchObject({ name: "Red" });
+  });
+
+  it("still requires the password on a locked Event with competitive data hidden", async () => {
+    const accessPassword = hashPassword("secret");
+    const event = await prisma.event.create({
+      data: { title: "Locked hidden", location: "Pitch", dateTime: new Date("2026-02-01"), ownerId: "some-owner", accessPassword, showCompetitiveData: false },
+    });
+    const season = await prisma.season.create({
+      data: { eventId: event.id, name: "Locked League", status: "active", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-01-31") },
+    });
+    expect((await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).status).toBe(403);
+    const cookie = buildAccessCookie(null, event.id, accessPassword);
+    const res = await getLeaderboard({
+      params: { id: event.id },
+      request: new Request(`http://localhost/api/events/${event.id}/history/leaderboard?seasonId=${season.id}`, { headers: { cookie } }),
+    } as any);
+    expect(res.status).toBe(200);
+    expect((await res.json()).hidden).toBe(true);
   });
 });

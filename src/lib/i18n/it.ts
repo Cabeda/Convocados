@@ -173,6 +173,7 @@ const it: TranslationKeys = {
   leaderboardNoCrews: "Nessuna classifica delle squadre per questo ambito.",
   leaderboardNoGames: "Nessuna partita competitiva completata per questo ambito.",
   leaderboardHidden: "La classifica competitiva è nascosta per questo evento.",
+  leaderboardDetailsHidden: "Le statistiche individuali e i dettagli per partita sono nascosti per questo evento. La classifica delle squadre resta visibile.",
   leaderboardScope: "Competizione",
   seasonRankTitle: "Classifica della Stagione",
   seasonRankSubtitle: "Le amichevoli non contano · {n} partite valide · vittoria 3 RP, pareggio 1, sconfitta 0",

@@ -173,6 +173,7 @@ const de: TranslationKeys = {
   leaderboardNoCrews: "Für diesen Bereich gibt es keine Crew-Tabelle.",
   leaderboardNoGames: "Keine abgeschlossenen Pflichtspiele in diesem Bereich.",
   leaderboardHidden: "Die Wettbewerbsklassifikation ist für dieses Event verborgen.",
+  leaderboardDetailsHidden: "Individuelle Statistiken und Details pro Spiel sind für dieses Event verborgen. Die Crew-Tabelle bleibt sichtbar.",
   leaderboardScope: "Wettbewerb",
   seasonRankTitle: "Saison-Rang",
   seasonRankSubtitle: "Freundschaftsspiele zählen nicht · {n} gewertete Spiele · Sieg 3 RP, Unentschieden 1, Niederlage 0",

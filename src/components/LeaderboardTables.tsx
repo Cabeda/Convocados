@@ -250,15 +250,20 @@ export function LeaderboardTables({ data, loading, selectedScopeId, seasonOption
   const [tab, setTab] = useState(0);
   if (loading && !data) return <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><Typography color="text.secondary">{t("loading")}</Typography></Paper>;
   if (!data) return null;
-  if (data.hidden) return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
+  // An explicitly enabled Season keeps its Crew standings public even when the
+  // Event hides competitive data; only player/per-game detail is withheld.
+  const hiddenSeason = !!data.hidden && data.scope.type === "season";
+  if (data.hidden && !hiddenSeason) return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
 
   const scopeLabel = data.scope.type === "season" ? data.scope.name ?? t("season") : t("allGames");
   const availableSeasonOptions = seasonOptions.filter((season) => season.status !== "cancelled");
-  const bothTabs = showPlayers && showCrews;
-  const playerTabActive = showPlayers && (!bothTabs || tab === 0);
+  const playersVisible = showPlayers && !hiddenSeason;
+  const bothTabs = playersVisible && showCrews;
+  const playerTabActive = playersVisible && (!bothTabs || tab === 0);
   const crewTabActive = showCrews && (!bothTabs || tab === 1);
   return (
     <Stack spacing={2}>
+      {hiddenSeason && <Alert severity="info">{t("leaderboardDetailsHidden")}</Alert>}
       <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3 }}>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ alignItems: { xs: "stretch", sm: "center" }, justifyContent: "space-between" }}>
           <Box>
