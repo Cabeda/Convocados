@@ -205,8 +205,12 @@ export function generateIcsFeed(
  */
 export function googleCalendarUrl(event: CalendarEvent): string {
   const timezone = zonedTimezone(event.timezone);
-  const start = formatIcsDate(event.dateTime);
-  const end = formatIcsDate(new Date(event.dateTime.getTime() + 90 * 60 * 1000));
+  // A floating local DTSTART paired with ctz keeps a recurring event anchored to
+  // the civil day its RRULE was built on. UTC/no-zone events keep the UTC Z form.
+  const formatGoogleDate = (date: Date) =>
+    timezone ? formatIcsLocalDate(date, timezone) : formatIcsDate(date);
+  const start = formatGoogleDate(event.dateTime);
+  const end = formatGoogleDate(new Date(event.dateTime.getTime() + 90 * 60 * 1000));
 
   const params = new URLSearchParams({
     action: "TEMPLATE",
@@ -214,7 +218,6 @@ export function googleCalendarUrl(event: CalendarEvent): string {
     dates: `${start}/${end}`,
   });
 
-  // The dates stay UTC; ctz tells Google which calendar the RRULE expands on.
   if (timezone) params.set("ctz", timezone);
   if (event.location) params.set("location", event.location);
   if (event.url) params.set("details", `Join: ${event.url}`);
