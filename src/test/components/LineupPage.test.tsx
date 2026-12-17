@@ -895,6 +895,31 @@ describe("Manage lineup — the substitution suggestion", () => {
     expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
     expect(server.sent("PUT", "/reorder-players")).toHaveLength(1);
   });
+
+  it("keeps the substitution suppressed when the reorder lands but its response is lost while another write is queued", async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    renderPage({ positionsEnabled: true, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", async (c) => {
+        await gate;
+        // The server commits the swap, but the acknowledgement never reaches the client.
+        applyOrder(s, c.body?.playerIds as string[]);
+        return respond(500, { error: "upstream lost" });
+      }));
+    const box = await screen.findByTestId("rotation-suggestion");
+    await user.click(within(box).getByRole("button", { name: "Apply swap" }));
+    // A second order write is queued before the gated PUT settles. Its `beginWrite` keeps
+    // writesRef.current.active > 0, so the tail refetch of the swap is skipped and
+    // confirmedOrderRef still holds the pre-swap order — the reconciliation must not trust it.
+    await user.click(await screen.findByRole("button", { name: "Move Beto up" }));
+    release();
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    // The swapped roster stands (Duda active, Ana on the bench) and the reverse pair is not
+    // re-offered — a second tap there would undo the substitution that actually landed.
+    await waitFor(() => expect(rosterOrder()).toEqual(["Beto", "Duda", "Cris", "Ana"]));
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+  });
 });
 
 describe("Manage lineup — arrows first, and a tap is never lost", () => {

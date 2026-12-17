@@ -245,18 +245,28 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     chainRef.current = chainRef.current.then(run).then(async () => {
       end();
       await refetch();
-      // Reconcile only a suggested swap whose save was not confirmed. The tail refetch has now
-      // installed the server's roster: if it equals the order we attempted, the write landed despite
-      // the lost response and the suppression stays; otherwise the swap never applied and the
-      // one-tap substitute must be offered again. A definite 4xx keeps the callout alive; a
-      // committed-but-lost write never re-offers the reverse pair that would undo it.
+      // Reconcile only a suggested swap whose save was not confirmed. `refetch` returns early
+      // while another write is in flight, so confirmedOrderRef can still hold the pre-swap order —
+      // trusting it would mistake a committed swap for a rejected one and re-offer the reverse
+      // pair. Read the server directly for this one ambiguous case instead.
       if (op.kind === "swap" && op.suggestion && !saved) {
         const attempted = attemptedIds;
-        const serverIds = confirmedOrderRef.current;
-        const landed = attempted !== null
+        let serverIds: string[] | null = null;
+        try {
+          const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
+          if (!data.locked && data.players) serverIds = data.players.map((p) => p.id);
+        } catch {
+          // An unreadable server cannot prove the swap failed: keep the suppression rather than
+          // risk re-offering a substitution that may have landed.
+        }
+        // Clear only when a real server read proves the swap never applied. A definite 4xx leaves
+        // the roster unchanged and re-offers the callout; a committed-but-lost write (server order
+        // equals what we attempted) keeps it suppressed. `attemptedIds === null` means no PUT was
+        // sent, so a usable read also re-offers the callout as before.
+        const landed = attempted !== null && serverIds !== null
           && serverIds.length === attempted.length
           && serverIds.every((id, i) => id === attempted[i]);
-        if (!landed) clearAppliedSuggestion(op.suggestion);
+        if (serverIds !== null && !landed) clearAppliedSuggestion(op.suggestion);
       }
     });
   };
