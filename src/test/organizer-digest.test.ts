@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 
 const mockSendPush = vi.fn().mockResolvedValue(undefined);
@@ -8,7 +8,7 @@ vi.mock("~/lib/logger.server", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { processOrganizerDigests } from "~/lib/organizerDigest.server";
+import { processOrganizerDigests, digestWindow } from "~/lib/organizerDigest.server";
 
 function uid() { return `u-${Math.random().toString(36).slice(2, 8)}`; }
 function eid() { return `e-${Math.random().toString(36).slice(2, 8)}`; }
@@ -43,6 +43,8 @@ beforeEach(async () => {
   await prisma.event.deleteMany();
   await prisma.user.deleteMany();
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe("processOrganizerDigests", () => {
   it("sends digest to a user within the time window", async () => {
@@ -277,5 +279,109 @@ describe("processOrganizerDigests", () => {
     // A failed send must not consume the day: the next tick in the window retries.
     const retry = await processOrganizerDigests();
     expect(retry.sent).toContain(user.id);
+  });
+});
+
+describe("digestWindow — the wall-clock seam", () => {
+  const at = (iso: string) => new Date(iso);
+
+  it("interprets the chosen time in the browser's zone, not the server's", () => {
+    // 23:50 UTC is 08:50 the next day in Tokyo. A UTC user with the same
+    // HH:MM is nowhere near its window, but the Tokyo user is inside it.
+    const now = at("2026-12-17T23:50:00Z");
+    const tokyo = digestWindow(now, "08:50", "Asia/Tokyo");
+    expect(tokyo.inWindow).toBe(true);
+    expect(tokyo.opensAt.toISOString()).toBe("2026-12-17T23:50:00.000Z");
+  });
+
+  it("opens at the chosen time instead of firing 30 minutes early", () => {
+    const now = at("2026-12-17T08:40:00Z");
+    // Legacy ±30min would have fired here; a zoned row must not.
+    expect(digestWindow(now, "09:00", "UTC").inWindow).toBe(false);
+    expect(digestWindow(now, "09:00", null).inWindow).toBe(true);
+    expect(digestWindow(at("2026-12-17T09:05:00Z"), "09:00", "UTC").opensAt.toISOString())
+      .toBe("2026-12-17T09:00:00.000Z");
+  });
+
+  it("wraps a late window past midnight and opens an early one on its day", () => {
+    // A 23:50 choice is still in its window 20 minutes after midnight.
+    const afterMidnight = digestWindow(at("2026-12-18T00:10:00Z"), "23:50", "UTC");
+    expect(afterMidnight.inWindow).toBe(true);
+    expect(afterMidnight.opensAt.toISOString()).toBe("2026-12-17T23:50:00.000Z");
+
+    // A 00:10 choice opens at 00:10 on its own day, not 23:55 the day before.
+    const early = digestWindow(at("2026-12-18T00:25:00Z"), "00:10", "UTC");
+    expect(early.inWindow).toBe(true);
+    expect(early.opensAt.toISOString()).toBe("2026-12-18T00:10:00.000Z");
+  });
+
+  it("falls back to the legacy reading for a corrupt zone", () => {
+    const now = at("2026-12-17T09:05:00Z");
+    expect(digestWindow(now, "09:00", "Mars/Olympus").inWindow)
+      .toBe(digestWindow(now, "09:00", null).inWindow);
+  });
+});
+
+describe("processOrganizerDigests — zone and wrap regressions", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+
+  it("delivers inside a non-UTC browser's own window", async () => {
+    vi.setSystemTime(new Date("2026-12-17T23:50:00Z")); // 08:50 in Tokyo
+    const zonedUser = await seedUser();
+    const legacyUser = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: zonedUser.id, digestMode: true, digestTime: "08:50", digestTimezone: "Asia/Tokyo" },
+    });
+    // Same wall-clock HH:MM but no saved zone: server-local 23:50 is not 08:50.
+    await prisma.notificationPreferences.create({
+      data: { userId: legacyUser.id, digestMode: true, digestTime: "08:50" },
+    });
+    await seedEvent(zonedUser.id);
+    await seedEvent(legacyUser.id);
+
+    const result = await processOrganizerDigests();
+
+    expect(result.sent).toContain(zonedUser.id);
+    expect(result.sent).not.toContain(legacyUser.id);
+  });
+
+  it("does not resend a 23:50 summary on the 00:10 tick after midnight", async () => {
+    vi.setSystemTime(new Date("2026-12-17T23:50:00Z"));
+    const user = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: user.id, digestMode: true, digestTime: "23:50", digestTimezone: "UTC" },
+    });
+    await seedEvent(user.id);
+
+    expect((await processOrganizerDigests()).sent).toContain(user.id);
+    vi.setSystemTime(new Date("2026-12-18T00:10:00Z"));
+    expect((await processOrganizerDigests()).sent).not.toContain(user.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires a 23:50 and a 00:10 choice inside the wrap", async () => {
+    vi.setSystemTime(new Date("2026-12-17T23:50:00Z"));
+    const late = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: late.id, digestMode: true, digestTime: "23:50", digestTimezone: "UTC" },
+    });
+    await seedEvent(late.id);
+    expect((await processOrganizerDigests()).sent).toContain(late.id);
+
+    vi.setSystemTime(new Date("2026-12-18T00:10:00Z"));
+    const early = await seedUser();
+    await prisma.notificationPreferences.create({
+      data: { userId: early.id, digestMode: true, digestTime: "00:10", digestTimezone: "UTC" },
+    });
+    await seedEvent(early.id);
+
+    // The late user already claimed at 23:50; its 00:10 tick must skip.
+    // The early user chose 00:10, so the same tick delivers its summary.
+    const result = await processOrganizerDigests();
+    expect(result.sent).toContain(early.id);
+    expect(result.sent).not.toContain(late.id);
+    expect(mockSendPush).toHaveBeenCalledTimes(2);
   });
 });

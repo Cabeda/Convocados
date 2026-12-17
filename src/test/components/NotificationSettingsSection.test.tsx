@@ -64,7 +64,7 @@ describe("NotificationSettingsSection — organizer digest", () => {
     expect(screen.getByLabelText("Summary time")).toBeDisabled();
   });
 
-  it("persists a changed summary time on blur", async () => {
+  it("persists a changed summary time with the browser zone on blur", async () => {
     stubPushBrowser({ hasSubscription: false, permission: "default" });
     const puts: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -78,6 +78,23 @@ describe("NotificationSettingsSection — organizer digest", () => {
     const time = await screen.findByLabelText("Summary time");
     fireEvent.change(time, { target: { value: "18:30" } });
     fireEvent.blur(time);
-    await waitFor(() => expect(puts).toContainEqual({ digestTime: "18:30" }));
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    await waitFor(() => expect(puts).toContainEqual({ digestTime: "18:30", digestTimezone: zone }));
+  });
+
+  it("captures the browser zone when the daily summary is switched on", async () => {
+    stubPushBrowser({ hasSubscription: false, permission: "default" });
+    const puts: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const put = String(input) === "/api/me/notification-preferences" && init?.method === "PUT";
+      if (put) puts.push(JSON.parse(String(init.body)));
+      const body = put ? {} : { pushEnabled: true, digestMode: false, digestTime: "09:00" };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+
+    renderWithTheme(<NotificationSettingsSection />);
+    fireEvent.click(await screen.findByRole("switch", { name: /for games I organize/i }));
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    await waitFor(() => expect(puts).toContainEqual({ digestMode: true, digestTimezone: zone }));
   });
 });
