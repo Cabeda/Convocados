@@ -1,7 +1,9 @@
 package dev.convocados.wear.data.repository
 
 import dev.convocados.wear.data.api.ApiException
+import dev.convocados.wear.data.api.EventBalanceResponse
 import dev.convocados.wear.data.api.SessionExpiredException
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.api.TeamsResponse
 import dev.convocados.wear.data.api.TeamInfo
 import dev.convocados.wear.data.api.TeamPlayer
@@ -554,5 +556,48 @@ class WearTeamRepositoryTest {
             )
         }
         coVerify { pendingRosterChangeDao.delete(queued) }
+    }
+
+    // ── Win-chance line: read from the server-gated event payload ──────────
+
+    @Test
+    fun `fetchTeamBalance reads the event payload's balance`() = runTest {
+        coEvery { client.getEventBalance("e1") } returns EventBalanceResponse(
+            TeamBalance(percent = listOf(52, 48), balanced = true),
+        )
+
+        val result = repository.fetchTeamBalance("e1")
+
+        assertTrue(result.isSuccess)
+        assertEquals(TeamBalance(percent = listOf(52, 48), balanced = true), result.getOrNull())
+    }
+
+    @Test
+    fun `fetchTeamBalance stays hidden when the server gates it off`() = runTest {
+        coEvery { client.getEventBalance("e1") } returns EventBalanceResponse(teamBalance = null)
+
+        val result = repository.fetchTeamBalance("e1")
+
+        assertTrue(result.isSuccess)
+        assertNull(result.getOrNull())
+    }
+
+    @Test
+    fun `fetchTeamBalance rejects a malformed percent rather than showing it`() = runTest {
+        coEvery { client.getEventBalance("e1") } returns EventBalanceResponse(
+            TeamBalance(percent = listOf(52), balanced = true),
+        )
+
+        val result = repository.fetchTeamBalance("e1")
+
+        assertTrue(result.isSuccess)
+        assertNull(result.getOrNull())
+    }
+
+    @Test
+    fun `fetchTeamBalance returns failure when the payload is unreachable`() = runTest {
+        coEvery { client.getEventBalance("e1") } throws IOException("offline")
+
+        assertTrue(repository.fetchTeamBalance("e1").isFailure)
     }
 }
