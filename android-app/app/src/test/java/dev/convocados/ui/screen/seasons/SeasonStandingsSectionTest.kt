@@ -99,11 +99,12 @@ class SeasonStandingsSectionTest {
             ),
         )
         show(crews = listOf(crew), ruleVersion = SEASON_RULE_V2)
+        composeRule.onNodeWithText("Crews").performClick()
         composeRule.onNodeWithTag("season-standings-crew-v2").assertIsDisplayed()
         composeRule.onAllNodesWithText("Full").assertCountEquals(1)
         composeRule.onAllNodesWithText("Half").assertCountEquals(1)
         composeRule.onAllNodesWithText("Not counted").assertCountEquals(1)
-        composeRule.onNodeWithTag("crew-rounds-v2").assertTextEquals("2 Rounds")
+        composeRule.onNodeWithTag("crew-rounds-v2", useUnmergedTree = true).assertTextEquals("2 Rounds")
         composeRule.onNodeWithContentDescription("The best six count fully, the next two count half").assertExists()
     }
 
@@ -118,7 +119,8 @@ class SeasonStandingsSectionTest {
             ),
         )
         show(crews = listOf(crew), ruleVersion = "season-v1")
-        composeRule.onNodeWithTag("crew-rounds-v1").assertTextEquals("6/9 Rounds")
+        composeRule.onNodeWithText("Crews").performClick()
+        composeRule.onNodeWithTag("crew-rounds-v1", useUnmergedTree = true).assertTextEquals("6/9 Rounds")
         composeRule.onNodeWithContentDescription("Games counted / games represented").assertExists()
         composeRule.onAllNodesWithText("Full").assertCountEquals(1)
         composeRule.onAllNodesWithText("Not counted").assertCountEquals(1)
@@ -134,6 +136,7 @@ class SeasonStandingsSectionTest {
             ),
         )
         show(crews = listOf(crew))
+        composeRule.onNodeWithText("Crews").performClick()
         composeRule.onAllNodesWithText("Full").assertCountEquals(1)
         composeRule.onAllNodesWithText("Not counted").assertCountEquals(1)
     }
@@ -145,7 +148,8 @@ class SeasonStandingsSectionTest {
             roundsCounted = 0, roundsRepresented = 0, gameScores = emptyList(),
         )
         show(crews = listOf(crew), ruleVersion = SEASON_RULE_V2)
+        composeRule.onNodeWithText("Crews").performClick()
         composeRule.onNodeWithTag("crew-game-scores-empty").assertDoesNotExist()
-        composeRule.onNodeWithTag("crew-rounds-empty").assertTextEquals("0 Rounds")
+        composeRule.onNodeWithTag("crew-rounds-empty", useUnmergedTree = true).assertTextEquals("0 Rounds")
     }
 }
