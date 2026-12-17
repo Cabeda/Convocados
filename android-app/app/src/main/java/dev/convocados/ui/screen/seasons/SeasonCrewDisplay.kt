@@ -7,8 +7,13 @@ import dev.convocados.data.api.LeaderboardCrewScore
 import dev.convocados.data.api.SeasonMember
 import kotlin.math.roundToInt
 
-/** The Season rule whose seventh and eighth games count at half weight (web `CURRENT_RULE_VERSION`). */
+/** Half-credit Season rules: v2 is the pilot, v3 scales the window to the Season (web `CURRENT_RULE_VERSION`). */
 const val SEASON_RULE_V2 = "season-v2"
+const val SEASON_RULE_V3 = "season-v3"
+
+/** True when extra games count at half weight, so rounds show the credited count instead of a fraction. */
+fun usesHalfCreditRule(ruleVersion: String?): Boolean =
+    ruleVersion == SEASON_RULE_V2 || ruleVersion == SEASON_RULE_V3
 
 /**
  * The share of a game that reached a Crew total: 1 full, 0.5 half, 0 not counted.
@@ -17,13 +22,13 @@ const val SEASON_RULE_V2 = "season-v2"
 fun crewRoundCredit(score: LeaderboardCrewScore): Double =
     score.credit ?: if (score.counted) 1.0 else 0.0
 
-/** Rounds that reached the total: a fraction under v1, one number (full + half) under v2. */
+/** Rounds that reached the total: a fraction under v1, one number (full + half) under v2/v3. */
 fun crewRoundsLabel(
     roundsCounted: Int,
     roundsRepresented: Int,
     gameScores: List<LeaderboardCrewScore>,
     ruleVersion: String?,
-): String = if (ruleVersion == SEASON_RULE_V2) {
+): String = if (usesHalfCreditRule(ruleVersion)) {
     gameScores.count { crewRoundCredit(it) > 0.0 }.toString()
 } else {
     "$roundsCounted/$roundsRepresented"

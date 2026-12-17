@@ -13,6 +13,7 @@ class SeasonV2StringsParityTest {
         "crew_rounds_value",
         "crew_rounds_title",
         "crew_rounds_title_v2",
+        "crew_rounds_title_v3",
         "crew_balance_summary",
         "crew_recommendation_kept",
         "games_together",

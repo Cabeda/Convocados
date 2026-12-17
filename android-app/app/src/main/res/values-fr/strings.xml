@@ -667,6 +667,7 @@
     <string name="crew_rounds_value">%1$s Tours</string>
     <string name="crew_rounds_title">Matchs comptabilisés / matchs représentés</string>
     <string name="crew_rounds_title_v2">Les six meilleurs comptent entièrement, les deux suivants à moitié</string>
+    <string name="crew_rounds_title_v3">Les meilleurs matchs comptent entièrement, les autres à moitié</string>
     <string name="crew_balance_summary">Le plus fort %1$d · le plus faible %2$d · %3$d d\'écart</string>
     <string name="crew_recommendation_kept">%1$d conservés de la saison passée</string>
     <string name="games_together">%1$d matchs ensemble</string>
