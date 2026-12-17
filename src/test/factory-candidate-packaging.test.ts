@@ -28,7 +28,7 @@ interface Fixture {
 }
 
 /** A temp repo whose agent has no Git tools: the workflow provisions the branch. */
-function fixture(options: { outcome?: string; status?: string; changes?: boolean; title?: string; prBody?: string } = {}): Fixture {
+function fixture(options: { outcome?: string; status?: string; changes?: boolean; protectGate?: boolean; title?: string; prBody?: string } = {}): Fixture {
   const temp = mkdtempSync(join(tmpdir(), "factory-candidate-"));
   const repo = join(temp, "repo");
   mkdirSync(repo);
@@ -57,7 +57,7 @@ function fixture(options: { outcome?: string; status?: string; changes?: boolean
   run(step("factory", "Prepare the admitted candidate branch"));
   if (options.changes ?? true) {
     writeFileSync(join(repo, "feature.txt"), "after\n");
-    writeFileSync(join(repo, "scripts/factory/gate.sh"),
+    if (options.protectGate !== false) writeFileSync(join(repo, "scripts/factory/gate.sh"),
       "#!/usr/bin/env bash\ntouch \"$GATE_ARGV_FILE.candidate-ran\"\nexit 0\n");
   }
   mkdirSync(join(repo, ".factory-handoff"));
@@ -187,7 +187,7 @@ describe("factory issue candidate handoff", () => {
       } finally { f.cleanup(); }
     });
 
-  it("executes the validate inspect step against the captured base", () => {
+  it("validates the downloaded handoff in a fresh shell and extracts the captured base gate", () => {
     const f = fixture();
     try {
       pack(f);
@@ -195,10 +195,11 @@ describe("factory issue candidate handoff", () => {
       symlinkSync(resolve(".factory-runtime/scripts/factory/trusted-handoff.ts"),
         join(f.repo, "scripts/factory/trusted-handoff.ts"));
       const head = f.git("rev-parse", "HEAD");
+      const validateEnv = { ...isolatedEnv, RUNNER_TEMP: f.temp, ISSUE: "2353", BASE_SHA: f.base,
+        GITHUB_OUTPUT: join(f.temp, "output") };
+      delete (validateEnv as NodeJS.ProcessEnv).handoff;
       execFileSync("bash", ["-e", "-c", step("validate", "Check out the bundled candidate")], {
-        cwd: f.repo, encoding: "utf8",
-        env: { ...isolatedEnv, RUNNER_TEMP: f.temp, ISSUE: "2353", BASE_SHA: f.base,
-          GITHUB_OUTPUT: join(f.temp, "output") },
+        cwd: f.repo, encoding: "utf8", env: validateEnv,
       });
       // Provenance: the extracted gate is the BASE version, never the
       // candidate's self-validating `exit 0` rewrite.
@@ -234,12 +235,13 @@ describe("factory issue candidate handoff", () => {
       base: "${{ steps.candidate.outputs.base }}",
       packaged: "${{ steps.package.outputs.packaged }}",
       "agent-outcome": "${{ steps.agent.outcome }}",
+      "handoff-attempt": "${{ steps.record-handoff.outputs.attempt }}",
     });
     expect(jobs.validate?.outputs).toEqual({ head: "${{ steps.inspect.outputs.head }}" });
   });
 
-  it("Bind executes: match passes, mismatch fails, downgrade preserves the bundle", () => {
-    const f = fixture();
+  it("Bind executes: match passes, mismatch fails, downgrade preserves a safe bundle", () => {
+    const f = fixture({ protectGate: false });
     try {
       pack(f);
       symlinkSync(resolve(".factory-runtime/scripts/factory/trusted-handoff.ts"),
@@ -278,6 +280,30 @@ describe("factory issue candidate handoff", () => {
       expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
       expect(f.git("bundle", "list-heads", join(f.handoff, "change.bundle")))
         .toBe(`${head} refs/heads/factory/2353-mordecai`);
+    } finally { f.cleanup(); }
+  });
+
+  it.each(["success", "failure"])("holds a protected bundle outside the App push when validation is %s", (validation) => {
+    const f = fixture();
+    try {
+      pack(f);
+      symlinkSync(resolve(".factory-runtime/scripts/factory/trusted-handoff.ts"),
+        join(f.repo, "scripts/factory/trusted-handoff.ts"));
+      const head = f.git("rev-parse", "HEAD");
+      const result = spawnSync("bash", ["-e", "-c", step("deliver", "Bind delivery to the validated head")], {
+        cwd: f.repo, encoding: "utf8",
+        env: { ...isolatedEnv, RUNNER_TEMP: f.temp, ISSUE: "2353", BASE_SHA: f.base,
+          VALIDATION_RESULT: validation, VALIDATED_HEAD: head },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(existsSync(join(f.handoff, "change.bundle"))).toBe(false);
+      const decision = join(f.temp, "owner-publication.json");
+      if (validation === "success") {
+        expect(JSON.parse(readFileSync(decision, "utf8"))).toEqual({ head, protectedPaths: ["scripts/factory/gate.sh"] });
+      } else {
+        expect(existsSync(decision)).toBe(false);
+        expect(existsSync(join(f.handoff, "validation-failed"))).toBe(true);
+      }
     } finally { f.cleanup(); }
   });
 

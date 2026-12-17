@@ -35,14 +35,13 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -69,14 +68,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -115,14 +113,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -161,14 +158,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -194,14 +190,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -270,14 +265,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -331,14 +325,13 @@ jobs:
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -383,14 +376,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -437,14 +429,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -498,14 +489,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -568,14 +558,13 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -600,14 +589,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -654,14 +642,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
@@ -724,14 +711,13 @@ jobs:
       # The job needs the checkout for that: the gate used to be inline shell,
       # which is why it had no working tree.
       - uses: actions/checkout@v7
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
-      # markers stamp. Fail closed if they disagree (or the variable is unset).
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # PR CI verifies the proposed immutable ref; post-merge CI verifies the active pin.
       - name: Verify the materialized runtime matches the stamped pin
         env:
-          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_RUNTIME_SHA: ${{ github.event_name == 'pull_request' && 'b23021c7f6d531aa623688044f2c4faa34de308f' || vars.FACTORY_RUNTIME_SHA }}
         run: |
           head_sha="$(git -C .factory-runtime rev-parse HEAD)"
           if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then

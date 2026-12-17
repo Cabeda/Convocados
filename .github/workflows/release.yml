@@ -244,10 +244,10 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -351,10 +351,10 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -463,10 +463,10 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -577,10 +577,10 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:
@@ -756,10 +756,10 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@cc43ddd3824ac23393cd87a6624848fead448921 # v1.22.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.22.0
-      # The tag decides which code runs; the variable decides which revision
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
       # markers stamp. Fail closed if they disagree (or the variable is unset).
       - name: Verify the materialized runtime matches the stamped pin
         env:

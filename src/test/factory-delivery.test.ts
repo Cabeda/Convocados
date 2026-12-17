@@ -100,7 +100,8 @@ describe("the work job cannot outlive its credential", () => {
     // packaging step now stages the handoff under runner.temp, which is not
     // hidden, so the upload needs no include-hidden-files opt-in.
     const upload = jobs().factory.steps?.find((s) => s.uses === "actions/upload-artifact@v7");
-    expect(upload?.with?.name).toBe("factory-handoff");
+    expect(upload?.with?.name).toBe("factory-handoff-${{ github.run_attempt }}");
+    expect(upload?.with?.["retention-days"]).toBe(30);
     expect(String(upload?.with?.path ?? "")).toContain("factory-handoff/");
     expect(String(upload?.with?.path ?? "")).not.toContain(".factory-handoff");
   });
@@ -161,7 +162,7 @@ describe("delivery runs after the work, with a fresh token", () => {
     expect((deliver.if ?? "").replace(/\s+/g, " ").trim()).toBe(
       "always() && !cancelled() && needs.admit.outputs.run == 'true' && vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != ''",
     );
-    expect(usesOf(deliver)).toContain("Cabeda/mordecai/.github/actions/factory-token@cc43ddd3824ac23393cd87a6624848fead448921");
+    expect(usesOf(deliver)).toEqual(expect.arrayContaining([expect.stringMatching(/^Cabeda\/mordecai\/\.github\/actions\/factory-token@[a-f0-9]{40}$/)]));
   });
 
   it("validates a successful package when dispatch skips intake", () => {
