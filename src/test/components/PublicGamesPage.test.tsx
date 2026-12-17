@@ -239,3 +239,75 @@ describe("PublicGamesPage", () => {
   });
 
 });
+
+// #2242 — the discovery page is the only place a new player can find a game, so
+// its controls and card titles must survive a phone/tablet width. jsdom has no
+// layout engine (no real flex wrapping or bounding boxes), so the geometry is
+// asserted where it is decided: one shared card, a wrapping/minWidth:0 row and
+// a non-shrinking toggle. Real-browser boxes are covered by the e2e spec.
+describe("PublicGamesPage — compact layout (#2242)", () => {
+  const originalInnerWidth = window.innerWidth;
+
+  afterEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+  });
+
+  it("keeps all four filters and the view toggle inside one card at 390px", () => {
+    // A phone viewport. matchMedia is stubbed false for every query by the
+    // jsdom setup, i.e. the xs (column) branch of the filter Stack.
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    // Leave the fetch pending: the loading path still shows the filter card,
+    // and with no game cards mounted it is the only Paper in the tree.
+    mockFetch.mockImplementation(() => new Promise(() => {}));
+    renderWithTheme(<PublicGamesPage />);
+
+    // Sport, City and Type are the three Selects; Has spots is the fourth filter.
+    const selects = screen.getAllByRole("combobox");
+    expect(selects).toHaveLength(3);
+    const spotsSwitch = screen.getByLabelText(/Has spots/i);
+    const card = selects[0].closest(".MuiPaper-root");
+    expect(card).not.toBeNull();
+
+    // Every control — including the view toggle — lives inside the same card.
+    for (const control of [...selects, spotsSwitch]) {
+      expect(card).toContainElement(control);
+    }
+    expect(card!.querySelector('[role="group"]')).not.toBeNull(); // ToggleButtonGroup
+
+    // The inner row wraps and can shrink; each control may shrink below its
+    // content width instead of forcing the row past the padded card edge.
+    const row = selects[0].closest(".MuiFormControl-root")!.parentElement!;
+    expect(row).toHaveStyle({ flexWrap: "wrap", minWidth: "0px" });
+    for (const select of selects) {
+      expect(select.closest(".MuiFormControl-root")).toHaveStyle({ minWidth: "0px" });
+    }
+  });
+
+  it("wraps a long card title instead of truncating it beside the chips", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [{
+          ...mockEvents[0],
+          id: "long-title",
+          title: "A very long recurring football game title that used to read as partial words",
+          isRecurring: true,
+          recurrenceRule: JSON.stringify({ freq: "weekly", interval: 1, byDay: "SU" }),
+        }],
+        nextCursor: null,
+        hasMore: false,
+      }),
+    });
+
+    renderWithTheme(<PublicGamesPage />);
+
+    const title = await screen.findByRole("heading", { level: 3 });
+    expect(title).toHaveTextContent("A very long recurring football game title");
+    // Pre-fix the title was `noWrap` beside flexShrink:0 chips, so it got only
+    // the leftover width and rendered as "L... T... I G".
+    expect(title).not.toHaveStyle({ whiteSpace: "nowrap" });
+    // The sport/recurring chips sit below the title, not beside it.
+    expect(title.parentElement).not.toHaveTextContent(/spots left/i);
+    expect(screen.getByText("3 spots left")).toBeInTheDocument();
+  });
+});
