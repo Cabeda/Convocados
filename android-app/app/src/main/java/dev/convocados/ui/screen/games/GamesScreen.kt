@@ -40,6 +40,7 @@ import dev.convocados.data.api.EventSummary
 import dev.convocados.data.api.MyGamesResponse
 import dev.convocados.data.api.CoPlaySuggestion
 import dev.convocados.data.api.HomeResponse
+import dev.convocados.data.api.HomeStake
 import dev.convocados.data.api.HomeAction
 import dev.convocados.data.api.HomeInvitation
 import dev.convocados.data.api.HomeRosterAdd
@@ -272,6 +273,7 @@ fun GamesScreen(
     val upNext = home?.upNext.orEmpty()
     val discover = home?.discover.orEmpty()
     val actions = home?.actions.orEmpty()
+    val stake = home?.stake
     val invitations by viewModel.invitations.collectAsState()
     val rosterAdds by viewModel.rosterAdds.collectAsState()
     val showAddGamesPrompt by viewModel.showAddGamesPrompt.collectAsState()
@@ -376,6 +378,13 @@ fun GamesScreen(
                             onAdd = onQuickAdd,
                             onDismiss = { viewModel.dismissAddGamesPrompt() },
                         )
+                    }
+                }
+
+                // Issue #2382: the viewer's Season stake, above Up next.
+                if (!showArchived && stake != null) {
+                    item(key = "home-stake") {
+                        HomeStakeCard(stake = stake, onOpen = { onEventClick(stake.eventId) })
                     }
                 }
 
@@ -850,6 +859,58 @@ internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
         )
         Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("featured-open")) {
             Text(stringResource(R.string.game_details))
+        }
+    }
+}
+
+/** Issue #2382: the viewer's live Season standing, shown above Up next. */
+@Composable
+private fun HomeStakeCard(stake: HomeStake, onOpen: () -> Unit) {
+    ElevatedCard(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth().testTag("home_stake_card"),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        shape = MaterialTheme.shapes.large,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.home_stake_title), style = MaterialTheme.typography.labelLarge)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.testTag("home_stake_line"),
+            ) {
+                Text(
+                    stringResource(R.string.home_stake_rp, stake.rp),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.testTag("home_stake_rp"),
+                )
+                stake.tierName?.let { tier ->
+                    Text(
+                        stringResource(R.string.home_stake_tier, tier),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("home_stake_tier"),
+                    )
+                }
+                stake.crewPlace?.let { place ->
+                    Text(
+                        stringResource(R.string.home_stake_crew, place),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.testTag("home_stake_crew"),
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { stake.pct / 100f },
+                modifier = Modifier.fillMaxWidth().height(8.dp).testTag("home_stake_progress"),
+            )
+            if (stake.toNextRp != null && stake.nextTierName != null) {
+                Text(
+                    stringResource(R.string.home_stake_to_next, stake.toNextRp, stake.nextTierName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("home_stake_to_next"),
+                )
+            }
         }
     }
 }

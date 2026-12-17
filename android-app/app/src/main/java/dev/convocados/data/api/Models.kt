@@ -375,6 +375,23 @@ data class HomeAction(
     val currency: String? = null,
 )
 
+/** Issue #2382: the viewer's live Season standing for the next game's Event. */
+@Serializable
+data class HomeStake(
+    val eventId: String,
+    val eventTitle: String,
+    /** Rank Points from the shared Season table. */
+    val rp: Int,
+    val tierName: String? = null,
+    val nextTierName: String? = null,
+    /** RP left to the next Tier; null at the top Tier. */
+    val toNextRp: Int? = null,
+    /** 0–100 through the current Tier band. */
+    val pct: Int = 0,
+    /** Shared Place of the viewer's Crew; null when uncrewed. */
+    val crewPlace: Int? = null,
+)
+
 /** ADR 0041: signed-in Home feed — next games + a glimpse of discoverable games. */
 @Serializable
 data class HomeResponse(
@@ -387,6 +404,8 @@ data class HomeResponse(
     val invitations: List<HomeInvitation> = emptyList(),
     /** Recent direct roster adds — an acknowledgement to dismiss, not a question. */
     val rosterAdds: List<HomeRosterAdd> = emptyList(),
+    /** Optional Season stake — null when there is no active Season standing to show. */
+    val stake: HomeStake? = null,
 )
 
 /** A pending invite pointed at the viewer: "Rui invited you to play". */

@@ -542,3 +542,63 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
   });
 
 });
+
+describe("HomePage — Season stake card (Issue #2382)", () => {
+  const stake = {
+    eventId: "evt-play-1",
+    eventTitle: "Sunday Football",
+    rp: 12,
+    tierName: "Gold",
+    nextTierName: "Platinum",
+    toNextRp: 3,
+    pct: 60,
+    crewPlace: 2,
+  };
+
+  it("renders the viewer's RP, Tier, Crew place and RP to next Tier above Up next", async () => {
+    buildFetch({ ...homePayload, stake });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByTestId("home-stake-rp")).toHaveTextContent("12 RP");
+    expect(within(card).getByTestId("home-stake-tier")).toHaveTextContent("Tier Gold");
+    expect(within(card).getByTestId("home-stake-crew")).toHaveTextContent("Crew #2");
+    expect(within(card).getByTestId("home-stake-to-next")).toHaveTextContent("3 RP from Platinum");
+    expect(within(card).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
+    expect(card).toHaveAttribute("href", "/events/evt-play-1");
+  });
+
+  it("hides the card entirely when there is no stake", async () => {
+    buildFetch({ ...homePayload, stake: null });
+    renderWithTheme(<HomePage />);
+
+    await screen.findByText("Up next");
+    expect(screen.queryByTestId("home-stake-card")).not.toBeInTheDocument();
+  });
+
+  it("hides the next-Tier chase at the top Tier", async () => {
+    buildFetch({ ...homePayload, stake: { ...stake, toNextRp: null, nextTierName: null, pct: 100 } });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByTestId("home-stake-rp")).toHaveTextContent("12 RP");
+    expect(screen.queryByTestId("home-stake-to-next")).not.toBeInTheDocument();
+  });
+
+  it("hides the Crew place for an uncrewed viewer but keeps the RP line", async () => {
+    buildFetch({ ...homePayload, stake: { ...stake, crewPlace: null } });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByTestId("home-stake-rp")).toHaveTextContent("12 RP");
+    expect(screen.queryByTestId("home-stake-crew")).not.toBeInTheDocument();
+  });
+
+  it("still shows the stake when playerHome replaces Up next with the groups shelf", async () => {
+    buildFetch({ ...homePayload, stake }, { playerHome: true });
+    renderWithTheme(<HomePage />);
+
+    expect(await screen.findByTestId("home-stake-card")).toBeInTheDocument();
+    expect(screen.queryByText("Up next")).not.toBeInTheDocument();
+  });
+});

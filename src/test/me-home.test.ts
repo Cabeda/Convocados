@@ -23,6 +23,13 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 beforeEach(async () => {
+  // Issue #2382: /api/me/home now reads the Season table for the stake card.
+  await prisma.seasonRankSnapshot.deleteMany();
+  await prisma.seasonMembership.deleteMany();
+  await prisma.crew.deleteMany();
+  await prisma.season.deleteMany();
+  await prisma.gameHistory.deleteMany();
+  await prisma.playerRating.deleteMany();
   await prisma.gameParticipant.deleteMany();
   await prisma.game.deleteMany();
   await prisma.eventFollow.deleteMany();
@@ -230,6 +237,49 @@ describe("GET /api/me/home", () => {
     const res = await GET(ctx());
     const body = await res.json();
     expect(body.upNext).toHaveLength(3);
+  });
+
+  it("sends a null stake when no active Season has a standing for the viewer", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    await seedEvent({ title: "My Owned", ownerId: user.id });
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.stake).toBeNull();
+  });
+
+  it("sends the viewer's Season stake for the next game (Issue #2382)", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({ title: "Stake Game", ownerId: user.id });
+    await prisma.player.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    const season = await prisma.season.create({
+      data: {
+        eventId: event.id, name: "S", status: "active",
+        registrationOpensAt: new Date(Date.now() - 7 * DAY),
+        registrationClosesAt: new Date(Date.now() + 7 * DAY),
+      },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: new Date(Date.now() - DAY), status: "played",
+        scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B", isFriendly: false,
+        teamsSnapshot: JSON.stringify([
+          { team: "A", players: [{ name: "Home User", order: 0 }] },
+          { team: "B", players: [{ name: "Rival", order: 0 }] },
+        ]),
+      },
+    });
+    const crew = await prisma.crew.create({ data: { seasonId: season.id, name: "Crew A", sortOrder: 0 } });
+    const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    await prisma.seasonMembership.create({
+      data: { seasonId: season.id, eventPlayerId: ep.id, userId: user.id, crewId: crew.id, status: "active" },
+    });
+
+    const res = await GET(ctx());
+    const body = await res.json();
+    expect(body.upNext.map((g: { title: string }) => g.title)).toContain("Stake Game");
+    expect(body.stake).toMatchObject({ eventId: event.id, eventTitle: "Stake Game", rp: 3, crewPlace: 1 });
   });
 
   it("returns soonest upcoming public events in discover, excluding involved ones", async () => {

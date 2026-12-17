@@ -8,6 +8,11 @@
     <string name="my_games">Meine Spiele</string>
     <string name="home">Start</string>
     <string name="up_next">Als Nächstes</string>
+    <string name="home_stake_title">Dein Rang</string>
+    <string name="home_stake_rp">%1$d RP</string>
+    <string name="home_stake_tier">Stufe %1$s</string>
+    <string name="home_stake_crew">Crew #%1$d</string>
+    <string name="home_stake_to_next">%1$d RP bis %2$s</string>
     <string name="discover">Entdecken</string>
     <string name="browse_all_public_games">Alle öffentlichen Spiele ansehen</string>
     <string name="no_upcoming_games">Noch keine anstehenden Spiele.</string>

@@ -3,7 +3,7 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
   Container, Typography, Stack, Box, Button,
-  CircularProgress, Alert, Divider, Accordion, AccordionSummary, AccordionDetails,
+  CircularProgress, LinearProgress, Alert, Divider, Accordion, AccordionSummary, AccordionDetails,
   IconButton, Tooltip, Paper, Chip, Dialog, DialogTitle, DialogContent,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -90,6 +90,18 @@ interface HomeAction {
   currency?: string;
 }
 
+/** The viewer's live Season standing for the next game's Event (Issue #2382). */
+interface HomeStake {
+  eventId: string;
+  eventTitle: string;
+  rp: number;
+  tierName: string | null;
+  nextTierName: string | null;
+  toNextRp: number | null;
+  pct: number;
+  crewPlace: number | null;
+}
+
 interface HomeData {
   upNext: UpNextGame[];
   discover: DiscoverGame[];
@@ -99,6 +111,8 @@ interface HomeData {
   /** Pending invitations addressed to the viewer, and direct-add acknowledgements. */
   invitations?: HomeInvitation[];
   rosterAdds?: HomeRosterAdd[];
+  /** Optional Season stake — null when there is no active Season standing to show. */
+  stake?: HomeStake | null;
 }
 
 interface DashboardData {
@@ -177,6 +191,56 @@ export function FeaturedGameCard({ game, locale, t }: { game: UpNextGame; locale
         <Button variant="contained" href={`/events/${game.id}`} sx={{ alignSelf: { sm: "flex-start" }, minHeight: 48 }}>
           {t("openGame")}
         </Button>
+      </Stack>
+    </Paper>
+  );
+}
+
+/** Issue #2382: the viewer's Season stake, shown above Up next so opening the
+ *  app already feels like a competition. Hidden entirely when there is none. */
+export function StakeCard({ stake, t }: { stake: HomeStake; t: TFunction }) {
+  return (
+    <Paper
+      component="a"
+      href={`/events/${stake.eventId}`}
+      data-testid="home-stake-card"
+      elevation={0}
+      sx={(theme) => ({
+        borderRadius: `${matchDay.radius}px`, p: `${matchDay.inset}px`,
+        bgcolor: matchDay.colors[theme.palette.mode].container,
+        color: matchDay.colors[theme.palette.mode].onContainer,
+        textDecoration: "none",
+      })}
+    >
+      <Stack spacing={1}>
+        <Typography variant="subtitle2" fontWeight={700}>
+          {t("homeStakeTitle")}
+        </Typography>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+          <Typography variant="h6" fontWeight={800} component="span" data-testid="home-stake-rp">
+            {t("homeStakeRp", { rp: stake.rp })}
+          </Typography>
+          {stake.tierName && (
+            <Chip size="small" label={t("homeStakeTier", { tier: stake.tierName })} data-testid="home-stake-tier" />
+          )}
+          {stake.crewPlace !== null && (
+            <Chip size="small" variant="outlined" label={t("homeStakeCrew", { place: stake.crewPlace })} data-testid="home-stake-crew" />
+          )}
+        </Stack>
+        <Box
+          role="progressbar"
+          aria-label={t("homeStakeTitle")}
+          aria-valuenow={stake.pct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <LinearProgress variant="determinate" value={stake.pct} sx={{ height: 8, borderRadius: 4 }} />
+        </Box>
+        {stake.toNextRp !== null && stake.nextTierName && (
+          <Typography variant="body2" fontWeight={700} data-testid="home-stake-to-next">
+            {t("homeStakeToNext", { n: stake.toNextRp, tier: stake.nextTierName })}
+          </Typography>
+        )}
       </Stack>
     </Paper>
   );
@@ -481,6 +545,7 @@ export default function HomePage() {
   const actions = home?.actions ?? [];
   const invitations = home?.invitations ?? [];
   const rosterAdds = home?.rosterAdds ?? [];
+  const stake = home?.stake ?? null;
   const allArchived = [...(games?.archivedOwned ?? []), ...(games?.archivedAdmin ?? [])];
   const hasActive = !!games && (games.owned.length > 0 || games.admin.length > 0 || games.followed.length > 0);
   const groupItems = (() => {
@@ -529,7 +594,7 @@ export default function HomePage() {
     : undefined;
   const playerHomeEnabled = flags.playerHome || flags.multiGroupJourney;
   const nothingToShow = !homeLoading && !playerHomeEnabled && upNext.length === 0 && discover.length === 0
-    && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0;
+    && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0 && !stake;
 
   return (
     <ThemeModeProvider>
@@ -642,6 +707,9 @@ export default function HomePage() {
               </Paper>
             ) : (
               <>
+                {/* Issue #2382: the viewer's Season stake, above Up next / groups */}
+                {stake && <StakeCard stake={stake} t={t} />}
+
                 {/* Up next — replaced by the player groups shelf when playerHome is on */}
                 {!playerHomeEnabled && (
                   <Box>

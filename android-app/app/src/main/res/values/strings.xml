@@ -9,6 +9,11 @@
     <string name="my_games">My Games</string>
     <string name="home">Home</string>
     <string name="up_next">Up next</string>
+    <string name="home_stake_title">Your standing</string>
+    <string name="home_stake_rp">%1$d RP</string>
+    <string name="home_stake_tier">Tier %1$s</string>
+    <string name="home_stake_crew">Crew #%1$d</string>
+    <string name="home_stake_to_next">%1$d RP from %2$s</string>
     <string name="discover">Discover</string>
     <string name="browse_all_public_games">Browse all public games</string>
     <string name="no_upcoming_games">No upcoming games yet.</string>

@@ -5,6 +5,7 @@ import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.EventSummary
 import dev.convocados.data.api.HomeAction
 import dev.convocados.data.api.HomeResponse
+import dev.convocados.data.api.HomeStake
 import dev.convocados.data.api.ProfileEvent
 import dev.convocados.data.api.UpNextGame
 import dev.convocados.data.api.UserProfile
@@ -143,6 +144,41 @@ class GamesViewModelTest {
         advanceUntilIdle()
 
         assertEquals("pay_share", viewModel.home.value?.actions?.first()?.type)
+    }
+
+    @Test
+    fun `home exposes the Season stake from the feed`() = runTest {
+        coEvery { repository.getEventsByType(any()) } returns flowOf(emptyList())
+        coEvery { api.fetchHome() } returns HomeResponse(
+            stake = HomeStake(
+                eventId = "ev-1",
+                eventTitle = "Sunday Football",
+                rp = 12,
+                tierName = "Gold",
+                nextTierName = "Platinum",
+                toNextRp = 3,
+                pct = 60,
+                crewPlace = 2,
+            ),
+        )
+
+        val viewModel = GamesViewModel(repository, api, tokenStore, settingsStore)
+        advanceUntilIdle()
+
+        assertEquals(12, viewModel.home.value?.stake?.rp)
+        assertEquals("Gold", viewModel.home.value?.stake?.tierName)
+        assertEquals(2, viewModel.home.value?.stake?.crewPlace)
+    }
+
+    @Test
+    fun `home keeps a null stake when the feed has no active Season standing`() = runTest {
+        coEvery { repository.getEventsByType(any()) } returns flowOf(emptyList())
+        coEvery { api.fetchHome() } returns HomeResponse(upNext = emptyList())
+
+        val viewModel = GamesViewModel(repository, api, tokenStore, settingsStore)
+        advanceUntilIdle()
+
+        assertEquals(null, viewModel.home.value?.stake)
     }
 
         @Test

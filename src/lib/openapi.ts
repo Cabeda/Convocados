@@ -2090,9 +2090,9 @@ export const openApiSpec = {
     },
     "/api/me/home": {
       get: {
-        summary: "Signed-in Home feed: next games (Up next) + a glimpse of joinable public games (Discover)",
+        summary: "Signed-in Home feed: next games (Up next), a glimpse of joinable public games (Discover), and the viewer's optional Season stake (RP/Tier, Crew Place, RP to next Tier)",
         tags: ["Users"],
-        responses: { "200": { description: "Up next + Discover" }, "401": { description: "Unauthorized" } },
+        responses: { "200": { description: "Up next + Discover + optional stake" }, "401": { description: "Unauthorized" } },
       },
     },
     "/api/me/lab-features": {
