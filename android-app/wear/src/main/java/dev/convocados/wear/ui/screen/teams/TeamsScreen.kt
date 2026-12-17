@@ -125,6 +125,23 @@ fun TeamsScreen(
                             }
                         }
 
+                        // One short, round-safe line under the heading: each
+                        // side's win chance from the server-gated event payload,
+                        // the same line web and phone show.
+                        state.teamBalance?.takeIf { it.percent.size == 2 }?.let { balance ->
+                            item {
+                                val line = "${state.teamOneName.ifBlank { "Team 1" }} ${balance.percent[0]}% · " +
+                                    "${balance.percent[1]}% ${state.teamTwoName.ifBlank { "Team 2" }}"
+                                Text(
+                                    text = if (balance.balanced) "$line · Balanced" else line,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                )
+                            }
+                        }
+
                         if (state.swapMode) {
                             item {
                                 Text(
