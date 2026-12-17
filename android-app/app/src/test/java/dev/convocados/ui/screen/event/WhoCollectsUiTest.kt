@@ -151,7 +151,7 @@ class WhoCollectsUiTest {
         composeRule.onAllNodesWithTag("collect-choose-dialog").assertCountEquals(0)
     }
 
-    @Test fun `a refusal stays in the dialog; Cancel forgets the pick and the error`() {
+    @Test fun `a refusal stays in the dialog and Cancel forgets the pick and the error`() {
         show(line(canChoose = true), failed = true, candidates = listOf(PayerCandidate("ep2", "Bruno")))
         composeRule.onNodeWithTag("collect-choose").performClick()
         composeRule.onNodeWithTag("collect-choose-error").assertIsDisplayed()

@@ -124,6 +124,9 @@ fun WhoCollectsView(
     var takeOver by rememberSaveable { mutableStateOf(false) }
     var chooseOpen by rememberSaveable { mutableStateOf(false) }
     var chosenId by rememberSaveable { mutableStateOf("") }
+    // The count is sticky (the ViewModel survives rotation), so remember which generation the picker
+    // was opened at: restoring an open picker must not be mistaken for a new assignment.
+    var generationAtOpen by rememberSaveable { mutableStateOf(assignGeneration) }
     val collector = line.collector
     val label = stringResource(R.string.story_collect_label)
     val base = when {
@@ -135,8 +138,10 @@ fun WhoCollectsView(
     val sentence = if (recapVisible) stringResource(R.string.story_collect_next_game, base) else base
 
     // A successful assignment closes the picker and forgets the pick (web PayerCard.assign does the same).
+    // Only a generation that advances past the one seen when the picker opened counts: a stale count
+    // re-tested on a recreated composition would silently discard a restored pick.
     LaunchedEffect(assignGeneration) {
-        if (assignGeneration > 0) { chooseOpen = false; chosenId = "" }
+        if (assignmentAdvancedSinceOpen(assignGeneration, generationAtOpen)) { chooseOpen = false; chosenId = "" }
     }
     val closeChoose = {
         chooseOpen = false
@@ -163,7 +168,7 @@ fun WhoCollectsView(
                 QuietAction(
                     stringResource(if (collector != null) R.string.story_collect_change else R.string.story_collect_choose),
                     true, "collect-choose",
-                    { chooseOpen = true },
+                    { generationAtOpen = assignGeneration; chooseOpen = true },
                     bold = true,
                 )
             }

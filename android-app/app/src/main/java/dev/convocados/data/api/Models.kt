@@ -826,14 +826,14 @@ data class SettlementActionRequest(val gameId: String, val eventPlayerId: String
 @Serializable
 data class SettlementBulkRequest(val gameId: String)
 
-/**
- * Who is collecting for the current Game and what the viewer may do about it
- * (ADR 0055). Mirrors `GET /api/events/{id}/payments/payer`.
- */
 /** One roster player an owner/admin may name as collector. Mirrors a `candidates[]` entry from `GET payments/payer`. */
 @Serializable
 data class PayerCandidate(val eventPlayerId: String, val name: String)
 
+/**
+ * Who is collecting for the current Game and what the viewer may do about it
+ * (ADR 0055). Mirrors `GET /api/events/{id}/payments/payer`.
+ */
 @Serializable
 data class PayerState(
     val gameId: String? = null,

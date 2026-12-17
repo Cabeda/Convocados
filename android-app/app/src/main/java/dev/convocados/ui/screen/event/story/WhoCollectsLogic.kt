@@ -47,3 +47,10 @@ fun whoCollectsLine(state: PayerState?): WhoCollectsLine {
 /** Where "Add payment details" goes: the server hands back a path on the site (`/users/{id}#payment-details`). */
 fun paymentDetailsUrl(serverUrl: String, path: String): String =
     if (path.startsWith("http://") || path.startsWith("https://")) path else serverUrl.trimEnd('/') + "/" + path.trimStart('/')
+
+/**
+ * Whether a successful assignment should close the picker. The generation is sticky (the ViewModel
+ * survives rotation), so compare it with the one observed when the picker opened rather than with zero.
+ */
+fun assignmentAdvancedSinceOpen(assignGeneration: Int, generationAtOpen: Int): Boolean =
+    assignGeneration > generationAtOpen
