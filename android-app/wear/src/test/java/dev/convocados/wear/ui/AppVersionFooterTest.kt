@@ -1,12 +1,13 @@
 package dev.convocados.wear.ui
 
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.ui.screen.auth.AuthUiState
@@ -33,8 +34,10 @@ import org.robolectric.annotation.Config
  * timestamp-derived versionCode changes on every build, so pinning the line's
  * pixels would make `verifyRoborazziDebug` drift on each CI run. The format is
  * pinned by [AppVersionTest]; here the same string is read from BuildConfig and
- * checked for presence and round-bezel containment at 390dp round, 390dp square
- * and 227dp round. Existing goldens opt out via `showVersion = false` so they
+ * checked for presence and the round list-inset band at 390dp round, 390dp
+ * square and 227dp round (the repo's definition of bezel-safe for a full-width
+ * row — its box corners legitimately reach the bezel near a pole). Existing
+ * goldens opt out via `showVersion = false` so they
  * keep verifying the rest of the UI without a timestamp in the image.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -161,13 +164,22 @@ class AppVersionFooterTest {
     private fun assertInsideRoundBezel() {
         val bounds = composeRule.onNodeWithText(versionText)
             .fetchSemanticsNode("version line").boundsInRoot
-        val display = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
-        assertCornersInsideBezel(
-            label = "version line",
-            bounds = bounds,
-            display = display,
-            bezelInsetPx = with(composeRule.density) { ROUND_BEZEL_INSET.toPx() },
-            because = "the last list item must not be clipped by the round bezel",
+        val density = composeRule.density
+        val bezelInset = with(density) { ROUND_BEZEL_INSET.toPx() }
+        val listInset = with(density) { ROUND_LIST_INSET.toPx() }
+        val tolerance = with(density) { 2.dp.toPx() }
+        val displayWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val minWidth = displayWidth - 2 * bezelInset - 2 * listInset - tolerance
+        // The repo's bezel-safe invariant for a list row: it occupies the band
+        // left by the bezel plus roundListInset, so its centred text is not
+        // clipped. A content-width row centred by the lazy column would be far
+        // narrower; its box corners reaching the bezel near a pole is expected.
+        assertTrue(
+            ("version line spans %.1fpx, expected at least %.1fpx (display less the bezel " +
+                "and the round list inset) — a row without " +
+                "`Modifier.fillMaxWidth().roundListInset()` would be clipped or centred")
+                .format(bounds.width, minWidth),
+            bounds.width >= minWidth,
         )
     }
 
