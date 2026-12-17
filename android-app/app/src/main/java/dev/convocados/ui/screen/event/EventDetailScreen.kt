@@ -171,6 +171,8 @@ import dev.convocados.ui.screen.event.story.without
 import dev.convocados.ui.screen.event.story.nextGamePhaseOf
 import dev.convocados.ui.screen.event.story.reorderedIds
 import dev.convocados.ui.screen.event.story.rosterOpen
+import dev.convocados.ui.screen.event.story.shouldCloseManageSheet
+import dev.convocados.ui.screen.event.story.showErrorAsSnackbar
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
 import dev.convocados.util.buildRankExplainerUrl
@@ -839,6 +841,11 @@ class EventDetailViewModel @Inject constructor(
 
     fun dismissError() {
         _state.value = _state.value.copy(error = null)
+    }
+
+    /** A sheet mutation whose API call reports failure through a callback (a refused reset) joins the shared error seam. */
+    fun reportError(message: String) {
+        _state.value = _state.value.copy(error = message)
     }
 
     fun dismissRosterAddError() {
@@ -1557,6 +1564,9 @@ fun EventDetailScreen(
     var resendTarget by remember { mutableStateOf<RosterPlayer?>(null) }
     var retractTarget by remember { mutableStateOf<RosterPlayer?>(null) }
     var declinedOpen by remember { mutableStateOf(false) }
+    // Hoisted to screen level so the error snackbar below can yield while the manage sheet is open: the sheet shows
+    // mutation failures inline, and a snackbar behind a modal would be invisible (same hole as the removal Undo).
+    var manageOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Same rule as the snackbars below: a resource read has to happen at
     // composition time or it stops tracking a Configuration change. It lands in
@@ -1636,11 +1646,13 @@ fun EventDetailScreen(
         snackbarHostState.showSnackbar(message = rosterAddErrorMessage, duration = SnackbarDuration.Short)
         viewModel.dismissRosterAddError()
     }
-    LaunchedEffect(state.error) {
+    LaunchedEffect(state.error, manageOpen) {
         val err = state.error ?: return@LaunchedEffect
         // Only surface transient mutation errors here; the empty/not-found and
-        // locked screens render state.error as inline text instead.
-        if (state.event != null) {
+        // locked screens render state.error as inline text instead. A change made
+        // in the manage sheet shows its error in the sheet; keep the error in
+        // state until the sheet closes, then resume the snackbar if not dismissed.
+        if (showErrorAsSnackbar(err, manageOpen, state.event != null)) {
             snackbarHostState.showSnackbar(message = err, duration = SnackbarDuration.Short)
             viewModel.dismissError()
         }
@@ -1780,6 +1792,12 @@ fun EventDetailScreen(
                 val nowMs = rememberNextGameClock(startMs, endMs)
                 val gamePhase = nextGamePhaseOf(ev, nowMs)
                 val rosterOpen = gamePhase.rosterOpen()
+                // The sheet is rendered under `manageOpen && rosterOpen`, so when the clock closes the roster it is
+                // disposed without onDismiss. Clear the request here, or manageOpen stays true with no sheet to show
+                // the error inline while the page snackbar keeps standing down — the error is stranded unseen.
+                LaunchedEffect(rosterOpen) {
+                    if (shouldCloseManageSheet(manageOpen, rosterOpen)) manageOpen = false
+                }
                 val cancelled = gamePhase == NextGamePhase.Cancelled
                 val isOwnerless = ev.ownerId == null
                 // Owner, an event admin, or anyone signed in on an ownerless unlisted event — the web's rule. A
@@ -1789,7 +1807,6 @@ fun EventDetailScreen(
                 var recapVisible by remember { mutableStateOf(false) }
                 var leaveOpen by remember { mutableStateOf(false) }
                 var adding by remember { mutableStateOf(false) }
-                var manageOpen by remember { mutableStateOf(false) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
                 var claiming by remember { mutableStateOf(false) }
                 var playAgainBusy by remember { mutableStateOf(false) }
@@ -2305,13 +2322,17 @@ fun EventDetailScreen(
                         resetUndo = state.resetUndo != null,
                         onResetOrder = {
                             viewModel.resetPlayerOrder(eventId) { ok ->
-                                if (!ok) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.story_ng_manage_error), duration = SnackbarDuration.Short) }
+                                // The same seam as every other sheet mutation: a refused reset belongs in the sheet,
+                                // not in a snackbar the modal hides.
+                                if (!ok) viewModel.reportError(resources.getString(R.string.story_ng_manage_error))
                             }
                         },
                         onUndoReset = { viewModel.undoResetOrder(eventId) },
                         onMoveTo = { p, index -> viewModel.movePlayerTo(eventId, p.id, index) },
                         removedName = state.undoData?.name,
                         onUndoRemove = { viewModel.undoRemove(eventId) },
+                        error = state.error,
+                        onDismissError = { viewModel.dismissError() },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -2914,7 +2935,7 @@ private fun ConnectivityManager.hasValidatedNetwork(): Boolean =
             IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
         dragHandle?.invoke()
-        if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+        if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp).testTag("player-remove-${player.id}")) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }
 }, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp).alpha(if (dimmed) 0.4f else 1f)) }
 

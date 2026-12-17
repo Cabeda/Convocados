@@ -25,6 +25,8 @@ import dev.convocados.ui.screen.event.story.repeatLabelOf
 import dev.convocados.ui.screen.event.story.rsvpView
 import dev.convocados.ui.screen.event.story.sentenceCase
 import dev.convocados.ui.screen.event.story.reorderedIds
+import dev.convocados.ui.screen.event.story.shouldCloseManageSheet
+import dev.convocados.ui.screen.event.story.showErrorAsSnackbar
 import dev.convocados.ui.screen.event.story.splitRoster
 import dev.convocados.ui.screen.event.story.waitingCounts
 import java.time.Instant
@@ -244,6 +246,24 @@ class NextGameLogicTest {
         assertEquals(ids, reorderedIds(ids, -1, 2))
         assertEquals(ids, reorderedIds(ids, 0, 3))
         assertEquals(emptyList<String>(), reorderedIds(emptyList(), 0, 0))
+    }
+
+    @Test fun `a sheet error waits for the sheet to close before the page snackbar shows it`() {
+        assertTrue(showErrorAsSnackbar("failed", manageSheetOpen = false, hasEvent = true))
+        assertFalse(showErrorAsSnackbar("failed", manageSheetOpen = true, hasEvent = true))
+        assertFalse(showErrorAsSnackbar(null, manageSheetOpen = false, hasEvent = true))
+        // The empty/not-found page renders its own error: no transient snackbar there.
+        assertFalse(showErrorAsSnackbar("failed", manageSheetOpen = false, hasEvent = false))
+    }
+
+    @Test fun `the clock closing the roster frees a stranded sheet error for the page snackbar`() {
+        // The sheet renders under manageOpen && rosterOpen; when the clock closes the roster the sheet is disposed
+        // without onDismiss, so the open request must be cleared or the error is shown neither inline nor as a snackbar.
+        assertTrue(shouldCloseManageSheet(manageOpen = true, rosterOpen = false))
+        assertFalse(shouldCloseManageSheet(manageOpen = true, rosterOpen = true))
+        assertFalse(shouldCloseManageSheet(manageOpen = false, rosterOpen = false))
+        // Once cleared, the same error falls back to the page snackbar instead of being stranded.
+        assertTrue(showErrorAsSnackbar("failed", manageSheetOpen = false, hasEvent = true))
     }
 
     // ── status line and date parts ─────────────────────────────────────
