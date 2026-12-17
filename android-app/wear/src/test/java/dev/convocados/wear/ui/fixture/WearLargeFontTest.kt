@@ -3,6 +3,7 @@ package dev.convocados.wear.ui.fixture
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -11,7 +12,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performCustomAccessibilityAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
@@ -438,13 +438,20 @@ class WearLargeFontTest {
         val labels = expected.map { it.first }
         val anchor = composeRule.onNode(
             SemanticsMatcher("TalkBack anchor with ${labels.joinToString()}") { node ->
-                node.config.getOrNull(SemanticsProperties.CustomAccessibilityActions)
+                node.config.getOrNull(SemanticsActions.CustomActions)
                     ?.map { it.label }
                     ?.containsAll(labels) == true
             },
         )
+        val actions = anchor.fetchSemanticsNode().config
+            .getOrNull(SemanticsActions.CustomActions)
+            .orEmpty()
         for ((label, call) in expected) {
-            anchor.performCustomAccessibilityAction(label)
+            val action = actions.firstOrNull { it.label == label }
+                ?: throw AssertionError(
+                    "custom action \"$label\" not found on anchor (found ${actions.map { it.label }})",
+                )
+            assertTrue("custom action \"$label\" returned false", action.action())
             assertTrue(
                 "custom action \"$label\" did not call $call (calls=$calls)",
                 call in calls,

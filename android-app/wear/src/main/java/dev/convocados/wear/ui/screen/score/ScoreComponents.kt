@@ -8,7 +8,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -40,6 +39,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -170,18 +170,16 @@ internal fun Modifier.gameActionSemantics(
     label: String,
     actions: List<CustomAccessibilityAction>,
 ): Modifier {
-    val interactionSource = remember { MutableInteractionSource() }
-    return this
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            role = Role.Button,
-            onClick = {},
-        )
-        .semantics(mergeDescendants = false) {
-            contentDescription = label
-            customActions = actions
-        }
+    // Modifier.clickable sets mergeDescendants=true, and Compose OR-collates that
+    // flag across peers — a later semantics(mergeDescendants=false) cannot undo
+    // it. Declaring onClick/role here keeps the node a focusable TalkBack stop
+    // without swallowing the score tiles and clock into one merged node.
+    return this.semantics(mergeDescendants = false) {
+        contentDescription = label
+        role = Role.Button
+        onClick { true }
+        customActions = actions
+    }
 }
 
 /**
