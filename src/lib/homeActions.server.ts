@@ -134,6 +134,15 @@ export async function computeHomeActions(
   const latestByEvent = await latestPlayedOccurrenceByEvent(
     [...new Set([...settleCandidates, ...voteCandidates].map((e) => e.id))],
   );
+  // The candidate query admits an event through either ledger, so its selected
+  // occurrence can still predate the window — e.g. a recent Game with no
+  // history row (games arm) whose only occurrence is a stale history. Both
+  // post-game cards are window-bound; a card whose deadline is already past
+  // would sort ahead of current, actionable ones. Re-apply the floor to the
+  // selected occurrence once so both loops and the batched vote reads agree.
+  for (const [eventId, occurrence] of latestByEvent) {
+    if (occurrence.dateTime.getTime() < postGameSince.getTime()) latestByEvent.delete(eventId);
+  }
 
   const actions: HomeAction[] = [];
 

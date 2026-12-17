@@ -429,6 +429,59 @@ describe("computeHomeActions", () => {
     expect(await computeHomeActions(user.id).then((a) => a.some((x) => x.type === "settle_score"))).toBe(false);
   });
 
+  it("does not return settle_score from a stale history when a recent Game has no history row", async () => {
+    const user = await seedUser("u-stale-window-settle", "Alice");
+    const event = await seedEvent({ ownerId: user.id, dateTime: new Date(Date.now() - 10 * DAY) });
+    // A recent played Game with no history row admits the event through the
+    // `games` arm of playedInWindow, but it is not an occurrence on its own.
+    await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() - DAY), status: "played" },
+    });
+    // The only occurrence is the 10-day-old, unscored history — outside the
+    // 7-day post-game window. Its deadline would already be in the past.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 10 * DAY),
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: null,
+        scoreTwo: null,
+      },
+    });
+
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
+  it("does not return vote_mvp from a stale history when a recent Game has no history row", async () => {
+    const user = await seedUser("u-stale-window-vote", "Real Rita");
+    const event = await seedEvent({ dateTime: new Date(Date.now() - 10 * DAY), mvpEnabled: true });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Real Rita", userId: user.id } });
+    // Recent played Game, no history row — admits the event via the games arm.
+    await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() - DAY), status: "played" },
+    });
+    // The only occurrence is 10 days old; on the snapshot bridge Rita is the
+    // eligible player, but the post-game window has long since closed.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 10 * DAY),
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: 2,
+        scoreTwo: 1,
+        teamsSnapshot: JSON.stringify([
+          { team: "Reds", players: [{ name: "Real Rita", order: 0 }] },
+        ]),
+      },
+    });
+
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
   it("does not resurface vote_mvp for a vote stored on a sibling history", async () => {
     const user = await seedUser("u-sibling", "Real Rita");
     const event = await seedEvent({ dateTime: new Date(Date.now() - 2 * HOUR), mvpEnabled: true });
