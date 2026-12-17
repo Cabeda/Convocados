@@ -59,3 +59,49 @@ it("refuses set sports, a game that is not in progress, and a missing current ga
   await prisma.event.update({ where: { id: "e1" }, data: { currentGameId: null } }); expect((await POST(ctx({ side: "one", delta: 1 }))).status).toBe(409);
   await prisma.event.deleteMany(); expect((await POST(ctx({ side: "one", delta: 1 }))).status).toBe(404);
 });
+it("stores a whole set list and derives the scalar only once every set is won, including tiebreaks", async () => {
+  await seed("tennis");
+  const inProgress = [{ teamOne: 6, teamTwo: 4 }, { teamOne: 3, teamTwo: 2 }];
+  expect(await (await POST(ctx({ scoreSets: inProgress }))).json()).toEqual({ scoreOne: null, scoreTwo: null, scoreSets: inProgress });
+  const complete = [{ teamOne: 6, teamTwo: 4 }, { teamOne: 6, teamTwo: 3 }];
+  expect(await (await POST(ctx({ scoreSets: complete }))).json()).toEqual({ scoreOne: 2, scoreTwo: 0, scoreSets: complete });
+  const tiebreak = [{ teamOne: 6, teamTwo: 6, tiebreakTeamOne: 7, tiebreakTeamTwo: 5 }, { teamOne: 0, teamTwo: 6 }];
+  expect(await (await POST(ctx({ scoreSets: tiebreak }))).json()).toEqual({ scoreOne: 1, scoreTwo: 1, scoreSets: tiebreak });
+  expect(JSON.parse((await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } })).scoreSets!)).toEqual(tiebreak);
+  asUser(null);
+  expect(await (await GET(getCtx)).json()).toEqual({ scoreOne: 1, scoreTwo: 1, scoreSets: tiebreak });
+});
+it("rejects invalid set payloads and a set list on a standard sport", async () => {
+  await seed("tennis");
+  for (const scoreSets of ["not-an-array", [{ teamOne: -1, teamTwo: 4 }], Array.from({ length: 6 }, () => ({ teamOne: 1, teamTwo: 0 })), [{ teamOne: 6, teamTwo: 6, tiebreakTeamOne: 7 }], [{ teamOne: 3, teamTwo: 2, pointTeamOne: 2, pointTeamTwo: 3 }]]) {
+    expect((await POST(ctx({ scoreSets }))).status).toBe(400);
+  }
+  expect((await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } })).scoreSets).toBeNull();
+  await prisma.event.update({ where: { id: "e1" }, data: { sport: "football-5v5" } });
+  expect((await POST(ctx({ scoreSets: [{ teamOne: 6, teamTwo: 4 }] }))).status).toBe(400);
+});
+it("applies the owner/admin/player gate and the in-progress gate to set writes", async () => {
+  await seed("tennis");
+  const sets = [{ teamOne: 1, teamTwo: 0 }];
+  mockGetSession.mockResolvedValueOnce(null);
+  expect((await POST(ctx({ scoreSets: sets }))).status).toBe(401);
+  asUser("x"); expect((await POST(ctx({ scoreSets: sets }))).status).toBe(403);
+  await prisma.user.create({ data: { id: "player-1", name: "Player", email: "p@test.com", emailVerified: true } });
+  await prisma.player.create({ data: { eventId: "e1", name: "Player", userId: "player-1" } });
+  asUser("player-1"); expect((await POST(ctx({ scoreSets: sets }))).status).toBe(200);
+  await prisma.game.updateMany({ data: { status: "cancelled" } });
+  expect((await POST(ctx({ scoreSets: sets }))).status).toBe(409);
+  await prisma.game.updateMany({ data: { status: "played" } });
+  expect((await POST(ctx({ scoreSets: sets }))).status).toBe(409);
+  await prisma.event.update({ where: { id: "e1" }, data: { currentGameId: null } });
+  expect((await POST(ctx({ scoreSets: sets }))).status).toBe(409);
+  await prisma.event.deleteMany();
+  expect((await POST(ctx({ scoreSets: sets }))).status).toBe(404);
+});
+it("clears a set score and its derived scalar with scoreSets: null", async () => {
+  await seed("tennis");
+  await POST(ctx({ scoreSets: [{ teamOne: 6, teamTwo: 4 }] }));
+  expect(await (await POST(ctx({ scoreSets: null }))).json()).toEqual({ scoreOne: null, scoreTwo: null, scoreSets: null });
+  const game = await prisma.game.findFirstOrThrow({ where: { eventId: "e1" } });
+  expect([game.scoreOne, game.scoreTwo, game.scoreSets]).toEqual([null, null, null]);
+});

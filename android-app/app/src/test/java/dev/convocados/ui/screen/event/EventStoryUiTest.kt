@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.SetScore
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
@@ -25,6 +26,7 @@ import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.NextGameUi
@@ -307,5 +309,32 @@ class EventStoryUiTest {
         themed { LiveScore("Foxes", "Lions", 0, 0, canScore = false, onIncrement = {}, onCorrect = { _, _ -> }) }
         composeRule.onNodeWithTag("live-score-one").assertIsDisplayed()
         composeRule.onNodeWithTag("live-score-add-one").assertDoesNotExist()
+    }
+
+    @Test fun `a non-scorer sees set scores but no set controls`() {
+        themed { LiveSetsScore(listOf(SetScore(6, 4)), canScore = false, onChange = {}) }
+        composeRule.onNodeWithTag("live-set-0-one").assertIsDisplayed()
+        composeRule.onNodeWithTag("live-set-0-one-inc").assertDoesNotExist()
+        composeRule.onNodeWithTag("live-set-add").assertDoesNotExist()
+    }
+
+    @Test fun `a scorer steps a set, clamps at zero, toggles a tiebreak and adds a set`() {
+        var sets by mutableStateOf(listOf(SetScore(0, 0)))
+        themed { LiveSetsScore(sets, canScore = true, onChange = { sets = it }) }
+        composeRule.onNodeWithTag("live-set-0-one-inc").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, sets.single().teamOne)
+        composeRule.onNodeWithTag("live-set-0-one-dec").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, sets.single().teamOne)
+        composeRule.onNodeWithTag("live-set-0-tiebreak").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, sets.single().tiebreakTeamOne)
+        composeRule.onNodeWithTag("live-set-0-tb-two-inc").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, sets.single().tiebreakTeamTwo)
+        composeRule.onNodeWithTag("live-set-add").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, sets.size)
     }
 }

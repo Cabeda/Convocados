@@ -3,11 +3,15 @@ import { prisma } from "../../../../lib/db.server";
 import { getSession, checkOwnership } from "../../../../lib/auth.helpers.server";
 import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
-import { getScoringType } from "../../../../lib/scoring";
+import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScoreSets, validateScoreSets, type SetScore } from "../../../../lib/scoring";
 type Side = "one" | "two";
 const fail = (status: number, error: string) => Response.json({ error }, { status });
-/** The live Game an authorized scorer may edit, or the response explaining why not. */
-async function liveGame(params: { id?: string }, request: Request) {
+/**
+ * The live Game an authorized scorer may edit, or the response explaining why not.
+ * Set-scored sports take a whole set list; scalar taps belong to the other sports.
+ * The gate is the one #1480 chose: owner, admin, or a player of this event.
+ */
+async function liveGame(params: { id?: string }, request: Request, kind: "sets" | "scalar") {
   const event = await prisma.event.findUnique({ where: { id: params.id }, select: { id: true, ownerId: true, currentGameId: true, sport: true } });
   if (!event) return fail(404, "Not found.");
   const session = await getSession(request);
@@ -15,9 +19,11 @@ async function liveGame(params: { id?: string }, request: Request) {
   const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, session, event.id);
   const isPlayer = await prisma.player.findFirst({ where: { eventId: event.id, userId: session.user.id, archivedAt: null } });
   if (!isOwner && !isAdmin && !isPlayer) return fail(403, "Only the event owner, an admin, or a player may score.");
-  if (getScoringType(event.sport) === "tennis") return fail(400, "Set-scored sports are not supported here.");
+  const isSetsSport = getScoringType(event.sport) === "tennis";
+  if (kind === "sets" && !isSetsSport) return fail(400, "scoreSets are only supported for tennis and padel events.");
+  if (kind === "scalar" && isSetsSport) return fail(400, "Set-scored sports are not supported here.");
   if (!event.currentGameId) return fail(409, "No game in progress.");
-  const game = await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true, scoreOne: true, scoreTwo: true } });
+  const game = await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true, scoreOne: true, scoreTwo: true, scoreSets: true } });
   if (!game || game.status === "cancelled" || game.status === "played") return fail(409, "This game is not in progress.");
   return { game };
 }
@@ -27,21 +33,45 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!event) return fail(404, "Not found.");
   const access = await resolveEventReadAccess(request, event, await getSession(request));
   if (!access.granted) return fail(403, "This event is password protected.");
-  const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true } }) : null;
-  return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null });
+  const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } }) : null;
+  const scoreSets = parseScoreSets(game?.scoreSets);
+  return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null, ...(scoreSets ? { scoreSets } : {}) });
 };
-/** POST `{ side, delta }` increments atomically; `{ side, score }` writes a typed correction. */
+/** POST `{ side, delta }` or `{ side, score }` for one number; `{ scoreSets }` for the whole set list of a tennis/padel game. */
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write"); if (limited) return limited;
-  const resolved = await liveGame(params, request); if (resolved instanceof Response) return resolved;
-  const { game } = resolved;
-  let body: { side?: Side; delta?: unknown; score?: unknown };
+  let body: { side?: Side; delta?: unknown; score?: unknown; scoreSets?: unknown } | undefined;
+  let invalidBody = false;
   try {
     body = await request.json();
   } catch {
-    return fail(400, "Invalid JSON body.");
+    invalidBody = true;
+  }
+  const setsProvided = !!body && Object.prototype.hasOwnProperty.call(body, "scoreSets");
+  const resolved = await liveGame(params, request, setsProvided ? "sets" : "scalar");
+  if (resolved instanceof Response) return resolved;
+  if (invalidBody) return fail(400, "Invalid JSON body.");
+  const { game } = resolved;
+  if (setsProvided) {
+    if (body!.scoreSets === null) {
+      await prisma.game.update({ where: { id: game.id }, data: { scoreSets: null, scoreOne: null, scoreTwo: null } });
+      return Response.json({ scoreOne: null, scoreTwo: null, scoreSets: null });
+    }
+    const errors = validateScoreSets(body!.scoreSets);
+    if (errors.length > 0) return fail(400, errors[0]);
+    const sets = body!.scoreSets as SetScore[];
+    // The scalar scoreboard claims a result only once every set is won — the
+    // same completion rule the watch uses, so the two surfaces cannot disagree.
+    const final = hasCompletedMatch(sets) ? matchScoreFromSets(sets) : null;
+    const updated = await prisma.game.update({
+      where: { id: game.id },
+      data: { scoreSets: JSON.stringify(sets), scoreOne: final?.teamOne ?? null, scoreTwo: final?.teamTwo ?? null },
+      select: { scoreOne: true, scoreTwo: true, scoreSets: true },
+    });
+    return Response.json({ scoreOne: updated.scoreOne, scoreTwo: updated.scoreTwo, scoreSets: parseScoreSets(updated.scoreSets) });
   }
   const side = body?.side; if (side !== "one" && side !== "two") return fail(400, "side must be \"one\" or \"two\".");
+  if (!body) return fail(400, "Invalid JSON body.");
   let updated: { scoreOne: number | null; scoreTwo: number | null };
   if (body.score !== undefined) {
     const score = Number(body.score);

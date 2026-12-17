@@ -1,3 +1,4 @@
+import type { SetScore } from "~/lib/scoring";
 import type { PostGameStatus } from "./story/postGameStatus";
 
 export interface Player {
@@ -72,6 +73,8 @@ export interface EventData {
   /** The current Game's live score (null until somebody scores). */
   gameScoreOne?: number | null;
   gameScoreTwo?: number | null;
+  /** Set-by-set live score for tennis/padel; null until somebody enters a set. */
+  gameScoreSets?: SetScore[] | null;
   /** Post-game wrap-up status delivered with the initial payload so the
    *  banner visibility is decided on load, not after a client fetch. */
   postGameStatus?: PostGameStatus | null;

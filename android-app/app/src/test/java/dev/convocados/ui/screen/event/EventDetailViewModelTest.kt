@@ -1889,4 +1889,33 @@ class EventDetailViewModelTest {
         }
     }
 
+    @Test
+    fun `a live set tap shows at once, takes the saved list, and reverts when the write fails`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returns LiveScore(null, null, emptyList())
+        val saved = listOf(SetScore(6, 4))
+        coEvery { api.updateLiveScoreSets(eventId, saved) } returns LiveScore(1, 0, saved)
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            expectMostRecentItem()
+            viewModel.saveLiveScoreSets(eventId, saved)
+            assertEquals(LiveScore(1, 0, saved), viewModel.state.value.liveScore)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0, saved), expectMostRecentItem().liveScore)
+            coVerify { api.updateLiveScoreSets(eventId, saved) }
+            val failed = listOf(SetScore(1, 0))
+            coEvery { api.updateLiveScoreSets(eventId, failed) } throws RuntimeException("offline")
+            viewModel.saveLiveScoreSets(eventId, failed)
+            assertEquals(LiveScore(null, null, failed), viewModel.state.value.liveScore)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0, saved), expectMostRecentItem().liveScore)
+            assertNotNull(viewModel.state.value.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
 }

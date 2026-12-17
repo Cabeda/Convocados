@@ -149,6 +149,7 @@ import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGameUi
 import dev.convocados.ui.screen.event.story.isSetsScoringSport
@@ -1171,6 +1172,23 @@ class EventDetailViewModel @Inject constructor(
     fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
     fun correctLiveScore(eventId: String, side: String, score: Int) = pushLiveScore { api.correctLiveScore(eventId, side, score) }
 
+    /** A set tap shows at once and reverts if the write fails, so the board never claims an unsaved set. */
+    fun saveLiveScoreSets(eventId: String, sets: List<SetScore>) {
+        val previous = _state.value.liveScore
+        val final = if (hasCompletedMatch(sets)) matchScoreFromSets(sets) else null
+        _state.value = _state.value.copy(liveScore = LiveScore(final?.first, final?.second, sets))
+        viewModelScope.launch {
+            runCatching { api.updateLiveScoreSets(eventId, sets.ifEmpty { null }) }
+                .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(
+                        liveScore = previous,
+                        error = parseApiErrorMessage(e) ?: "Failed to update score",
+                    )
+                }
+        }
+    }
+
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
             runCatching { call() }
@@ -1945,6 +1963,14 @@ fun EventDetailScreen(
                                             ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
                                             { viewModel.incrementLiveScore(eventId, it) },
                                             { side, score -> viewModel.correctLiveScore(eventId, side, score) },
+                                        )
+                                    }
+                                    if (gamePhase == NextGamePhase.Live && isSetsScoringSport(ev.sport)) {
+                                        val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
+                                        LiveSetsScore(
+                                            scoreSets = ds.liveScore?.scoreSets ?: emptyList(),
+                                            canScore = canScore,
+                                            onChange = { viewModel.saveLiveScoreSets(eventId, it) },
                                         )
                                     }
                                     WhoCollects(

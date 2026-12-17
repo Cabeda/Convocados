@@ -53,6 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
+import dev.convocados.data.api.SetScore
+import dev.convocados.data.api.SetStep
+import dev.convocados.data.api.stepSetScore
+import dev.convocados.data.api.toggleTiebreak
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.theme.style
@@ -441,4 +445,51 @@ fun LiveScore(
         confirmButton = { TextButton(onClick = { value.toIntOrNull()?.takeIf { it >= 0 }?.let { onCorrect(correcting!!, it); correcting = null } }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+@Composable
+private fun SetStepper(value: Int, tag: String, canScore: Boolean, onStep: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (canScore) TextButton(onClick = { onStep(-1) }, modifier = Modifier.testTag("$tag-dec")) { Text("−") }
+        Text(value.toString(), style = StoryNumeralRole.Md.style(), modifier = Modifier.testTag(tag))
+        if (canScore) TextButton(onClick = { onStep(1) }, modifier = Modifier.testTag("$tag-inc")) { Text("+") }
+    }
+}
+
+/**
+ * Set-by-set live score for tennis/padel, the phone twin of the web band. Each
+ * tap hands the whole list to the ViewModel, which writes the one live Game.
+ */
+@Composable
+fun LiveSetsScore(
+    scoreSets: List<SetScore>,
+    canScore: Boolean,
+    onChange: (List<SetScore>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth().padding(top = 12.dp).testTag("live-sets-score")) {
+        scoreSets.forEachIndexed { index, set ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("live-set-$index")) {
+                Text("${index + 1}", style = StoryTextRole.Label.style())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SetStepper(set.teamOne, "live-set-$index-one", canScore) { onChange(stepSetScore(scoreSets, index, SetStep.ONE, it)) }
+                    SetStepper(set.teamTwo, "live-set-$index-two", canScore) { onChange(stepSetScore(scoreSets, index, SetStep.TWO, it)) }
+                }
+                if (set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SetStepper(set.tiebreakTeamOne!!, "live-set-$index-tb-one", canScore) { onChange(stepSetScore(scoreSets, index, SetStep.TIEBREAK_ONE, it)) }
+                        SetStepper(set.tiebreakTeamTwo!!, "live-set-$index-tb-two", canScore) { onChange(stepSetScore(scoreSets, index, SetStep.TIEBREAK_TWO, it)) }
+                    }
+                }
+                if (canScore) TextButton(
+                    onClick = { onChange(toggleTiebreak(scoreSets, index)) },
+                    modifier = Modifier.testTag("live-set-$index-tiebreak"),
+                ) { Text(if (set.tiebreakTeamOne == null) "TB" else "× TB") }
+            }
+        }
+        if (canScore) TextButton(
+            onClick = { onChange(scoreSets + SetScore(0, 0)) },
+            modifier = Modifier.testTag("live-set-add"),
+        ) { Text(stringResource(R.string.add_button)) }
+    }
 }

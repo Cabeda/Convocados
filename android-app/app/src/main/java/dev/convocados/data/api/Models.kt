@@ -132,7 +132,12 @@ data class EventDetail(
 data class ActiveSeason(val id: String, val name: String)
 
 @Serializable
-data class LiveScore(val scoreOne: Int? = null, val scoreTwo: Int? = null)
+data class LiveScore(
+    val scoreOne: Int? = null,
+    val scoreTwo: Int? = null,
+    /** Set-by-set live score for tennis/padel; null for scalar sports and before the first set. */
+    val scoreSets: List<SetScore>? = null,
+)
 
 @Serializable
 data class RosterPlayer(
