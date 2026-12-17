@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import dev.convocados.R
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
@@ -69,11 +71,14 @@ fun EventHistoryScreen(
     onBack: () -> Unit,
     onHistoryClick: (String) -> Unit,
     viewModel: EventHistoryViewModel = hiltViewModel(),
+    rerankViewModel: PlayerRerankViewModel = hiltViewModel(),
 ) {
     val history by viewModel.history.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val hasMore by viewModel.hasMore.collectAsState()
-    LaunchedEffect(eventId) { viewModel.load(eventId) }
+    // The one eligibility answer; collecting it re-renders cards when the gate loads.
+    val rerankEligible by rerankViewModel.eligible.collectAsStateWithLifecycle()
+    LaunchedEffect(eventId) { viewModel.load(eventId); rerankViewModel.load(eventId) }
 
     val accent = MaterialTheme.colorScheme.primary
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
@@ -119,9 +124,25 @@ fun EventHistoryScreen(
                         h.eloUpdates?.takeIf { it.isNotEmpty() }?.let { updates ->
                             Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 updates.take(4).forEach { eu ->
-                                    Text("${eu.name} ${if (eu.delta > 0) "+" else ""}${eu.delta}",
-                                        color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                    val rerankGames = rerankEligible[eu.name.lowercase()]
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${eu.name} ${if (eu.delta > 0) "+" else ""}${eu.delta}",
+                                            color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                        if (rerankGames != null) {
+                                            IconButton(
+                                                onClick = { rerankViewModel.open(eu.name, rerankGames) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.RestartAlt,
+                                                    stringResource(if (rerankGames > 0) R.string.know_player_rerank_seed else R.string.know_player_reset_seed),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -132,5 +153,6 @@ fun EventHistoryScreen(
                 item { TextButton(onClick = { viewModel.loadMore(eventId) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.load_more)) } }
             }
         }
+        PlayerRerankHost(rerankViewModel)
     }
 }

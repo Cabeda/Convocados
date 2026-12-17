@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import dev.convocados.R
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.util.formatMoney
@@ -303,6 +305,7 @@ fun HistoryDetailScreen(
     historyId: String,
     onBack: () -> Unit,
     viewModel: HistoryDetailViewModel = hiltViewModel(),
+    rerankViewModel: PlayerRerankViewModel = hiltViewModel(),
 ) {
     val history by viewModel.history.collectAsState()
     val loading by viewModel.loading.collectAsState()
@@ -313,12 +316,13 @@ fun HistoryDetailScreen(
     val matchEvents by viewModel.matchEvents.collectAsState()
     val matchEventsLoaded by viewModel.matchEventsLoaded.collectAsState()
     val matchEventsSaving by viewModel.matchEventsSaving.collectAsState()
+    val rerankEligible by rerankViewModel.eligible.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var scoreOneText by remember { mutableStateOf("") }
     var scoreTwoText by remember { mutableStateOf("") }
     var scoreSets by remember { mutableStateOf<List<SetScore>>(emptyList()) }
 
-    LaunchedEffect(eventId, historyId) { viewModel.load(eventId, historyId) }
+    LaunchedEffect(eventId, historyId) { viewModel.load(eventId, historyId); rerankViewModel.load(eventId) }
     LaunchedEffect(history) {
         history?.let {
             scoreOneText = it.scoreOne?.toString() ?: ""
@@ -444,10 +448,22 @@ fun HistoryDetailScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.elo_changes), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                         updates.forEach { eu ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            val rerankGames = rerankEligible[eu.name.lowercase()]
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(eu.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text("${if (eu.delta > 0) "+" else ""}${eu.delta}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                                    color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else if (eu.delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${if (eu.delta > 0) "+" else ""}${eu.delta}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                        color = if (eu.delta > 0) MaterialTheme.colorScheme.primary else if (eu.delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                                    if (rerankGames != null) {
+                                        IconButton(onClick = { rerankViewModel.open(eu.name, rerankGames) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(
+                                                Icons.Default.RestartAlt,
+                                                stringResource(if (rerankGames > 0) R.string.know_player_rerank_seed else R.string.know_player_reset_seed),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -482,6 +498,7 @@ fun HistoryDetailScreen(
                 }
             }
         }
+        PlayerRerankHost(rerankViewModel)
     }
 }
 

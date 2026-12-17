@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import {
   Container, Paper, Typography, Box, Stack, Button, Chip, Alert,
-  Divider, List, ListItem, ListItemText, CircularProgress, Snackbar,
+  Divider, List, ListItem, ListItemText, CircularProgress, Snackbar, IconButton, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import { useT } from "~/lib/useT";
 import type { TranslationKey } from "~/lib/i18n";
 import { formatMoney, formatShortDate, toCents } from "~/lib/money";
@@ -14,6 +15,7 @@ import { ResponsiveLayout } from "./ResponsiveLayout";
 import { CostSection } from "./CostSection";
 import { PayerCard } from "./PayerCard";
 import { UnsettledGameCard } from "./payments/UnsettledGameCard";
+import { RerankDialogs, type RerankTarget } from "./RerankDialogs";
 
 const STATUS_LABEL: Record<string, TranslationKey> = {
   pending: "paymentsStatusPending",
@@ -33,6 +35,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
   const { data, loading, loadError, actionFailed, busyKeys, shareKey, anyBusy } = settlement;
   const [configGame, setConfigGame] = useState<SettlementGame | null>(null);
   const [undo, setUndo] = useState<Undoable | null>(null);
+  const [rerankTarget, setRerankTarget] = useState<RerankTarget | null>(null);
 
   // "Who collects?" on the event page lands here with ?collect=1: the question for the coming game opens once. The
   // settlement summary above never lists the coming game (it is for expenses already incurred), so the question is
@@ -48,6 +51,19 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
   }, [askCollect]);
 
   const isManager = data?.viewerRole === "owner" || data?.viewerRole === "admin";
+  // The server decides who may be re-ranked (manager-only, ≤3 PlayerRating games,
+  // never the viewer's own row). The page only renders the trigger where it says so.
+  const rerankControl = (p: { name: string; canRerank?: boolean; ratingGamesPlayed?: number | null }) => p.canRerank ? (
+    <Tooltip title={t("knowPlayerRerankAction", { name: p.name })}>
+      <IconButton
+        edge="end" size="small"
+        aria-label={t("knowPlayerRerankAction", { name: p.name })}
+        onClick={() => setRerankTarget({ name: p.name, gamesPlayed: p.ratingGamesPlayed ?? 0 })}
+      >
+        <RestartAltIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  ) : undefined;
   const owingPlayers = data?.people.filter((p) => p.isPlayer && p.owedAmount > 0) ?? [];
   const ownShares = (data?.games ?? []).flatMap((g) => g.rows
     .filter((r) => r.eventPlayerId === data?.viewerEventPlayerId && (r.status === "pending" || r.status === "sent"))
@@ -162,7 +178,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
           <Typography variant="h6">{t("paymentsToReceive")}</Typography>
           <List dense>
             {data.people.filter((p) => p.isPayer).map((p) => (
-              <ListItem key={`r-${p.name}`} divider>
+              <ListItem key={`r-${p.name}`} divider secondaryAction={rerankControl(p)}>
                 <ListItemText
                   primary={t("paymentsIsOwed", { name: p.name, amount: formatMoney(toCents(p.owedToAmount), data.currency) })}
                   secondary={p.lines.length > 0 ? `${t("paymentsUnsettledGames")} · ${p.lines.length}` : ""}
@@ -175,7 +191,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
           <Typography variant="h6">{t("paymentsToPay")}</Typography>
           <List dense>
             {data.people.filter((p) => !p.isPayer).map((p) => (
-              <ListItem key={`d-${p.name}`} divider>
+              <ListItem key={`d-${p.name}`} divider secondaryAction={rerankControl(p)}>
                 <ListItemText
                   primary={t("paymentsOwes", { name: p.name, amount: formatMoney(toCents(p.owedAmount), data.currency) })}
                 />
@@ -252,6 +268,7 @@ export default function PaymentsPage({ eventId }: { eventId: string }) {
           await settlement.refresh();
         }}
       />
+      <RerankDialogs eventId={eventId} target={rerankTarget} onClose={() => setRerankTarget(null)} />
         </Container>
       </ResponsiveLayout>
     </ThemeModeProvider>

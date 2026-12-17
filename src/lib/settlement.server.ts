@@ -28,6 +28,7 @@ import { enqueueNotification } from "./notificationQueue.server";
 import { isGameEnded } from "./gameStatus";
 import { fireWebhooks } from "./webhook.server";
 import { loadGameLineupNames } from "./gameRoster.server";
+import { RE_RERANK_MAX_GAMES } from "./playerSeeding";
 
 export { shareFor } from "./gameCost";
 
@@ -1210,6 +1211,9 @@ export interface SettlementPersonView {
   owedToAmount: number; // what others owe them (unpaid shares across games they paid)
   owedAmount: number; // their own unpaid shares
   lines: Array<{ gameId: string; dateTime: string; amount: number; status: string; role: "debtor" | "payer" }>;
+  /** Manager-only re-rank gate, from PlayerRating.gamesPlayed (the reset endpoint's own count), not attendance. */
+  ratingGamesPlayed: number | null;
+  canRerank: boolean;
 }
 
 export interface SettlementSummaryView {
@@ -1239,7 +1243,7 @@ export async function getSettlementSummary(
   const [event, eventCost] = await Promise.all([
     prisma.event.findUnique({
       where: { id: eventId },
-      select: { id: true, currentGameId: true, maxPlayers: true },
+      select: { id: true, currentGameId: true, maxPlayers: true, eloEnabled: true },
     }),
     prisma.eventCost.findUnique({ where: { eventId }, select: { currency: true } }),
   ]);
@@ -1296,7 +1300,7 @@ export async function getSettlementSummary(
     const key = personKey(name, isPlayer);
     let p = peopleMap.get(key);
     if (!p) {
-      p = { name, isPlayer, isPayer: false, owedToAmount: 0, owedAmount: 0, lines: [] };
+      p = { name, isPlayer, isPayer: false, owedToAmount: 0, owedAmount: 0, lines: [], ratingGamesPlayed: null, canRerank: false };
       peopleMap.set(key, p);
     }
     return p;
@@ -1396,6 +1400,30 @@ export async function getSettlementSummary(
         p.lines = p.lines.map((l) => ({ ...l, amount: 0 }));
       }
       return p;
+    });
+  }
+
+  // Rating re-evaluation gate for the people rows. Managers only, and only when
+  // ratings are on: the count is PlayerRating.gamesPlayed — the same count the
+  // reset endpoint checks — never this page's payment/attendance appearances.
+  // A viewer never gets a trigger on their own row.
+  if (isManager && event.eloEnabled) {
+    const names = people.map((p) => p.name);
+    const rows = names.length
+      ? await prisma.playerRating.findMany({
+          where: { eventId, name: { in: names } },
+          select: { name: true, gamesPlayed: true },
+        })
+      : [];
+    const gamesByName = new Map(rows.map((r) => [r.name.toLowerCase(), r.gamesPlayed]));
+    const viewerKey = viewerEventPlayerName?.toLowerCase() ?? null;
+    people = people.map((p) => {
+      const gamesPlayed = gamesByName.get(p.name.toLowerCase()) ?? 0;
+      return {
+        ...p,
+        ratingGamesPlayed: gamesPlayed,
+        canRerank: gamesPlayed <= RE_RERANK_MAX_GAMES && p.name.toLowerCase() !== viewerKey,
+      };
     });
   }
 

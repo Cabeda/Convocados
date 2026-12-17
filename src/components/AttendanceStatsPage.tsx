@@ -1,16 +1,18 @@
 import { useState, useEffect, useMemo } from "react";
 import {
   Container, Paper, Typography, Box, Stack, Button,
-  CircularProgress, Alert, Chip, alpha, useTheme,
+  CircularProgress, Alert, Chip, alpha, useTheme, IconButton, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
 import { detectLocale } from "~/lib/i18n";
 import { dateFormatTag } from "~/lib/timezones";
+import { RerankDialogs, type RerankTarget } from "./RerankDialogs";
 
 interface AttendanceRecord {
   name: string;
@@ -19,6 +21,9 @@ interface AttendanceRecord {
   attendanceRate: number;
   currentStreak: number;
   lastPlayed: string | null;
+  /** Manager-only re-rank gate from the server (PlayerRating.gamesPlayed, not attendance). */
+  ratingGamesPlayed?: number | null;
+  canRerank?: boolean;
 }
 
 interface AttendanceData {
@@ -48,7 +53,7 @@ function AttendanceBar({ rate }: { rate: number }) {
   );
 }
 
-function PlayerRow({ player }: { player: AttendanceRecord }) {
+function PlayerRow({ player, onRerank }: { player: AttendanceRecord; onRerank: (target: RerankTarget) => void }) {
   const t = useT();
   const locale = detectLocale();
   const pct = `${Math.round(player.attendanceRate * 100)}%`;
@@ -64,7 +69,20 @@ function PlayerRow({ player }: { player: AttendanceRecord }) {
       <Stack spacing={1}>
         <Stack direction="row" justifyContent="space-between" alignItems="center">
           <Typography variant="subtitle2" fontWeight={600}>{player.name}</Typography>
-          <AttendanceBadge rate={player.attendanceRate} />
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            {player.canRerank && (
+              <Tooltip title={t("knowPlayerRerankAction", { name: player.name })}>
+                <IconButton
+                  size="small"
+                  aria-label={t("knowPlayerRerankAction", { name: player.name })}
+                  onClick={() => onRerank({ name: player.name, gamesPlayed: player.ratingGamesPlayed ?? 0 })}
+                >
+                  <RestartAltIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+            <AttendanceBadge rate={player.attendanceRate} />
+          </Stack>
         </Stack>
         <AttendanceBar rate={player.attendanceRate} />
         <Stack direction="row" spacing={2} flexWrap="wrap" sx={{ "& > *": { minWidth: "fit-content" } }}>
@@ -88,6 +106,7 @@ export default function AttendanceStatsPage({ eventId }: { eventId: string }) {
   const [data, setData] = useState<AttendanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [rerankTarget, setRerankTarget] = useState<RerankTarget | null>(null);
 
   useEffect(() => {
     apiRequest("GET /api/events/{id}/attendance", { params: { id: eventId } })
@@ -145,7 +164,7 @@ export default function AttendanceStatsPage({ eventId }: { eventId: string }) {
                 />
                 <Stack spacing={1.5}>
                   {data.players.map((p) => (
-                    <PlayerRow key={p.name} player={p} />
+                    <PlayerRow key={p.name} player={p} onRerank={setRerankTarget} />
                   ))}
                 </Stack>
               </>
@@ -153,6 +172,7 @@ export default function AttendanceStatsPage({ eventId }: { eventId: string }) {
           </Stack>
         </Container>
       </ResponsiveLayout>
+      <RerankDialogs eventId={eventId} target={rerankTarget} onClose={() => setRerankTarget(null)} />
     </ThemeModeProvider>
   );
 }
