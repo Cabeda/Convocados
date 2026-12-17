@@ -71,6 +71,80 @@ describe("post-game-status: recap fields", () => {
     expect((await (await getPostGameStatus(ctx({ id: event.id }))).json()).viewerTeam).toBeNull();
   });
 
+  /** A settled Game whose frozen snapshot names one normalized player twice. */
+  async function seedDrawnGameWithDuplicateSnapshot(assigned: boolean) {
+    const event = await prisma.event.create({
+      data: { title: "Recap dup", location: "Pitch", dateTime: kickoff, isRecurring: true, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 5, scoreTwo: 3,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana" }, { name: "ANA" }] },
+          { team: "Lions", players: [{ name: "Rui" }] },
+        ]),
+      },
+    });
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: kickoff, status: "played", teamOneName: "Foxes", teamTwoName: "Lions", scoreOne: 5, scoreTwo: 3 },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.user.create({ data: { id: "u-ana-drawn", name: "Ana", email: "ana-drawn@test.com", emailVerified: true } });
+    const ana = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: "u-ana-drawn" } });
+    const rui = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Rui" } });
+    await prisma.gameParticipant.createMany({
+      data: [
+        { gameId: game.id, eventPlayerId: ana.id, order: 0, team: assigned ? "Foxes" : null },
+        { gameId: game.id, eventPlayerId: rui.id, order: 0, team: assigned ? "Lions" : null },
+      ],
+    });
+    return event;
+  }
+
+  it("places the viewer on the Game side when the frozen snapshot has a duplicate player", async () => {
+    const event = await seedDrawnGameWithDuplicateSnapshot(true);
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-drawn", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    // The duplicate snapshot is unparseable, but the drawn Game still names
+    // the sides — the banner reads the Game, not the frozen copy.
+    expect(json.viewerTeam).toBe(0);
+    expect(json.lastGamePlayerCount).toBe(2);
+  });
+
+  it("has no viewerTeam for an undrawn Game with a duplicate snapshot, but still counts who played", async () => {
+    const event = await seedDrawnGameWithDuplicateSnapshot(false);
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-drawn", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(json.viewerTeam).toBeNull();
+    expect(json.lastGamePlayerCount).toBe(2);
+  });
+
+  it("has no viewerTeam for a duplicate snapshot with no Game, but still counts who played", async () => {
+    const event = await prisma.event.create({
+      data: { title: "Recap dup no game", location: "Pitch", dateTime: kickoff, isRecurring: true, teamOneName: "Foxes", teamTwoName: "Lions" },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: kickoff, status: "played", scoreOne: 5, scoreTwo: 3,
+        teamOneName: "Foxes", teamTwoName: "Lions",
+        teamsSnapshot: JSON.stringify([
+          { team: "Foxes", players: [{ name: "Ana" }] },
+          { team: "Lions", players: [{ name: "ana" }] },
+        ]),
+      },
+    });
+    await prisma.user.create({ data: { id: "u-ana-drawn", name: "Ana", email: "ana-drawn@test.com", emailVerified: true } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Ana", userId: "u-ana-drawn" } });
+    mockGetSession.mockResolvedValue({ user: { id: "u-ana-drawn", name: "Ana" } } as any);
+    mockCheckOwnership.mockResolvedValue(null as any);
+    const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
+    expect(json.viewerTeam).toBeNull();
+    expect(json.lastGamePlayerCount).toBe(2);
+  });
+
   it("has no viewerTeam for a signed-out viewer, but still reports the result", async () => {
     const event = await seedLastGame();
     const json = await (await getPostGameStatus(ctx({ id: event.id }))).json();
