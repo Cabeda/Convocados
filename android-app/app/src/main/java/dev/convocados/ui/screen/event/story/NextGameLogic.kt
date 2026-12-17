@@ -259,6 +259,13 @@ fun waitingCounts(invited: Int, declined: Int) = WaitingCounts(invited, declined
 fun offersUndo(undo: UndoData?): Boolean = undo != null
 
 /**
+ * Where a failed mutation is shown. The manage sheet renders [error] inline at the top, so the page's snackbar must
+ * stand down while that sheet is open and take the error back if the sheet closes before it was dismissed.
+ */
+fun showErrorAsSnackbar(error: String?, manageSheetOpen: Boolean, hasEvent: Boolean): Boolean =
+    error != null && !manageSheetOpen && hasEvent
+
+/**
  * Whether the "Next game" label shows: the recap above it says "Last game", so the next one is named too. While the
  * recap's status is still on its way, an event that has a game to recap ([hasLastGame], from the event itself) already
  * says so, so the label does not pop in and move the page when the recap arrives.

@@ -930,6 +930,15 @@ class EventDetailViewModelTest {
         coVerify { repository.setPlayerPosition(eventId, "New Player", "GK") }
     }
 
+    @Test
+    fun `reportError puts a refused reset on the same error seam as every other sheet mutation`() = runTest {
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.reportError("Couldn't save the change. Check your connection and try again.")
+        assertEquals("Couldn't save the change. Check your connection and try again.", viewModel.state.value.error)
+        viewModel.dismissError()
+        assertNull(viewModel.state.value.error)
+    }
+
     @Ignore("MockK cannot handle kotlin.Result inline class — ClassCastException at runtime (pre-existing)")
     @Test
     fun `removePlayer calls repository`() = runTest {

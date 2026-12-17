@@ -25,6 +25,7 @@ import dev.convocados.ui.screen.event.story.repeatLabelOf
 import dev.convocados.ui.screen.event.story.rsvpView
 import dev.convocados.ui.screen.event.story.sentenceCase
 import dev.convocados.ui.screen.event.story.reorderedIds
+import dev.convocados.ui.screen.event.story.showErrorAsSnackbar
 import dev.convocados.ui.screen.event.story.splitRoster
 import dev.convocados.ui.screen.event.story.waitingCounts
 import java.time.Instant
@@ -244,6 +245,14 @@ class NextGameLogicTest {
         assertEquals(ids, reorderedIds(ids, -1, 2))
         assertEquals(ids, reorderedIds(ids, 0, 3))
         assertEquals(emptyList<String>(), reorderedIds(emptyList(), 0, 0))
+    }
+
+    @Test fun `a sheet error waits for the sheet to close before the page snackbar shows it`() {
+        assertTrue(showErrorAsSnackbar("failed", manageSheetOpen = false, hasEvent = true))
+        assertFalse(showErrorAsSnackbar("failed", manageSheetOpen = true, hasEvent = true))
+        assertFalse(showErrorAsSnackbar(null, manageSheetOpen = false, hasEvent = true))
+        // The empty/not-found page renders its own error: no transient snackbar there.
+        assertFalse(showErrorAsSnackbar("failed", manageSheetOpen = false, hasEvent = false))
     }
 
     // ── status line and date parts ─────────────────────────────────────

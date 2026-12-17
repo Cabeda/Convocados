@@ -74,6 +74,9 @@ fun ManageLineupSheet(
     /** The player just removed here, while the server still takes the undo; null when there is nothing to take back. */
     removedName: String? = null,
     onUndoRemove: () -> Unit = {},
+    /** A change made in the sheet failed. Shown here, where it happened — a snackbar behind a modal is invisible. */
+    error: String? = null,
+    onDismissError: () -> Unit = {},
 ) {
     val split = splitRoster(players, maxPlayers)
     var asking by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +90,14 @@ fun ManageLineupSheet(
                 style = StoryTextRole.Section.style(),
                 modifier = Modifier.padding(bottom = 8.dp).semantics { heading() },
             )
+            if (error != null) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("manage-error"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = StoryTextRole.Caption.style(), modifier = Modifier.weight(1f))
+                    TextButton(onClick = onDismissError, modifier = Modifier.heightIn(min = 48.dp).testTag("manage-error-dismiss")) {
+                        Text(stringResource(R.string.dismiss), style = StoryTextRole.Label.style())
+                    }
+                }
+            }
             if (removedName != null) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("remove-undo"), verticalAlignment = Alignment.CenterVertically) {
                     Text(
