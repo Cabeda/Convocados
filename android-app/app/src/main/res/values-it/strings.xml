@@ -363,6 +363,13 @@
     <string name="competitive_rankings_desc">Un interruttore attiva classifiche, squadre bilanciate, Classifica della Stagione e impatto MVP.</string>
     <string name="competitive_settings_locked">Le impostazioni competitive sono bloccate mentre una Stagione è attiva.</string>
     <string name="advanced_settings">Avanzate</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Conferma gli abituali automaticamente</string>
+    <string name="auto_confirm_tooltip">Chi ha giocato le ultime partite di fila è confermato per la prossima. Un\'assenza azzera la serie.</string>
+    <string name="auto_confirm_threshold">Partite di fila</string>
+    <string name="digest_mode">Ricevi un riepilogo giornaliero delle partite che organizzo, invece degli avvisi in tempo reale</string>
+    <string name="digest_mode_hint">Vale solo per le partite che organizzi. Gli avvisi di attività dei giocatori di quelle partite attendono il riepilogo; i promemoria del calcio d\'inizio e le richieste di risultato a fine partita restano in pausa. Squadra al completo o posto libero arrivano subito.</string>
+    <string name="digest_time">Ora del riepilogo</string>
     <string name="mvp_voting">Votazione MVP</string>
     <string name="mvp_elo">ELO MVP</string>
     <string name="elo_ratings">Classifiche ELO</string>

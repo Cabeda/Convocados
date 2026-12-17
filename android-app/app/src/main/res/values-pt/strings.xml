@@ -363,6 +363,13 @@
     <string name="competitive_rankings_desc">Um interruptor liga as classificações, equipas equilibradas, Classificação da Época e impacto do MVP.</string>
     <string name="competitive_settings_locked">As definições competitivas estão bloqueadas enquanto uma Época estiver ativa.</string>
     <string name="advanced_settings">Avançado</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Confirmar habituais automaticamente</string>
+    <string name="auto_confirm_tooltip">Quem jogou os últimos jogos seguidos fica confirmado para o próximo. Uma falta reinicia a série.</string>
+    <string name="auto_confirm_threshold">Jogos seguidos</string>
+    <string name="digest_mode">Receber um resumo diário dos jogos que organizo, em vez de avisos em tempo real</string>
+    <string name="digest_mode_hint">Aplica-se apenas aos jogos que organiza. Os avisos de atividade de jogadores desses jogos ficam para o resumo; os lembretes de início e os pedidos de resultado no fim do jogo ficam em pausa. Casa cheia ou vaga aberta continuam a chegar de imediato.</string>
+    <string name="digest_time">Hora do resumo</string>
     <string name="mvp_voting">Votação MVP</string>
     <string name="mvp_elo">ELO do MVP</string>
     <string name="elo_ratings">Classificações ELO</string>

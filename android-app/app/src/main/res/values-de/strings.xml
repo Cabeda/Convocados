@@ -363,6 +363,13 @@
     <string name="competitive_rankings_desc">Ein Schalter aktiviert Skill-Ratings, ausgeglichene Teams, Saison-Rang und MVP-Einfluss.</string>
     <string name="competitive_settings_locked">Wettbewerbseinstellungen sind gesperrt, solange eine Saison aktiv ist.</string>
     <string name="advanced_settings">Erweitert</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Stammspieler automatisch bestätigen</string>
+    <string name="auto_confirm_tooltip">Wer die letzten Spiele in Folge gespielt hat, ist für das nächste bestätigt. Ein Fehlen setzt die Serie zurück.</string>
+    <string name="auto_confirm_threshold">Spiele in Folge</string>
+    <string name="digest_mode">Eine tägliche Zusammenfassung der Spiele, die ich organisiere, statt Live-Updates erhalten</string>
+    <string name="digest_mode_hint">Gilt nur für Spiele, die du organisierst. Spieleraktivitäts-Hinweise für diese Spiele warten auf die Zusammenfassung; Erinnerungen zum Anpfiff und Ergebnis-Abfragen nach dem Spiel pausieren. Ein volles Spiel oder ein freier Platz kommt weiterhin sofort.</string>
+    <string name="digest_time">Zeit der Zusammenfassung</string>
     <string name="mvp_voting">MVP-Abstimmung</string>
     <string name="mvp_elo">MVP-ELO</string>
     <string name="elo_ratings">ELO-Bewertungen</string>
