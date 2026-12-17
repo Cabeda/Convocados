@@ -54,7 +54,7 @@ class GamesScreenStuckScreenshotTest {
             ),
         )
         composeRule.setContent {
-            ConvocadosWearTheme { GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {}) }
+            ConvocadosWearTheme { GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {}, showVersion = false) }
         }
         composeRule.onRoot().captureRoboImage("src/test/screenshots/shapes/$name.png")
     }
