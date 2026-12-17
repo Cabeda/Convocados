@@ -172,11 +172,7 @@ class TeamsViewModel @Inject constructor(
             }
             // Balance comes from the event payload, where the server applies the
             // same gate as web and phone — including organizer visibility.
-            launch {
-                repository.fetchTeamBalance(eventId)
-                    .onSuccess { balance -> _uiState.update { it.copy(teamBalance = balance) } }
-                    .onFailure { _uiState.update { it.copy(teamBalance = null) } }
-            }
+            loadTeamBalance()
         }
     }
 
@@ -364,6 +360,28 @@ class TeamsViewModel @Inject constructor(
 
     private var stakesJob: Job? = null
 
+    /**
+     * Monotonic stamp for balance reads. A roster mutation and each fetch start
+     * bump it, so a slower GET computed against an older lineup cannot overwrite
+     * a fresher one — the load-time GET can finish after the post-move GET.
+     */
+    private var balanceGeneration = 0
+
+    /** Read the server's win chance, applying it only while it is the newest roster state. */
+    private fun loadTeamBalance() {
+        val generation = ++balanceGeneration
+        viewModelScope.launch {
+            repository.fetchTeamBalance(eventId)
+                .onSuccess { balance ->
+                    if (generation == balanceGeneration) _uiState.update { it.copy(teamBalance = balance) }
+                }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (generation == balanceGeneration) _uiState.update { it.copy(teamBalance = null) }
+                }
+        }
+    }
+
     fun loadStakes(eventId: String, teamOne: List<String>, teamTwo: List<String>) {
         stakesJob?.cancel()
         if (teamOne.isEmpty() || teamTwo.isEmpty()) {
@@ -386,14 +404,16 @@ class TeamsViewModel @Inject constructor(
     }
 
     private fun syncRoster(teamOneIds: List<String>, teamTwoIds: List<String>, keepUndo: Boolean = false) {
+        // The optimistic clear above invalidates any balance GET already in flight;
+        // without this, a slow load-time response could reintroduce the old percent.
+        balanceGeneration++
         viewModelScope.launch {
             val result = repository.updateTeams(eventId, teamOneIds, teamTwoIds)
             ScoreSyncWorker.enqueueOneTime(workManager)
             if (result.isSuccess) {
                 // Only trust the balance once the server confirms the new lineup.
                 // A failed or offline move leaves it hidden, never stale.
-                repository.fetchTeamBalance(eventId)
-                    .onSuccess { balance -> _uiState.update { it.copy(teamBalance = balance) } }
+                loadTeamBalance()
             }
             _uiState.update {
                 it.copy(

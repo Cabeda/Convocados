@@ -12,6 +12,7 @@ import dev.convocados.wear.data.repository.WearGameRepository
 import dev.convocados.wear.data.repository.WearTeamRepository
 import androidx.work.WorkManager
 import io.mockk.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -455,6 +456,41 @@ class TeamsViewModelTest {
         advanceUntilIdle()
 
         assertEquals(after, viewModel.uiState.value.teamBalance)
+    }
+
+    @Test
+    fun `a load balance fetch that resolves last cannot overwrite a confirmed post-move balance`() = runTest {
+        val stale = TeamBalance(percent = listOf(52, 48), balanced = true) // old lineup
+        val fresh = TeamBalance(percent = listOf(60, 40), balanced = false) // confirmed new lineup
+        // Hold the load-time GET open. The post-move GET returns `fresh` immediately,
+        // so the load response — computed against the old lineup — resolves LAST.
+        val loadGate = CompletableDeferred<Result<TeamBalance?>>()
+        var calls = 0
+        coEvery { repository.fetchTeamBalance("event1") } coAnswers {
+            if (calls++ == 0) loadGate.await() else Result.success(fresh)
+        }
+        coEvery { repository.refreshTeams(any()) } returns Result.success(
+            TeamsResponse(TeamInfo("Red", emptyList()), TeamInfo("Blue", emptyList()), emptyList(), emptyList(), 5)
+        )
+        every { repository.observePlayers("event1") } returns flowOf(samplePlayers)
+        coEvery { repository.updateTeams(any(), any(), any()) } returns Result.success(Unit)
+
+        viewModel = TeamsViewModel(repository, gameRepository, checkInStore, workManager)
+        viewModel.load("event1")
+        // Reach the gated load fetch, but do not let it finish.
+        runCurrent()
+
+        // Move before the load GET resolves: optimistic clear hides the line,
+        // then the confirmed post-move GET supplies the fresh percent.
+        viewModel.movePlayerToTeamOne(samplePlayers[2])
+        advanceUntilIdle()
+        assertEquals(fresh, viewModel.uiState.value.teamBalance)
+
+        // The old GET arrives last and must not replace the confirmed percent.
+        loadGate.complete(Result.success(stale))
+        advanceUntilIdle()
+
+        assertEquals(fresh, viewModel.uiState.value.teamBalance)
     }
 
     @Test
