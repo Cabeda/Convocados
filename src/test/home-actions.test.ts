@@ -305,6 +305,246 @@ describe("computeHomeActions", () => {
     expect(await computeHomeActions(user.id)).toEqual([]);
   });
 
+  it("offers vote_mvp to the Game roster, not the frozen snapshot names", async () => {
+    const rita = await seedUser("u-rita", "Rita");
+    await seedUser("u-ghost", "Ghost");
+    const event = await seedEvent({ dateTime: new Date(Date.now() - 2 * HOUR), mvpEnabled: true });
+    const ritaEp = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Real Rita", userId: rita.id },
+    });
+    await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Ghost Gary", userId: "u-ghost" },
+    });
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - HOUR),
+        status: "played",
+        scoreOne: 2,
+        scoreTwo: 1,
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: ritaEp.id, team: "one", order: 0 },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: 2,
+        scoreTwo: 1,
+        teamsSnapshot: JSON.stringify([
+          { team: "Reds", players: [{ name: "Ghost Gary", order: 0 }] },
+        ]),
+      },
+    });
+
+    const ritaActions = await computeHomeActions(rita.id);
+    expect(ritaActions).toHaveLength(1);
+    expect(ritaActions[0]).toMatchObject({ type: "vote_mvp", eventId: event.id });
+    expect(await computeHomeActions("u-ghost")).toEqual([]);
+  });
+
+  it("suppresses settle_score when the resolved Game has a score and the history does not", async () => {
+    const user = await seedUser();
+    const event = await seedEvent({ ownerId: user.id, dateTime: new Date(Date.now() - 2 * HOUR) });
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - HOUR),
+        status: "played",
+        scoreOne: 3,
+        scoreTwo: 1,
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: null,
+        scoreTwo: null,
+      },
+    });
+
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
+  it("reads settle timing from a re-timed Game, not the frozen history date", async () => {
+    const user = await seedUser();
+    const event = await seedEvent({ ownerId: user.id, dateTime: new Date(Date.now() - 30 * MIN) });
+    const gameTime = new Date(Date.now() - 3 * HOUR);
+    const historyTime = new Date(Date.now() - 5 * HOUR);
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: gameTime, status: "played" },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: historyTime,
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: null,
+        scoreTwo: null,
+      },
+    });
+
+    const actions = await computeHomeActions(user.id);
+    const settle = actions.find((a) => a.type === "settle_score");
+    expect(settle).toMatchObject({ eventId: event.id, dateTime: gameTime.toISOString() });
+  });
+
+  it("does not offer settle_score for a Game re-timed into the future", async () => {
+    const user = await seedUser();
+    const event = await seedEvent({ ownerId: user.id, dateTime: new Date(Date.now() + 2 * HOUR) });
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() + HOUR),
+        status: "upcoming",
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - HOUR),
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: null,
+        scoreTwo: null,
+      },
+    });
+
+    expect(await computeHomeActions(user.id).then((a) => a.some((x) => x.type === "settle_score"))).toBe(false);
+  });
+
+  it("does not return settle_score from a stale history when a recent Game has no history row", async () => {
+    const user = await seedUser("u-stale-window-settle", "Alice");
+    const event = await seedEvent({ ownerId: user.id, dateTime: new Date(Date.now() - 10 * DAY) });
+    // A recent played Game with no history row admits the event through the
+    // `games` arm of playedInWindow, but it is not an occurrence on its own.
+    await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() - DAY), status: "played" },
+    });
+    // The only occurrence is the 10-day-old, unscored history — outside the
+    // 7-day post-game window. Its deadline would already be in the past.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 10 * DAY),
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: null,
+        scoreTwo: null,
+      },
+    });
+
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
+  it("does not return vote_mvp from a stale history when a recent Game has no history row", async () => {
+    const user = await seedUser("u-stale-window-vote", "Real Rita");
+    const event = await seedEvent({ dateTime: new Date(Date.now() - 10 * DAY), mvpEnabled: true });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Real Rita", userId: user.id } });
+    // Recent played Game, no history row — admits the event via the games arm.
+    await prisma.game.create({
+      data: { eventId: event.id, dateTime: new Date(Date.now() - DAY), status: "played" },
+    });
+    // The only occurrence is 10 days old; on the snapshot bridge Rita is the
+    // eligible player, but the post-game window has long since closed.
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 10 * DAY),
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: 2,
+        scoreTwo: 1,
+        teamsSnapshot: JSON.stringify([
+          { team: "Reds", players: [{ name: "Real Rita", order: 0 }] },
+        ]),
+      },
+    });
+
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
+  it("does not resurface vote_mvp for a vote stored on a sibling history", async () => {
+    const user = await seedUser("u-sibling", "Real Rita");
+    const event = await seedEvent({ dateTime: new Date(Date.now() - 2 * HOUR), mvpEnabled: true });
+    const ep = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Real Rita", userId: user.id },
+    });
+    const game = await prisma.game.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - HOUR),
+        status: "played",
+        scoreOne: 2,
+        scoreTwo: 1,
+      },
+    });
+    await prisma.event.update({ where: { id: event.id }, data: { currentGameId: game.id } });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: ep.id, team: "one", order: 0 },
+    });
+    const canonical = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: 2,
+        scoreTwo: 1,
+        teamsSnapshot: JSON.stringify([
+          { team: "Reds", players: [{ name: "Real Rita", order: 0 }] },
+        ]),
+      },
+    });
+    const sibling = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: game.dateTime,
+        status: "played",
+        teamOneName: "Reds",
+        teamTwoName: "Blues",
+        scoreOne: 2,
+        scoreTwo: 1,
+      },
+    });
+
+    const before = await computeHomeActions(user.id);
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({ type: "vote_mvp", eventId: event.id });
+
+    await prisma.mvpVote.create({
+      data: {
+        gameHistoryId: sibling.id,
+        gameId: game.id,
+        voterPlayerId: "name:Real Rita",
+        voterName: "Real Rita",
+        votedForPlayerId: "name:Bob",
+        votedForName: "Bob",
+      },
+    });
+    expect(canonical.id).not.toBe(sibling.id);
+    expect(await computeHomeActions(user.id)).toEqual([]);
+  });
+
   it("caps at 3 and orders by deadline ascending", async () => {
     const user = await seedUser();
     for (const [i, hours] of [4, 1, 3, 2].entries()) {

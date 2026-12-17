@@ -259,6 +259,20 @@ fun waitingCounts(invited: Int, declined: Int) = WaitingCounts(invited, declined
 fun offersUndo(undo: UndoData?): Boolean = undo != null
 
 /**
+ * Where a failed mutation is shown. The manage sheet renders [error] inline at the top, so the page's snackbar must
+ * stand down while that sheet is open and take the error back if the sheet closes before it was dismissed.
+ */
+fun showErrorAsSnackbar(error: String?, manageSheetOpen: Boolean, hasEvent: Boolean): Boolean =
+    error != null && !manageSheetOpen && hasEvent
+
+/**
+ * The sheet is rendered only while the roster is open, so the clock disposes it without its `onDismiss` running.
+ * Clear the open request then: otherwise `manageOpen` stays true, the sheet is gone, and any error in state is
+ * stranded — shown neither inline nor as a snackbar. One shared decision keeps the request and the view in step.
+ */
+fun shouldCloseManageSheet(manageOpen: Boolean, rosterOpen: Boolean): Boolean = manageOpen && !rosterOpen
+
+/**
  * Whether the "Next game" label shows: the recap above it says "Last game", so the next one is named too. While the
  * recap's status is still on its way, an event that has a game to recap ([hasLastGame], from the event itself) already
  * says so, so the label does not pop in and move the page when the recap arrives.
