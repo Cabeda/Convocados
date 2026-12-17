@@ -289,6 +289,17 @@ data class EventScreenState(
     val addedHereNames: Set<String> = emptySet(),
     /** A refused add, named so the page can say it in the viewer's language (the web's rosterErrors): never the server's English. */
     val rosterAddError: RosterAddErrorNotice? = null,
+    /**
+     * The single "Know this player?" pair on screen. Null hides the deck (signed out,
+     * ineligible, ratings off, nothing pending). Names and progress only — never a rating.
+     */
+    val knowNext: KnowPlayerNext? = null,
+    /** A post-add offer targets the just-added name; null is the event page's general queue. */
+    val knowPreferred: String? = null,
+    /** An answer is posting: buttons and swipe stay disabled until the server replies. */
+    val knowBusy: Boolean = false,
+    /** A non-skip answer finished the queue, so show the acknowledgement (skip stays silent). */
+    val knowDoneAcknowledged: Boolean = false,
 )
 
 /** Why an add was refused, in the viewer's own words on screen — the web's `rosterErrorMessage` kinds. */
@@ -592,7 +603,94 @@ class EventDetailViewModel @Inject constructor(
                 coPlayers = coPlayers,
                 liveScore = liveScore,
             )
+            // Web parity: a signed-in participant is asked about a newcomer when
+            // they open the event. A post-add offer owns the shared deck while it
+            // is up, so a refresh must not replace it with the general queue.
+            if (_state.value.knowPreferred == null) loadKnowPlayer(eventId)
         }
+    }
+
+    /**
+     * The general event-page queue. The server decides eligibility (signed-in,
+     * linked player, ratings on, unlocked); an error or an empty answer leaves
+     * the card invisible, exactly like the web component.
+     */
+    fun loadKnowPlayer(eventId: String) = loadKnowPair(eventId, null)
+
+    /** Post-add offer: ask about the player just added, inline in the add panel. */
+    private fun offerKnowPlayerFor(eventId: String, candidate: String) {
+        _state.value = _state.value.copy(knowPreferred = candidate, knowNext = null, knowDoneAcknowledged = false)
+        loadKnowPair(eventId, candidate)
+    }
+
+    /** Leaving the add panel (or an unavailable candidate) hands back to the general queue. */
+    fun dismissKnowPlayerOffer(eventId: String) {
+        if (_state.value.knowPreferred == null) return
+        _state.value = _state.value.copy(knowPreferred = null, knowNext = null, knowDoneAcknowledged = false)
+        loadKnowPair(eventId, null)
+    }
+
+    private fun loadKnowPair(eventId: String, candidate: String?) {
+        if (!hasSession.value) return
+        viewModelScope.launch {
+            runCatching { api.fetchKnowPlayerNext(eventId, candidate) }
+                .onSuccess { next ->
+                    val usable = next.takeIf {
+                        !it.done && !it.candidateName.isNullOrBlank() && !it.anchorName.isNullOrBlank()
+                    }
+                    if (usable != null) {
+                        _state.value = _state.value.copy(knowNext = usable, knowDoneAcknowledged = false)
+                    } else if (candidate != null) {
+                        // Not rankable by this adder — fall back to the general queue (web's onUnavailable).
+                        _state.value = _state.value.copy(knowPreferred = null, knowNext = null, knowDoneAcknowledged = false)
+                        loadKnowPair(eventId, null)
+                    } else {
+                        _state.value = _state.value.copy(knowNext = null, knowDoneAcknowledged = false)
+                    }
+                }
+                .onFailure {
+                    if (candidate != null) {
+                        _state.value = _state.value.copy(knowPreferred = null, knowNext = null, knowDoneAcknowledged = false)
+                        loadKnowPair(eventId, null)
+                    } else {
+                        _state.value = _state.value.copy(knowNext = null, knowDoneAcknowledged = false)
+                    }
+                }
+        }
+    }
+
+    /** One swipe/tap answer; the server's reply carries the next pair. No vote undo exists server-side. */
+    fun answerKnowPlayer(eventId: String, choice: String) {
+        val current = _state.value.knowNext ?: return
+        val candidate = current.candidateName ?: return
+        val anchor = current.anchorName ?: return
+        if (_state.value.knowBusy) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(knowBusy = true)
+            runCatching { api.postKnowPlayerVote(eventId, candidate, anchor, choice) }
+                .onSuccess { res ->
+                    val next = res.next.takeIf {
+                        !it.done && !it.candidateName.isNullOrBlank() && !it.anchorName.isNullOrBlank()
+                    }
+                    if (next != null) {
+                        _state.value = _state.value.copy(knowNext = next, knowDoneAcknowledged = false)
+                    } else {
+                        // Skipping out of the last pair is not a finish — stay silent.
+                        // Keep knowPreferred so a post-add acknowledgement stays in
+                        // the add panel; clearing it is the panel's dismiss job.
+                        _state.value = _state.value.copy(
+                            knowNext = null,
+                            knowDoneAcknowledged = choice != "skip",
+                        )
+                    }
+                }
+                .onFailure { loadKnowPair(eventId, _state.value.knowPreferred) }
+            _state.value = _state.value.copy(knowBusy = false)
+        }
+    }
+
+    fun dismissKnowPlayerDone() {
+        _state.value = _state.value.copy(knowDoneAcknowledged = false)
     }
 
     /**
@@ -740,6 +838,12 @@ class EventDetailViewModel @Inject constructor(
                     // Auto-open payment dialog after join if preference is set
                     if (autoPayOnJoin.value && _state.value.balance?.callerBalance?.let { it.amount > 0 } == true) {
                         _state.value = _state.value.copy(showPaymentNudge = true)
+                    }
+                    // A friend added (not a self-join) can be ranked inline right
+                    // here — the web's post-add deck. Ratings on + signed in are
+                    // re-checked server-side; a self-add is never offered.
+                    if (!link && hasSession.value && event.value?.eloEnabled == true) {
+                        offerKnowPlayerFor(eventId, resolved)
                     }
                 }
                 .onFailure { e ->
@@ -1900,6 +2004,22 @@ fun EventDetailScreen(
                             showEditShortcut = canEdit,
                         )
 
+                        // Web parity: a signed-in participant is asked about a newcomer
+                        // right under the header. A post-add offer owns the shared deck
+                        // while it is up, so only the general queue renders here.
+                        if (ds.knowPreferred == null) {
+                            ds.knowNext?.let { next ->
+                                KnowPlayerParticipantCard(
+                                    next = next,
+                                    busy = ds.knowBusy,
+                                    doneAcknowledged = ds.knowDoneAcknowledged,
+                                    onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
+                                    onDismissDone = { viewModel.dismissKnowPlayerDone() },
+                                    modifier = Modifier.padding(top = 12.dp),
+                                )
+                            }
+                        }
+
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             val recapFirst = showRecapFirst(rosterOpen, autoOpenPay, payHighlight)
                             val recap: @Composable () -> Unit = {
@@ -2203,7 +2323,23 @@ fun EventDetailScreen(
                                 if (adding) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
-                                        TextButton(onClick = { adding = false }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+                                        // Post-add deck: the player just added owns the shared deck,
+                                        // inline so the field stays usable for the next name.
+                                        if (ds.knowPreferred != null) {
+                                            ds.knowNext?.let { next ->
+                                                KnowPlayerParticipantCard(
+                                                    next = next,
+                                                    busy = ds.knowBusy,
+                                                    doneAcknowledged = ds.knowDoneAcknowledged,
+                                                    onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
+                                                    onDismissDone = { viewModel.dismissKnowPlayerDone() },
+                                                )
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = { adding = false; viewModel.dismissKnowPlayerOffer(eventId) },
+                                            modifier = Modifier.align(Alignment.End),
+                                        ) { Text(stringResource(R.string.cancel)) }
                                     }
                                 } else {
                                     AddCapsule(spotsLeft = split.spotsLeft, onOpen = { adding = true })

@@ -279,8 +279,15 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun setInitialRating(eventId: String, name: String, initialRating: Int): SetInitialRatingResponse =
         client.patch("/api/events/$eventId/ratings", SetInitialRatingRequest(name, initialRating))
 
-    suspend fun fetchKnowPlayerNext(eventId: String): KnowPlayerNext =
-        client.get("/api/events/$eventId/know-player")
+    /**
+     * The next "who's stronger?" pair. `candidate` is the post-add offer's
+     * just-added player; the server only accepts it when this viewer can rank
+     * that player and answers with the general queue otherwise.
+     */
+    suspend fun fetchKnowPlayerNext(eventId: String, candidate: String? = null): KnowPlayerNext {
+        val qs = if (candidate.isNullOrBlank()) "" else "?candidate=${java.net.URLEncoder.encode(candidate, "UTF-8")}"
+        return client.get("/api/events/$eventId/know-player$qs")
+    }
 
     suspend fun postKnowPlayerVote(
         eventId: String,
