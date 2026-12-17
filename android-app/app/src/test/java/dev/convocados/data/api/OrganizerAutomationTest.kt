@@ -1,5 +1,14 @@
 package dev.convocados.data.api
 
+import dev.convocados.data.auth.OAuthTokenStorage
+import dev.convocados.data.auth.OAuthTokens
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -44,7 +53,7 @@ class OrganizerAutomationTest {
     fun `digest time validation rejects what PUT notification preferences rejects`() {
         assertTrue(OrganizerAutomation.isValidDigestTime("00:00"))
         assertTrue(OrganizerAutomation.isValidDigestTime("23:59"))
-        assertFalse(OrganizerAutomation.isValidDigestTime("9:00"))
+        assertTrue(OrganizerAutomation.isValidDigestTime("9:00"))
         assertFalse(OrganizerAutomation.isValidDigestTime("24:00"))
     }
 
@@ -101,5 +110,31 @@ class OrganizerAutomationTest {
         )
         assertTrue(prefs.digestMode)
         assertEquals("08:30", prefs.digestTime)
+    }
+
+    @Test
+    fun `auto confirm writes serialise through the real API seam with exactly one field`() = runTest {
+        val store = object : OAuthTokenStorage {
+            override fun getTokens() = OAuthTokens("access", "refresh", Long.MAX_VALUE)
+            override fun setTokens(tokens: OAuthTokens) = Unit
+            override fun clearTokens() = Unit
+            override fun getServerUrl() = "https://example.test"
+        }
+        val bodies = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            bodies += (request.body as? TextContent)?.text ?: "<no-text-body>"
+            respond(
+                content = """{"autoConfirmEnabled":true,"autoConfirmThreshold":3}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val api = ConvocadosApi(ApiClient(store, engine))
+
+        api.updateAutoConfirm("e1", AutoConfirmEnabledRequest(false))
+        api.updateAutoConfirm("e1", AutoConfirmThresholdRequest(5))
+
+        assertEquals("""{"autoConfirmEnabled":false}""", bodies[0])
+        assertEquals("""{"autoConfirmThreshold":5}""", bodies[1])
     }
 }

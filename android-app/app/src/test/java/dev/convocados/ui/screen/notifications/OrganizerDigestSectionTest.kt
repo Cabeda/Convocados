@@ -1,6 +1,8 @@
 package dev.convocados.ui.screen.notifications
 
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -45,18 +47,29 @@ class OrganizerDigestSectionTest {
     @Test
     fun `digest switch is enabled with push on and reports both directions`() {
         var toggled: Boolean? = null
+        var digestMode by mutableStateOf(true)
         composeRule.setContent {
             ConvocadosTheme {
                 OrganizerDigestSection(
-                    digestMode = true, digestTime = "09:00", pushEnabled = true,
-                    onToggle = { toggled = it }, onSaveTime = {},
+                    digestMode = digestMode, digestTime = "09:00", pushEnabled = true,
+                    onToggle = { toggled = it; digestMode = it }, onSaveTime = {},
                 )
             }
         }
 
-        composeRule.onNodeWithTag("digest-mode-switch").assertIsEnabled().performClick()
-        assertEquals(true, toggled)
+        composeRule.onNodeWithTag("digest-mode-switch").assertIsEnabled()
         composeRule.onNodeWithTag("digest-time-field").assertIsDisplayed()
+
+        // The Switch passes its *new* checked value to onToggle: an on switch
+        // clicked reports off, and the time row disappears with the new state.
+        composeRule.onNodeWithTag("digest-mode-switch").performClick()
+        assertEquals(false, toggled)
+        composeRule.onNodeWithTag("digest-time-field").assertDoesNotExist()
+
+        // Reverse direction: the recomposed off switch reports on when clicked.
+        toggled = null
+        composeRule.onNodeWithTag("digest-mode-switch").performClick()
+        assertEquals(true, toggled)
     }
 
     @Test

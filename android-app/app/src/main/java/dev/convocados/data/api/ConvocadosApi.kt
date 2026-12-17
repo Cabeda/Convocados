@@ -206,7 +206,7 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
         client.put("/api/events/$eventId/reminder-timings", mapOf(field to value))
 
     /** ADR 0018: owner/admin only on the server; the :app surface is for recurring games. */
-    suspend fun updateAutoConfirm(eventId: String, request: Any): AutoConfirmResponse =
+    suspend fun updateAutoConfirm(eventId: String, request: AutoConfirmRequest): AutoConfirmResponse =
         client.put("/api/events/$eventId/auto-confirm", request)
 
     suspend fun updateBalanced(eventId: String, balanced: Boolean): OkResponse =
@@ -607,9 +607,11 @@ data class CreateEventRequest(
     val mvpEloEnabled: Boolean = true,
 )
 /** ADR 0018: each PUT carries exactly one field — a nullable request would send
- * `"autoConfirmThreshold": null` and the route would 400 it. */
-@Serializable data class AutoConfirmEnabledRequest(val autoConfirmEnabled: Boolean)
-@Serializable data class AutoConfirmThresholdRequest(val autoConfirmThreshold: Int)
+ * `"autoConfirmThreshold": null` and the route would 400 it. Typed so the write
+ * seam cannot accept an arbitrary body the serializer cannot resolve. */
+sealed interface AutoConfirmRequest
+@Serializable data class AutoConfirmEnabledRequest(val autoConfirmEnabled: Boolean) : AutoConfirmRequest
+@Serializable data class AutoConfirmThresholdRequest(val autoConfirmThreshold: Int) : AutoConfirmRequest
 @Serializable data class AutoConfirmResponse(
     val autoConfirmEnabled: Boolean = false,
     val autoConfirmThreshold: Int = OrganizerAutomation.AUTO_CONFIRM_DEFAULT,

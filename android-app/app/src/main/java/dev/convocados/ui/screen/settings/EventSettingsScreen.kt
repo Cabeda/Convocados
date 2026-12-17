@@ -31,6 +31,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.R
 import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.AutoConfirmEnabledRequest
+import dev.convocados.data.api.AutoConfirmRequest
 import dev.convocados.data.api.AutoConfirmThresholdRequest
 import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.ConvocadosApi
@@ -105,7 +106,7 @@ class EventSettingsViewModel @Inject constructor(
         writeAutoConfirm(id, AutoConfirmThresholdRequest(OrganizerAutomation.clampThreshold(threshold)))
 
     /** Re-read the persisted event even when the write failed — a rejected toggle must not stick. */
-    private fun writeAutoConfirm(id: String, request: Any) = viewModelScope.launch {
+    private fun writeAutoConfirm(id: String, request: AutoConfirmRequest) = viewModelScope.launch {
         runCatching { api.updateAutoConfirm(id, request) }
         load(id)
     }
