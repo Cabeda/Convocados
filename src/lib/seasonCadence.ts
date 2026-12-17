@@ -15,6 +15,9 @@ export const SEASON_CADENCES = ["quarterly", "yearly", "portuguese-league"] as c
 
 export type SeasonCadence = (typeof SEASON_CADENCES)[number];
 
+/** Stable code on the 409 both Season writes return when rankings are off. */
+export const SEASON_RANKINGS_REQUIRED_CODE = "season_requires_rankings";
+
 export function parseSeasonCadence(value: unknown): SeasonCadence | null {
   return typeof value === "string" && (SEASON_CADENCES as readonly string[]).includes(value)
     ? (value as SeasonCadence)

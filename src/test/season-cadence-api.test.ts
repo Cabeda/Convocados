@@ -95,9 +95,11 @@ describe("PUT /api/events/{id}/season-cadence", () => {
     expect((await putCadence(put("missing-event", { cadence: "yearly" }))).status).toBe(404);
   });
 
-  it("refuses a cadence on an event without Elo and balanced teams", async () => {
+  it("refuses a cadence on an event without Elo and balanced teams with a stable code", async () => {
     const event = await seedEvent(false);
-    expect((await putCadence(put(event.id, { cadence: "yearly" }))).status).toBe(409);
+    const response = await putCadence(put(event.id, { cadence: "yearly" }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "season_requires_rankings" });
   });
 });
 
