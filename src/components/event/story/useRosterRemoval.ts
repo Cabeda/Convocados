@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { apiRequest } from "~/lib/api/client";
 import { useT } from "~/lib/useT";
 import { canUndoRemoval } from "~/lib/nextGame";
@@ -40,11 +40,13 @@ export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWri
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canUndo = canUndoRemoval(perms);
+  const undoVersion = useRef(0);
 
   const remove = useCallback(async (player: Player): Promise<boolean> => {
     if (busy) return false;
     setBusy(true);
     setError(null);
+    const version = undoVersion.current;
     const index = players.findIndex((p) => p.id === player.id);
     const end = beginWrite();
     setEvent((e) => (e ? { ...e, players: e.players.filter((p) => p.id !== player.id) } : e));
@@ -53,7 +55,7 @@ export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWri
         params: { id: eventId }, body: { playerId: player.id }, init: { headers: { "X-Client-Id": clientId() } },
       })) as { undo?: UndoState };
       end();
-      if (data.undo && canUndo) setUndo(data.undo); else setUndo(null);
+      if (undoVersion.current === version) setUndo(canUndo ? data.undo ?? null : null);
       await refetch();
       return true;
     } catch {
@@ -72,7 +74,13 @@ export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWri
     }
   }, [beginWrite, busy, canUndo, players, eventId, refetch, setEvent, t]);
 
-  const dismissUndo = useCallback(() => setUndo(null), []);
+  /** Supersede any pending removal with an Undo token supplied by another action. */
+  const offerUndo = useCallback((token: UndoState | null | undefined) => {
+    undoVersion.current += 1;
+    setUndo(token ?? null);
+  }, []);
+  // An order Undo also supersedes any removal Undo waiting for its DELETE.
+  const dismissUndo = useCallback(() => offerUndo(null), [offerUndo]);
 
   const runUndo = useCallback(async () => {
     if (!undo) return;
@@ -96,9 +104,6 @@ export function useRosterRemoval({ eventId, players, setEvent, refetch, beginWri
     const id = setTimeout(() => setUndo(null), UNDO_WINDOW_MS);
     return () => clearTimeout(id);
   }, [undo]);
-
-  /** Show the Undo for a removal made elsewhere (the player leaving): the server only sent a token it will accept. */
-  const offerUndo = useCallback((token: UndoState | null | undefined) => setUndo(token ?? null), []);
 
   return { remove, undo, offerUndo, runUndo, dismissUndo, error, clearError: useCallback(() => setError(null), []), busy };
 }
