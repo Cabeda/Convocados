@@ -36,7 +36,17 @@ data class TeamsUiState(
     val error: String? = null,
     val stakes: StakesPreview? = null,
     val stakesScenario: Int = 0,
+    /** Opt-in substitution flow: the organizer is picking two rows to exchange (#1441). */
+    val swapMode: Boolean = false,
+    /** First row picked, waiting for the partner. Null while picking. */
+    val swapFirstId: String? = null,
+    /** The last completed swap, offered back once through Undo. */
+    val lastSwap: SwapPair? = null,
 )
+
+/** The two rows of the last swap, so Undo can exchange them back. */
+@Immutable
+data class SwapPair(val firstId: String, val secondId: String)
 
 @Serializable
 private data class SnapshotTeam(
@@ -200,6 +210,136 @@ class TeamsViewModel @Inject constructor(
         syncRoster(optimisticState.teamOnePlayers.map { it.id }, optimisticState.teamTwoPlayers.map { it.id })
     }
 
+    // ── In-game substitution (#1441) ──────────────────────────────────────
+    // Opt-in: nothing changes until the organizer picks two rows. The exchange
+    // is written through `updateTeams`, the same durable roster path the move
+    // arrows use — offline it is queued in `pending_roster_changes` and replayed
+    // by ScoreSyncWorker on reconnect, exactly like a queued `add_player`.
+
+    /** Enter the opt-in swap flow. Read-only snapshots and one-row rosters cannot be changed. */
+    fun startSwap() {
+        val state = _uiState.value
+        if (state.isReadOnly || state.teamOnePlayers.size + state.teamTwoPlayers.size < 2) return
+        _uiState.update { it.copy(swapMode = true, swapFirstId = null, error = null) }
+    }
+
+    fun cancelSwap() {
+        _uiState.update { it.copy(swapMode = false, swapFirstId = null) }
+    }
+
+    /**
+     * First tap anchors a row; the second exchanges the two. A row cannot be
+     * its own partner. Positions are not recorded on the watch, so no swap is
+     * proposed here — the manual exchange still works with positions off.
+     */
+    fun swapPlayer(player: WearPlayerEntity) {
+        val state = _uiState.value
+        if (state.isReadOnly || !state.swapMode) return
+        val firstId = state.swapFirstId
+        if (firstId == null) {
+            _uiState.update { it.copy(swapFirstId = player.id) }
+            return
+        }
+        if (firstId == player.id) return
+        val first = findPlayer(firstId, state)
+        if (first == null) {
+            // A row left the roster while the organizer was picking: restart.
+            _uiState.update { it.copy(swapFirstId = null) }
+            return
+        }
+        performSwap(first, player)
+    }
+
+    /** Offer the previous order back once, as the web lineup's Undo does. */
+    fun undoSwap() {
+        val state = _uiState.value
+        val pair = state.lastSwap ?: return
+        val first = findPlayer(pair.firstId, state)
+        val second = findPlayer(pair.secondId, state)
+        if (first == null || second == null) {
+            _uiState.update { it.copy(lastSwap = null) }
+            return
+        }
+        performSwap(first, second, clearUndo = true)
+    }
+
+    private fun findPlayer(id: String, state: TeamsUiState): WearPlayerEntity? =
+        (state.teamOnePlayers + state.teamTwoPlayers + state.unassigned + state.bench)
+            .firstOrNull { it.id == id }
+
+    private fun performSwap(first: WearPlayerEntity, second: WearPlayerEntity, clearUndo: Boolean = false) {
+        val state = _uiState.value
+        val byId = (state.teamOnePlayers + state.teamTwoPlayers + state.unassigned + state.bench)
+            .associateBy { it.id }
+        val oneIds = state.teamOnePlayers.map { it.id }.toMutableList()
+        val twoIds = state.teamTwoPlayers.map { it.id }.toMutableList()
+
+        val one1 = oneIds.indexOf(first.id)
+        val one2 = oneIds.indexOf(second.id)
+        val two1 = twoIds.indexOf(first.id)
+        val two2 = twoIds.indexOf(second.id)
+
+        // Exchange the two rows' slots. A row not on a team is off the bench:
+        // dropping it from the team list lets the server mark it unassigned.
+        when {
+            one1 >= 0 && one2 >= 0 -> {
+                oneIds[one1] = second.id
+                oneIds[one2] = first.id
+            }
+            two1 >= 0 && two2 >= 0 -> {
+                twoIds[two1] = second.id
+                twoIds[two2] = first.id
+            }
+            one1 >= 0 && two2 >= 0 -> {
+                oneIds[one1] = second.id
+                twoIds[two2] = first.id
+            }
+            two1 >= 0 && one2 >= 0 -> {
+                twoIds[two1] = second.id
+                oneIds[one2] = first.id
+            }
+            one1 >= 0 -> oneIds[one1] = second.id
+            two1 >= 0 -> twoIds[two1] = second.id
+            one2 >= 0 -> oneIds[one2] = first.id
+            two2 >= 0 -> twoIds[two2] = first.id
+            else -> {
+                // Neither row is on a team: no server write to make.
+                _uiState.update { it.copy(swapMode = false, swapFirstId = null) }
+                return
+            }
+        }
+
+        val assigned = oneIds.toSet() + twoIds.toSet()
+        // The list index is the slot after the exchange. Re-index `order` to it:
+        // `order` belongs to the player, so keeping the stale value and sorting
+        // by it would restore the old display for a within-team swap and break
+        // Undo (which reads back the optimistic list). Offline, this is the only
+        // order the watch has until the server round-trip.
+        val newOne = oneIds.mapIndexedNotNull { index, id ->
+            byId[id]?.copy(teamAssignment = "teamOne", order = index)
+        }
+        val newTwo = twoIds.mapIndexedNotNull { index, id ->
+            byId[id]?.copy(teamAssignment = "teamTwo", order = index)
+        }
+        val newUnassigned = (state.unassigned + state.teamOnePlayers + state.teamTwoPlayers)
+            .filter { it.id !in assigned }
+            .map { it.copy(teamAssignment = "unassigned") }
+        val newBench = state.bench.filter { it.id !in assigned }.map { it.copy(teamAssignment = "bench") }
+
+        _uiState.value = state.copy(
+            teamOnePlayers = newOne.sortedBy { it.order },
+            teamTwoPlayers = newTwo.sortedBy { it.order },
+            unassigned = newUnassigned.sortedBy { it.order },
+            bench = newBench.sortedBy { it.order },
+            swapMode = false,
+            swapFirstId = null,
+            lastSwap = if (clearUndo) null else SwapPair(first.id, second.id),
+            isSaving = true,
+            error = null,
+        )
+        syncRoster(oneIds, twoIds, keepUndo = true)
+    }
+
     /** Toggle the local "arrived" flag for a player (wrist check-in). */
     fun toggleArrived(playerId: String) {
         checkInStore.toggle(playerId)
@@ -228,7 +368,7 @@ class TeamsViewModel @Inject constructor(
         _uiState.update { it.copy(stakesScenario = index) }
     }
 
-    private fun syncRoster(teamOneIds: List<String>, teamTwoIds: List<String>) {
+    private fun syncRoster(teamOneIds: List<String>, teamTwoIds: List<String>, keepUndo: Boolean = false) {
         viewModelScope.launch {
             val result = repository.updateTeams(eventId, teamOneIds, teamTwoIds)
             ScoreSyncWorker.enqueueOneTime(workManager)
@@ -237,6 +377,9 @@ class TeamsViewModel @Inject constructor(
                     isSaving = false,
                     saved = result.isSuccess,
                     error = result.exceptionOrNull()?.let { e -> parseTeamError(e) },
+                    // Any other roster move supersedes a pending swap Undo:
+                    // re-applying it against a changed roster is not a restore.
+                    lastSwap = if (keepUndo) it.lastSwap else null,
                 )
             }
         }
