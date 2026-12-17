@@ -877,6 +877,24 @@ describe("Manage lineup — the substitution suggestion", () => {
     // Nothing was saved and the roster did not change, so the one-tap substitute must still be offered.
     expect(screen.getByTestId("rotation-suggestion")).toBeInTheDocument();
   });
+
+  it("keeps the substitution suppressed when the reorder commits but its response is lost", async () => {
+    const user = userEvent.setup();
+    renderPage({ positionsEnabled: true, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", (c) => {
+        // The server commits the swap, but the acknowledgement never reaches the client.
+        applyOrder(s, c.body?.playerIds as string[]);
+        return respond(500, { error: "upstream lost" });
+      }));
+    const box = await screen.findByTestId("rotation-suggestion");
+    await user.click(within(box).getByRole("button", { name: "Apply swap" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    // The tail refetch installs the server's already-swapped roster.
+    await waitFor(() => expect(rosterOrder()).toEqual(["Duda", "Beto", "Cris", "Ana"]));
+    // The reverse pair must not be re-offered, or a second tap would undo the substitution that landed.
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+    expect(server.sent("PUT", "/reorder-players")).toHaveLength(1);
+  });
 });
 
 describe("Manage lineup — arrows first, and a tap is never lost", () => {

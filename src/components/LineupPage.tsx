@@ -85,8 +85,8 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     orderUndoVersionRef.current += 1;
     setOrderUndo(null);
   };
-  // A suggestion is suppressed only once its swap is actually saved. If that write fails, drop
-  // the suppression — but only if a newer suggestion has not replaced it in the meantime.
+  // A suggestion is suppressed only once its swap is actually saved. If that write is proven not
+  // to have landed, drop the suppression — but only if a newer suggestion has not replaced it.
   const clearAppliedSuggestion = (suggestion: SuggestionKey) => {
     setAppliedSuggestion((current) =>
       current && current.roster === suggestion.roster && current.pair === suggestion.pair ? null : current,
@@ -185,9 +185,13 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const enqueueOrder = (op: OrderOp) => {
     pendingOpsRef.current.push(op);
     const end = beginWrite();
+    // A suggested swap's suppression is settled only after the write ends: a reorder can commit on
+    // the server while its response is lost, and re-offering the reverse pair would undo a
+    // substitution the organizer believes failed to save.
+    let saved = false;
+    let attemptedIds: string[] | null = null;
     const run = async () => {
       setError(null);
-      let saved = false;
       try {
         if (op.kind === "reset") {
           const previous = [...confirmedOrderRef.current.filter((id) => orderRef.current.includes(id))];
@@ -224,6 +228,7 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           if (op.kind === "swap" && base.includes(op.playerId)) setError(t("ngManageError"));
           return;
         }
+        attemptedIds = ids;
         await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
         saved = true;
         confirmedOrderRef.current = ids;
@@ -233,13 +238,27 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       } catch {
         setError(t("ngManageError"));
       } finally {
-        // The swap was not confirmed, so keep offering the substitution it was meant to apply.
-        if (!saved && op.kind === "swap" && op.suggestion) clearAppliedSuggestion(op.suggestion);
         pendingOpsRef.current = pendingOpsRef.current.filter((pending) => pending !== op);
         recomputeOrder();
       }
     };
-    chainRef.current = chainRef.current.then(run).then(async () => { end(); await refetch(); });
+    chainRef.current = chainRef.current.then(run).then(async () => {
+      end();
+      await refetch();
+      // Reconcile only a suggested swap whose save was not confirmed. The tail refetch has now
+      // installed the server's roster: if it equals the order we attempted, the write landed despite
+      // the lost response and the suppression stays; otherwise the swap never applied and the
+      // one-tap substitute must be offered again. A definite 4xx keeps the callout alive; a
+      // committed-but-lost write never re-offers the reverse pair that would undo it.
+      if (op.kind === "swap" && op.suggestion && !saved) {
+        const attempted = attemptedIds;
+        const serverIds = confirmedOrderRef.current;
+        const landed = attempted !== null
+          && serverIds.length === attempted.length
+          && serverIds.every((id, i) => id === attempted[i]);
+        if (!landed) clearAppliedSuggestion(op.suggestion);
+      }
+    });
   };
 
   const move = (playerId: string, target: OrderTarget) => {
