@@ -151,6 +151,9 @@ class TeamsScreenMoveLabelsTest {
         )
 
         composeRule.onNodeWithText("Pick two players to exchange").assertExists()
+        // The swap chip sits below Game settings in the lazy column; bring it
+        // into composition before asserting, as the Swap/Undo tests do.
+        scrollTo("Cancel swap")
         composeRule.onNodeWithText("Cancel swap").assertExists()
         composeRule.onNodeWithText("Swap players").assertDoesNotExist()
     }

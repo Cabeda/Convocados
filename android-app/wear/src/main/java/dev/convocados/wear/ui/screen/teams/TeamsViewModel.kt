@@ -310,8 +310,17 @@ class TeamsViewModel @Inject constructor(
         }
 
         val assigned = oneIds.toSet() + twoIds.toSet()
-        val newOne = oneIds.mapNotNull { byId[it]?.copy(teamAssignment = "teamOne") }
-        val newTwo = twoIds.mapNotNull { byId[it]?.copy(teamAssignment = "teamTwo") }
+        // The list index is the slot after the exchange. Re-index `order` to it:
+        // `order` belongs to the player, so keeping the stale value and sorting
+        // by it would restore the old display for a within-team swap and break
+        // Undo (which reads back the optimistic list). Offline, this is the only
+        // order the watch has until the server round-trip.
+        val newOne = oneIds.mapIndexedNotNull { index, id ->
+            byId[id]?.copy(teamAssignment = "teamOne", order = index)
+        }
+        val newTwo = twoIds.mapIndexedNotNull { index, id ->
+            byId[id]?.copy(teamAssignment = "teamTwo", order = index)
+        }
         val newUnassigned = (state.unassigned + state.teamOnePlayers + state.teamTwoPlayers)
             .filter { it.id !in assigned }
             .map { it.copy(teamAssignment = "unassigned") }

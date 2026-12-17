@@ -220,7 +220,7 @@ class TeamsViewModelTest {
     // manual exchange works with positions off. Every swap goes through
     // repository.updateTeams — the durable roster path that queues offline.
 
-    private fun loadLiveRoster(players: List<WearPlayerEntity> = samplePlayers) {
+    private suspend fun TestScope.loadLiveRoster(players: List<WearPlayerEntity> = samplePlayers) {
         coEvery { repository.refreshTeams(any()) } returns Result.success(
             TeamsResponse(TeamInfo("Red", emptyList()), TeamInfo("Blue", emptyList()), emptyList(), emptyList(), 5)
         )
@@ -265,6 +265,50 @@ class TeamsViewModelTest {
         advanceUntilIdle()
 
         coVerify { repository.updateTeams("event1", listOf("p2", "p1"), listOf("p3")) }
+        // The watch must show the exchange, not just write it: Bob now holds the
+        // first slot. Sorting by the stale player `order` would show [p1, p2].
+        assertEquals(listOf("p2", "p1"), viewModel.uiState.value.teamOnePlayers.map { it.id })
+    }
+
+    @Test
+    fun `undo restores the order from before a within-team swap`() = runTest {
+        val one = listOf(
+            WearPlayerEntity("p1", "event1", "Alice", 0, "teamOne"),
+            WearPlayerEntity("p2", "event1", "Bob", 1, "teamOne"),
+            WearPlayerEntity("p3", "event1", "Charlie", 2, "teamTwo"),
+        )
+        loadLiveRoster(one)
+
+        viewModel.startSwap()
+        viewModel.swapPlayer(one[0])
+        viewModel.swapPlayer(one[1])
+        advanceUntilIdle()
+        assertEquals(listOf("p2", "p1"), viewModel.uiState.value.teamOnePlayers.map { it.id })
+
+        viewModel.undoSwap()
+        advanceUntilIdle()
+
+        coVerify { repository.updateTeams("event1", listOf("p1", "p2"), listOf("p3")) }
+        assertEquals(listOf("p1", "p2"), viewModel.uiState.value.teamOnePlayers.map { it.id })
+        assertNull(viewModel.uiState.value.lastSwap)
+    }
+
+    @Test
+    fun `swap exchanges order within team two`() = runTest {
+        val one = listOf(
+            WearPlayerEntity("p1", "event1", "Alice", 0, "teamOne"),
+            WearPlayerEntity("p2", "event1", "Bob", 0, "teamTwo"),
+            WearPlayerEntity("p3", "event1", "Charlie", 1, "teamTwo"),
+        )
+        loadLiveRoster(one)
+
+        viewModel.startSwap()
+        viewModel.swapPlayer(one[1])
+        viewModel.swapPlayer(one[2])
+        advanceUntilIdle()
+
+        coVerify { repository.updateTeams("event1", listOf("p1"), listOf("p3", "p2")) }
+        assertEquals(listOf("p3", "p2"), viewModel.uiState.value.teamTwoPlayers.map { it.id })
     }
 
     @Test
