@@ -17,11 +17,14 @@ import { ApiError, apiRequest } from "~/lib/api/client";
 import { deriveEventPermissions } from "~/lib/eventView";
 import { isGameEnded } from "~/lib/gameStatus";
 import { splitRoster } from "~/lib/rosterCapacity";
+import { suggestBalancedSwap } from "~/lib/rotationSuggestion";
 
 type OrderTarget = { by: number } | { to: number };
+/** The one-shot suppression for a suggestion: the roster shape plus the sorted pair applied. */
+type SuggestionKey = { roster: string; pair: string };
 type OrderOp =
   | { kind: "move"; playerId: string; target: OrderTarget }
-  | { kind: "swap"; playerId: string; otherId: string; version: number }
+  | { kind: "swap"; playerId: string; otherId: string; version: number; suggestion?: SuggestionKey }
   | { kind: "set"; ids: string[] }
   | { kind: "reset"; version: number };
 
@@ -71,6 +74,9 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const [askingReset, setAskingReset] = useState(false);
   /** An earlier order offered back for a minute after a reset or a swap. */
   const [orderUndo, setOrderUndo] = useState<{ ids: string[]; message: string } | null>(null);
+  // A same-position pair is still a same-position pair after it is swapped, so remember the last
+  // applied pair (per roster shape) to avoid offering the same substitution back immediately.
+  const [appliedSuggestion, setAppliedSuggestion] = useState<SuggestionKey | null>(null);
   // Bumped on every order or roster change so a swap/reset that resolves late cannot install a stale Undo.
   const orderUndoVersionRef = useRef(0);
   // The last order the server confirmed; queued intents apply to it so a failed write cannot leak into the next.
@@ -78,6 +84,13 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const invalidateOrderUndo = () => {
     orderUndoVersionRef.current += 1;
     setOrderUndo(null);
+  };
+  // A suggestion is suppressed only once its swap is actually saved. If that write is proven not
+  // to have landed, drop the suppression — but only if a newer suggestion has not replaced it.
+  const clearAppliedSuggestion = (suggestion: SuggestionKey) => {
+    setAppliedSuggestion((current) =>
+      current && current.roster === suggestion.roster && current.pair === suggestion.pair ? null : current,
+    );
   };
 
   // A poll that lands while the organizer's own change is in flight must not undo it.
@@ -172,6 +185,11 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const enqueueOrder = (op: OrderOp) => {
     pendingOpsRef.current.push(op);
     const end = beginWrite();
+    // A suggested swap's suppression is settled only after the write ends: a reorder can commit on
+    // the server while its response is lost, and re-offering the reverse pair would undo a
+    // substitution the organizer believes failed to save.
+    let saved = false;
+    let attemptedIds: string[] | null = null;
     const run = async () => {
       setError(null);
       try {
@@ -210,7 +228,9 @@ export default function LineupPage({ eventId }: { eventId: string }) {
           if (op.kind === "swap" && base.includes(op.playerId)) setError(t("ngManageError"));
           return;
         }
+        attemptedIds = ids;
         await apiRequest("PUT /api/events/{id}/reorder-players", { params: { id: eventId }, body: { playerIds: ids } });
+        saved = true;
         confirmedOrderRef.current = ids;
         if (op.kind === "swap" && orderUndoVersionRef.current === op.version) {
           offerOrderUndo(previous, t("ngOrderSwapped"));
@@ -222,7 +242,33 @@ export default function LineupPage({ eventId }: { eventId: string }) {
         recomputeOrder();
       }
     };
-    chainRef.current = chainRef.current.then(run).then(async () => { end(); await refetch(); });
+    chainRef.current = chainRef.current.then(run).then(async () => {
+      end();
+      await refetch();
+      // Reconcile only a suggested swap whose save was not confirmed. `refetch` returns early
+      // while another write is in flight, so confirmedOrderRef can still hold the pre-swap order —
+      // trusting it would mistake a committed swap for a rejected one and re-offer the reverse
+      // pair. Read the server directly for this one ambiguous case instead.
+      if (op.kind === "swap" && op.suggestion && !saved) {
+        const attempted = attemptedIds;
+        let serverIds: string[] | null = null;
+        try {
+          const data = (await apiRequest("GET /api/events/{id}", { params: { id: eventId } })) as EventData & { locked?: boolean };
+          if (!data.locked && data.players) serverIds = data.players.map((p) => p.id);
+        } catch {
+          // An unreadable server cannot prove the swap failed: keep the suppression rather than
+          // risk re-offering a substitution that may have landed.
+        }
+        // Clear only when a real server read proves the swap never applied. A definite 4xx leaves
+        // the roster unchanged and re-offers the callout; a committed-but-lost write (server order
+        // equals what we attempted) keeps it suppressed. `attemptedIds === null` means no PUT was
+        // sent, so a usable read also re-offers the callout as before.
+        const landed = attempted !== null && serverIds !== null
+          && serverIds.length === attempted.length
+          && serverIds.every((id, i) => id === attempted[i]);
+        if (serverIds !== null && !landed) clearAppliedSuggestion(op.suggestion);
+      }
+    });
   };
 
   const move = (playerId: string, target: OrderTarget) => {
@@ -234,12 +280,12 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     enqueueOrder(op);
   };
 
-  const swap = (playerId: string, otherId: string) => {
+  const swap = (playerId: string, otherId: string, suggestion?: SuggestionKey) => {
     const probe: OrderOp = { kind: "swap", playerId, otherId, version: 0 };
     const ids = applyOrderOp(orderRef.current, probe);
     if (!ids) return;
     invalidateOrderUndo();
-    const op: OrderOp = { kind: "swap", playerId, otherId, version: orderUndoVersionRef.current };
+    const op: OrderOp = { kind: "swap", playerId, otherId, version: orderUndoVersionRef.current, suggestion };
     applyOrder(ids);
     enqueueOrder(op);
   };
@@ -264,6 +310,28 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     const id = setTimeout(() => setOrderUndo(null), UNDO_WINDOW_MS);
     return () => clearTimeout(id);
   }, [orderUndo]);
+
+  // The roster signature is order-independent: applying a substitution swaps two rows but does
+  // not change who is on the list or which position each person plays. Adding/removing a player
+  // or editing a position changes it, which makes a fresh suggestion available again.
+  const suggestionRosterKey = (event?.players ?? [])
+    .map((p) => `${p.id}:${p.position ?? ""}`)
+    .sort()
+    .join("|");
+  const rawSuggestion = event
+    ? suggestBalancedSwap(event.players, event.maxPlayers, !!event.positionsEnabled)
+    : null;
+  const suggestionKey = rawSuggestion ? [rawSuggestion.outId, rawSuggestion.inId].sort().join(":") : "";
+  const suggestion = appliedSuggestion
+    && appliedSuggestion.roster === suggestionRosterKey
+    && appliedSuggestion.pair === suggestionKey
+    ? null
+    : rawSuggestion;
+  const applySuggestion = (outId: string, inId: string) => {
+    const suggestion: SuggestionKey = { roster: suggestionRosterKey, pair: [outId, inId].sort().join(":") };
+    setAppliedSuggestion(suggestion);
+    swap(outId, inId, suggestion);
+  };
 
   const setPosition = (name: string, position: string | null) =>
     send(() => apiRequest("PATCH /api/events/{id}/players", { params: { id: eventId }, body: { name, position } }));
@@ -332,7 +400,8 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       <>
         <ManageLineup
           players={event.players} maxPlayers={event.maxPlayers} positionsEnabled={!!event.positionsEnabled}
-          onMove={move} onSwap={swap} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
+          onMove={move} onSwap={swap} suggestion={suggestion} onApplySuggestion={applySuggestion}
+          onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
           onRemove={ask} error={error ?? removal.error} onDismissError={() => { setError(null); removal.clearError(); }}
         />
         {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void undoRemoval()} onDismiss={removal.dismissUndo} />}

@@ -816,6 +816,112 @@ describe("Manage lineup — swap, and Undo", () => {
   });
 });
 
+describe("Manage lineup — the substitution suggestion", () => {
+  const positioned: Row[] = [
+    { id: "a", name: "Ana", userId: null, position: "GK" },
+    { id: "b", name: "Beto", userId: null, position: "DEF" },
+    { id: "c", name: "Cris", userId: null, position: "MID" },
+    { id: "d", name: "Duda", userId: null, position: "GK" },
+  ];
+
+  it("proposes a same-position substitute, applies it as one undo-able swap and does not nag again", async () => {
+    const user = userEvent.setup();
+    renderPage({ positionsEnabled: true, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", (c) => { applyOrder(s, c.body?.playerIds as string[]); return { ok: true }; }));
+    const box = await screen.findByTestId("rotation-suggestion");
+    expect(box).toHaveTextContent("Suggested substitution");
+    expect(box).toHaveTextContent("Swap Ana with Duda on the bench: both play Goalkeeper, so the positions on the field stay the same.");
+    await user.click(within(box).getByRole("button", { name: "Apply swap" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "b", "c", "a"] });
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Players swapped");
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+    // Undo puts the old order back; the same pair is not offered a second time.
+    await user.click(within(screen.getByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+  });
+
+  it("proposes nothing when positions are off, but the manual swap still works", async () => {
+    const user = userEvent.setup();
+    renderPage({ positionsEnabled: false, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", (c) => { applyOrder(s, c.body?.playerIds as string[]); return { ok: true }; }));
+    expect(await screen.findByText("1. Ana")).toBeInTheDocument();
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Swap Ana with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(1));
+    expect(server.sent("PUT", "/reorder-players")[0].body).toEqual({ playerIds: ["d", "b", "c", "a"] });
+  });
+
+  it("proposes nothing when no bench player shares an active player's position", async () => {
+    renderPage({ positionsEnabled: true, players: [
+      { id: "a", name: "Ana", userId: null, position: "GK" },
+      { id: "b", name: "Beto", userId: null, position: "DEF" },
+      { id: "c", name: "Cris", userId: null, position: "MID" },
+      { id: "d", name: "Duda", userId: null, position: "FWD" },
+    ] });
+    expect(await screen.findByText("1. Ana")).toBeInTheDocument();
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+  });
+
+  it("says a failed suggested swap in plain words and offers no Undo", async () => {
+    const user = userEvent.setup();
+    renderPage({ positionsEnabled: true, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", () => respond(400, { error: "playerIds must contain exactly the current players." })));
+    const box = await screen.findByTestId("rotation-suggestion");
+    await user.click(within(box).getByRole("button", { name: "Apply swap" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda"]));
+    expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+    // Nothing was saved and the roster did not change, so the one-tap substitute must still be offered.
+    expect(screen.getByTestId("rotation-suggestion")).toBeInTheDocument();
+  });
+
+  it("keeps the substitution suppressed when the reorder commits but its response is lost", async () => {
+    const user = userEvent.setup();
+    renderPage({ positionsEnabled: true, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", (c) => {
+        // The server commits the swap, but the acknowledgement never reaches the client.
+        applyOrder(s, c.body?.playerIds as string[]);
+        return respond(500, { error: "upstream lost" });
+      }));
+    const box = await screen.findByTestId("rotation-suggestion");
+    await user.click(within(box).getByRole("button", { name: "Apply swap" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
+    // The tail refetch installs the server's already-swapped roster.
+    await waitFor(() => expect(rosterOrder()).toEqual(["Duda", "Beto", "Cris", "Ana"]));
+    // The reverse pair must not be re-offered, or a second tap would undo the substitution that landed.
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+    expect(server.sent("PUT", "/reorder-players")).toHaveLength(1);
+  });
+
+  it("keeps the substitution suppressed when the reorder lands but its response is lost while another write is queued", async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    renderPage({ positionsEnabled: true, players: positioned.map((p) => ({ ...p })) }, (s) =>
+      s.on("PUT", "/reorder-players", async (c) => {
+        await gate;
+        // The server commits the swap, but the acknowledgement never reaches the client.
+        applyOrder(s, c.body?.playerIds as string[]);
+        return respond(500, { error: "upstream lost" });
+      }));
+    const box = await screen.findByTestId("rotation-suggestion");
+    await user.click(within(box).getByRole("button", { name: "Apply swap" }));
+    // A second order write is queued before the gated PUT settles. Its `beginWrite` keeps
+    // writesRef.current.active > 0, so the tail refetch of the swap is skipped and
+    // confirmedOrderRef still holds the pre-swap order — the reconciliation must not trust it.
+    await user.click(await screen.findByRole("button", { name: "Move Beto up" }));
+    release();
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    // The swapped roster stands (Duda active, Ana on the bench) and the reverse pair is not
+    // re-offered — a second tap there would undo the substitution that actually landed.
+    await waitFor(() => expect(rosterOrder()).toEqual(["Beto", "Duda", "Cris", "Ana"]));
+    expect(screen.queryByTestId("rotation-suggestion")).not.toBeInTheDocument();
+  });
+});
+
 describe("Manage lineup — arrows first, and a tap is never lost", () => {
   it("leads with the arrows: the hint says use them, or drag on a desktop", async () => {
     renderPage();

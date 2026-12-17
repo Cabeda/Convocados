@@ -8,6 +8,7 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import { useT } from "~/lib/useT";
 import { splitRoster } from "~/lib/rosterCapacity";
+import type { RotationSuggestion } from "~/lib/rotationSuggestion";
 import type { Player } from "../types";
 import { AnonymousPlayerIcon, PlayerAvatar } from "../PlayerIdentity";
 import { tappable } from "./styles";
@@ -29,6 +30,9 @@ interface Props {
   onMove: (playerId: string, target: { by: number } | { to: number }) => void;
   /** Exchange the places of two people in one action. */
   onSwap: (playerId: string, otherId: string) => void;
+  /** A balance-preserving substitution the organizer may apply in one tap. Null when no pair exists. */
+  suggestion: RotationSuggestion | null;
+  onApplySuggestion: (outId: string, inId: string) => void;
   onResetOrder: () => void;
   onSetPosition: (name: string, position: string | null) => void;
   onRemove: (player: Player) => void;
@@ -41,11 +45,16 @@ interface Props {
  * and screen readers), back to sign-up order, one position per player, and remove. The first
  * `maxPlayers` play; the rest wait on the bench.
  */
-export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, onSwap, onResetOrder, onSetPosition, onRemove, error, onDismissError }: Props) {
+export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, onSwap, suggestion, onApplySuggestion, onResetOrder, onSetPosition, onRemove, error, onDismissError }: Props) {
   const t = useT();
   const { active, bench } = splitRoster(players, maxPlayers);
   const [drag, setDrag] = useState<{ from: number; over: number | null } | null>(null);
   const [swapFor, setSwapFor] = useState<{ id: string; anchor: HTMLElement } | null>(null);
+  // The roster can change between the suggestion being worked out and this render; a pair whose
+  // people are gone simply produces no callout (the swap path would reject it anyway).
+  const byId = new Map(players.map((p) => [p.id, p]));
+  const suggestedOut = suggestion ? byId.get(suggestion.outId) : undefined;
+  const suggestedIn = suggestion ? byId.get(suggestion.inId) : undefined;
 
   const row = (player: Player, index: number) => (
     <Box
@@ -112,6 +121,19 @@ export function ManageLineup({ players, maxPlayers, positionsEnabled, onMove, on
   return (
     <Stack spacing={2}>
       <Typography sx={{ ...typo.caption, color: "text.secondary", textWrap: "pretty" }}>{t("ngManageHint", { n: maxPlayers })}</Typography>
+      {suggestion && suggestedOut && suggestedIn && (
+        <Box data-testid="rotation-suggestion" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5, border: 1, borderColor: "divider", borderRadius: 1, p: 1 }}>
+          <Typography sx={{ ...typo.caption, flex: "1 1 14rem" }}>
+            <strong>{t("ngRotationTitle")}:</strong>{" "}
+            {t("ngRotationSuggestion", {
+              out: suggestedOut.name,
+              in: suggestedIn.name,
+              position: t(POSITIONS.find(([value]) => value === suggestion.position)?.[1] ?? "positionNone"),
+            })}
+          </Typography>
+          <Button onClick={() => onApplySuggestion(suggestion.outId, suggestion.inId)} sx={{ minHeight: 44, textTransform: "none", fontWeight: 700, ...tappable }}>{t("ngRotationApply")}</Button>
+        </Box>
+      )}
       {error && <Alert severity="error" onClose={onDismissError}>{error}</Alert>}
       {players.length === 0 ? (
         <Typography>{t("ngManageEmpty")}</Typography>
