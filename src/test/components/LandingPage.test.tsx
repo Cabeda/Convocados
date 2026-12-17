@@ -29,4 +29,10 @@ describe("LandingPage Play Store CTA", () => {
     expect(screen.getByRole("heading", { name: /Convocados on Google Play/i })).toBeInTheDocument();
     expect(screen.getByText(/Install Convocados straight from the Play Store/i)).toBeInTheDocument();
   });
+
+  it("puts the fairness proof on the landing page, before sign-up", () => {
+    renderWithTheme(<LandingPage />);
+    // Anonymous visitors see the proof in the marketing page itself; no auth needed.
+    expect(screen.getByTestId("fairness-cta")).toBeInTheDocument();
+  });
 });

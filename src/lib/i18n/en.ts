@@ -1720,6 +1720,19 @@ statsGoals: "Goals",
   landingOpenSource: "Open source · Free forever",
   supportUs: "Support us",
 
+  // Landing fairness proof (#2380) — the pre-signup demo
+  fairnessDemoTitle: "See the fairness for yourself",
+  fairnessDemoSubtitle: "Ten players, one tap. Compare a random draw with Convocados' balanced draw — before you sign up.",
+  fairnessDemoPlayer: "Player {n}",
+  fairnessDemoSkill: "Skill for {name}",
+  fairnessDemoCta: "Show the proof",
+  fairnessDemoRandom: "Random draw: {n}% from even",
+  fairnessDemoBalanced: "Balanced draw: {n}% from even",
+  fairnessDemoWin: "Win chance: {a}% · {b}%",
+  fairnessDemoNeedNames: "Give all ten players a different name.",
+  fairnessDemoTeam: "Team {n}",
+  fairnessDemoNote: "Lower is fairer. This is the same balancing your games use — no account needed.",
+
   // Play Store listing
   landingBetaButton: "Get the Android app",
   betaBannerTitle: "Convocados on Google Play",

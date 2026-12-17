@@ -252,3 +252,13 @@ admin-panel:
   web: true
   android: false
   wearos: false
+
+landing-fairness-demo:
+  web: true
+  android: false
+  wearos: false
+  capabilities:
+    # Pure calculation is ported to Android (FairnessDemoLogic.kt); the
+    # interactive entry point is the follow-up — a visible LoginContent change
+    # re-records the Roborazzi LoginScreenshotTest goldens. Tracked in #2380.
+    fairness-proof: { web: true, android: false, wearos: false }

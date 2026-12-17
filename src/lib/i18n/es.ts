@@ -1665,6 +1665,19 @@ statsGoals: "Goles",
   landingOpenSource: "Open source · Gratis para siempre",
   supportUs: "Apóyanos",
 
+  // Landing fairness proof (#2380) — the pre-signup demo
+  fairnessDemoTitle: "Comprueba la justicia tú mismo",
+  fairnessDemoSubtitle: "Diez jugadores, un toque. Compara un sorteo aleatorio con el sorteo equilibrado de Convocados, antes de registrarte.",
+  fairnessDemoPlayer: "Jugador {n}",
+  fairnessDemoSkill: "Nivel de {name}",
+  fairnessDemoCta: "Ver la prueba",
+  fairnessDemoRandom: "Sorteo aleatorio: {n}% de desvío",
+  fairnessDemoBalanced: "Sorteo equilibrado: {n}% de desvío",
+  fairnessDemoWin: "Probabilidad de victoria: {a}% · {b}%",
+  fairnessDemoNeedNames: "Pon un nombre distinto a los diez jugadores.",
+  fairnessDemoTeam: "Equipo {n}",
+  fairnessDemoNote: "Cuanto menor, más justo. El mismo equilibrio que usan tus partidos, sin cuenta.",
+
   // Play Store listing
   landingBetaButton: "Consigue la app Android",
   betaBannerTitle: "Convocados en Google Play",

@@ -1665,6 +1665,19 @@ statsGoals: "Tore",
   landingOpenSource: "Open Source · Für immer kostenlos",
   supportUs: "Unterstütze uns",
 
+  // Landing fairness proof (#2380) — the pre-signup demo
+  fairnessDemoTitle: "Sieh dir die Fairness selbst an",
+  fairnessDemoSubtitle: "Zehn Spieler, ein Klick. Vergleiche eine zufällige Aufteilung mit Convocados' ausbalancierter Aufteilung – noch vor der Anmeldung.",
+  fairnessDemoPlayer: "Spieler {n}",
+  fairnessDemoSkill: "Können von {name}",
+  fairnessDemoCta: "Beweis anzeigen",
+  fairnessDemoRandom: "Zufällige Aufteilung: {n}% Abweichung",
+  fairnessDemoBalanced: "Ausbalancierte Aufteilung: {n}% Abweichung",
+  fairnessDemoWin: "Siegchance: {a}% · {b}%",
+  fairnessDemoNeedNames: "Gib allen zehn Spielern einen eigenen Namen.",
+  fairnessDemoTeam: "Team {n}",
+  fairnessDemoNote: "Niedriger ist fairer. Die gleiche Balance wie in deinen Spielen – ohne Konto.",
+
   // Play Store listing
   landingBetaButton: "Android-App holen",
   betaBannerTitle: "Convocados bei Google Play",

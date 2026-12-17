@@ -326,6 +326,7 @@
       "src/components/InvitePage.tsx",
       "src/components/KnowPlayerCard.tsx",
       "src/components/LabFeaturesPage.tsx",
+      "src/components/LandingFairnessDemo.tsx",
       "src/components/LandingPage.tsx",
       "src/components/LeaderboardTables.tsx",
       "src/components/LeafletMap.tsx",

@@ -11,6 +11,7 @@ import AlarmIcon from "@mui/icons-material/Alarm";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import CreateEventForm from "./CreateEventForm";
+import LandingFairnessDemo from "./LandingFairnessDemo";
 import AppsSection from "./AppsSection";
 import { useT } from "~/lib/useT";
 import { useSession } from "~/lib/auth.client";
@@ -142,6 +143,7 @@ export default function LandingPage() {
           <CreateEventForm bare />
         </Box>
       </Box>
+      <LandingFairnessDemo />
       <AppsSection />
     </Stack>
   );

@@ -26,6 +26,7 @@
 | **User Profile** | ✅ | ✅ | ❌ |
 | **Webhooks** | ✅ | ❌ | ❌ |
 | **Admin Panel** | ✅ | ❌ | ❌ |
+| **Landing Fairness Demo** | ✅ | ❌ | ❌ |
 
 ## Detailed Capabilities
 
@@ -203,3 +204,9 @@
 | View Other Profiles | ✅ | ✅ | ❌ |
 | Edit Name | ✅ | ✅ | ❌ |
 | Edit Photo | ✅ | ✅ | ❌ |
+
+### Landing Fairness Demo
+
+| Capability | Web | Android | Wear OS |
+|------------|:---:|:-------:|:-------:|
+| Fairness Proof | ✅ | ❌ | ❌ |
