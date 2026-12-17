@@ -56,6 +56,30 @@ export function recapPhase(input: RecapPhaseInput): RecapPhase {
   return "strip";
 }
 
+/** The part of the viewer's rank movement the growth moment needs (a subset of `SeasonRankMovement`). */
+export interface RecapRankMovement {
+  counted: boolean;
+  tierBefore: number;
+  tierAfter: number;
+  place: number;
+  placeBefore: number | null;
+}
+
+/**
+ * The delight moment for the growth prompt (#2381): this Game counted and
+ * lifted the viewer — a Tier up, or a better Place than without this Game
+ * ("crew overtake"). A game that merely paid points with no movement is not
+ * the moment. Mirrored in Android's `EventStory.kt`.
+ */
+export function recapGrowthMoment(move: RecapRankMovement | null | undefined): boolean {
+  if (!move?.counted) return false;
+  if (move.tierAfter > move.tierBefore) return true;
+  // Place is 1-based; a lower number is better. 0 means an older server that
+  // never sent Places — never read that as an overtake from nowhere.
+  const before = move.placeBefore;
+  return move.place > 0 && before != null && before > 0 && move.place < before;
+}
+
 export interface RecapPayment {
   eventPlayerId: string;
   name: string;

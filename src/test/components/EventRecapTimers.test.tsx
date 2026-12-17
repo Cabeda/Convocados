@@ -92,12 +92,12 @@ describe("usePostGameStatus polling", () => {
 });
 
 describe("usePostGameStatus: static fields ride on the page load, the poll only carries what changes", () => {
-  const seeded: PostGameStatus = { ...base, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true };
+  const seeded: PostGameStatus = { ...base, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true, suggestAddGames: true };
   let urls: string[];
   /** What the server sends: a poll leaves the static fields out (see post-game-status `?poll=1`). */
   const serve = () => vi.stubGlobal("fetch", vi.fn((url: string) => {
     urls.push(url);
-    const { viewerNames: _names, payerHasPaymentDetails: _details, ...dynamic } = live;
+    const { viewerNames: _names, payerHasPaymentDetails: _details, suggestAddGames: _growth, ...dynamic } = live;
     return Promise.resolve({ ok: true, status: 200, headers, json: async () => (url.includes("poll=1") ? dynamic : live) });
   }));
   beforeEach(() => { urls = []; live = { ...seeded }; serve(); });
@@ -123,6 +123,13 @@ describe("usePostGameStatus: static fields ride on the page load, the poll only 
     expect(result.current.status).toMatchObject({ scoreOne: 7, viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true });
     await advance(15_000);
     expect(result.current.status).toMatchObject({ viewerNames: ["anab99", "Ana"], payerHasPaymentDetails: true });
+  });
+
+  it("keeps Home's growth eligibility between polls, since a poll cannot recompute it", async () => {
+    const { result } = renderHook(() => usePostGameStatus("e1", seeded));
+    await advance(15_000);
+    expect(result.current.status?.suggestAddGames).toBe(true);
+    expect(urls[0]).toContain("poll=1");
   });
 
   it("a read the viewer asked for (after an action) is the full answer and replaces the static fields", async () => {

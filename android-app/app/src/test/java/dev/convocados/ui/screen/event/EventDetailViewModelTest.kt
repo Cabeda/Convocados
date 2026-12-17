@@ -1699,6 +1699,17 @@ class EventDetailViewModelTest {
         coVerify(exactly = 2) { repository.refreshEventDetail(eventId) }
     }
 
+    @Test
+    fun `dismissing the recap growth prompt persists the same 30-day cooldown Home uses`() = runTest {
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.dismissAddGamesPrompt()
+        advanceUntilIdle()
+
+        val until = slot<Long>()
+        coVerify { settingsStore.setAddGamesPromptDismissedUntil(capture(until)) }
+        assertTrue(until.captured > System.currentTimeMillis() + 29L * 24 * 60 * 60 * 1000)
+    }
+
     private fun stakesViewModel(): EventDetailViewModel {
         coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
         coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())

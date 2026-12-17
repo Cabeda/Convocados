@@ -29,6 +29,7 @@ import dev.convocados.data.api.EventDetail
 import dev.convocados.data.api.UserProfile
 import dev.convocados.ui.screen.event.EventDetailViewModel
 import dev.convocados.ui.screen.event.EventScreenState
+import dev.convocados.ui.screen.games.AddGamesPromptCard
 import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.ui.screen.rankings.SeasonRankReveal
 import dev.convocados.util.buildRankExplainerUrl
@@ -67,6 +68,8 @@ fun EventRecap(
     onOpenRanking: () -> Unit,
     onOpenHistory: () -> Unit,
     onViewSeason: (String) -> Unit,
+    /** #2381: the growth prompt's "add a game" — the create-event screen. */
+    onAddGame: () -> Unit = {},
     onShownChange: (Boolean) -> Unit = {},
     /** The recap is showing the viewer's own pay row: `?action=pay` lands there instead of opening a dialog. */
     onPayRowShown: (Boolean) -> Unit = {},
@@ -85,6 +88,15 @@ fun EventRecap(
     val pg = state.postGame
     val seenSet by viewModel.seenRecaps.collectAsStateWithLifecycle()
     val dismissedRanks by viewModel.dismissedRankReveals.collectAsStateWithLifecycle()
+    // #2381: recruitment at the delight moment. Same eligibility as Home, same
+    // 30-day dismiss key, and only after this game actually lifted the viewer.
+    val growthDismissedUntil by viewModel.addGamesPromptDismissedUntil.collectAsStateWithLifecycle()
+    val showGrowthPrompt = showRecapGrowthPrompt(
+        suggestAddGames = pg?.suggestAddGames == true,
+        move = pg?.seasonRank,
+        dismissedUntil = growthDismissedUntil,
+        nowMs = System.currentTimeMillis(),
+    )
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val res = context.resources
@@ -261,6 +273,14 @@ fun EventRecap(
                     },
                     onViewSeason = { if (seasonId.isNotEmpty()) onViewSeason(seasonId) },
                     onDismiss = { viewModel.dismissRankReveal(dismissKey) },
+                )
+            }
+        },
+        growthContent = {
+            if (showGrowthPrompt) {
+                AddGamesPromptCard(
+                    onAdd = onAddGame,
+                    onDismiss = { viewModel.dismissAddGamesPrompt() },
                 )
             }
         },

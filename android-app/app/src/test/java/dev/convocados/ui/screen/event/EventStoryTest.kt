@@ -12,6 +12,43 @@ class EventStoryTest {
     private val now = 1_800_000_000_000L
     private val far = now + 72 * hour
 
+    // ── the growth moment at the top of the recap (#2381) ─────────────────────
+    private fun lifted(
+        counted: Boolean = true, tierBefore: Int = 1, tierAfter: Int = 1,
+        place: Int = 2, placeBefore: Int? = 3,
+    ) = dev.convocados.data.api.SeasonRankMovement(
+        counted = counted, tierBefore = tierBefore, tierAfter = tierAfter, place = place, placeBefore = placeBefore,
+    )
+
+    @Test fun `a Place overtake is a growth moment`() {
+        assertTrue(recapGrowthMoment(lifted()))
+    }
+
+    @Test fun `a Tier up is a growth moment even without a Place change`() {
+        assertTrue(recapGrowthMoment(lifted(tierAfter = 2, placeBefore = 2)))
+    }
+
+    @Test fun `an unscored game, a drop, or no movement is not a growth moment`() {
+        org.junit.Assert.assertFalse(recapGrowthMoment(null))
+        org.junit.Assert.assertFalse(recapGrowthMoment(lifted(counted = false)))
+        org.junit.Assert.assertFalse(recapGrowthMoment(lifted(place = 3, placeBefore = 3)))
+        org.junit.Assert.assertFalse(recapGrowthMoment(lifted(place = 4, placeBefore = 3)))
+    }
+
+    @Test fun `a missing or legacy Place is never an overtake from nowhere`() {
+        org.junit.Assert.assertFalse(recapGrowthMoment(lifted(placeBefore = null)))
+        org.junit.Assert.assertFalse(recapGrowthMoment(lifted(place = 0)))
+        org.junit.Assert.assertFalse(recapGrowthMoment(lifted(placeBefore = 0)))
+    }
+
+    @Test fun `the card rule adds Home eligibility and the shared cooldown`() {
+        assertTrue(showRecapGrowthPrompt(true, lifted(), 0L, now))
+        org.junit.Assert.assertFalse(showRecapGrowthPrompt(false, lifted(), 0L, now))
+        org.junit.Assert.assertFalse(showRecapGrowthPrompt(true, null, 0L, now))
+        org.junit.Assert.assertFalse(showRecapGrowthPrompt(true, lifted(), now + 1000L, now))
+        assertTrue(showRecapGrowthPrompt(true, lifted(), now - 1000L, now))
+    }
+
     // ── recapPhase ────────────────────────────────────────────────────────────
     private fun phase(
         nextKickoffMs: Long? = far, hasLastGame: Boolean = true, weekly: Boolean = true, cancelled: Boolean = false,

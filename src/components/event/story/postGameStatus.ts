@@ -46,6 +46,8 @@ export interface PostGameStatus {
   payerHasPaymentDetails?: boolean;
   /** How the collector can be paid, for someone in the game: the pay row opens or copies it. */
   payerPaymentMethods?: PaymentMethod[];
+  /** Home's growth eligibility (#1166, #2381). Static for a visit; the poll keeps the page-load answer. */
+  suggestAddGames?: boolean;
 }
 
 /** What the viewer has just done, believed before the server confirms it. */
@@ -93,10 +95,10 @@ const sameGame = (a: PostGameStatus, b: PostGameStatus) =>
  * result too.
  *
  * The poll asks for the light answer (`?poll=1`), which leaves out what cannot change
- * while the page is open: the viewer's roster names and whether the collector has payment
- * details. Those ride on the page load and on `refresh()` (a full read, after the viewer
- * did something); the poll keeps the ones it already has, and reads once in full if it
- * finds the last game has changed under it.
+ * while the page is open: the viewer's roster names, whether the collector has payment
+ * details, and the Home growth eligibility (`suggestAddGames`). Those ride on the page
+ * load and on `refresh()` (a full read, after the viewer did something); the poll keeps
+ * the ones it already has, and reads once in full if it finds the last game has changed.
  */
 export function usePostGameStatus(eventId: string, initial: PostGameStatus | null | undefined) {
   const [status, setStatus] = useState<PostGameStatus | null>(initial ?? null);
@@ -114,7 +116,13 @@ export function usePostGameStatus(eventId: string, initial: PostGameStatus | nul
       })) as PostGameStatus;
       const prev = statusRef.current;
       const merged = light && prev
-        ? { ...next, viewerNames: next.viewerNames ?? prev.viewerNames, payerHasPaymentDetails: next.payerHasPaymentDetails ?? prev.payerHasPaymentDetails, payerPaymentMethods: next.payerPaymentMethods ?? prev.payerPaymentMethods }
+        ? {
+          ...next,
+          viewerNames: next.viewerNames ?? prev.viewerNames,
+          payerHasPaymentDetails: next.payerHasPaymentDetails ?? prev.payerHasPaymentDetails,
+          payerPaymentMethods: next.payerPaymentMethods ?? prev.payerPaymentMethods,
+          suggestAddGames: next.suggestAddGames ?? prev.suggestAddGames,
+        }
         : next;
       statusRef.current = merged;
       setStatus(merged);

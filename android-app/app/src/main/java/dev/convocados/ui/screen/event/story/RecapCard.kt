@@ -246,7 +246,10 @@ fun LastGameRecap(
     shareLink: RecapLink? = null,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The Season Rank reveal, when there is one to show. */
     rankContent: @Composable () -> Unit = {},
+    /** #2381: the growth prompt, placed right after the rank movement. */
+    growthContent: @Composable () -> Unit = {},
 ) {
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     // A row that was finished this visit stays, saying what happened: nothing under it jumps up.
@@ -300,6 +303,7 @@ fun LastGameRecap(
                         )
                     }
                     rankContent()
+                    growthContent()
                     Spacer(Modifier.padding(top = 8.dp))
                     done.forEach { (kind, title) ->
                         RecapTaskRow(title, done = true, modifier = Modifier.testTag("recap-done-$kind"))

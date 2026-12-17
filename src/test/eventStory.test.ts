@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createT } from "~/lib/i18n";
 import {
   recapPhase, recapTasks, scoreSummary, isSetsScoringSport, RECAP_HIDE_BEFORE_KICKOFF_MS,
-  nextRecapBoundary, pendingTaskCount, hasRecappableGame, addScoreDeepLinkTarget,
+  nextRecapBoundary, pendingTaskCount, hasRecappableGame, addScoreDeepLinkTarget, recapGrowthMoment,
   type RecapPhaseInput, type RecapTasksInput, type RecapPayment,
 } from "~/lib/eventStory";
 
@@ -10,6 +10,40 @@ const t = createT("en");
 const HOUR = 3_600_000;
 const NOW = new Date("2026-03-04T12:00:00Z");
 const farKickoff = new Date(NOW.getTime() + 72 * HOUR);
+
+// ── recapGrowthMoment (#2381) ────────────────────────────────────────────────
+describe("recapGrowthMoment", () => {
+  const moved = { counted: true, tierBefore: 1, tierAfter: 1, place: 2, placeBefore: 3 };
+
+  it("is a moment when this game overtook someone in the standings", () => {
+    expect(recapGrowthMoment(moved)).toBe(true);
+  });
+
+  it("is a moment on a Tier up even without a Place change", () => {
+    expect(recapGrowthMoment({ ...moved, tierBefore: 1, tierAfter: 2, place: 2, placeBefore: 2 })).toBe(true);
+  });
+
+  it("is not a moment before the game counted (no score yet)", () => {
+    expect(recapGrowthMoment({ ...moved, counted: false })).toBe(false);
+  });
+
+  it("is not a moment with no movement", () => {
+    expect(recapGrowthMoment(null)).toBe(false);
+    expect(recapGrowthMoment(undefined)).toBe(false);
+    expect(recapGrowthMoment({ ...moved, place: 3, placeBefore: 3 })).toBe(false);
+  });
+
+  it("is not a moment for a drop in Tier or Place", () => {
+    expect(recapGrowthMoment({ ...moved, tierAfter: 0, place: 3, placeBefore: 3 })).toBe(false);
+    expect(recapGrowthMoment({ ...moved, place: 4, placeBefore: 3 })).toBe(false);
+  });
+
+  it("never reads a missing or legacy Place as an overtake from nowhere", () => {
+    expect(recapGrowthMoment({ ...moved, placeBefore: null })).toBe(false);
+    expect(recapGrowthMoment({ ...moved, place: 0, placeBefore: 3 })).toBe(false);
+    expect(recapGrowthMoment({ ...moved, placeBefore: 0 })).toBe(false);
+  });
+});
 
 // ── recapPhase ───────────────────────────────────────────────────────────────
 const phaseBase: RecapPhaseInput = {

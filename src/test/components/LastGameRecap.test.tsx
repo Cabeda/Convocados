@@ -24,7 +24,7 @@ function stubFetch(handler: (url: string, method: string) => unknown = () => ({}
   }));
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 const status: PostGameStatus = {
   gameEnded: true, hasScore: true, hasCost: true, allPaid: false, allComplete: false, isParticipant: true,
@@ -167,6 +167,50 @@ describe("LastGameRecap — full card", () => {
     it("stays on the rankings page for somebody who did not play", () => {
       show({ status: { ...status, viewerTeam: null, seasonRank: null } });
       expect(screen.getByRole("link", { name: /Ranking/ })).toHaveAttribute("href", "/events/e1/rankings");
+    });
+  });
+
+  describe("the growth prompt at the delight moment (#2381)", () => {
+    const lifted = { seasonId: "s1", seasonName: "Spring", counted: true, delta: 3, before: 9, after: 12, tierBefore: 1, tierAfter: 2, provisional: false as const, place: 2, placeBefore: 2, gamesThisSeason: 5, edges: [0, 3, 6, 10, 14, 18] };
+    const eligible = { suggestAddGames: true } as const;
+
+    it("sits in the expanded card right after a Tier up, when Home says the viewer is eligible", () => {
+      show({ status: { ...status, ...eligible, seasonRank: lifted } });
+      const prompt = screen.getByTestId("recap-growth-prompt");
+      expect(prompt).toBeInTheDocument();
+      expect(prompt).toHaveTextContent(/Add your other games/i);
+      expect(screen.getByRole("button", { name: /Add a game/i })).toBeInTheDocument();
+    });
+
+    it("also sits there after a Place overtake without a Tier change", () => {
+      show({ status: { ...status, ...eligible, seasonRank: { ...lifted, tierBefore: 1, tierAfter: 1, place: 2, placeBefore: 3 } } });
+      expect(screen.getByTestId("recap-growth-prompt")).toBeInTheDocument();
+    });
+
+    it("stays away when Home did not flag the viewer, even after a lift", () => {
+      show({ status: { ...status, seasonRank: lifted } });
+      expect(screen.queryByTestId("recap-growth-prompt")).not.toBeInTheDocument();
+    });
+
+    it("stays away when the game counted but did not lift the viewer", () => {
+      show({ status: { ...status, ...eligible, seasonRank: { ...lifted, place: 2, placeBefore: 2, tierBefore: 1, tierAfter: 1 } } });
+      expect(screen.queryByTestId("recap-growth-prompt")).not.toBeInTheDocument();
+    });
+
+    it("stays away while the game is unscored, and in the collapsed strip", () => {
+      const { unmount } = show({ status: { ...missing, ...eligible, seasonRank: { ...lifted, counted: false } } });
+      expect(screen.queryByTestId("recap-growth-prompt")).not.toBeInTheDocument();
+      unmount();
+      cleanup();
+      show({ status: { ...status, ...eligible, seasonRank: lifted }, expanded: false });
+      expect(screen.queryByTestId("recap-growth-prompt")).not.toBeInTheDocument();
+    });
+
+    it("shares Home's dismiss cooldown, so hiding it here hides it there too", () => {
+      show({ status: { ...status, ...eligible, seasonRank: lifted } });
+      fireEvent.click(screen.getByRole("button", { name: /Dismiss/i }));
+      expect(screen.queryByTestId("recap-growth-prompt")).not.toBeInTheDocument();
+      expect(localStorage.getItem("add_games_prompt_dismissed_at")).toBeTruthy();
     });
   });
 

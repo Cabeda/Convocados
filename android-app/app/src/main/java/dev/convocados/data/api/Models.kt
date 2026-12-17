@@ -556,6 +556,8 @@ data class PostGameStatus(
     val payerHasPaymentDetails: Boolean? = null,
     /** How the collector can be paid, for someone in the game: only what they chose to share. */
     val payerPaymentMethods: List<PaymentMethod> = emptyList(),
+    /** Home's growth eligibility (#1166, #2381), carried on a full read; absent on a 15 s poll. */
+    val suggestAddGames: Boolean = false,
 )
 
 /** One way to pay the collector (phone, MB Way, Revolut tag or link, cash, other). Mirrors `PaymentMethod` on the web. */

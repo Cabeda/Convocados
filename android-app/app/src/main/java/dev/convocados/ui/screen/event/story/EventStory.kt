@@ -4,6 +4,8 @@ package dev.convocados.ui.screen.event.story
  * "One page, one story": pure view logic for the last-game recap. A 1:1 port of `src/lib/eventStory.ts`.
  * No Compose, no I/O: every rule is unit-tested in `EventStoryTest`, and the composables only render what it says.
  */
+import dev.convocados.data.api.SeasonRankMovement
+
 
 /** On game day (this long before the next kickoff) a weekly event drops the recap. */
 const val RECAP_HIDE_BEFORE_KICKOFF_MS: Long = 6 * 3_600_000L
@@ -142,6 +144,30 @@ fun addScoreDeepLinkTarget(tasks: List<RecapTask>): AddScoreTarget? {
 
 /** How many rows really need the viewer (informational rows do not count). */
 fun pendingTaskCount(tasks: List<RecapTask>): Int = tasks.count { it.needsYou }
+
+/** 30-day cooldown after dismissing the growth prompt. The Home screen uses the same store key. */
+const val ADD_GAMES_PROMPT_COOLDOWN_MS: Long = 30L * 24 * 60 * 60 * 1000
+
+/**
+ * The delight moment for the growth prompt (#2381): this Game counted and
+ * lifted the viewer — a Tier up, or a better Place than without this Game.
+ * A game that merely paid points with no movement is not the moment.
+ * A 1:1 port of `src/lib/eventStory.ts`.
+ */
+fun recapGrowthMoment(move: SeasonRankMovement?): Boolean {
+    if (move?.counted != true) return false
+    if (move.tierAfter > move.tierBefore) return true
+    val before = move.placeBefore
+    return move.place > 0 && before != null && before > 0 && move.place < before
+}
+
+/** The recap card's full visibility rule: Home's eligibility, the lift, and the shared cooldown. */
+fun showRecapGrowthPrompt(
+    suggestAddGames: Boolean,
+    move: SeasonRankMovement?,
+    dismissedUntil: Long,
+    nowMs: Long,
+): Boolean = suggestAddGames && recapGrowthMoment(move) && nowMs > dismissedUntil
 
 private fun same(a: String?, b: String?): Boolean =
     !a.isNullOrBlank() && !b.isNullOrBlank() && a.trim().equals(b.trim(), ignoreCase = true)

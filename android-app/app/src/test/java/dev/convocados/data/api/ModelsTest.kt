@@ -28,6 +28,20 @@ class ModelsTest {
     }
 
     @Test
+    fun `decodes the shared growth eligibility on post-game status`() {
+        val status = json.decodeFromString<PostGameStatus>(
+            """{"gameEnded":true,"suggestAddGames":true}"""
+        )
+        assertEquals(true, status.suggestAddGames)
+    }
+
+    @Test
+    fun `a poll or an older server without growth eligibility defaults it off`() {
+        val status = json.decodeFromString<PostGameStatus>("""{"gameEnded":true}""")
+        assertFalse(status.suggestAddGames)
+    }
+
+    @Test
     fun `decodes seasonRank movement on post-game status`() {
         val status = json.decodeFromString<PostGameStatus>(
             """

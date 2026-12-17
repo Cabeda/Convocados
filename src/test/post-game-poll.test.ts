@@ -75,6 +75,19 @@ beforeEach(async () => {
 });
 
 describe("post-game-status poll: the static fields are computed once, not every 15 s", () => {
+  it("carries Home's growth eligibility on the full read, never on a signed-out one", async () => {
+    const { event } = await seedCostedGame();
+    const owner = await prisma.user.create({ data: { id: "u-owner", name: "Owner", email: "owner@example.com", emailVerified: true } });
+    const elsewhere = await prisma.event.create({ data: { title: "Tuesday", ownerId: owner.id, dateTime: new Date(Date.now() + 3_600_000) } });
+    await prisma.eventPlayer.create({ data: { eventId: elsewhere.id, name: "Ana", userId: "u-ana" } });
+
+    signInAs("u-ana", "anab99");
+    expect((await get(event.id)).suggestAddGames).toBe(true);
+
+    mockGetSession.mockResolvedValue(null);
+    expect(await get(event.id)).not.toHaveProperty("suggestAddGames");
+  });
+
   it("the full read looks the viewer's roster names and the collector's payment details up", async () => {
     const { event } = await seedCostedGame();
     signInAs("u-ana", "anab99");
@@ -114,6 +127,7 @@ describe("post-game-status poll: the static fields are computed once, not every 
 
     expect(poll).not.toHaveProperty("viewerNames");
     expect(poll).not.toHaveProperty("payerHasPaymentDetails");
+    expect(poll).not.toHaveProperty("suggestAddGames");
     // Viewer-scoped answers still come out right (they need the names, which the server remembered).
     expect(poll.isPlayer).toBe(true);
     expect(poll.viewerTeam).toBe(0);

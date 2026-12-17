@@ -131,6 +131,7 @@ import dev.convocados.ui.screen.event.story.paymentDetailsUrl
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.screen.event.story.benchWithoutDrawn
 import dev.convocados.ui.screen.event.story.showRatings
+import dev.convocados.ui.screen.event.story.ADD_GAMES_PROMPT_COOLDOWN_MS
 import dev.convocados.ui.screen.event.story.teamsBlockVisible
 import dev.convocados.ui.screen.event.story.undrawnPlayers
 import dev.convocados.ui.screen.event.story.viewerTeamIndex
@@ -484,6 +485,19 @@ class EventDetailViewModel @Inject constructor(
 
     fun dismissRankReveal(historyId: String) {
         viewModelScope.launch { settingsStore.dismissRankReveal(historyId) }
+    }
+
+    /**
+     * #2381: the recap's growth prompt uses the SAME 30-day cooldown as Home's
+     * (#1166) — one store key, so dismissing on either surface hides both.
+     */
+    val addGamesPromptDismissedUntil: StateFlow<Long> = settingsStore.addGamesPromptDismissedUntil
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    fun dismissAddGamesPrompt() {
+        viewModelScope.launch {
+            settingsStore.setAddGamesPromptDismissedUntil(System.currentTimeMillis() + ADD_GAMES_PROMPT_COOLDOWN_MS)
+        }
     }
 
     /** "<eventId>:<gameKey>" of last games whose full recap the viewer already opened on this device. */
@@ -1907,6 +1921,7 @@ fun EventDetailScreen(
                                     eventId = eventId, ev = ev, state = ds, user = effectiveUser, canManage = isOwner || ds.isAdmin,
                                     viewModel = viewModel,
                                     onOpenPayments = onPayments, onOpenRanking = onRankings, onOpenHistory = onAllHistory, onViewSeason = onSeasonDetail,
+                                    onAddGame = onPlanAnother,
                                     onShownChange = { recapVisible = it },
                                     onPayRowShown = { payRowShown = it },
                                     highlightPay = payHighlight,

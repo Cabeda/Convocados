@@ -893,7 +893,7 @@ private fun UpNextCard(game: UpNextGame, onClick: () -> Unit) {
 
 /** Ticket #1166: growth prompt nudging players to add their other games. */
 @Composable
-private fun AddGamesPromptCard(onAdd: () -> Unit, onDismiss: () -> Unit) {
+internal fun AddGamesPromptCard(onAdd: () -> Unit, onDismiss: () -> Unit) {
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),

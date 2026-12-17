@@ -7,7 +7,8 @@ import MatchCardDialog from "../../MatchCardDialog";
 import { useLocale } from "~/lib/useT";
 import { apiRequest } from "~/lib/api/client";
 import { formatMoneyCompact } from "~/lib/money";
-import { pendingTaskCount, type RecapRole, type RecapTask } from "~/lib/eventStory";
+import { pendingTaskCount, recapGrowthMoment, type RecapRole, type RecapTask } from "~/lib/eventStory";
+import { AddGamesPrompt } from "../../AddGamesPrompt";
 import { SignInButton } from "../../SignInButton";
 import type { Optimistic, PostGameStatus } from "./postGameStatus";
 import { Scoreboard } from "./Scoreboard";
@@ -60,6 +61,8 @@ export interface LastGameRecapProps {
   autoOpenScore?: boolean;
   /** Scroll to the pay row and pulse it once (the `?action=pay` deep link). */
   highlightPay?: boolean;
+  /** Where the growth prompt's "add a game" goes. Defaults to Home, where the create dialog lives. */
+  onAddGame?: () => void;
 }
 
 type Panel = "score" | "mvp";
@@ -260,6 +263,11 @@ export function LastGameRecap(p: LastGameRecapProps) {
   // The score line already says who won. The strip adds a word only when it is about YOU ("You won"), never a restatement.
   const stripOutcome = !expanded && status.viewerTeam !== null && status.viewerTeam !== undefined ? (p.outcome ?? null) : null;
   const rollOnChange = done.some((d) => d.kind === "score");
+  // #2381: recruitment at the delight moment. Eligibility is Home's own answer
+  // (carried on the status); the moment is this game lifting the viewer. The
+  // prompt shares AddGamesPrompt's 30-day dismiss key, so dismissing here also
+  // hides it on Home — and the other way round.
+  const growthPrompt = expanded && role === "played" && !!status.suggestAddGames && recapGrowthMoment(status.seasonRank);
 
   return (
     <Box
@@ -331,6 +339,12 @@ export function LastGameRecap(p: LastGameRecapProps) {
           </Box>
         )}
       </Box>
+
+      {growthPrompt && (
+        <Box data-testid="recap-growth-prompt" sx={{ px: 2, pt: 0.5, pb: 1 }}>
+          <AddGamesPrompt onAdd={p.onAddGame ?? (() => window.location.assign("/"))} />
+        </Box>
+      )}
 
       <Box
         id={detailsId} aria-hidden={!expanded} inert={!expanded}
