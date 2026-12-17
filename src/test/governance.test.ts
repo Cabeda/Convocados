@@ -113,4 +113,37 @@ describe("repository governance (GH-1088)", () => {
     expect(adr).toMatch(/supersedes/i);
     expect(adr).not.toMatch(/Soonest-first,\s*\n?\s*capped at 3/i);
   });
+
+  it("CONTEXT.md Follow section uses Home/Manage my games, not the retired 'My games dashboard'", () => {
+    const context = read("CONTEXT.md");
+    const start = context.indexOf("\n## Follow\n");
+    const end = context.indexOf("\n## Device Registry\n");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const follow = context.slice(start, end);
+    // The old surface name was retired by ADR 0041; followed games now appear
+    // under Manage my games on Home, including the push-decline and
+    // push-prompt-on-Home-load sentences.
+    expect(follow).not.toMatch(/My games["'\u201c\u201d]?\s+dashboard/i);
+    expect(follow).not.toMatch(/dashboard load/i);
+    expect(follow).not.toMatch(/their dashboard/i);
+    expect(follow).toMatch(/Manage my games/i);
+    expect(follow).toMatch(/\*\*Home\*\*/);
+  });
+
+  it("CONTEXT.md Discover section records region-first ranking, not global soonest-first", () => {
+    const context = read("CONTEXT.md");
+    const start = context.indexOf("\n## Discover\n");
+    const end = context.indexOf("\n## Home action item\n");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const discover = context.slice(start, end);
+    // Glossary ordering must match the accepted behavior in ADR 0041 and
+    // /api/me/home: region-first, with a soonest fallback. The viewer-less
+    // /public listing is the one that stays soonest-first.
+    expect(discover).toMatch(/region-first/i);
+    expect(discover).toMatch(/home region/i);
+    expect(discover).not.toMatch(/Ordered soonest-first/i);
+    expect(discover).toMatch(/public listing/i);
+  });
 });
