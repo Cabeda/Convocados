@@ -97,6 +97,14 @@
     <string name="unassigned">Unassigned</string>
     <string name="bench">Bench</string>
     <string name="move_to_team">→ Team %1$s</string>
+    <!-- In-game substitution (#1441): opt-in,Undo-able exchange of two roster rows. -->
+    <string name="swap_players">Swap players</string>
+    <string name="swap_cancel">Cancel swap</string>
+    <string name="swap_undo">Undo swap</string>
+    <string name="swap_prompt">Pick two players to exchange</string>
+    <string name="swap_prompt_partner">Now tap the partner</string>
+    <string name="swap_pick">Tap to swap</string>
+    <string name="swap_selected">Selected · tap partner</string>
     <string name="keep_screen_on_label">Keep screen on</string>
     <string name="game_end_vibration_label">Vibrate at full time</string>
     <string name="rotation_interval_label">Rotate every</string>

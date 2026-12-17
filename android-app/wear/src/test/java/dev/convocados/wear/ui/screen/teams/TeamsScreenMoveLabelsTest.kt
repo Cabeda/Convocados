@@ -119,6 +119,74 @@ class TeamsScreenMoveLabelsTest {
         )
     }
 
+    // ── #1441 in-game substitution ────────────────────────────────────────
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun `the opt-in swap control appears only with two active rows`() {
+        render(
+            TeamsUiState(
+                teamOneName = "Ninjas",
+                teamTwoName = "Gunas",
+                teamOnePlayers = listOf(ninjas, player("p2", "teamOne", 1, "Ana Rodrigues")),
+                isLoading = false,
+            ),
+        )
+
+        scrollTo("Swap players")
+        composeRule.onNodeWithText("Swap players").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun `square swap mode shows the pick prompt and a cancel control`() {
+        render(
+            TeamsUiState(
+                teamOneName = "Ninjas",
+                teamTwoName = "Gunas",
+                teamOnePlayers = listOf(ninjas, player("p2", "teamOne", 1, "Ana Rodrigues")),
+                swapMode = true,
+                isLoading = false,
+            ),
+        )
+
+        composeRule.onNodeWithText("Pick two players to exchange").assertExists()
+        composeRule.onNodeWithText("Cancel swap").assertExists()
+        composeRule.onNodeWithText("Swap players").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun `undo is offered only after a completed swap`() {
+        render(
+            TeamsUiState(
+                teamOneName = "Ninjas",
+                teamTwoName = "Gunas",
+                teamOnePlayers = listOf(ninjas, player("p2", "teamOne", 1, "Ana Rodrigues")),
+                lastSwap = dev.convocados.wear.ui.screen.teams.SwapPair("p1", "p2"),
+                isLoading = false,
+            ),
+        )
+
+        scrollTo("Undo swap")
+        composeRule.onNodeWithText("Undo swap").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun `a single active row gets no swap control`() {
+        render(
+            TeamsUiState(
+                teamOneName = "Ninjas",
+                teamTwoName = "Gunas",
+                teamOnePlayers = listOf(ninjas),
+                isLoading = false,
+            ),
+        )
+
+        composeRule.onNodeWithText("Swap players").assertDoesNotExist()
+    }
+
     private fun scrollTo(text: String) {
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasText(text, substring = true))
         composeRule.waitForIdle()

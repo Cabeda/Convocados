@@ -512,4 +512,47 @@ class WearTeamRepositoryTest {
         coVerify { pendingRosterChangeDao.deleteByEventId("e1") }
         coVerify(exactly = 0) { client.updateTeams(any(), any()) }
     }
+
+    // ── #1441 in-game substitution: offline survival ──────────────────────
+    // The swap is a full-roster write, so it takes the same durable offline
+    // path as a queued add_player: queue on failure, replay on reconnect.
+
+    @Test
+    fun `a substitution survives offline and replays on reconnect`() = runTest {
+        coEvery { playerDao.observePlayers("e1") } returns flowOf(
+            listOf(
+                WearPlayerEntity("p1", "e1", "Alice", 0, "teamOne"),
+                WearPlayerEntity("p2", "e1", "Bob", 1, "teamTwo"),
+            ),
+        )
+        coEvery { client.updateTeams(any(), any()) } throws IOException("Offline")
+
+        // Swapping the two rows is one write of the exchanged team lists.
+        val offline = repository.updateTeams("e1", listOf("p2"), listOf("p1"))
+        assertTrue(offline.isFailure)
+        coVerify { pendingRosterChangeDao.insert(match { it.eventId == "e1" }) }
+
+        // Reconnected: the queued write replays and is dropped once accepted.
+        val queued = PendingRosterChangeEntity(
+            id = 21L,
+            eventId = "e1",
+            teamOnePlayerIds = "[\"p2\"]",
+            teamTwoPlayerIds = "[\"p1\"]",
+        )
+        coEvery { pendingRosterChangeDao.getAll() } returns listOf(queued)
+        coEvery { client.updateTeams(any(), any()) } returns TeamsResponse(
+            teamOne = TeamInfo(name = "Team 1"),
+            teamTwo = TeamInfo(name = "Team 2"),
+            maxPlayers = 10,
+        )
+
+        assertEquals(1, repository.syncPendingRosterChanges())
+        coVerify {
+            client.updateTeams(
+                "e1",
+                match { it.teamOnePlayerIds == listOf("p2") && it.teamTwoPlayerIds == listOf("p1") },
+            )
+        }
+        coVerify { pendingRosterChangeDao.delete(queued) }
+    }
 }
