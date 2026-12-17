@@ -77,6 +77,7 @@ class GamesScreenAutoNavTest {
                     viewModel = viewModel,
                     onGameSelected = { navigations++ },
                     onSignOut = {},
+                    showVersion = false,
                 )
             }
         }

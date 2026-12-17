@@ -175,7 +175,7 @@ class RoundListContentPaddingTest {
 
         composeRule.setContent {
             ConvocadosWearTheme {
-                GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {})
+                GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {}, showVersion = false)
             }
         }
         composeRule.waitForIdle()
@@ -344,7 +344,7 @@ class RoundListContentPaddingTest {
 
         composeRule.setContent {
             ConvocadosWearTheme {
-                AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+                AuthScreen(onAuthenticated = {}, viewModel = viewModel, showVersion = false)
             }
         }
         composeRule.waitForIdle()
@@ -381,7 +381,7 @@ class RoundListContentPaddingTest {
 
         composeRule.setContent {
             ConvocadosWearTheme {
-                AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+                AuthScreen(onAuthenticated = {}, viewModel = viewModel, showVersion = false)
             }
         }
         composeRule.waitForIdle()

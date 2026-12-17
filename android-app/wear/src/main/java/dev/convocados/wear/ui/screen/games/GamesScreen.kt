@@ -39,6 +39,7 @@ import dev.convocados.wear.ui.theme.expressiveMotion
 import dev.convocados.wear.R
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.ui.theme.expressiveTokens
+import dev.convocados.wear.ui.AppVersionLabel
 import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.roundListInset
 import dev.convocados.wear.ui.roundSafeWidth
@@ -62,6 +63,9 @@ fun GamesScreen(
     onContinueQuickGame: () -> Unit = {},
     finishedQuickGame: Boolean = false,
     onViewFinishedQuickGame: () -> Unit = {},
+    // Golden fixtures opt out so their images stay free of the timestamp-derived
+    // versionCode; the production default always shows the build.
+    showVersion: Boolean = true,
 ) {
     val state by viewModel.uiState.collectAsState()
     val now by remember { tickFlow() }.collectAsState(initial = Instant.now())
@@ -439,6 +443,12 @@ fun GamesScreen(
                             ) {
                                 Text(stringResource(R.string.history_title))
                             }
+                        }
+
+                        // Last item so the build identity scrolls with the list
+                        // and stays inside the bottom bezel on round displays.
+                        if (showVersion) {
+                            item { AppVersionLabel() }
                         }
                     }
                 }
