@@ -874,6 +874,8 @@ describe("Manage lineup — the substitution suggestion", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the change. Check your connection and try again.");
     await waitFor(() => expect(rosterOrder()).toEqual(["Ana", "Beto", "Cris", "Duda"]));
     expect(screen.queryByTestId("undo-toast")).not.toBeInTheDocument();
+    // Nothing was saved and the roster did not change, so the one-tap substitute must still be offered.
+    expect(screen.getByTestId("rotation-suggestion")).toBeInTheDocument();
   });
 });
 
