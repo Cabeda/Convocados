@@ -1,5 +1,8 @@
 package dev.convocados.wear.ui.fixture
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Rect
@@ -35,6 +38,7 @@ import dev.convocados.wear.ui.screen.quick.QuickScoreContent
 import dev.convocados.wear.ui.screen.quick.QuickSetupScreen
 import dev.convocados.wear.ui.screen.quick.SaveQuickGameContent
 import dev.convocados.wear.ui.screen.score.ScoreFixtureContent
+import dev.convocados.wear.ui.screen.score.TennisActionLabel
 import dev.convocados.wear.ui.screen.settings.GameSettingsUiState
 import dev.convocados.wear.ui.screen.settings.GameSettingsViewModel
 import dev.convocados.wear.ui.screen.teams.AddPlayerContent
@@ -44,10 +48,13 @@ import dev.convocados.wear.ui.screen.teams.TeamsScreen
 import dev.convocados.wear.ui.screen.teams.TeamsUiState
 import dev.convocados.wear.ui.screen.teams.TeamsViewModel
 import dev.convocados.wear.ui.theme.ConvocadosWearTheme
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Text
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -306,6 +313,47 @@ class WearFontScaleTest {
     @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
     fun mvpSquare() = sweep("mvp", scrollable = true, golden = "square_mvp_font", sentinel = "Vote for MVP", scrollTo = "Almeida") { mvp() }
+
+    // ── Small-round action label scale ───────────────────────────────────
+
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun tennisActionLabelKeepsLabelSmallAtDefaultFont() =
+        assertActionLabelScale(fontScale = 1f, expectedFactor = 1f)
+
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun tennisActionLabelStepsDownOnlyAtLargeFont() =
+        assertActionLabelScale(fontScale = 2f, expectedFactor = 0.8f)
+
+    /**
+     * The short form's height compared with a labelSmall reference in the same
+     * composition: the 0.8 step-down is for large font only. Measuring bounds
+     * avoids pinning the private semantics representation of a style.
+     */
+    private fun assertActionLabelScale(fontScale: Float, expectedFactor: Float) {
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ConvocadosWearTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        Column {
+                            TennisActionLabel("Next set", "Next")
+                            Text("measure", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+        val actionHeight = composeRule.onNode(hasText("Next")).fetchSemanticsNode().boundsInRoot.height
+        val referenceHeight = composeRule.onNode(hasText("measure")).fetchSemanticsNode().boundsInRoot.height
+        assertEquals(
+            "small-round action label must be ${expectedFactor}x labelSmall at fontScale $fontScale",
+            expectedFactor,
+            actionHeight / referenceHeight,
+            0.05f,
+        )
+    }
 
     // ── Sweep ────────────────────────────────────────────────────────────
 

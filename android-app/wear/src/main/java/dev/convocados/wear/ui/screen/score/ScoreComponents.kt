@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -35,7 +36,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontVariation
@@ -151,6 +156,35 @@ internal const val LARGE_FONT_SCALE = 1.5f
 internal const val MIN_DISPLAY_DP_FOR_SET_HISTORY = 320
 
 /**
+ * One labelled TalkBack anchor for actions that otherwise exist only as swipes.
+ *
+ * A bare Column carrying `customActions` is not a usable stop: it has no role
+ * or click and merges its children, so TalkBack never lands on it and the
+ * gestures stay unreachable outside compact layouts. This gives the actions a
+ * focusable, labelled node whose custom actions are the real controls;
+ * `mergeDescendants = false` keeps score tiles and any visible buttons as
+ * their own stops.
+ */
+@Composable
+internal fun Modifier.gameActionSemantics(
+    label: String,
+    actions: List<CustomAccessibilityAction>,
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    return this
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = {},
+        )
+        .semantics(mergeDescendants = false) {
+            contentDescription = label
+            customActions = actions
+        }
+}
+
+/**
  * An action label that stays on one line.
  *
  * A label that wraps is not scaled down, it is *cut*: the second line falls
@@ -174,11 +208,14 @@ internal fun TennisActionLabel(text: String, short: String = text) {
             // full action name, so "Next" never reaches a screen reader as
             // an ambiguous label out of context. On a small round display
             // the half-row button's content width is ~47dp and even "Next"
-            // at labelSmall/2x ellipsises inside it, so the tight label
-            // steps down a further fraction there (320dp+ keeps labelSmall).
-            val smallRound = LocalConfiguration.current.screenWidthDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
+            // at labelSmall/2x ellipsises inside it, so only the large-font
+            // case steps down a further fraction. At 1x the labels are
+            // complete in the font sweep — the step-down was a needless
+            // loss of legibility there, not a cut-off fix.
+            val smallRoundLargeFont = largeFont &&
+                LocalConfiguration.current.screenWidthDp < MIN_DISPLAY_DP_FOR_SET_HISTORY
             val baseStyle = MaterialTheme.typography.labelSmall
-            val effectiveStyle = if (smallRound) {
+            val effectiveStyle = if (smallRoundLargeFont) {
                 baseStyle.copy(
                     fontSize = baseStyle.fontSize * 0.8f,
                     lineHeight = baseStyle.lineHeight * 0.8f,
