@@ -493,6 +493,7 @@ const pt: TranslationKeys = {
   knowPlayerResetConfirm: "Limpar as leituras de {name} e começar de novo? O rating volta a 1000 até o grupo o classificar outra vez.",
   knowPlayerResetDone: "Leituras de ranking limpas.",
   knowPlayerRerankAction: "Classificar {name} outra vez",
+  manageRatings: "Gerir classificações",
   knowPlayerRerankSeed: "Pedir reclassificação",
   knowPlayerRerankRequested: "Reavaliação pedida para {name}. Os colegas serão convidados a votar.",
   knowPlayerRerankConfirm: "Pedir aos jogadores que jogaram com {name} para o reclassificarem? O rating atual é o ponto de partida — os votos de quem jogou com ele podem movê-lo.",

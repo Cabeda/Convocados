@@ -464,6 +464,7 @@ const de: TranslationKeys = {
   knowPlayerResetConfirm: "Die Stimmen zu {name} löschen und von vorne anfangen? Das Rating geht auf 1000 zurück, bis die Gruppe ihn erneut einordnet.",
   knowPlayerResetDone: "Ranking-Stimmen gelöscht.",
   knowPlayerRerankAction: "{name} erneut einordnen",
+  manageRatings: "Einordnungen verwalten",
   knowPlayerRerankSeed: "Neu-Einordnung anfragen",
   knowPlayerRerankRequested: "Neubewertung für {name} angefordert. Mitspieler werden um ihre Stimme gebeten.",
   knowPlayerRerankConfirm: "Spieler, die mit {name} gespielt haben, um eine neue Einordnung bitten? Das aktuelle Rating bleibt der Startpunkt — ihre Stimmen können es bewegen.",
