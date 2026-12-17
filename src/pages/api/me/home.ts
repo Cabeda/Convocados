@@ -6,6 +6,7 @@ import { authenticateRequest } from "../../../lib/authenticate.server";
 import { getRosterCapacity } from "../../../lib/roster.server";
 import { findDiscoverableUpcomingEvents } from "../../../lib/discoverableEvents.server";
 import { computeHomeActions } from "../../../lib/homeActions.server";
+import { getHomeStake } from "../../../lib/homeStake.server";
 import { gamePhase } from "../../../lib/gameStatus";
 import { persistGamePhase } from "../../../lib/gameStatus.server";
 
@@ -173,6 +174,10 @@ export const GET: APIRoute = async ({ request }) => {
     }),
   );
 
+  // The viewer's stake in the Season covering their next game. Read-only and
+  // optional: when no active Season has a standing for them the card is hidden.
+  const stake = await getHomeStake(userId, upNext);
+
   // Inferred home region + preferred sports, so Discover feels local and
   // relevant without ever asking the user (ADR 0041). Located games give a
   // centroid; all involved games give the sport set. Both degrade gracefully:
@@ -288,5 +293,5 @@ export const GET: APIRoute = async ({ request }) => {
   ]);
   const suggestAddGames = playedElsewhere > 0 || ownedActive === 0;
 
-  return Response.json({ upNext, discover, actions, suggestAddGames, invitations, rosterAdds });
+  return Response.json({ upNext, discover, actions, suggestAddGames, invitations, rosterAdds, stake });
 };

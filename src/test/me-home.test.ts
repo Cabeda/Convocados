@@ -572,4 +572,56 @@ describe("GET /api/me/home", () => {
     const body = await res.json();
     expect(body.rosterAdds).toEqual([]);
   });
+
+  it("returns a null stake when the next game has no active Season", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    await seedEvent({ title: "Plain", ownerId: user.id });
+
+    const body = await (await GET(ctx())).json();
+    expect(body.stake).toBeNull();
+  });
+
+  it("exposes the viewer's Season stake for the next game", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({ title: "League", ownerId: user.id });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    await prisma.season.create({
+      data: {
+        eventId: event.id,
+        name: "Summer",
+        status: "active",
+        registrationOpensAt: new Date(Date.now() - 20 * DAY),
+        registrationClosesAt: new Date(Date.now() + 20 * DAY),
+        expectedGames: 8,
+      },
+    });
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(Date.now() - 10 * DAY),
+        status: "played",
+        scoreOne: 3,
+        scoreTwo: 0,
+        teamOneName: "A",
+        teamTwoName: "B",
+        teamsSnapshot: JSON.stringify([
+          { team: "A", players: [{ name: "Home User", order: 0 }] },
+          { team: "B", players: [{ name: "Other", order: 0 }] },
+        ]),
+      },
+    });
+
+    const body = await (await GET(ctx())).json();
+    expect(body.stake).toMatchObject({
+      eventId: event.id,
+      seasonName: "Summer",
+      rp: 3,
+      tier: 1,
+      tierName: "Silver",
+      place: 1,
+      crew: null,
+    });
+  });
 });

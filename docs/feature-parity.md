@@ -55,6 +55,7 @@
 | Discover Strip | ✅ | ✅ | ❌ |
 | Needs You | ✅ | ✅ | ❌ |
 | Add Games Prompt | ✅ | ✅ | ❌ |
+| Stake Card | ✅ | ✅ | ❌ |
 
 ### Create Event
 

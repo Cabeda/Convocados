@@ -41,6 +41,7 @@ import dev.convocados.data.api.MyGamesResponse
 import dev.convocados.data.api.CoPlaySuggestion
 import dev.convocados.data.api.HomeResponse
 import dev.convocados.data.api.HomeAction
+import dev.convocados.data.api.HomeStake
 import dev.convocados.data.api.HomeInvitation
 import dev.convocados.data.api.HomeRosterAdd
 import dev.convocados.data.api.ProfileEvent
@@ -376,6 +377,15 @@ fun GamesScreen(
                             onAdd = onQuickAdd,
                             onDismiss = { viewModel.dismissAddGamesPrompt() },
                         )
+                    }
+                }
+
+                // Home stake — the viewer's standing in the Season covering the next game.
+                if (!showArchived) {
+                    home?.stake?.let { stake ->
+                        item(key = "home-stake") {
+                            HomeStakeCard(stake = stake, onClick = { onEventClick(stake.eventId) })
+                        }
                     }
                 }
 
@@ -797,6 +807,53 @@ private fun SectionHeader(title: String) {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
     )
+}
+
+/** Home stake card: the viewer's RP/Tier/Place, Crew place and the gap to the next Tier. */
+@Composable
+internal fun HomeStakeCard(stake: HomeStake, onClick: () -> Unit) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .testTag("home_stake_card")
+            .clickable(onClick = onClick),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.season_rank) + " · " + stake.seasonName,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = listOf(
+                    stringResource(R.string.post_game_rank_delta, stake.rp.toString()),
+                    stake.tierName,
+                    stringResource(R.string.post_game_rank_place, stake.place),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            stake.crew?.let { crew ->
+                Text(
+                    text = stringResource(R.string.post_game_rank_crew_label) + " " + crew.name + " · " +
+                        stringResource(R.string.post_game_rank_crew_place, crew.place, crew.placeCount),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val rpToNext = stake.rpToNext
+            val nextTierName = stake.nextTierName
+            Text(
+                text = if (rpToNext != null && nextTierName != null) {
+                    stringResource(R.string.post_game_rank_to_next, rpToNext.toString(), nextTierName)
+                } else {
+                    stringResource(R.string.season_rank_top_tier)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
 }
 
 /** Home has no viewer RSVP state: open Match Detail for the existing, permission-aware action. */

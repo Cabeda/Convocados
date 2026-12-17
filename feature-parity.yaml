@@ -34,6 +34,7 @@ home:
     discover-strip: { web: true, android: true, wearos: false }
     needs-you: { web: true, android: true, wearos: false }
     add-games-prompt: { web: true, android: true, wearos: false }
+    stake-card: { web: true, android: true, wearos: false }
 
 create-event:
   web: true

@@ -92,9 +92,26 @@ interface HomeAction {
   currency?: string;
 }
 
+/** The viewer's standing in the Season covering the next game (Home stake card). */
+export interface HomeStake {
+  eventId: string;
+  eventTitle: string;
+  seasonId: string;
+  seasonName: string;
+  rp: number;
+  tier: number;
+  tierName: string;
+  place: number;
+  crew: { name: string; place: number; placeCount: number } | null;
+  rpToNext: number | null;
+  nextTierName: string | null;
+}
+
 interface HomeData {
   upNext: UpNextGame[];
   discover: DiscoverGame[];
+  /** Optional competitive stake; absent when no active Season covers the next game. */
+  stake?: HomeStake | null;
   actions?: HomeAction[];
   /** Growth prompt: the viewer plays in events they don't own (#1166). */
   suggestAddGames?: boolean;
@@ -238,6 +255,46 @@ function UpNextCard({ game, locale, t }: { game: UpNextGame; locale: Locale; t: 
           <Chip label={t(sportPreset.labelKey as Parameters<typeof t>[0])} size="small" variant="outlined" color="primary" />
         </Stack>
       </Stack>
+    </Paper>
+  );
+}
+
+/** The viewer's competitive stake at the next game — RP, Tier, Place, Crew and the gap to the next Tier. */
+export function HomeStakeCard({ stake, t }: { stake: HomeStake; t: TFunction }) {
+  return (
+    <Paper
+      elevation={2}
+      component="a"
+      href={`/events/${stake.eventId}`}
+      data-testid="home-stake-card"
+      aria-label={`${t("seasonRankTitle")}: ${stake.eventTitle}`}
+      sx={{
+        display: "flex", alignItems: "center", gap: 1.5, p: 2, borderRadius: 3,
+        textDecoration: "none", color: "inherit",
+        borderLeft: 4, borderColor: "primary.main",
+      }}
+    >
+      <ScoreboardIcon color="primary" />
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="subtitle2" fontWeight={700} noWrap>
+          {t("seasonRankTitle")} · {stake.seasonName}
+        </Typography>
+        <Typography variant="h6" fontWeight={700}>
+          {stake.rp} RP · {stake.tierName} · {t("seasonRankColPlace")} {stake.place}
+        </Typography>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+          {stake.crew && (
+            <Typography variant="body2" color="text.secondary">
+              {t("leaderboardCrew")} {stake.crew.name} · {t("stakesPreviewCrewPlace", { place: stake.crew.place })}
+            </Typography>
+          )}
+          <Typography variant="body2" color="text.secondary">
+            {stake.rpToNext === null
+              ? t("seasonRankTopTier")
+              : t("seasonRankToNext", { n: stake.rpToNext, tier: stake.nextTierName ?? "" })}
+          </Typography>
+        </Stack>
+      </Box>
     </Paper>
   );
 }
@@ -530,7 +587,7 @@ export default function HomePage() {
     ? { sport: groupItems[0].sport, maxPlayers: groupItems[0].maxPlayers, location: groupItems[0].location }
     : undefined;
   const playerHomeEnabled = flags.playerHome || flags.multiGroupJourney;
-  const nothingToShow = !homeLoading && !playerHomeEnabled && upNext.length === 0 && discover.length === 0
+  const nothingToShow = !homeLoading && !playerHomeEnabled && !home?.stake && upNext.length === 0 && discover.length === 0
     && actions.length === 0 && invitations.length === 0 && rosterAdds.length === 0;
 
   return (
@@ -644,6 +701,9 @@ export default function HomePage() {
               </Paper>
             ) : (
               <>
+                {/* Home stake — the viewer's standing in the Season covering the next game. */}
+                {home?.stake && <HomeStakeCard stake={home.stake} t={t} />}
+
                 {/* Up next — replaced by the player groups shelf when playerHome is on */}
                 {!playerHomeEnabled && (
                   <Box>

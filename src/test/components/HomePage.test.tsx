@@ -541,4 +541,48 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     await waitFor(() => expect(screen.getByText("1 open splits")).toBeInTheDocument());
   });
 
+  const stake = {
+    eventId: "evt-play-1",
+    eventTitle: "Sunday Football",
+    seasonId: "season-1",
+    seasonName: "Summer League",
+    rp: 3,
+    tier: 1,
+    tierName: "Silver",
+    place: 1,
+    crew: { name: "Reds", place: 1, placeCount: 2 },
+    rpToNext: 2,
+    nextTierName: "Gold",
+  };
+
+  it("renders the viewer's stake above Up next with a tap-through to the game", async () => {
+    buildFetch({ ...homePayload, stake });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByText(/Season Rank · Summer League/)).toBeVisible();
+    expect(within(card).getByText("3 RP · Silver · Place 1")).toBeVisible();
+    expect(within(card).getByText(/Crew Reds/)).toBeVisible();
+    expect(within(card).getByText("2 RP to Gold")).toBeVisible();
+    expect(card).toHaveAttribute("href", "/events/evt-play-1");
+    // The card sits above the Up next heading.
+    expect(card.compareDocumentPosition(screen.getByText("Up next")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("hides the stake card when the feed has no stake", async () => {
+    buildFetch();
+    renderWithTheme(<HomePage />);
+    await screen.findByText("Up next");
+    expect(screen.queryByTestId("home-stake-card")).not.toBeInTheDocument();
+  });
+
+  it("shows the top-tier label and drops the Crew line when there is none", async () => {
+    buildFetch({ ...homePayload, stake: { ...stake, crew: null, rpToNext: null, nextTierName: null } });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByText("Top tier")).toBeVisible();
+    expect(within(card).queryByText(/Crew/)).not.toBeInTheDocument();
+  });
+
 });
