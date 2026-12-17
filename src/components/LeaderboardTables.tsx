@@ -103,8 +103,19 @@ function PlayerStandingsTable({ rows, label }: { rows: PlayerStanding[]; label: 
   );
 }
 
-function CrewScoreChips({ row, eventId }: { row: CrewStanding; eventId?: string }) {
+function CrewScoreChips({ row, eventId, ruleVersion, expectedGames }: {
+  row: CrewStanding;
+  eventId?: string;
+  ruleVersion?: string;
+  expectedGames?: number | null;
+}) {
   const t = useT();
+  // The per-game chips name the full-weight count, so v3 has to say that
+  // Season's count rather than the pilot's "six".
+  const isV3 = ruleVersion === CURRENT_RULE_VERSION;
+  const { full } = crewScoringWindow(ruleVersion, expectedGames);
+  const countedTitle = isV3 ? t("crewScoreCountedV3", { full }) : t("crewScoreCounted");
+  const droppedTitle = isV3 ? t("crewScoreDroppedV3", { full }) : t("crewScoreDropped");
   return (
     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
       {row.gameScores.map((entry, index) => {
@@ -113,7 +124,7 @@ function CrewScoreChips({ row, eventId }: { row: CrewStanding; eventId?: string 
           <Box
             key={entry.gameId}
             {...(href ? { component: "a" as const, href } : {})}
-            title={entry.credit === 1 ? t("crewScoreCounted") : entry.credit > 0 ? t("crewScoreHalf") : t("crewScoreDropped")}
+            title={entry.credit === 1 ? countedTitle : entry.credit > 0 ? t("crewScoreHalf") : droppedTitle}
             aria-label={`${t("crewGameScores")} ${index + 1}: ${Math.round(entry.score)}`}
             sx={{
               width: 44,
@@ -201,7 +212,7 @@ function CrewStandingsList({ rows, label, eventId, ruleVersion, expectedGames }:
             {roundsLabel(row, ruleVersion, expectedGames)} {t("leaderboardRounds")}
           </Typography>
           <Box sx={{ mt: 1 }}>
-            <CrewScoreChips row={row} eventId={eventId} />
+            <CrewScoreChips row={row} eventId={eventId} ruleVersion={ruleVersion} expectedGames={expectedGames} />
           </Box>
         </Box>
       ))}
@@ -244,7 +255,7 @@ function CrewStandingsTable({ rows, label, eventId, ruleVersion, expectedGames }
               <TableCell align="right">{roundsLabel(row, ruleVersion, expectedGames)}</TableCell>
               <TableCell sx={{ minWidth: 160 }}>
                 <Box sx={{ maxWidth: 220 }}>
-                  <CrewScoreChips row={row} eventId={eventId} />
+                  <CrewScoreChips row={row} eventId={eventId} ruleVersion={ruleVersion} expectedGames={expectedGames} />
                 </Box>
               </TableCell>
             </TableRow>

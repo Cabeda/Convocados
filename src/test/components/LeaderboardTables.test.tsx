@@ -113,6 +113,32 @@ describe("LeaderboardTables", () => {
     expect(within(screen.getByRole("table", { name: "Crew" })).getByText("4")).toBeInTheDocument();
   });
 
+  it("labels the dropped and counted Crew chips with the season-v3 full count", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 3, counted: true, credit: 1 },
+      { gameId: "g3", score: 3, counted: true, credit: 1 },
+      { gameId: "g4", score: 1, counted: false, credit: 0.5 },
+      { gameId: "g5", score: 0, counted: false, credit: 0 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 4, crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getAllByTitle("Counts toward the best 3")).toHaveLength(3);
+    expect(screen.getByTitle("Dropped from the best 3")).toBeInTheDocument();
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
+  });
+
+  it("keeps the legacy best-six chip tooltips for season-v1", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 0, counted: false, credit: 0 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v1", crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Counts toward the best six")).toBeInTheDocument();
+    expect(screen.getByTitle("Dropped from the best six")).toBeInTheDocument();
+  });
+
   it("explains when no Crew standings exist", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, crews: [] }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
@@ -185,5 +211,15 @@ describe("LeaderboardTables — mobile crew standings", () => {
     expect(screen.getByText(/4\/4/)).toBeInTheDocument();
     // Game score chips still render.
     expect(screen.getByLabelText(/Game scores 1: 3/)).toBeInTheDocument();
+  });
+
+  it("labels the dropped chip with the season-v3 full count on the mobile crew cards", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 0, counted: false, credit: 0 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 4, crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Dropped from the best 3")).toBeInTheDocument();
   });
 });

@@ -273,6 +273,8 @@ const pt: TranslationKeys = {
   crewTieBreakTotal: "Total de todos os jogos: {total}",
   crewScoreCounted: "Conta para os seis melhores",
   crewScoreDropped: "Descartado dos seis melhores",
+  crewScoreCountedV3: "Conta para os melhores {full}",
+  crewScoreDroppedV3: "Descartado dos melhores {full}",
   crewScoreHalf: "Conta a meio peso",
   crewPointsTitleV2: "Os seis melhores contam por inteiro, os restantes a meio",
   crewPointsTitleV3: "Os melhores {full} de {total} jogos contam por inteiro, os restantes a meio",

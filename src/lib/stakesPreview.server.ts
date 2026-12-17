@@ -7,7 +7,7 @@
  * RP, so the projection is exact and needs no Skill Rating.
  */
 import { prisma } from "./db.server";
-import { crewScoringWindow } from "./leaderboard";
+import { CURRENT_RULE_VERSION, crewScoringWindow } from "./leaderboard";
 import { computeSeasonTable } from "./seasonRank.server";
 import { seasonCoveringDayWhere } from "./seasonSetup.server";
 import {
@@ -59,10 +59,13 @@ export async function getStakesPreview(
   const { season } = table;
 
   const roundsCounted = table.standings.gamesCount;
-  // The gate follows the same window the standings and the projection use, so
-  // a scaled Season offers exactly as many rounds as it can score.
+  // v1/v2 keep the pilot's best-six-of-eight window: a Crew can still improve
+  // its best six and its all-games tie-break through games 7 and 8, so their
+  // gate stays at eight. Only v3 closes at its own scaled Season length.
   const scoringWindow = crewScoringWindow(season.ruleVersion, season.expectedGames);
-  const roundAvailable = roundsCounted < scoringWindow.full + scoringWindow.half;
+  const roundsAvailable =
+    season.ruleVersion === CURRENT_RULE_VERSION ? scoringWindow.full + scoringWindow.half : SEASON_ROUNDS;
+  const roundAvailable = roundsCounted < roundsAvailable;
 
   // Withdrawal stops Crew contribution from the withdrawal instant onward
   // (pilot: withdrawal stops contributing but not attending), so a withdrawn

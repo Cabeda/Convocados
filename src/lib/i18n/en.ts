@@ -272,6 +272,8 @@ const en = {
   crewTieBreakTotal: "All-games total: {total}",
   crewScoreCounted: "Counts toward the best six",
   crewScoreDropped: "Dropped from the best six",
+  crewScoreCountedV3: "Counts toward the best {full}",
+  crewScoreDroppedV3: "Dropped from the best {full}",
   crewScoreHalf: "Counts at half weight",
   crewPointsTitleV2: "Best six count fully, the other Games count half",
   crewPointsTitleV3: "Best {full} of {total} Games count fully, the rest count half",

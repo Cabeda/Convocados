@@ -281,6 +281,32 @@ describe("getStakesPreview (server assembly)", () => {
     expect(preview!.scenarios).toEqual([]);
   });
 
+  it("keeps the stakes card open at the seventh game of a legacy season-v1 Season", async () => {
+    const { event, season } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { ruleVersion: "season-v1" },
+    });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (let i = 0; i < 7; i++) {
+      const day = String(i + 2).padStart(2, "0");
+      await seedPlayedGame(event.id, `2026-01-${day}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-02-15T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Rival"] },
+      "Ana",
+    );
+
+    // v1 is best-six-of-eight: the best six can still change, and the
+    // all-games tie-break still moves, through games 7 and 8.
+    expect(preview!.roundsCounted).toBe(7);
+    expect(preview!.roundAvailable).toBe(true);
+    expect(preview!.scenarios).toHaveLength(3);
+  });
+
   it("closes the round gate at the Season's scaled window, not the pilot's eight", async () => {
     const { event, season } = await seedSeason();
     await prisma.season.update({
