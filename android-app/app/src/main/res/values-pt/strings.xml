@@ -466,6 +466,17 @@
     <string name="registration_opens_at">Inscrições abrem</string>
     <string name="registration_closes_at">Inscrições fecham</string>
     <string name="past_seasons">Épocas anteriores</string>
+    <string name="season_cadence_title">Calendário de épocas</string>
+    <string name="season_cadence_description">Escolhe como o ano é dividido. As épocas são criadas automaticamente, seguidas, sem intervalos.</string>
+    <string name="season_cadence_manual">Manual</string>
+    <string name="season_cadence_quarterly">Cada trimestre</string>
+    <string name="season_cadence_yearly">Cada ano</string>
+    <string name="season_cadence_league">Liga portuguesa</string>
+    <string name="season_cadence_manual_hint">Cria cada época tu mesmo, com as tuas datas.</string>
+    <string name="season_cadence_quarterly_hint">Jan–Mar, Abr–Jun, Jul–Set, Out–Dez.</string>
+    <string name="season_cadence_yearly_hint">Uma época por ano civil.</string>
+    <string name="season_cadence_league_hint">De agosto a maio, como a liga portuguesa. Junho e julho são a pausa para preparar as equipas.</string>
+    <string name="event_locked">Este evento está protegido por palavra-passe.</string>
     <string name="season_status_registration">Inscrição</string>
     <string name="season_status_active">Ativa</string>
     <string name="season_status_review">Em análise</string>

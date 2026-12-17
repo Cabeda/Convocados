@@ -1142,6 +1142,10 @@ data class SeasonSummary(
 data class SeasonsResponse(
     val seasons: List<SeasonSummary> = emptyList(),
     val canManage: Boolean = false,
+    /** ADR 0059: null means the manual form; the UI shows it as "manual". */
+    val seasonCadence: String? = null,
+    /** A locked event answers the seasons read with `locked: true` and no list. */
+    val locked: Boolean = false,
 )
 
 @Serializable
@@ -1149,6 +1153,18 @@ data class CreateSeasonRequest(
     val name: String,
     val registrationOpensAt: String,
     val registrationClosesAt: String,
+)
+
+/** ADR 0059: `manual` goes to the server as an explicit JSON null, not an omitted field. */
+@Serializable
+data class SetSeasonCadenceRequest(
+    val cadence: String? = null,
+)
+
+@Serializable
+data class SeasonCadenceResponse(
+    val seasonCadence: String? = null,
+    val created: Int = 0,
 )
 
 @Serializable

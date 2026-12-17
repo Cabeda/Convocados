@@ -579,6 +579,17 @@
     <string name="registration_opens_at">Inscripciones abren</string>
     <string name="registration_closes_at">Inscripciones cierran</string>
     <string name="past_seasons">Temporadas anteriores</string>
+    <string name="season_cadence_title">Calendario de temporadas</string>
+    <string name="season_cadence_description">Elige cómo se divide el año. Las temporadas se crean solas, una tras otra, sin huecos.</string>
+    <string name="season_cadence_manual">Manual</string>
+    <string name="season_cadence_quarterly">Cada trimestre</string>
+    <string name="season_cadence_yearly">Cada año</string>
+    <string name="season_cadence_league">Liga portuguesa</string>
+    <string name="season_cadence_manual_hint">Crea cada temporada tú mismo, con tus fechas.</string>
+    <string name="season_cadence_quarterly_hint">Ene–Mar, Abr–Jun, Jul–Sep, Oct–Dic.</string>
+    <string name="season_cadence_yearly_hint">Una temporada por año natural.</string>
+    <string name="season_cadence_league_hint">De agosto a mayo, como la liga portuguesa. Junio y julio son la pretemporada para preparar los equipos.</string>
+    <string name="event_locked">Este evento está protegido por contraseña.</string>
     <string name="season_status_registration">Inscripción</string>
     <string name="season_status_active">Activa</string>
     <string name="season_status_review">En revisión</string>
