@@ -94,6 +94,10 @@ describe("notification claim lease (#1735)", () => {
     expect(stalled.failedAt).toBeNull();
 
     // The dead worker's claim is still inside its lease: no duplicate send.
+    // Advance partway through the lease so claimedAt is in the past: the
+    // backoff branch must not swallow this token-bearing live claim, which
+    // would duplicate the send and stamp a phantom reclaim on admin stats.
+    vi.setSystemTime(new Date(Date.now() + 60_000));
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
     expect(sendPushToEvent).not.toHaveBeenCalled();
 
