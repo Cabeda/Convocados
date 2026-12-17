@@ -65,9 +65,11 @@ export async function enqueueRsvpAnswerNotification(params: {
       type: "rsvp_request",
       processedAt: null,
       failedAt: null,
-      // A claimed row is already being sent with a snapshotted payload; editing
-      // it here would silently drop the latest answer, so keep a new job instead.
-      claimedAt: null,
+      // A row with a claim TOKEN is already being sent with a snapshotted
+      // payload; editing it here would silently drop the latest answer, so keep
+      // a new job instead. A row waiting out its retry backoff has no token and
+      // is safe to edit — its not-yet-sent payload should be the latest answer.
+      claimedBy: null,
       payload: { contains: `"actorKey":"${actorKey}"` },
     },
     select: { id: true },

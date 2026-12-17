@@ -20,6 +20,21 @@ const DEAD_LETTER_TTL_DAYS = 30;
  * from overwriting the reclaimer's database state (#1735).
  */
 export const CLAIM_LEASE_MS = 5 * 60 * 1000;
+/**
+ * A failed send parks the row for this long before the next drain may take it.
+ * Roster changes drain immediately, so without a window three quick drains
+ * spend the whole retry budget in one second and dead-letter a one-shot
+ * `spot_available` push during a brief provider outage. Exponential, like
+ * ScheduledJob's 10s/20s, and stored in the claim timestamp so no schema change
+ * is needed.
+ */
+export const RETRY_BACKOFF_BASE_MS = 30_000;
+
+/** Backoff for the Nth failed attempt: 30s after the first, 60s after the second. */
+function retryBackoffMs(retryCount: number): number {
+  return RETRY_BACKOFF_BASE_MS * 2 ** Math.max(0, retryCount - 1);
+}
+
 /** /api/admin/stats counts reclaimed-then-delivered jobs in this window. */
 export const RECLAIM_WINDOW_HOURS = 24;
 
@@ -252,17 +267,26 @@ async function claimBatchOrNull() {
       const claimable = {
         processedAt: null,
         failedAt: null,
-        OR: [{ claimedAt: null }, { claimedAt: { lt: leaseCutoff } }],
+        OR: [
+          { claimedAt: null },
+          // Failed send: claimedAt is the next-attempt time and the token is
+          // gone. Waiting out a backoff is not a stale-worker reclaim.
+          { claimedBy: null, claimedAt: { lt: now } },
+          // Live claim whose lease lapsed: the row belongs to a dead worker.
+          { claimedBy: { not: null }, claimedAt: { lt: leaseCutoff } },
+        ],
       };
       const pending = await tx.notificationJob.findMany({
         where: claimable,
         orderBy: { createdAt: "asc" },
         take: BATCH_SIZE,
-        select: { id: true, claimedAt: true },
+        select: { id: true, claimedAt: true, claimedBy: true },
       });
       if (pending.length === 0) return [];
       const ids = pending.map((j) => j.id);
-      const reclaimedIds = pending.filter((j) => j.claimedAt !== null).map((j) => j.id);
+      // Only a token-bearing row stolen from a dead worker is a reclaim. A
+      // backoff retry has no token and must not inflate /api/admin/stats.
+      const reclaimedIds = pending.filter((j) => j.claimedBy !== null).map((j) => j.id);
       await tx.notificationJob.updateMany({
         where: { id: { in: ids }, ...claimable },
         data: { claimedAt: now, claimedBy: token },
@@ -324,12 +348,21 @@ async function markDelivered(job: ClaimedJob) {
 /**
  * Release a claim after a failed send, guarded on the same token. A stale
  * worker whose row was reclaimed must leave the reclaimer's state alone.
+ *
+ * On a retry the claim timestamp becomes the next-attempt time and the token
+ * is dropped: no drain can take the row before then, but an RSVP edit can
+ * still update its payload in place. Dead-lettering releases the lease fully
+ * — `failedAt` already excludes the row from every later claim.
  */
 async function releaseClaim(job: ClaimedJob, data: { failedAt?: Date; retryCount?: number }) {
+  const deadLettered = data.failedAt !== undefined;
+  const claimedAt = deadLettered
+    ? null
+    : new Date(Date.now() + retryBackoffMs(data.retryCount ?? 1));
   await prisma.notificationJob
     .updateMany({
       where: { id: job.id, claimedBy: job.claimedBy },
-      data: { processedAt: null, claimedAt: null, claimedBy: null, ...data },
+      data: { processedAt: null, claimedAt, claimedBy: null, ...data },
     })
     .catch((err: unknown) => log.error({ jobId: job.id, err }, "Failed to release notification claim"));
 }
