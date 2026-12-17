@@ -464,6 +464,7 @@ const es: TranslationKeys = {
   knowPlayerResetConfirm: "¿Borrar las lecturas de {name} y empezar de nuevo? Su rating vuelve a 1000 hasta que el grupo lo valore otra vez.",
   knowPlayerResetDone: "Lecturas de rating borradas.",
   knowPlayerRerankAction: "Valorar a {name} de nuevo",
+  manageRatings: "Gestionar valoraciones",
   knowPlayerRerankSeed: "Solicitar revaloración",
   knowPlayerRerankRequested: "Reevaluación solicitada para {name}. Se pedirá el voto de sus compañeros.",
   knowPlayerRerankConfirm: "¿Pedir a quienes jugaron con {name} que lo revaloren? Su rating actual es el punto de partida: los votos de sus compañeros pueden moverlo.",

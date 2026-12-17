@@ -492,6 +492,7 @@ const en = {
   knowPlayerResetConfirm: "Clear {name}'s ranking reads and start again? Their rating returns to 1000 until the group ranks them again.",
   knowPlayerResetDone: "Ranking reads cleared.",
   knowPlayerRerankAction: "Rank {name} again",
+  manageRatings: "Manage ratings",
   knowPlayerRerankSeed: "Request re-rank",
   knowPlayerRerankRequested: "Re-rank requested for {name}. Co-players will be asked to vote.",
   knowPlayerRerankConfirm: "Ask players who played with {name} to re-rank them? Their rating stays the starting point — co-players' votes can move it.",
