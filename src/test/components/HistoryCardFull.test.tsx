@@ -140,6 +140,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("HistoryCardFull — structured read contract", () => {
+  it("renders the arrays and ignores stale snapshots", () => {
+    renderCard(
+      {
+        viewerCanEdit: false,
+        eloUpdates: [],
+        teams: [
+          { name: "Ninjas", players: ["Array Alice", "Array Bob"] },
+          { name: "Gunas", players: ["Array Cara", "Array Dan"] },
+        ],
+        teamsSnapshot: JSON.stringify([
+          { team: "Ninjas", players: [{ name: "Stale Ghost", order: 0 }, { name: "Stale Bob", order: 1 }] },
+          { team: "Gunas", players: [{ name: "Stale Cara", order: 0 }, { name: "Stale Dan", order: 1 }] },
+        ]),
+        payments: [{ playerName: "Array Alice", amount: 5, status: "paid" }],
+        paymentsSnapshot: JSON.stringify([{ playerName: "Stale Ghost", amount: 5, status: "paid" }]),
+      },
+      null,
+    );
+    expect(screen.getByText("Array Alice")).toBeInTheDocument();
+    expect(screen.getByText("Array Cara")).toBeInTheDocument();
+    expect(screen.queryByText("Stale Ghost")).not.toBeInTheDocument();
+  });
+});
+
 describe("HistoryCardFull — header", () => {
   it("renders date and time", () => {
     renderCard();

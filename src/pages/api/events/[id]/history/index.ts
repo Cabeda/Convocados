@@ -10,7 +10,7 @@ import { logEvent } from "../../../../../lib/eventLog.server";
 import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrencePlayedNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { occurrencePlayedNamesMap, servedTeamsSnapshots, teamsFromServedSnapshot, paymentsFromServedSnapshot } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
@@ -345,6 +345,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     return {
       ...entry,
       ...(served !== undefined ? { teamsSnapshot: served } : {}),
+      // Structured read contract for the card, from the same served snapshots
+      // the legacy fields carry. A purge/merge cannot make one disagree with
+      // the other, and a finance-gated card keeps `payments: null`.
+      teams: teamsFromServedSnapshot(served !== undefined ? served : entry.teamsSnapshot),
+      payments: paymentsFromServedSnapshot(entry.paymentsSnapshot),
       viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
     };
   });

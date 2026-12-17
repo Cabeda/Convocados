@@ -69,6 +69,12 @@ export interface HistoryCardFullEntry {
   teamTwoName: string;
   teamsSnapshot: string | null;
   paymentsSnapshot: string | null;
+  /** Structured lineups from the GET read contract. When present the card reads
+   *  these instead of parsing `teamsSnapshot` (kept for released clients). */
+  teams?: Array<{ name: string; players: string[] }> | null;
+  /** Structured payment roll from the GET read contract; `null` when the viewer
+   *  is finance-gated. When absent the card parses `paymentsSnapshot`. */
+  payments?: Array<{ playerName: string; amount: number; status: string; method?: string | null }> | null;
   source: string;
   eloProcessed: boolean;
   isFriendly: boolean;
@@ -125,6 +131,50 @@ interface PaymentSnapshotEntry {
   amount: number;
   status: "paid" | "pending";
   method?: string | null;
+}
+
+/**
+ * The card's editable team shape from the structured `teams` array when the
+ * server sent one, else from the legacy snapshot string. The fallback keeps
+ * responses that still carry only snapshots (PATCH/POST) rendering identically
+ * — it is never a second source of truth for a GET.
+ */
+function teamsFromEntry(
+  teams: HistoryCardFullEntry["teams"],
+  snapshot: string | null,
+): TeamSnapshot[] {
+  let source = teams;
+  if (source === undefined || source === null) {
+    try {
+      const parsed = snapshot ? JSON.parse(snapshot) as Array<{ team: string; players: Array<{ name: string }> }> : null;
+      source = Array.isArray(parsed)
+        ? parsed.map((team) => ({ name: team.team, players: (team.players ?? []).map((p) => p.name) }))
+        : [];
+    } catch {
+      source = [];
+    }
+  }
+  return (source ?? []).map((team) => ({
+    team: team.name,
+    players: team.players.map((name, order) => ({ name, order })),
+  }));
+}
+
+/** Structured `payments` array when sent, else the legacy snapshot string. */
+function paymentsFromEntry(
+  payments: HistoryCardFullEntry["payments"],
+  snapshot: string | null,
+): PaymentSnapshotEntry[] {
+  let source = payments;
+  if (source === undefined || source === null) {
+    try {
+      const parsed = snapshot ? JSON.parse(snapshot) : null;
+      source = Array.isArray(parsed) ? parsed as PaymentSnapshotEntry[] : [];
+    } catch {
+      source = [];
+    }
+  }
+  return source ?? [];
 }
 
 const SCORE_AUTOSAVE_DEBOUNCE_MS = 400;
@@ -432,12 +482,12 @@ export function HistoryCardFull({
   const [savingTeams, setSavingTeams] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const teams: TeamSnapshot[] = entry.teamsSnapshot ? JSON.parse(entry.teamsSnapshot) : [];
+  const teams: TeamSnapshot[] = teamsFromEntry(entry.teams, entry.teamsSnapshot);
   const [editableTeams, setEditableTeams] = useState<TeamSnapshot[]>(teams);
   const [newPlayerInputs, setNewPlayerInputs] = useState<Record<number, string>>({});
   const [teamsDirty, setTeamsDirty] = useState(false);
 
-  const payments: PaymentSnapshotEntry[] = entry.paymentsSnapshot ? JSON.parse(entry.paymentsSnapshot) : [];
+  const payments: PaymentSnapshotEntry[] = paymentsFromEntry(entry.payments, entry.paymentsSnapshot);
   const [editablePayments, setEditablePayments] = useState<PaymentSnapshotEntry[]>(payments);
   const date = new Date(entry.dateTime);
   const isCancelled = entry.status === "cancelled";

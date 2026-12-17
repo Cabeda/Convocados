@@ -25,7 +25,7 @@ import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
-import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots, teamsFromServedSnapshot, paymentsFromServedSnapshot } from "../../../../../lib/gameRoster.server";
 import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
 const log = createLogger("history-patch");
@@ -189,6 +189,11 @@ export const GET: APIRoute = async ({ params, request }) => {
       dateTime: gh.dateTime,
       teamsSnapshot: gh.teamsSnapshot,
     });
+    // Structured arrays for the read contract, reshaped from the very
+    // snapshots the released clients still parse. One source, so a purged or
+    // merged-away name cannot appear in one representation and not the other.
+    const teams = teamsFromServedSnapshot(teamsSnapshot);
+    const payments = paymentsFromServedSnapshot(paymentsSnapshot);
 
     // Goal timeline (ADR 0039). Set-based sports have no goals, and the hidden
     // competitive data includes it: the goals re-derive the score.
@@ -231,6 +236,8 @@ export const GET: APIRoute = async ({ params, request }) => {
       teamTwoName: gh.teamTwoName,
       teamsSnapshot,
       paymentsSnapshot,
+      teams,
+      payments,
       paymentConfig,
       createdAt: gh.createdAt.toISOString(),
       source: gh.source,
@@ -261,6 +268,10 @@ export const GET: APIRoute = async ({ params, request }) => {
       dateTime: game.dateTime,
       teamsSnapshot: snap.teamsSnapshot,
     });
+    // Same read contract as the GameHistory branch above: a GET by bare Game
+    // id answers with the identical shape as one by a backfilled history id.
+    const teams = teamsFromServedSnapshot(teamsSnapshot);
+    const payments = paymentsFromServedSnapshot(paymentsSnapshot);
     // A played Game with no history row yet is the recap's first save: the
     // PATCH also accepts a linked player on the live roster, drawn or not.
     const isParticipant = !!session?.user && (
@@ -286,6 +297,8 @@ export const GET: APIRoute = async ({ params, request }) => {
       teamTwoName: game.teamTwoName ?? event.teamTwoName ?? "Team 2",
       teamsSnapshot,
       paymentsSnapshot,
+      teams,
+      payments,
       paymentConfig,
       createdAt: game.createdAt.toISOString(),
       source: "live",
@@ -507,6 +520,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       ...updated,
       teamsSnapshot: served.teamsSnapshot,
       paymentsSnapshot: served.paymentsSnapshot,
+      teams: teamsFromServedSnapshot(served.teamsSnapshot),
+      payments: paymentsFromServedSnapshot(served.paymentsSnapshot),
       id: params.historyId, // ponytail: use original requested id so client can match state
       scoreSets: parseScoreSets(updated.scoreSets),
       scoringType: getScoringType(event.sport),
@@ -665,6 +680,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       ...refreshed,
       teamsSnapshot: served.teamsSnapshot,
       paymentsSnapshot: served.paymentsSnapshot,
+      teams: teamsFromServedSnapshot(served.teamsSnapshot),
+      payments: paymentsFromServedSnapshot(served.paymentsSnapshot),
       id: params.historyId,
       scoreSets: parseScoreSets(refreshed!.scoreSets),
       scoringType: getScoringType(event.sport),
@@ -937,6 +954,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     ...updated,
     teamsSnapshot: served.teamsSnapshot,
     paymentsSnapshot: served.paymentsSnapshot,
+    teams: teamsFromServedSnapshot(served.teamsSnapshot),
+    payments: paymentsFromServedSnapshot(served.paymentsSnapshot),
     id: params.historyId, // ponytail: use original requested id so client can match state
     scoreSets: parseScoreSets(updated.scoreSets),
     scoringType: getScoringType(event.sport),

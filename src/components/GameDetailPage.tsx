@@ -225,7 +225,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
 
             <MatchEventsTimeline
               events={matchEvents}
-              teams={parseTeams(entry.teamsSnapshot)}
+              teams={entry.teams ?? parseTeams(entry.teamsSnapshot)}
               canEdit={canEditEvents}
               saving={matchEventsSaving}
               onAdd={canEditEvents ? handleAddGoal : undefined}

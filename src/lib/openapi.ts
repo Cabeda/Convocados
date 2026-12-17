@@ -35,6 +35,34 @@ const errorResponses = {
   "404": { description: "Not found" },
 };
 
+/** Structured lineups a history read serves, from GameParticipant in team/slot order. */
+const historyTeamsSchema = {
+  type: "array" as const,
+  items: {
+    type: "object" as const,
+    properties: {
+      name: { type: "string" as const },
+      players: { type: "array" as const, items: { type: "string" as const } },
+    },
+    required: ["name", "players"],
+  },
+};
+
+/** Structured payment roll a history read serves; null when the viewer is finance-gated. */
+const historyPaymentsSchema = {
+  type: ["array", "null"] as const,
+  items: {
+    type: "object" as const,
+    properties: {
+      playerName: { type: "string" as const },
+      amount: { type: "number" as const },
+      status: { type: "string" as const },
+      method: { type: ["string", "null"] as const },
+    },
+    required: ["playerName", "amount", "status"],
+  },
+};
+
 /** Every stored preference toggle; the read and write contracts share the list. */
 const notificationPreferenceToggleNames = [
   "emailEnabled",
@@ -1726,7 +1754,24 @@ export const openApiSpec = {
         summary: "Get game history for an event",
         tags: ["History"],
         parameters: [eventIdParam, { name: "cursor", in: "query", required: false, schema: { type: "string" } }],
-        responses: { "200": { description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it" } },
+        responses: {
+          "200": {
+            description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it",
+            content: { "application/json": { schema: {
+              type: "object",
+              properties: {
+                data: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: { teams: historyTeamsSchema, payments: historyPaymentsSchema },
+                    required: ["teams", "payments"],
+                  },
+                },
+              },
+            } } },
+          },
+        },
       },
       post: {
         summary: "Add a historical (backfilled) game to an event",
@@ -1744,7 +1789,17 @@ export const openApiSpec = {
         summary: "Get a single history entry",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "History entry with viewerCanEdit, the viewer's right to edit it" }, ...errorResponses },
+        responses: {
+          "200": {
+            description: "History entry with viewerCanEdit, the viewer's right to edit it",
+            content: { "application/json": { schema: {
+              type: "object",
+              properties: { teams: historyTeamsSchema, payments: historyPaymentsSchema },
+              required: ["teams", "payments"],
+            } } },
+          },
+          ...errorResponses,
+        },
       },
       patch: {
         summary: "Update a history entry (score, status)",

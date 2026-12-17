@@ -1046,6 +1046,9 @@ export interface ApiOperations {
     query: {
       cursor?: string;
     };
+    response: {
+      data?: { teams: { name: string; players: string[] }[]; payments: { playerName: string; amount: number; status: string; method?: string | null }[] | null }[];
+    };
   };
   "POST /api/events/{id}/history": {
     params: {
@@ -1065,6 +1068,10 @@ export interface ApiOperations {
     params: {
       id: string;
       historyId: string;
+    };
+    response: {
+      teams: { name: string; players: string[] }[];
+      payments: { playerName: string; amount: number; status: string; method?: string | null }[] | null;
     };
   };
   "PATCH /api/events/{id}/history/{historyId}": {

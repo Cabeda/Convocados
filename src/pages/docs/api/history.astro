@@ -21,6 +21,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       "scoreOne": 3,
       "scoreTwo": 2,
       "teamsSnapshot": "{\\"teamOne\\":[...],\\"teamTwo\\":[...]}",
+      "teams": [{ "name": "Ninjas", "players": ["Alice", "Bob"] }, { "name": "Gunas", "players": ["Cara", "Dan"] }],
+      "payments": [{ "playerName": "Alice", "amount": 6, "status": "paid" }],
       "createdAt": "2026-03-13T21:00:00.000Z"
     }
   ],
@@ -41,7 +43,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td><code>status</code></td><td>string</td><td><code>"played"</code> or <code>"cancelled"</code></td></tr>
       <tr><td><code>scoreOne</code></td><td>number | null</td><td>Team one score</td></tr>
       <tr><td><code>scoreTwo</code></td><td>number | null</td><td>Team two score</td></tr>
-      <tr><td><code>teamsSnapshot</code></td><td>string</td><td>JSON snapshot of team assignments at game time</td></tr>
+      <tr><td><code>teamsSnapshot</code></td><td>string</td><td>Legacy JSON snapshot of team assignments at game time; still served for released clients</td></tr>
+      <tr><td><code>teams</code></td><td>array</td><td>Structured lineups <code>[{ name, players: string[] }]</code> built from the occurrence's <code>GameParticipant</code> rows in team/slot order. Identical for live and backfilled (<code>Game.source = "historical"</code>) games.</td></tr>
+      <tr><td><code>payments</code></td><td>array | null</td><td>Structured payment roll <code>[{ playerName, amount, status, method? }]</code> from <code>GamePayment</code>. <code>null</code> when the viewer may not read the event's finances (same gate as <code>paymentsSnapshot</code>).</td></tr>
       <tr><td><code>mvp</code></td><td>object | null</td><td>Batched MVP summary for the game (<code>mvp</code>, <code>participants</code>, <code>isVotingOpen</code>, <code>hasVoted</code>, <code>totalVotes</code>, <code>eligibleVoters</code>). <code>null</code> for live <code>Game</code> rows. Included so the history page does not fetch MVP per card.</td></tr>
     </tbody>
   </table>

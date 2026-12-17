@@ -535,6 +535,53 @@ export async function servedTeamsSnapshot(
   return map.get("occurrence") ?? null;
 }
 
+/** One team in the structured `teams` array the history read contract serves. */
+export interface ServedTeam {
+  name: string;
+  players: string[];
+}
+
+/** One row in the structured `payments` array the history read contract serves. */
+export interface ServedPayment {
+  playerName: string;
+  amount: number;
+  status: string;
+  method?: string | null;
+}
+
+/**
+ * The structured `teams` value for a history read. The served string is already
+ * projected from `GameParticipant` (team/slot order) by
+ * `teamsSnapshotFromGame` — the frozen copy stands only for a pre-Game row — so
+ * reshaping it here cannot introduce a name the legacy string would not show.
+ * `parseTeamsSnapshot` keeps the same duplicate/incomplete verdicts, so the
+ * array and the string the released clients still read agree by construction.
+ */
+export function teamsFromServedSnapshot(snapshot: string | null | undefined): ServedTeam[] | null {
+  return parseTeamsSnapshot(snapshot ?? null);
+}
+
+/**
+ * The structured `payments` value for a history read. The served string is
+ * `settlementPaymentsSnapshot`'s projection of `GamePayment` (or the durable
+ * roll for a legacy/backfilled Game), so this is the same answer in array form.
+ * `null` is preserved (finance-gated, untracked, or no recorded roll) so the
+ * array carries exactly the information the legacy string does.
+ */
+export function paymentsFromServedSnapshot(snapshot: string | null | undefined): ServedPayment[] | null {
+  if (snapshot === null || snapshot === undefined) return null;
+  try {
+    const parsed: unknown = JSON.parse(snapshot);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter(
+      (row): row is ServedPayment =>
+        !!row && typeof row === "object" && typeof (row as ServedPayment).playerName === "string",
+    );
+  } catch {
+    return null;
+  }
+}
+
 /** The two sides from durable participants; null when teams were not drawn. */
 function lineupFromGame(row: {
   teamOneName: string | null;
