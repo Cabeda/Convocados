@@ -1,28 +1,22 @@
-import { Box, Button, Container, LinearProgress, Stack, Typography, useTheme, useMediaQuery } from "@mui/material";
+import { Box, Button, Container, Stack, Typography, useTheme, useMediaQuery } from "@mui/material";
 import AndroidIcon from "@mui/icons-material/Android";
-import PhoneIphoneIcon from "@mui/icons-material/PhoneIphone";
+import LocalCafeIcon from "@mui/icons-material/LocalCafe";
 import { useT } from "~/lib/useT";
-import { IOS_CAMPAIGN, campaignProgressPercent } from "~/lib/campaign";
+import { GITHUB_SPONSORS_URL, KO_FI_URL } from "~/components/SupportLinks";
 
 const ANDROID_STORE_URL = "https://play.google.com/store/apps/details?id=com.cabeda.Convocados";
 const DOCS_URL = "/docs/mobile";
 
 /**
- * "Apps for every team" — landing-page cards for the native mobile apps.
- * Android is available on Google Play; iOS is awaiting funding for the Apple
- * Developer Program membership. Create-a-game remains the page's primary
- * action; these cards are optional and outcome-driven.
+ * "Apps for every team" — landing-page cards: Android on Google Play and a
+ * general "Support the project" card for hosting and Google Play costs. Native
+ * iOS was retired (ADR 0054), so there is no iOS funding goal here. Create-a-game
+ * remains the page's primary action; these cards are optional and outcome-driven.
  */
 export default function AppsSection() {
   const t = useT();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-
-  const pct = campaignProgressPercent(IOS_CAMPAIGN.raisedUsd, IOS_CAMPAIGN.targetUsd);
-  const progressLabel = t("iosFundProgress", {
-    raised: IOS_CAMPAIGN.raisedUsd,
-    target: IOS_CAMPAIGN.targetUsd,
-  });
 
   return (
     <Box sx={{ width: "100%", py: 4, px: 2 }}>
@@ -72,7 +66,7 @@ export default function AppsSection() {
             </Button>
           </Box>
 
-          {/* iOS fundraising card */}
+          {/* General support card — no iOS funding goal (ADR 0054) */}
           <Box sx={{
             flex: 1,
             maxWidth: 520,
@@ -86,44 +80,34 @@ export default function AppsSection() {
             flexDirection: "column",
           }}>
             <Typography variant="h6" component="h3" fontWeight={700}>
-              {t("iosFundHeading")}
+              {t("supportProjectHeading")}
             </Typography>
 
-            <LinearProgress
-              variant="determinate"
-              value={pct}
-              aria-label={progressLabel}
-              sx={{ height: 10, borderRadius: 5, mt: 2 }}
-            />
-            <Typography variant="body2" sx={{ mt: 1 }} color="text.secondary">
-              {progressLabel}
-            </Typography>
-
-            <Typography sx={{ mt: 2, flex: 1 }} color="text.secondary">
-              {t("iosFundBody")}
+            <Typography sx={{ mt: 1, mb: 2, flex: 1 }} color="text.secondary">
+              {t("supportProjectBody")}
             </Typography>
 
             <Stack spacing={1} sx={{ mt: 2 }}>
               <Button
                 component="a"
-                href={IOS_CAMPAIGN.koFiGoalUrl}
+                href={KO_FI_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 variant="contained"
-                startIcon={<PhoneIphoneIcon />}
+                startIcon={<LocalCafeIcon />}
                 sx={{ alignSelf: "flex-start" }}
               >
-                {t("iosFundCta")}
+                {t("supportProjectCta")}
               </Button>
               <Typography
                 variant="body2"
                 component="a"
-                href={IOS_CAMPAIGN.githubSponsorsUrl}
+                href={GITHUB_SPONSORS_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 sx={{ color: theme.palette.text.secondary, textDecoration: "underline" }}
               >
-                {t("iosFundMonthly")}
+                {t("supportProjectMonthly")}
               </Typography>
               <Typography
                 variant="body2"
