@@ -631,6 +631,7 @@
     <string name="crew_rounds_value">%1$s Rounds</string>
     <string name="crew_rounds_title">Games counted / games represented</string>
     <string name="crew_rounds_title_v2">The best six count fully, the next two count half</string>
+    <string name="crew_rounds_title_v3">The best games count fully, the rest count half</string>
     <string name="crew_balance_summary">Strongest %1$d · weakest %2$d · %3$d apart</string>
     <string name="crew_recommendation_kept">%1$d kept from last Season</string>
     <string name="games_together">%1$d games together</string>

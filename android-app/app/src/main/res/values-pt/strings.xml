@@ -584,6 +584,7 @@
     <string name="crew_rounds_value">%1$s Rondas</string>
     <string name="crew_rounds_title">Jogos contabilizados / jogos representados</string>
     <string name="crew_rounds_title_v2">Os seis melhores contam por inteiro, os dois seguintes a meio</string>
+    <string name="crew_rounds_title_v3">Os melhores jogos contam por inteiro, os restantes a meio</string>
     <string name="crew_balance_summary">Mais forte %1$d · mais fraco %2$d · %3$d de diferença</string>
     <string name="crew_recommendation_kept">%1$d mantidos da época passada</string>
     <string name="games_together">%1$d jogos juntos</string>

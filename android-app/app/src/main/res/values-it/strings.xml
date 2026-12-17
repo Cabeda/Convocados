@@ -674,6 +674,7 @@
     <string name="crew_rounds_value">%1$s Turni</string>
     <string name="crew_rounds_title">Partite conteggiate / partite rappresentate</string>
     <string name="crew_rounds_title_v2">Le sei migliori contano interamente, le due successive a metà</string>
+    <string name="crew_rounds_title_v3">Le migliori partite contano interamente, le restanti a metà</string>
     <string name="crew_balance_summary">Più forte %1$d · più debole %2$d · %3$d di differenza</string>
     <string name="crew_recommendation_kept">%1$d mantenuti dalla stagione scorsa</string>
     <string name="games_together">%1$d partite insieme</string>

@@ -366,4 +366,19 @@ describe("stakesPreview — Crew standings movement", () => {
     expect(second.passed).toBe(1);
     expect(first.passed).toBe(-1);
   });
+
+  it("ranks by the Season's scaled window under season-v3", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 0, 0] }, // 4 expected: 9 + 1.5 = 10.5
+      { crewId: "b", name: "B", scores: [3, 3, 3, 2, 2, 2] }, // 4 expected: 9 + 1 = 10
+    ];
+    const position = (ruleVersion: string, expectedGames: number | undefined, crewId: string) =>
+      projectStakes(input({ crews, ruleVersion, expectedGames }))[0].crews.find((crew) => crew.crewId === crewId)!.positionBefore;
+
+    // The pilot rule ranks B first on six full-weight scores; scaling to four
+    // Games ranks A first on three full + one half.
+    expect(position("season-v2", undefined, "b")).toBe(1);
+    expect(position("season-v3", 4, "a")).toBe(1);
+    expect(position("season-v3", 4, "b")).toBe(2);
+  });
 });

@@ -109,6 +109,24 @@ class SeasonStandingsSectionTest {
     }
 
     @Test
+    fun `v3 rounds carry the credited count and the v3 tooltip`() {
+        val crew = LeaderboardCrew(
+            rank = 1, crewId = "v3", name = "Red", points = 10.0,
+            roundsCounted = 3, roundsRepresented = 4,
+            gameScores = listOf(
+                LeaderboardCrewScore("g1", 3.0, true, 1.0),
+                LeaderboardCrewScore("g2", 3.0, true, 1.0),
+                LeaderboardCrewScore("g3", 3.0, true, 1.0),
+                LeaderboardCrewScore("g4", 1.0, false, 0.5),
+            ),
+        )
+        show(crews = listOf(crew), ruleVersion = "season-v3")
+        composeRule.onNodeWithText("Crews").performClick()
+        composeRule.onNodeWithTag("crew-rounds-v3", useUnmergedTree = true).assertTextEquals("4 Rounds")
+        composeRule.onNodeWithContentDescription("The best games count fully, the rest count half").assertExists()
+    }
+
+    @Test
     fun `v1 and absent rule keep counted over represented rounds and the v1 tooltip`() {
         val crew = LeaderboardCrew(
             rank = 1, crewId = "v1", name = "Blue", points = 12.0,

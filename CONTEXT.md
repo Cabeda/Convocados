@@ -70,7 +70,7 @@ Crew membership is independent of **Game** participation and match-team assignme
 _Avoid_: Team (the side fielded in one Game), squad (implies a fixed lineup)
 
 ## Season Round
-One of the first eight eligible **Games** after a Season becomes active. An eligible Game is played, non-friendly, and has two immutable match-team lineups. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the active Season sequence; a later eligible Game takes its place.
+One of the eligible **Games** inside a Season's window that its Crew scoring window can still count. The window is the Season's expected **Games**, floored at four: Seasons created before ADR 0060 counted the first eight, new ones count as many Games as they expect. An eligible Game is played, non-friendly, and has two immutable match-team lineups. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the active Season sequence; a later eligible Game takes its place.
 _Avoid_: fixture (Games are not scheduled specifically for the Season), matchday
 
 ## Season Contribution
@@ -78,7 +78,7 @@ The 3, 1, or 0 points earned by a confirmed **Crew** member for a win, draw, or 
 _Avoid_: Skill Rating points, individual Season score
 
 ## Crew Round Score
-The arithmetic mean of all Season Contributions earned by one **Crew** in a **Season Round**, or zero when no member contributes. A Crew's standing totals its best six Crew Round Scores from the eight-round Season.
+The arithmetic mean of all Season Contributions earned by one **Crew** in a **Season Round**, or zero when no member contributes. A Crew's standing sums its best three quarters of Crew Round Scores at full weight and the remaining quarter at half; Seasons created before ADR 0060 use the pilot's best six at full weight and the next two at half. Ties break on the total across every represented Game.
 _Avoid_: team score (the Game's goals or sets), Crew Rank
 
 ## Skill Rating

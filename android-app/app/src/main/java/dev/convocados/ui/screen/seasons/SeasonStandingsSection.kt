@@ -71,9 +71,7 @@ internal fun SeasonStandingsSection(
                                 crew.gameScores,
                                 ruleVersion,
                             )
-                            val roundsTooltip = stringResource(
-                                if (ruleVersion == SEASON_RULE_V2) R.string.crew_rounds_title_v2 else R.string.crew_rounds_title,
-                            )
+                            val roundsTooltip = stringResource(roundsTooltipRes(ruleVersion))
                             TooltipBox(
                                 state = rememberTooltipState(),
                                 tooltip = { PlainTooltip { Text(roundsTooltip) } },
@@ -109,6 +107,13 @@ internal fun SeasonStandingsSection(
             }
         }
     }
+}
+
+/** Rounds tooltip per rule: v3 explains the scaled window, v2 the pilot six+two, v1 the fraction. */
+private fun roundsTooltipRes(ruleVersion: String?): Int = when (ruleVersion) {
+    SEASON_RULE_V3 -> R.string.crew_rounds_title_v3
+    SEASON_RULE_V2 -> R.string.crew_rounds_title_v2
+    else -> R.string.crew_rounds_title
 }
 
 /** Full / Half / Not counted from the server's credit, with the legacy counted flag as fallback. */

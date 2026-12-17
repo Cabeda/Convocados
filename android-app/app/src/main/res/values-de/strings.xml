@@ -674,6 +674,7 @@
     <string name="crew_rounds_value">%1$s Runden</string>
     <string name="crew_rounds_title">Gezählte Spiele / vertretene Spiele</string>
     <string name="crew_rounds_title_v2">Die besten sechs zählen voll, die nächsten zwei halb</string>
+    <string name="crew_rounds_title_v3">Die besten Spiele zählen voll, die restlichen halb</string>
     <string name="crew_balance_summary">Stärkste %1$d · schwächste %2$d · %3$d Abstand</string>
     <string name="crew_recommendation_kept">%1$d aus der letzten Saison gehalten</string>
     <string name="games_together">%1$d Spiele zusammen</string>

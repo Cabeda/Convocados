@@ -42,8 +42,18 @@ class SeasonCrewDisplayTest {
     }
 
     @Test
+    fun `v3 rounds count full and half games with the scaled window`() {
+        val games = List(3) { score(credit = 1.0) } + listOf(score(credit = 0.5), score(credit = 0.0))
+        assertEquals("4", crewRoundsLabel(3, 4, games, "season-v3"))
+        val longSeason = List(39) { score(credit = 1.0) } + List(13) { score(credit = 0.5) } + listOf(score(credit = 0.0))
+        assertEquals("52", crewRoundsLabel(39, 52, longSeason, "season-v3"))
+    }
+
+    @Test
     fun `an empty or absent game list renders a zero rounds line, never a crash`() {
         assertEquals("0", crewRoundsLabel(0, 0, emptyList(), SEASON_RULE_V2))
+        assertEquals("0", crewRoundsLabel(0, 0, emptyList(), "season-v3"))
+        assertEquals("0/0", crewRoundsLabel(0, 0, emptyList(), "season-v1"))
         assertEquals("0/0", crewRoundsLabel(0, 0, emptyList(), null))
     }
 

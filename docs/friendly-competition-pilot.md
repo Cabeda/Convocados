@@ -85,7 +85,10 @@ the Issue win.
 Scoring has since moved to `season-v2` (#2238): the two Games beyond a Crew's best six
 count at half weight instead of nothing, so playing all eight never scores lower than
 stopping at six. Seasons created before that change keep `season-v1` and their frozen
-standings.
+standings. New Seasons now use `season-v3` (ADR 0060): that 6-full + 2-half split is
+scaled to the Season's expected Games — three quarters full, the rest half
+(4 → 3+1, 8 → 6+2, 52 → 39+13) — with the same all-games tie-break. Seasons already
+created keep their stamped rule.
 
 ## Current product constraints
 
