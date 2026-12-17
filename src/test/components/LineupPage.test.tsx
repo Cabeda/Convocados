@@ -397,6 +397,35 @@ describe("Manage lineup — swap, and Undo", () => {
     await waitFor(() => expect(rosterOrder()).toEqual(["Beto", "Cris", "Duda"]));
   });
 
+  it("does not restore a removal Undo when its DELETE settles after a swap", async () => {
+    const user = userEvent.setup();
+    let releaseDelete!: () => void;
+    const deleteGate = new Promise<void>((resolve) => { releaseDelete = resolve; });
+    renderPage({}, (s) => {
+      onExactPut(s);
+      s.on("DELETE", "/players", async (c) => {
+        s.state.event.players = s.state.event.players.filter((p: Row) => p.id !== c.body?.playerId);
+        await deleteGate;
+        return { ok: true, undo: { name: "Ana", order: 0, userId: null, removedAt: Date.now() } };
+      });
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Remove Ana" }));
+    await user.click(screen.getByRole("button", { name: "Swap Beto with another player" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Swap with Duda" }));
+    expect(await screen.findByTestId("undo-toast")).toHaveTextContent("Players swapped");
+
+    await act(async () => { releaseDelete(); });
+    expect(screen.getAllByTestId("undo-toast")).toHaveLength(1);
+    const toast = screen.getByTestId("undo-toast");
+    expect(toast).toHaveTextContent("Players swapped");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(server.sent("PUT", "/reorder-players")).toHaveLength(2));
+    expect(server.sent("PUT", "/reorder-players")[1].body).toEqual({ playerIds: ["b", "c", "d"] });
+    expect(server.sent("POST", "/undo-remove")).toHaveLength(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("dismisses a removal Undo when a later reset saves, so only one Undo is live", async () => {
     const user = userEvent.setup();
     const undo = { name: "Ana", order: 0, userId: null, removedAt: Date.now() };
