@@ -822,6 +822,8 @@
     <string name="story_collect_next_game">Prossima partita: %1$s</string>
     <string name="story_collect_choose">Scegli chi</string>
     <string name="story_collect_change">Cambia</string>
+    <string name="story_collect_choose_title">Scegli chi raccoglie</string>
+    <string name="story_collect_choose_label">Chi raccoglie?</string>
     <string name="story_collect_needs_details">Aggiungi come farti pagare — altrimenti il promemoria non ha un link</string>
     <string name="story_collect_no_details">%1$s non ha ancora detto come pagare</string>
     <string name="story_collect_done_claim">Stai incassando per la prossima partita</string>

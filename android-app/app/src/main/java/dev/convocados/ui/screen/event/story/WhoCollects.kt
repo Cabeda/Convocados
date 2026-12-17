@@ -5,12 +5,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -33,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.convocados.R
+import dev.convocados.data.api.PayerCandidate
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.screen.payments.PayerAnnouncement
 import dev.convocados.ui.screen.payments.PayerCardViewModel
@@ -45,15 +51,16 @@ import kotlinx.coroutines.delay
  * it in advance. It says nothing for a game with no price or no tracked payments. This line is also the ONLY place the
  * page names the payer for the next game: there is no second card for it.
  *
+ * An owner/admin may name someone else: the "Choose who"/"Change" action opens a picker right here (the same dialog as
+ * the web PayerCard), using `canManage` and the roster `candidates` the server sent. There is no trip to another screen.
+ *
  * [enabled]: the game has a price, the viewer is signed in and may see it, and the game is still ahead.
  */
 @Composable
 fun WhoCollects(
     eventId: String,
     enabled: Boolean,
-    canManage: Boolean,
     recapVisible: Boolean,
-    onChoose: () -> Unit,
     onAddDetails: (path: String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PayerCardViewModel = hiltViewModel(),
@@ -62,6 +69,7 @@ fun WhoCollects(
     val busy by viewModel.busy.collectAsState()
     val error by viewModel.error.collectAsState()
     val announced by viewModel.announcement.collectAsState()
+    val assignGeneration by viewModel.assignGeneration.collectAsState()
     LaunchedEffect(eventId, enabled) { if (enabled) viewModel.load(eventId) }
     // Read again when the app comes back, so details added on the profile meanwhile are not asked for twice.
     LifecycleResumeEffect(eventId, enabled) {
@@ -70,7 +78,7 @@ fun WhoCollects(
     }
     LaunchedEffect(announced) { if (announced != null) { delay(4000); viewModel.clearAnnouncement() } }
     if (!enabled) return
-    val line = whoCollectsLine(state, canManage) as? WhoCollectsLine.Shown ?: return
+    val line = whoCollectsLine(state) as? WhoCollectsLine.Shown ?: return
     val said = when (announced) {
         PayerAnnouncement.Claimed -> stringResource(R.string.story_collect_done_claim)
         PayerAnnouncement.StoodDown -> stringResource(R.string.story_collect_done_stand_down)
@@ -83,9 +91,12 @@ fun WhoCollects(
         failed = error != null,
         announcement = said,
         detailsPath = state?.payerDetailsUrl,
+        candidates = state?.candidates.orEmpty(),
+        assignGeneration = assignGeneration,
         onClaim = { viewModel.claim(eventId) },
         onStandDown = { viewModel.standDown(eventId) },
-        onChoose = onChoose,
+        onAssign = { viewModel.assign(eventId, it) },
+        onDismissError = { viewModel.clearError() },
         onAddDetails = onAddDetails,
         modifier = modifier,
     )
@@ -101,13 +112,18 @@ fun WhoCollectsView(
     failed: Boolean,
     announcement: String,
     detailsPath: String?,
+    candidates: List<PayerCandidate> = emptyList(),
+    assignGeneration: Int = 0,
     onClaim: () -> Unit,
     onStandDown: () -> Unit,
-    onChoose: () -> Unit,
+    onAssign: (String) -> Unit,
+    onDismissError: () -> Unit = {},
     onAddDetails: (path: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var takeOver by rememberSaveable { mutableStateOf(false) }
+    var chooseOpen by rememberSaveable { mutableStateOf(false) }
+    var chosenId by rememberSaveable { mutableStateOf("") }
     val collector = line.collector
     val label = stringResource(R.string.story_collect_label)
     val base = when {
@@ -117,6 +133,16 @@ fun WhoCollectsView(
     }
     // A recap of the last game may say who collected for IT: this line says it is about the next one.
     val sentence = if (recapVisible) stringResource(R.string.story_collect_next_game, base) else base
+
+    // A successful assignment closes the picker and forgets the pick (web PayerCard.assign does the same).
+    LaunchedEffect(assignGeneration) {
+        if (assignGeneration > 0) { chooseOpen = false; chosenId = "" }
+    }
+    val closeChoose = {
+        chooseOpen = false
+        chosenId = ""
+        onDismissError()
+    }
 
     Column(modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = label }.testTag("who-collects")) {
         // Always there, so a screen reader hears the change when it arrives.
@@ -136,7 +162,9 @@ fun WhoCollectsView(
             if (line.canChoose) {
                 QuietAction(
                     stringResource(if (collector != null) R.string.story_collect_change else R.string.story_collect_choose),
-                    true, "collect-choose", onChoose, bold = true,
+                    true, "collect-choose",
+                    { chooseOpen = true },
+                    bold = true,
                 )
             }
         }
@@ -158,7 +186,8 @@ fun WhoCollectsView(
                 modifier = Modifier.testTag("collect-no-details"),
             )
         }
-        if (failed) {
+        // While the picker is open its own error says what went wrong; one message, in one place.
+        if (failed && !chooseOpen) {
             Text(
                 stringResource(R.string.story_collect_error),
                 style = StoryTextRole.Caption.style(),
@@ -179,6 +208,56 @@ fun WhoCollectsView(
                 }
             },
             dismissButton = { TextButton(onClick = { takeOver = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (chooseOpen) {
+        AlertDialog(
+            onDismissRequest = closeChoose,
+            modifier = Modifier.testTag("collect-choose-dialog"),
+            title = { Text(stringResource(R.string.story_collect_choose_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.story_collect_choose_label), style = StoryTextRole.Label.style())
+                    Column(Modifier.selectableGroup().padding(top = 8.dp)) {
+                        candidates.forEach { c ->
+                            val selected = chosenId == c.eventPlayerId
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .selectable(selected = selected, role = Role.RadioButton, onClick = { chosenId = c.eventPlayerId })
+                                    .testTag("collect-candidate-${c.eventPlayerId}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = selected, onClick = null)
+                                Text(c.name, style = StoryTextRole.Caption.style(), modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
+                    }
+                    if (failed) {
+                        Text(
+                            stringResource(R.string.story_collect_error),
+                            style = StoryTextRole.Caption.style(),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Assertive }
+                                .testTag("collect-choose-error"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onAssign(chosenId) },
+                    enabled = !busy && chosenId.isNotEmpty(),
+                    modifier = Modifier.testTag("collect-choose-save"),
+                ) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = closeChoose, modifier = Modifier.testTag("collect-choose-cancel")) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         )
     }
 }

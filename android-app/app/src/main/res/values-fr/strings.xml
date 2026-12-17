@@ -822,6 +822,8 @@
     <string name="story_collect_next_game">Prochain match : %1$s</string>
     <string name="story_collect_choose">Choisir qui</string>
     <string name="story_collect_change">Changer</string>
+    <string name="story_collect_choose_title">Choisir qui encaisse</string>
+    <string name="story_collect_choose_label">Qui encaisse ?</string>
     <string name="story_collect_needs_details">Dis comment te payer — sinon le rappel n\'a pas de lien</string>
     <string name="story_collect_no_details">%1$s n\'a pas encore dit comment payer</string>
     <string name="story_collect_done_claim">Tu encaisses pour le prochain match</string>

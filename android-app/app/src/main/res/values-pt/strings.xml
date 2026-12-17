@@ -822,6 +822,8 @@
     <string name="story_collect_next_game">Próximo jogo: %1$s</string>
     <string name="story_collect_choose">Escolher quem</string>
     <string name="story_collect_change">Mudar</string>
+    <string name="story_collect_choose_title">Escolher quem recolhe</string>
+    <string name="story_collect_choose_label">Quem recolhe?</string>
     <string name="story_collect_needs_details">Diz como te devem pagar — senão o lembrete não leva link</string>
     <string name="story_collect_no_details">%1$s ainda não disse como pagar</string>
     <string name="story_collect_done_claim">Estás a receber no próximo jogo</string>

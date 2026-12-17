@@ -1967,9 +1967,7 @@ fun EventDetailScreen(
                                     WhoCollects(
                                         eventId = eventId,
                                         enabled = effectiveUser != null && cost != null && gamePhase.rosterOpen(),
-                                        canManage = canEdit,
                                         recapVisible = recapVisible,
-                                        onChoose = onPayments,
                                         onAddDetails = { path -> context.openInCustomTab(paymentDetailsUrl(viewModel.serverUrl(), path)) },
                                         viewModel = payerViewModel,
                                     )

@@ -28,7 +28,7 @@ sealed interface WhoCollectsLine {
     ) : WhoCollectsLine
 }
 
-fun whoCollectsLine(state: PayerState?, canManage: Boolean): WhoCollectsLine {
+fun whoCollectsLine(state: PayerState?): WhoCollectsLine {
     if (state == null || state.mode == "untracked" || !state.hasCost) return WhoCollectsLine.Hidden
     val collector = if (!state.vacant) state.payerName else null
     val mine = collector != null && state.isPayer
@@ -37,7 +37,8 @@ fun whoCollectsLine(state: PayerState?, canManage: Boolean): WhoCollectsLine {
         mine = mine,
         canClaim = !mine && state.isRosterPlayer && collector == null,
         canTakeOver = !mine && state.isRosterPlayer && collector != null,
-        canChoose = canManage,
+        // The server says who may assign and hands the roster; never a second local source of truth.
+        canChoose = state.canManage && state.candidates.isNotEmpty(),
         needsDetails = mine && state.payerHasDetails != true && !state.payerDetailsUrl.isNullOrBlank(),
         noDetails = collector != null && !mine && state.payerHasDetails == false,
     )

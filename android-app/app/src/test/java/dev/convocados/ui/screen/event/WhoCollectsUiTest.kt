@@ -3,19 +3,23 @@ package dev.convocados.ui.screen.event
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.convocados.data.api.PayerCandidate
 import dev.convocados.ui.screen.event.story.WhoCollectsLine
 import dev.convocados.ui.screen.event.story.WhoCollectsView
 import dev.convocados.ui.theme.ConvocadosTheme
@@ -42,19 +46,30 @@ class WhoCollectsUiTest {
     ) = WhoCollectsLine.Shown(collector, mine, canClaim, canTakeOver, canChoose, needsDetails, noDetails)
 
     private val calls = mutableListOf<String>()
+    private val failedState = mutableStateOf(false)
+    private val generationState = mutableStateOf(0)
 
     private fun show(
         line: WhoCollectsLine.Shown, recap: Boolean = false, busy: Boolean = false, failed: Boolean = false, said: String = "",
         path: String? = null, dark: Boolean = false,
-    ) = composeRule.setContent {
-        ConvocadosTheme(themeMode = if (dark) ThemeMode.Dark else ThemeMode.Light) {
-            Surface {
-                Column(Modifier.padding(16.dp)) {
-                    WhoCollectsView(
-                        line, recap, busy, failed, said, path,
-                        onClaim = { calls += "claim" }, onStandDown = { calls += "standDown" }, onChoose = { calls += "choose" },
-                        onAddDetails = { calls += "details:$it" },
-                    )
+        candidates: List<PayerCandidate> = emptyList(), assignGeneration: Int = 0,
+    ) {
+        failedState.value = failed
+        generationState.value = assignGeneration
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = if (dark) ThemeMode.Dark else ThemeMode.Light) {
+                Surface {
+                    Column(Modifier.padding(16.dp)) {
+                        WhoCollectsView(
+                            line, recap, busy, failedState.value, said, path,
+                            candidates = candidates,
+                            assignGeneration = generationState.value,
+                            onClaim = { calls += "claim" }, onStandDown = { calls += "standDown" },
+                            onAssign = { calls += "assign:$it" },
+                            onDismissError = { failedState.value = false; calls += "dismissError" },
+                            onAddDetails = { calls += "details:$it" },
+                        )
+                    }
                 }
             }
         }
@@ -99,11 +114,14 @@ class WhoCollectsUiTest {
         composeRule.onRoot().captureRoboImage("src/test/screenshots/story_who_collects_mine_dark.png")
     }
 
-    @Test fun `the organizer may choose who when nobody collects, and change it when someone does`() {
-        show(line(canChoose = true))
+    @Test fun `the organizer's link opens the picker for the roster`() {
+        show(line(canChoose = true), candidates = listOf(PayerCandidate("ep1", "Ana"), PayerCandidate("ep2", "Bruno")))
         composeRule.onNode(hasText("Choose who")).assertIsDisplayed()
         composeRule.onNodeWithTag("collect-choose").performClick()
-        assertEquals(listOf("choose"), calls)
+        assertEquals(emptyList<String>(), calls)
+        composeRule.onNodeWithTag("collect-choose-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("collect-candidate-ep1").assertIsDisplayed()
+        composeRule.onNodeWithTag("collect-candidate-ep2").assertIsDisplayed()
     }
 
     @Test fun `with a collector the organizer's link says Change`() {
@@ -114,6 +132,44 @@ class WhoCollectsUiTest {
     @Test fun `someone who may not choose gets no link`() {
         show(line(collector = "Maria", canClaim = false, canTakeOver = false, canChoose = false))
         composeRule.onAllNodesWithTag("collect-choose").assertCountEquals(0)
+    }
+
+    @Test fun `Save waits for a pick, assigns it, and closes once the assignment succeeds`() {
+        show(line(canChoose = true), candidates = listOf(PayerCandidate("ep1", "Ana"), PayerCandidate("ep2", "Bruno")))
+        composeRule.onNodeWithTag("collect-choose").performClick()
+        composeRule.onNodeWithTag("collect-choose-save").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("collect-candidate-ep2").performClick()
+        composeRule.onNodeWithTag("collect-choose-save").assertIsEnabled()
+        composeRule.onNodeWithTag("collect-choose-save").performClick()
+        assertEquals(listOf("assign:ep2"), calls)
+        // The dialog stays until the server answers.
+        composeRule.onNodeWithTag("collect-choose-dialog").assertIsDisplayed()
+
+        generationState.value = 1
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("collect-choose-dialog").assertCountEquals(0)
+    }
+
+    @Test fun `a refusal stays in the dialog; Cancel forgets the pick and the error`() {
+        show(line(canChoose = true), failed = true, candidates = listOf(PayerCandidate("ep2", "Bruno")))
+        composeRule.onNodeWithTag("collect-choose").performClick()
+        composeRule.onNodeWithTag("collect-choose-error").assertIsDisplayed()
+        // The error is shown once — inside the dialog, not also underneath it.
+        composeRule.onAllNodesWithTag("collect-error").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("collect-candidate-ep2").performClick()
+        composeRule.onNodeWithTag("collect-choose-save").performClick()
+        composeRule.onNodeWithTag("collect-choose-dialog").assertIsDisplayed()
+        assertEquals(listOf("assign:ep2"), calls)
+
+        composeRule.onNodeWithTag("collect-choose-cancel").performClick()
+        composeRule.onAllNodesWithTag("collect-choose-dialog").assertCountEquals(0)
+        assertEquals(listOf("assign:ep2", "dismissError"), calls)
+
+        composeRule.onNodeWithTag("collect-choose").performClick()
+        composeRule.onNodeWithTag("collect-choose-save").assertIsNotEnabled()
+        composeRule.onAllNodesWithTag("collect-choose-error").assertCountEquals(0)
     }
 
     @Test fun `beside a recap the line says it is about the next game`() {
@@ -140,7 +196,7 @@ class WhoCollectsUiTest {
 
     @Test fun `a refusal says so in words`() {
         show(line(canClaim = true), failed = true)
-        composeRule.onNode(hasText("That didn't work. Try again.")).assertIsDisplayed()
+        composeRule.onNodeWithText("That didn't work. Try again.").assertIsDisplayed()
     }
 
     @Test fun `while a change is in flight the buttons are shut`() {
