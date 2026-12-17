@@ -504,7 +504,7 @@ class WearFontScaleTest {
                 pendingSyncCount = 1,
             ),
         )
-        GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {})
+        GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {}, showVersion = false)
     }
 
     @Composable
@@ -663,7 +663,7 @@ class WearFontScaleTest {
             ),
         )
         every { viewModel.isAuthenticated } returns MutableStateFlow(false)
-        AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+        AuthScreen(onAuthenticated = {}, viewModel = viewModel, showVersion = false)
     }
 
     @Composable
