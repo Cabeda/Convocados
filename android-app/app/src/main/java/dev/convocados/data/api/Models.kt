@@ -356,6 +356,8 @@ data class UpNextGame(
     val sport: String = "",
     val maxPlayers: Int,
     val playerCount: Int,
+    /** The Event's current Game id (null when it has none). */
+    val currentGameId: String? = null,
     val isRecurring: Boolean = false,
     val recurrenceRule: String? = null,
     val status: String = "upcoming",

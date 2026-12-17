@@ -53,6 +53,8 @@ interface UpNextGame {
   sport: string;
   maxPlayers: number;
   playerCount: number;
+  /** The Event's current Game id, or explicit null when it has none (#1989). */
+  currentGameId?: string | null;
   isRecurring: boolean;
   recurrenceRule?: string | null;
   status: string;

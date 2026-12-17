@@ -45,6 +45,8 @@ interface UpNextEvent {
   sport: string;
   maxPlayers: number;
   playerCount: number;
+  /** The Event's current Game id, or explicit null when it has none. */
+  currentGameId: string | null;
   isRecurring: boolean;
   recurrenceRule: string | null;
   status: string;
@@ -161,6 +163,7 @@ export const GET: APIRoute = async ({ request }) => {
         sport: row.sport,
         maxPlayers: row.maxPlayers,
         playerCount: (await getRosterCapacity(row.id, row.maxPlayers, row.currentGameId)).totalCount,
+        currentGameId: row.currentGameId,
         isRecurring: row.isRecurring,
         recurrenceRule: row.recurrenceRule,
         status: phase,

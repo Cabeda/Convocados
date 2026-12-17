@@ -155,6 +155,59 @@ describe("GET /api/me/home", () => {
     expect(body.upNext.find((g: { title: string }) => g.title === "My Owned")).toMatchObject({ relation: "organizer" });
   });
 
+  it("exposes currentGameId on an upNext item with a current game", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({ title: "With Game", ownerId: user.id, status: "upcoming" });
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+
+    const body = await (await GET(ctx())).json();
+
+    expect(body.upNext).toHaveLength(1);
+    expect(body.upNext[0].currentGameId).toBe(game.id);
+  });
+
+  it("exposes an explicit null currentGameId when the event has no current game", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    await seedEvent({ title: "No Game", ownerId: user.id });
+
+    const body = await (await GET(ctx())).json();
+
+    expect(body.upNext).toHaveLength(1);
+    expect(body.upNext[0]).toHaveProperty("currentGameId", null);
+  });
+
+  it("exposes currentGameId on an in-progress upNext item", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const live = await seedEvent({
+      title: "Live",
+      ownerId: user.id,
+      dateTime: new Date(Date.now() - 10 * 60 * 1000),
+      status: "upcoming",
+    });
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: live.id } });
+
+    const body = await (await GET(ctx())).json();
+
+    expect(body.upNext[0]).toMatchObject({ status: "in_progress", currentGameId: game.id });
+  });
+
+  it("exposes one currentGameId per deduped event the user owns, admins and plays", async () => {
+    const user = await seedUser();
+    authAs(user.id);
+    const event = await seedEvent({ title: "All Roles", ownerId: user.id, status: "upcoming" });
+    await prisma.eventAdmin.create({ data: { eventId: event.id, userId: user.id } });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Home User", userId: user.id } });
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+
+    const body = await (await GET(ctx())).json();
+
+    expect(body.upNext).toHaveLength(1);
+    expect(body.upNext[0]).toMatchObject({ id: event.id, currentGameId: game.id });
+  });
+
   it("excludes past events and events the user is not involved in", async () => {
     const user = await seedUser();
     authAs(user.id);
