@@ -182,7 +182,7 @@ export async function computeSeasonTable(eventId: string, seasonId: string): Pro
     window,
     allGames,
     members,
-    standings: calculateLeaderboard(allGames, members, { ...window, ruleVersion: season.ruleVersion }),
+    standings: calculateLeaderboard(allGames, members, { ...window, ruleVersion: season.ruleVersion, expectedGames }),
     enabled: event?.rankEnabled ?? true,
   };
 }
@@ -404,13 +404,13 @@ export interface ViewerCrewStandingServer {
  * card reports points.
  */
 function viewerCrewStanding(
-  table: Pick<SeasonTable, "allGames" | "members" | "window" | "standings" | "season">,
+  table: Pick<SeasonTable, "allGames" | "members" | "window" | "standings" | "season" | "expectedGames">,
   crewId: string | null,
   gameDateTime: Date,
 ): ViewerCrewStandingServer | null {
   if (!crewId) return null;
 
-  const { allGames, members, window, season } = table;
+  const { allGames, members, window, season, expectedGames } = table;
   const crews = table.standings.crews;
   const mine = crews.find((c) => c.crewId === crewId);
   if (!mine) return null;
@@ -423,7 +423,7 @@ function viewerCrewStanding(
     const before = calculateLeaderboard(
       allGames.filter((g) => !(g.dateTime instanceof Date && g.dateTime.getTime() === gameDateTime.getTime())),
       members,
-      { ...window, ruleVersion: season.ruleVersion },
+      { ...window, ruleVersion: season.ruleVersion, expectedGames },
     ).crews.find((c) => c.crewId === crewId);
     pointsDelta = Math.round((mine.points - (before?.points ?? 0)) * 100) / 100;
   }
@@ -499,7 +499,7 @@ export async function getViewerGameRank(
   const withoutGame = calculateLeaderboard(
     table.allGames.filter((g) => g.id !== result.gameId),
     table.members,
-    { ...table.window, ruleVersion: table.season.ruleVersion },
+    { ...table.window, ruleVersion: table.season.ruleVersion, expectedGames: table.expectedGames },
   );
   return {
     seasonId: table.season.id,

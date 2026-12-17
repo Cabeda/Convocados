@@ -261,6 +261,8 @@ const de: TranslationKeys = {
   crewScoreDropped: "Aus den besten sechs gestrichen",
   crewScoreHalf: "Zählt halb",
   crewPointsTitleV2: "Die besten sechs zählen voll, der Rest halb",
+  crewPointsTitleV3: "Die besten {full} von {total} Spielen zählen voll, der Rest halb",
+  crewRoundsTitleV3: "Die besten {full} zählen voll, die nächsten {half} halb",
   crewBalanceSummary: "Stärkste {strongest} · schwächste {weakest} · {spread} Abstand",
   crewRecommendationKept: "{kept} aus der letzten Saison gehalten",
   gamesTogether: "{n} Spiele zusammen",

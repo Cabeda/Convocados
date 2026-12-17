@@ -7,6 +7,7 @@
  * RP, so the projection is exact and needs no Skill Rating.
  */
 import { prisma } from "./db.server";
+import { crewScoringWindow } from "./leaderboard";
 import { computeSeasonTable } from "./seasonRank.server";
 import { seasonCoveringDayWhere } from "./seasonSetup.server";
 import {
@@ -18,7 +19,7 @@ import {
   type StakesPreviewData,
 } from "./stakesPreview";
 
-/** Max eligible Games a Season counts as rounds (pilot format). */
+/** Max eligible Games a pilot Season counts as rounds; v3 scales this to the Season. */
 export const SEASON_ROUNDS = 8;
 
 export interface StakesLineup {
@@ -58,7 +59,10 @@ export async function getStakesPreview(
   const { season } = table;
 
   const roundsCounted = table.standings.gamesCount;
-  const roundAvailable = roundsCounted < SEASON_ROUNDS;
+  // The gate follows the same window the standings and the projection use, so
+  // a scaled Season offers exactly as many rounds as it can score.
+  const scoringWindow = crewScoringWindow(season.ruleVersion, season.expectedGames);
+  const roundAvailable = roundsCounted < scoringWindow.full + scoringWindow.half;
 
   // Withdrawal stops Crew contribution from the withdrawal instant onward
   // (pilot: withdrawal stops contributing but not attending), so a withdrawn
@@ -129,6 +133,7 @@ export async function getStakesPreview(
         crews,
         edges: table.edges,
         ruleVersion: season.ruleVersion,
+        expectedGames: season.expectedGames,
       })
     : [];
 

@@ -281,6 +281,30 @@ describe("getStakesPreview (server assembly)", () => {
     expect(preview!.scenarios).toEqual([]);
   });
 
+  it("closes the round gate at the Season's scaled window, not the pilot's eight", async () => {
+    const { event, season } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { ruleVersion: "season-v3", expectedGames: 4 },
+    });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    const at = new Date("2026-02-15T18:00:00Z");
+
+    for (let i = 0; i < 3; i++) {
+      await seedPlayedGame(event.id, `2026-01-${String(i + 2).padStart(2, "0")}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+    const before = await getStakesPreview(event.id, at, { teamOne: ["Ana"], teamTwo: ["Rival"] }, "Ana");
+    expect(before!.roundsCounted).toBe(3);
+    expect(before!.roundAvailable).toBe(true);
+    expect(before!.scenarios).toHaveLength(3);
+
+    await seedPlayedGame(event.id, "2026-01-05T18:00:00Z", ["Ana"], ["Rival"]);
+    const after = await getStakesPreview(event.id, at, { teamOne: ["Ana"], teamTwo: ["Rival"] }, "Ana");
+    expect(after!.roundsCounted).toBe(4);
+    expect(after!.roundAvailable).toBe(false);
+    expect(after!.scenarios).toEqual([]);
+  });
+
   it("returns null when no active Season covers the Game", async () => {
     const { event } = await seedSeason({ active: false });
     const preview = await getStakesPreview(event.id, GAME_DATE, { teamOne: ["Ana"], teamTwo: ["Bia"] }, "Ana");

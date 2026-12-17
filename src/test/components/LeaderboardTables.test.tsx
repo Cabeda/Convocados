@@ -98,6 +98,21 @@ describe("LeaderboardTables", () => {
     expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
   });
 
+  it("labels the scaled full and half rounds for a season-v3 Season", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 3, counted: true, credit: 1 },
+      { gameId: "g3", score: 3, counted: true, credit: 1 },
+      { gameId: "g4", score: 1, counted: false, credit: 0.5 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 4, crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Best 3 of 4 Games count fully, the rest count half")).toBeInTheDocument();
+    expect(screen.getByTitle("The best 3 count fully, the next 1 count half")).toBeInTheDocument();
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Crew" })).getByText("4")).toBeInTheDocument();
+  });
+
   it("explains when no Crew standings exist", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, crews: [] }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Crews" }));

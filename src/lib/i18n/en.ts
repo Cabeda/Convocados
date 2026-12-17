@@ -274,6 +274,8 @@ const en = {
   crewScoreDropped: "Dropped from the best six",
   crewScoreHalf: "Counts at half weight",
   crewPointsTitleV2: "Best six count fully, the other Games count half",
+  crewPointsTitleV3: "Best {full} of {total} Games count fully, the rest count half",
+  crewRoundsTitleV3: "The best {full} count fully, the next {half} count half",
   crewBalanceSummary: "Strongest {strongest} · weakest {weakest} · {spread} apart",
   crewRecommendationKept: "{kept} kept from last Season",
   gamesTogether: "{n} games together",

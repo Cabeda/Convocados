@@ -63,6 +63,52 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     expect(body.crews[0]).toMatchObject({ name: "Red", points: 4, roundsRepresented: 2 });
   });
 
+  it("scales the Crew total and exposes expectedGames for a season-v3 Season", async () => {
+    const event = await prisma.event.create({ data: { title: "Scaled League", location: "Pitch", dateTime: new Date("2026-02-01") } });
+    const alice = await prisma.user.create({ data: { id: "scaled-alice", name: "Alice", email: "scaled-alice@test.com" } });
+    const bob = await prisma.user.create({ data: { id: "scaled-bob", name: "Bob", email: "scaled-bob@test.com" } });
+    const alicePlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: alice.id } });
+    const bobPlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob", userId: bob.id } });
+    const season = await prisma.season.create({
+      data: {
+        eventId: event.id,
+        name: "Short League",
+        status: "active",
+        registrationOpensAt: new Date("2026-01-01"),
+        registrationClosesAt: new Date("2026-01-31"),
+        ruleVersion: "season-v3",
+        expectedGames: 4,
+      },
+    });
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: alicePlayer.id, userId: alice.id, crewId: red.id, joinedAt: new Date("2025-12-01") } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: bobPlayer.id, userId: bob.id, joinedAt: new Date("2025-12-01") } });
+    const snapshot = JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Alice", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    await prisma.gameHistory.createMany({
+      data: Array.from({ length: 4 }, (_, index) => ({
+        eventId: event.id,
+        dateTime: new Date(`2026-01-0${index + 5}`),
+        status: "played",
+        scoreOne: 1,
+        scoreTwo: 0,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        teamsSnapshot: snapshot,
+      })),
+    });
+
+    const response = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.ruleVersion).toBe("season-v3");
+    expect(body.expectedGames).toBe(4);
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 10.5, roundsCounted: 3, roundsRepresented: 4 });
+    expect(body.crews[0].gameScores.filter((entry: { credit: number }) => entry.credit === 0.5)).toHaveLength(1);
+  });
+
   it("counts period games for a retroactive Season whose members joined after the games", async () => {
     const event = await prisma.event.create({ data: { title: "Retro League", location: "Pitch", dateTime: new Date("2026-02-01") } });
     const alice = await prisma.user.create({ data: { id: "retro-alice", name: "Alice", email: "retro-alice@test.com" } });

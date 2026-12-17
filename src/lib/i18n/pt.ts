@@ -275,6 +275,8 @@ const pt: TranslationKeys = {
   crewScoreDropped: "Descartado dos seis melhores",
   crewScoreHalf: "Conta a meio peso",
   crewPointsTitleV2: "Os seis melhores contam por inteiro, os restantes a meio",
+  crewPointsTitleV3: "Os melhores {full} de {total} jogos contam por inteiro, os restantes a meio",
+  crewRoundsTitleV3: "Os melhores {full} contam por inteiro, os seguintes {half} a meio",
   crewBalanceSummary: "Mais forte {strongest} · mais fraco {weakest} · {spread} de diferença",
   crewRecommendationKept: "{kept} mantidos da época passada",
   gamesTogether: "{n} jogos juntos",
