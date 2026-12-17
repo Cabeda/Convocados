@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, waitFor, cleanup, within } from "@testing-library/react";
+import { screen, waitFor, cleanup, within, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
-import { HistoryCardFull, type HistoryCardFullEntry } from "~/components/HistoryCardFull";
+import { HistoryCardFull, findRatingForName, type HistoryCardFullEntry } from "~/components/HistoryCardFull";
 
 (globalThis as any).__APP_VERSION__ = "0.0.0-test";
 
@@ -961,6 +961,140 @@ describe("HistoryCardFull — admin controls", () => {
       },
     });
     expect(screen.queryByText("Who paid this game?")).not.toBeInTheDocument();
+  });
+});
+
+describe("HistoryCardFull — #2352 re-rank robustness", () => {
+  function renderManager(
+    ratings: Array<{ name: string; rating: number; gamesPlayed: number }>,
+    entry: HistoryCardFullEntry = baseEntry,
+  ) {
+    mockUseSession.mockReturnValue({ data: { user: { id: "u-owner", name: "Owner" } }, isPending: false });
+    return renderWithTheme(
+      <HistoryCardFull
+        entry={entry}
+        eventId="evt-1"
+        event={event}
+        cost={cost}
+        mvp={mvp}
+        isOwner
+        isAdmin={false}
+        isAuthenticated
+        userName="Owner"
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        knownPlayers={[]}
+        playerRatings={ratings}
+      />,
+    );
+  }
+
+  it("resolves a rating row by exact spelling, then a unique normalised name only", () => {
+    const ratings = [
+      { name: "TF", rating: 1400, gamesPlayed: 9 },
+      { name: "tf", rating: 1000, gamesPlayed: 1 },
+      { name: "Gonçalo", rating: 900, gamesPlayed: 2 },
+    ];
+    expect(findRatingForName(ratings, "TF").rating?.gamesPlayed).toBe(9); // exact wins over tf
+    expect(findRatingForName(ratings, "GONCALO").rating?.gamesPlayed).toBe(2); // accent/case fold
+    expect(findRatingForName([...ratings, { name: "Goncalo", rating: 900, gamesPlayed: 1 }], "GONCALO"))
+      .toEqual({ rating: undefined, ambiguous: true });
+    expect(findRatingForName(ratings, "Nobody")).toEqual({ rating: undefined, ambiguous: false });
+  });
+
+  it("hides a veteran whose rating row differs in case/accent from the snapshot", async () => {
+    renderManager([{ name: "GONCALO", rating: 900, gamesPlayed: 9 }]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    expect(screen.queryByRole("button", { name: /rank Gonçalo again/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+  });
+
+  it("uses the re-rank copy for a 1-game player whose rating row is accent-different", async () => {
+    renderManager([{ name: "goncalo", rating: 900, gamesPlayed: 1 }]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    await user.click(screen.getByRole("button", { name: /rank Gonçalo again/i }));
+    expect(screen.getAllByText("Request re-rank").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/rating returns to 1000/i)).not.toBeInTheDocument();
+  });
+
+  it("does not cross-assign a name that folds to two different rating rows", async () => {
+    const entry = {
+      ...baseEntry,
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "GONCALO", order: 0 }, { name: "TF", order: 1 }] },
+        { team: "Gunas", players: [{ name: "Rodrigo Stange", order: 0 }] },
+      ]),
+    };
+    renderManager([
+      { name: "Gonçalo", rating: 900, gamesPlayed: 9 },
+      { name: "Goncalo", rating: 900, gamesPlayed: 1 },
+    ], entry);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    expect(screen.queryByRole("button", { name: /rank GONCALO again/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /rank TF again/i })).toBeInTheDocument();
+  });
+
+  it("clears a previous reset failure when the confirm is reopened for another player", async () => {
+    let posts = 0;
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const u = String(url);
+      if (method === "POST" && u.includes("/know-player/reset")) {
+        posts += 1;
+        if (posts === 1) {
+          return new Response(JSON.stringify({ error: "That player is not in this game." }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch;
+    renderManager([
+      { name: "TF", rating: 1000, gamesPlayed: 1 },
+      { name: "Rodrigo Stange", rating: 1000, gamesPlayed: 1 },
+    ]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    await user.click(screen.getByRole("button", { name: "Request re-rank" }));
+    expect(await screen.findByText("That player is not in this game.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    await user.click(screen.getByRole("button", { name: /rank Rodrigo Stange again/i }));
+    expect(screen.queryByText("That player is not in this game.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Request re-rank" })).toBeInTheDocument();
+  });
+
+  it("sends exactly one reset and keeps the button busy when the confirm is double-tapped", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const u = String(url);
+      if (method === "POST" && u.includes("/know-player/reset")) return new Promise<Response>(() => {}); // never settles
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    renderManager([{ name: "TF", rating: 1000, gamesPlayed: 1 }]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    await user.click(screen.getByRole("button", { name: /rank TF again/i }));
+    const confirm = screen.getByRole("button", { name: "Request re-rank" });
+    // Two taps in one tick: React batches the disabled render, so this reaches
+    // the ref guard rather than merely relying on the disabled attribute.
+    act(() => {
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+    });
+
+    const posts = (fetchMock.mock.calls as Array<[string, RequestInit]>)
+      .filter(([u, i]) => u.includes("/know-player/reset") && (i?.method ?? "GET") === "POST");
+    expect(posts).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /loading/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 });
 

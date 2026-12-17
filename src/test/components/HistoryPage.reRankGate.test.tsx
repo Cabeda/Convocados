@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
@@ -132,5 +132,50 @@ describe("HistoryPage — ratings load failure", () => {
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: /manage ratings/i }));
     expect(await screen.findByRole("button", { name: /rank One Game again/i })).toBeInTheDocument();
+  });
+});
+
+describe("HistoryPage — settle then refetch ratings", () => {
+  it("re-reads the counts after a score change so the gate follows the fresh list", async () => {
+    let ratingsCalls = 0;
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (method === "PATCH" && u.includes("/history/h-1")) return json({ ...entry, scoreOne: 12 });
+      if (u.includes("/ratings")) {
+        ratingsCalls += 1;
+        // The settle promotes Veteran from unrated to a veteran — without a
+        // re-read the card keeps its mount-time count and still offers a reset.
+        return json({
+          data: ratingsCalls === 1
+            ? [{ name: "One Game", rating: 1000, gamesPlayed: 1 }]
+            : [{ name: "One Game", rating: 1000, gamesPlayed: 1 }, { name: "Veteran", rating: 1100, gamesPlayed: 9 }],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (u.includes("/known-players")) return json({ players: [] });
+      if (u.includes("/history")) return json({ data: [entry], nextCursor: null, hasMore: false });
+      if (u.includes("/cost")) return json(null);
+      if (u.includes("/api/events/evt-1")) return json(eventPayload);
+      return json({});
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderWithTheme(<HistoryPage eventId="evt-1" />);
+
+    expect(await screen.findByText("Veteran")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /manage ratings/i }));
+    expect(await screen.findByRole("button", { name: /rank Veteran again/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByTestId("manage-ratings-dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByTestId("score-plus"));
+
+    await waitFor(() => expect(ratingsCalls).toBeGreaterThanOrEqual(2), { timeout: 2000 });
+    await user.click(screen.getByRole("button", { name: /manage ratings/i }));
+    expect(await screen.findByRole("button", { name: /rank One Game again/i })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /rank Veteran again/i })).not.toBeInTheDocument());
   });
 });

@@ -56,6 +56,28 @@ type PlayerOption =
 
 type HistoryPatch = NonNullable<ApiInput<"PATCH /api/events/{id}/history/{historyId}">["body"]>;
 
+type PlayerRating = { name: string; rating: number; gamesPlayed: number };
+
+/**
+ * Resolve a teamsSnapshot name to its rating row. Exact spelling wins; with no
+ * exact row, a normalised match counts only when it is the sole name folding to
+ * the same key (an ambiguous fold admits neither) — as in drawnNamesFromSnapshot.
+ * A case/accent-different row must not read as "0 games", and two lookalikes
+ * must never borrow each other's count (#2352).
+ */
+export function findRatingForName(
+  ratings: PlayerRating[],
+  name: string,
+): { rating: PlayerRating | undefined; ambiguous: boolean } {
+  const exact = ratings.find((p) => p.name === name);
+  if (exact) return { rating: exact, ambiguous: false };
+  const key = normalizeForMatch(name);
+  const folded = ratings.filter((p) => normalizeForMatch(p.name) === key);
+  return folded.length === 1
+    ? { rating: folded[0], ambiguous: false }
+    : { rating: undefined, ambiguous: folded.length > 1 };
+}
+
 export interface HistoryCardFullEntry {
   id: string;
   eventId: string;
@@ -503,7 +525,14 @@ export function HistoryCardFull({
   // "too many games" refusal — a player who left the group keeps a rating row
   // and their snapshot rows, and the server answers "not in this game".
   const [rerankError, setRerankError] = useState<string | null>(null);
+  const [rerankBusy, setRerankBusy] = useState(false);
+  // A synchronous ref, not just the disabled button: two taps in one tick must
+  // not send two resets (the second would delete votes twice and widen sigma).
+  const rerankInFlight = useRef(false);
   const requestRerank = async (target: { name: string; gamesPlayed: number }) => {
+    if (rerankInFlight.current) return;
+    rerankInFlight.current = true;
+    setRerankBusy(true);
     setRerankError(null);
     setError(null);
     try {
@@ -515,7 +544,17 @@ export function HistoryCardFull({
       setRerankFor(target.name);
     } catch (requestError) {
       setRerankError(apiErrorMessage(requestError, t("somethingWentWrong")));
+    } finally {
+      rerankInFlight.current = false;
+      setRerankBusy(false);
     }
+  };
+  // Every way out of the confirm — backdrop, Escape, Cancel — also drops the
+  // last failure, so opening it for another player starts clean (#2352).
+  const closeRerankConfirm = () => {
+    if (rerankInFlight.current) return;
+    setRerankTarget(null);
+    setRerankError(null);
   };
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -890,7 +929,10 @@ export function HistoryCardFull({
     if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable) return [];
     const rows = playerRowsByTeam.flatMap((team) => team.rows);
     return rows.flatMap((row) => {
-      const rating = playerRatings.find((p) => p.name === row.name);
+      const { rating, ambiguous } = findRatingForName(playerRatings, row.name);
+      // With two rows folding to this name, the count is unknowable: admitting
+      // it would offer a reset the server may refuse for a veteran.
+      if (ambiguous) return [];
       if ((rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) return [];
       // A LINKED row is claimed by account id; an UNLINKED row (organizer-added
       // or imported) falls back to the name, as in the roster's findSelfRosterRow.
@@ -1273,7 +1315,7 @@ export function HistoryCardFull({
       </Dialog>
 
       {/* Rating re-evaluation confirm — same copy/gate as the roster flow. */}
-      <Dialog open={rerankTarget !== null} onClose={() => setRerankTarget(null)} maxWidth="xs" fullWidth>
+      <Dialog open={rerankTarget !== null} onClose={closeRerankConfirm} maxWidth="xs" fullWidth>
         <DialogTitle>
           {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
         </DialogTitle>
@@ -1286,12 +1328,15 @@ export function HistoryCardFull({
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRerankTarget(null)}>{t("cancel")}</Button>
+          <Button disabled={rerankBusy} onClick={closeRerankConfirm}>{t("cancel")}</Button>
           <Button
             color="error" variant="contained"
+            disabled={rerankBusy}
             onClick={() => { if (rerankTarget) void requestRerank(rerankTarget); }}
           >
-            {(rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed")}
+            {rerankBusy
+              ? t("loading")
+              : ((rerankTarget?.gamesPlayed ?? 0) > 0 ? t("knowPlayerRerankSeed") : t("knowPlayerResetSeed"))}
           </Button>
         </DialogActions>
       </Dialog>
