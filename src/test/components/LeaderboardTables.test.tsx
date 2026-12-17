@@ -112,9 +112,28 @@ describe("LeaderboardTables", () => {
     expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
-  it("explains when competitive data is hidden", () => {
-    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+  it("explains when an event-wide scope is fully hidden", () => {
+    const hiddenEvent: LeaderboardPayload = {
+      ...data, hidden: true, players: [], crews: [], gamesCount: 0,
+      scope: { type: "event", seasonId: null, name: null, startsAt: null, endsAt: null },
+    };
+    renderWithTheme(<LeaderboardTables data={hiddenEvent} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     expect(screen.getByText("Competitive standings are hidden for this event.")).toBeInTheDocument();
+  });
+
+  it("renders a hidden Season's Crew standings with a details-hidden note", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, players: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} showPlayers={false} />);
+    expect(screen.getByText("Spring League")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.getByText("Individual stats and per-game results are hidden for this event.")).toBeInTheDocument();
+  });
+
+  it("drops the Players tab for a hidden Season on the rankings page", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, players: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
   it("does not offer cancelled Seasons as a leaderboard scope", () => {

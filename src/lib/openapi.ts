@@ -405,7 +405,9 @@ export const openApiSpec = {
           "Players come in official order (Place ascending, then name); rows level on every ranking criterion " +
           "share one Place. Tier cut-offs (`edges`) are fixed shares of `maxPoints` = 3 x `expectedGames`. " +
           "`hidden`, `provisional`, `seeded` and `anchor` are kept for old clients: `hidden` equals `display`, " +
-          "`provisional` is always false, `seeded` always true, `anchor` always 0.",
+          "`provisional` is always false, `seeded` always true, `anchor` always 0. " +
+          "Visible to any caller with Event access even when the Event hides competitive data: RP, Tier and Place " +
+          "are an enabled Season's standings (#2228). Individual and per-game detail is gated on the leaderboard route.",
         tags: ["Seasons"],
         parameters: [eventIdParam, seasonIdParam],
         responses: {
@@ -464,8 +466,10 @@ export const openApiSpec = {
           "Players are ordered by RP, then fewer games played, goal difference, goals for and wins; `rank` is the " +
           "shared Place. `goalsFor`, `goalsAgainst` and `goalDifference` are TEAM goals while the player was on the " +
           "pitch. `goals`, `assists` and `mvp` are the player's own season-scoped numbers (0 when none are recorded) " +
-          "and never affect the order. `games` lists every counted game with the RP it paid. Hidden (`hidden: true`, " +
-          "empty lists) from non-admins when the event hides competitive data.",
+          "and never affect the order. `games` lists every counted game with the RP it paid. When the event hides " +
+          "competitive data, non-admins get `hidden: true`: player and per-game detail is empty, but an enabled " +
+          "Season's Crew standings, scope and game count stay visible so its rank stays legible (#2228). " +
+          "Event-wide scope is fully hidden.",
         tags: ["Seasons"],
         parameters: [
           eventIdParam,

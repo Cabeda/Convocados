@@ -129,10 +129,13 @@ export async function computeLeaderboardPayload(
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, showCompetitiveData: true } });
   if (!event) return null;
 
-  if (!event.showCompetitiveData) {
-    const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, eventId);
-    if (!isOwner && !isAdmin) return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
-  }
+  // `showCompetitiveData` gates individual and per-game detail, not an enabled
+  // Season's Crew standings: anyone with Event access keeps those (#2228,
+  // 2026-12-14 owner decision). Owners and admins keep the full payload.
+  const access = event.showCompetitiveData
+    ? { isOwner: false, isAdmin: false }
+    : await checkOwnership(request, event.ownerId, undefined, eventId);
+  const hidden = !event.showCompetitiveData && !access.isOwner && !access.isAdmin;
 
   const [history, seasons] = await Promise.all([
     prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } }),
@@ -158,6 +161,13 @@ export async function computeLeaderboardPayload(
     return null;
   }
 
+  // Event-wide standings are all individual rows, so the flag still hides the
+  // whole payload there. A Season scope keeps its Crew table, scope and game
+  // count; only the player detail below is gated.
+  if (hidden && !selectedSeason) {
+    return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
+  }
+
   const seasonMembers: SeasonMember[] = selectedSeason
     ? selectedSeason.memberships.map((membership) => ({
         membershipId: membership.id,
@@ -175,7 +185,10 @@ export async function computeLeaderboardPayload(
   const startsAt = window?.startsAt ?? null;
   const endsAt = window?.endsAt ?? null;
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
-  const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
+  // The hidden viewer never loads goals, assists or MVP: those are player detail.
+  const gameStats: GameStatsByGame = hidden
+    ? new Map()
+    : await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
   const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
 
@@ -189,5 +202,7 @@ export async function computeLeaderboardPayload(
     },
     ruleVersion,
     ...standings,
+    players: hidden ? [] : standings.players,
+    ...(hidden ? { hidden: true } : {}),
   };
 }

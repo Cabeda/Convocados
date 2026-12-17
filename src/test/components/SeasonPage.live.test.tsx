@@ -24,13 +24,13 @@ function season(status: string, crewPoints: number, hidden = false) {
 
 const rank = { seasonId: "season-1", players: [], edges: [0, 3, 6, 10, 14, 18], expectedGames: 10, maxPoints: 30, anchor: 0, gamesCount: 1, enabled: true, youName: null };
 
-function route(status: string) {
+function route(status: string, hidden = false) {
   let crewPoints = 3;
   vi.mocked(fetch).mockImplementation((input) => {
     const url = String(input);
     if (url.endsWith("/rank")) return Promise.resolve(json(rank));
     if (url.includes("crew-proposals")) return Promise.resolve(json({ canPropose: false, canReview: false, candidates: [], proposals: [] }));
-    return Promise.resolve(json(season(status, crewPoints)));
+    return Promise.resolve(json(season(status, crewPoints, hidden)));
   });
   return { bump: () => { crewPoints = 7; } };
 }
@@ -73,5 +73,15 @@ describe("SeasonPage — live standings", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(seasonGets()).toBe(before.season);
     expect(rankGets()).toBe(before.rank);
+  });
+
+  it("keeps a hidden Season's Crew standings visible while individual detail is gated", async () => {
+    route("active", true);
+    renderWithTheme(<SeasonPage eventId="event-1" seasonId="season-1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("Brothers")).toBeInTheDocument();
+    expect(screen.getByText("Individual stats and per-game results are hidden for this event.")).toBeInTheDocument();
+    // The rank table still loads from the ungated route, so Place/Tier/RP stay visible.
+    expect(rankGets()).toBeGreaterThan(0);
   });
 });

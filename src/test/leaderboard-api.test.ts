@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 import { GET as getLeaderboard } from "~/pages/api/events/[id]/history/leaderboard/index";
+import { GET as getSeason } from "~/pages/api/events/[id]/seasons/[seasonId]/index";
 
 function context(eventId: string, query = "") {
   return {
@@ -438,6 +439,118 @@ describe("GET /api/events/:id/history/leaderboard", () => {
       await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
       const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
       expect(body).toMatchObject({ hidden: true, players: [], crews: [] });
+    });
+  });
+
+  // #2228 / 2026-12-14 owner decision: `showCompetitiveData` gates individual
+  // detail, not an enabled Season's Crew standings. Both callers share the rule.
+  describe("showCompetitiveData and an enabled Season", () => {
+    async function seedGatedSeason(showCompetitiveData: boolean) {
+      const owner = await prisma.user.create({ data: { id: "gate-owner", name: "Owner", email: "gate-owner@test.com" } });
+      const event = await prisma.event.create({
+        data: { title: "Gated", location: "Pitch", dateTime: new Date("2026-02-01"), ownerId: owner.id, showCompetitiveData },
+      });
+      const alice = await prisma.user.create({ data: { id: "gate-alice", name: "Alice", email: "gate-alice@test.com" } });
+      const player = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: alice.id } });
+      const season = await prisma.season.create({
+        data: { eventId: event.id, name: "Gated Season", status: "active", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-01-31") },
+      });
+      const crew = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+      await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: player.id, userId: alice.id, crewId: crew.id, joinedAt: new Date("2025-12-01") } });
+      const snapshot = JSON.stringify([{ team: "A", players: [{ name: "Alice" }] }, { team: "B", players: [{ name: "Bob" }] }]);
+      await prisma.gameHistory.create({
+        data: { eventId: event.id, dateTime: new Date("2026-01-05"), status: "played", scoreOne: 3, scoreTwo: 1, teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot },
+      });
+      return { event, season, owner };
+    }
+
+    async function authenticatedContext(eventId: string, userId: string, query = "") {
+      const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const clientId = `gate-client-${suffix}`;
+      await prisma.oauthClient.create({ data: { id: clientId, clientId, redirectUris: "https://example.com/callback" } });
+      const token = `gate-token-${suffix}`;
+      await prisma.oauthAccessToken.create({
+        data: { id: `gate-at-${suffix}`, token, clientId, userId, expiresAt: new Date(Date.now() + 3_600_000) },
+      });
+      return {
+        params: { id: eventId },
+        request: new Request(`http://localhost/api/events/${eventId}/history/leaderboard${query}`, { headers: { authorization: `Bearer ${token}` } }),
+      } as any;
+    }
+
+    it("keeps an explicitly selected Season's Crew standings visible, without loading player detail", async () => {
+      const { event, season } = await seedGatedSeason(false);
+      const statsQuery = vi.spyOn(prisma.matchEvent, "findMany");
+      const response = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({
+        hidden: true,
+        gamesCount: 1,
+        scope: { type: "season", seasonId: season.id, name: "Gated Season" },
+      });
+      expect(body.players).toEqual([]);
+      expect(body.crews).toMatchObject([{ name: "Red", points: 3, roundsRepresented: 1 }]);
+      expect(statsQuery).not.toHaveBeenCalled();
+      statsQuery.mockRestore();
+    });
+
+    it("keeps an auto-selected Season's Crew standings visible", async () => {
+      const { event, season } = await seedGatedSeason(false);
+      const body = await (await getLeaderboard(context(event.id))).json();
+      expect(body).toMatchObject({ hidden: true, scope: { type: "season", seasonId: season.id } });
+      expect(body.players).toEqual([]);
+      expect(body.crews).toMatchObject([{ name: "Red" }]);
+    });
+
+    it("still hides the whole event-wide scope", async () => {
+      const { event } = await seedGatedSeason(false);
+      const body = await (await getLeaderboard(context(event.id, "?seasonId=all"))).json();
+      expect(body).toMatchObject({ hidden: true, scope: { type: "event", seasonId: null }, gamesCount: 0, players: [], crews: [] });
+    });
+
+    it("still 404s an unknown or cancelled Season with the flag off", async () => {
+      const { event, season } = await seedGatedSeason(false);
+      expect((await getLeaderboard(context(event.id, "?seasonId=does-not-exist"))).status).toBe(404);
+      await prisma.season.update({ where: { id: season.id }, data: { status: "cancelled" } });
+      expect((await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).status).toBe(404);
+    });
+
+    it("returns full detail to the owner with the flag off", async () => {
+      const { event, season, owner } = await seedGatedSeason(false);
+      const body = await (await getLeaderboard(await authenticatedContext(event.id, owner.id, `?seasonId=${season.id}`))).json();
+      expect(body.hidden).toBeUndefined();
+      // Both the member and the guest who played are ranked with full detail.
+      expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ points: 3, played: 1 });
+      expect(body.players.length).toBeGreaterThan(0);
+      expect(body.crews).toMatchObject([{ name: "Red" }]);
+    });
+
+    it("restores player detail when the flag is switched back on", async () => {
+      const { event, season } = await seedGatedSeason(false);
+      expect((await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json()).hidden).toBe(true);
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: true } });
+      const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+      expect(body.hidden).toBeUndefined();
+      // Both the member and the guest who played are ranked with full detail.
+      expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ points: 3, played: 1 });
+      expect(body.players.length).toBeGreaterThan(0);
+      expect(body.crews).toMatchObject([{ name: "Red" }]);
+    });
+
+    it("embeds the same Crew-only standings in the Season detail response", async () => {
+      const { event, season } = await seedGatedSeason(false);
+      const request = new Request(`http://localhost/api/events/${event.id}/seasons/${season.id}`);
+      const response = await getSeason({ params: { id: event.id, seasonId: season.id }, request, url: new URL(request.url) } as any);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.season.leaderboard).toMatchObject({
+        hidden: true,
+        gamesCount: 1,
+        scope: { type: "season", seasonId: season.id, name: "Gated Season" },
+      });
+      expect(body.season.leaderboard.players).toEqual([]);
+      expect(body.season.leaderboard.crews).toMatchObject([{ name: "Red" }]);
     });
   });
 });

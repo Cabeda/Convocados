@@ -28,7 +28,9 @@ export const GET: APIRoute = async ({ params, request }) => {
     ? (await prisma.eventPlayer.findFirst({ where: { eventId, userId: session.user.id }, select: { name: true } }))?.name ?? null
     : null;
 
-  // Ungated by `showCompetitiveData`, as before: RP, Tier and Place only. Per-game
-  // results and goals live on the (gated) leaderboard payload.
+  // Deliberately ungated by `showCompetitiveData` (2026-12-14 owner decision,
+  // #2228): RP, Tier and Place are an enabled Season's standings, visible to
+  // anyone with Event access. Individual and per-game detail is gated on the
+  // leaderboard route instead.
   return Response.json({ ...payload, youName });
 };

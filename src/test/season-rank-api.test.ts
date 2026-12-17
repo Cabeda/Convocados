@@ -188,6 +188,26 @@ describe("GET /api/events/:id/seasons/:seasonId/rank", () => {
     const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
     expect(res.status).toBe(404);
   });
+
+  // #2228: RP, Tier and Place stay visible to anyone with Event access, even
+  // when the organizer hides competitive data. Only the detailed leaderboard
+  // route gates individual/per-game stats.
+  it("serves RP, Tier and Place with showCompetitiveData off", async () => {
+    const event = await seedEvent();
+    await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue(null);
+    const player = { name: "Ana", hidden: 6, display: 6, tier: 2, tierName: "Gold", games: 2, provisional: false, seeded: true, place: 1, decidedBy: "rp" };
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [player], edges: [0, 2, 5, 8, 11, 14], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 2, enabled: true });
+
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.players).toEqual([player]);
+    expect(body.players[0]).toMatchObject({ place: 1, tier: 2, tierName: "Gold", hidden: 6 });
+    expect(body.youName).toBeNull();
+  });
 });
 
 describe("getLifetimeSkill", () => {
