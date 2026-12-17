@@ -11,6 +11,7 @@ import { archiveAndLeave } from "../leave.server";
 import { Randomize } from "../random";
 import type { Imatch } from "../random";
 import { balanceTeams, processGame } from "../elo.server";
+import { loadReplayLineup } from "../gameRoster.server";
 import { applyFormationLayout } from "../teams";
 import { recordReceived } from "../payments.server";
 import { anchorDayOf, buildRecurrenceRule, parseRecurrenceRule, serializeRecurrenceRule, type RecurrenceRule } from "../recurrence";
@@ -328,9 +329,20 @@ async function setScore(args: Record<string, unknown>, ctx: AuthContext) {
     data: { scoreOne, scoreTwo },
   });
 
-  if (updated.status === "played" && updated.teamsSnapshot && !updated.eloProcessed) {
+  if (updated.status === "played" && !updated.eloProcessed) {
     try {
-      await processGame(eventId, updated.id, JSON.parse(updated.teamsSnapshot), scoreOne, scoreTwo);
+      // Credit who actually played: the durable Game lineup (the same loader
+      // as history PATCH/approve-elo), with the frozen snapshot only as the
+      // pre-Game fallback inside the loader. A purged/merged name in the
+      // snapshot must never earn ELO.
+      const lineup = await loadReplayLineup(eventId, { id: updated.id, dateTime: updated.dateTime });
+      if (lineup) {
+        const teams = lineup.map(({ name: team, players }) => ({
+          team,
+          players: players.map((name, order) => ({ name, order })),
+        }));
+        await processGame(eventId, updated.id, teams, scoreOne, scoreTwo);
+      }
     } catch {
       // ELO processing is best-effort — never fail the score save for it.
     }

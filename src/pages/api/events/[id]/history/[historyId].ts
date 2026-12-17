@@ -930,6 +930,11 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       scoreOne: updated.scoreOne,
       scoreTwo: updated.scoreTwo,
       teamsSnapshot: served.teamsSnapshot,
+      // Key the settled-Game resolution to this occurrence (a kickoff edit
+      // moves the Game off its history's dateTime); the snapshot is only the
+      // pre-Game fallback inside the roster seam.
+      historyId: updated.id,
+      createdAt: updated.createdAt,
     });
   }
 

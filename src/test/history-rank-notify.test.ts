@@ -372,4 +372,56 @@ describe("notifySeasonRankChanges (direct)", () => {
     spy.mockRestore();
     expect(mockPush).not.toHaveBeenCalled();
   });
+
+  it("announces the drawn Game lineup, not a disagreeing frozen snapshot", async () => {
+    const seedResult = await seed({ targetScored: true });
+    const userD = await prisma.user.create({ data: { id: "u-D", name: "D", email: "d@test" } });
+    const dEp = await prisma.eventPlayer.create({
+      data: { eventId: seedResult.eventId, name: "D", userId: userD.id },
+    });
+    await prisma.seasonMembership.create({
+      data: { seasonId: seedResult.seasonId, eventPlayerId: dEp.id, userId: userD.id, status: "active" },
+    });
+    const bEp = await prisma.eventPlayer.findFirstOrThrow({
+      where: { eventId: seedResult.eventId, name: "B" },
+    });
+
+    // Drawn D (winning T1) and B (losing T2) disagree with the frozen
+    // snapshot, which names A on T1 and B on T2: D was never snapshotted,
+    // A was never drawn. The Game is created before its history materialised,
+    // so the settled-game chooser adopts it rather than falling back.
+    const game = await prisma.game.create({
+      data: {
+        eventId: seedResult.eventId,
+        dateTime: seedResult.targetDateTime,
+        status: "played",
+        teamOneName: "T1",
+        teamTwoName: "T2",
+        scoreOne: 1,
+        scoreTwo: 0,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: dEp.id, order: 0, team: "T1" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: bEp.id, order: 0, team: "T2" },
+    });
+    const target = await prisma.gameHistory.findUniqueOrThrow({ where: { id: seedResult.targetId } });
+
+    await notifySeasonRankChanges(seedResult.eventId, {
+      ...countedGame(seedResult),
+      historyId: target.id,
+      createdAt: target.createdAt,
+    });
+
+    // D played the winning side → +3 push; A is snapshot-only and B lost,
+    // so neither of them is notified.
+    expect(pushCallFor(seedResult.userAId)).toBeUndefined();
+    expect(pushCallFor(seedResult.userBId)).toBeUndefined();
+    const callD = pushCallFor(userD.id);
+    expect(callD).toBeDefined();
+    expect(callD![2]).toMatch(/^\+3 RP/);
+  });
 });
