@@ -86,6 +86,10 @@ data class EventDetail(
     val durationMinutes: Int = 60,
     val isPublic: Boolean = false,
     val isRecurring: Boolean = false,
+    // ADR 0018: absent on older servers and on the password-locked shell — the
+    // defaults keep both parseable and leave auto-confirm off / at the safe 3.
+    val autoConfirmEnabled: Boolean = false,
+    val autoConfirmThreshold: Int = OrganizerAutomation.AUTO_CONFIRM_DEFAULT,
     val recurrenceRule: String? = null,
     val nextResetAt: String? = null,
     val ownerId: String? = null,
@@ -648,6 +652,10 @@ data class NotificationPrefs(
     val reminder24h: Boolean = true,
     val reminder2h: Boolean = true,
     val reminder1h: Boolean = true,
+    // ADR 0018: absent on older servers — default off so an app upgrade never
+    // turns the organizer digest on without the organizer asking for it.
+    val digestMode: Boolean = false,
+    val digestTime: String = OrganizerAutomation.DIGEST_TIME_DEFAULT,
 )
 
 @Serializable

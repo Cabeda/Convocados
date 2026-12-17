@@ -26,6 +26,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
     suspend fun updateNotificationPrefs(prefs: Map<String, Boolean>): NotificationPrefs =
         client.put("/api/me/notification-preferences", prefs)
 
+    /** ADR 0018: digest time is a string, so it travels on its own PUT like the web does. */
+    suspend fun updateDigestTime(time: String): NotificationPrefs =
+        client.put("/api/me/notification-preferences", mapOf("digestTime" to time))
+
     // ── Events ────────────────────────────────────────────────────────────
     suspend fun createEvent(data: CreateEventRequest): CreateEventResponse =
         client.post("/api/events", data)
@@ -200,6 +204,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
 
     suspend fun updateReminderTiming(eventId: String, field: String, value: Boolean): OkResponse =
         client.put("/api/events/$eventId/reminder-timings", mapOf(field to value))
+
+    /** ADR 0018: owner/admin only on the server; the :app surface is for recurring games. */
+    suspend fun updateAutoConfirm(eventId: String, request: Any): AutoConfirmResponse =
+        client.put("/api/events/$eventId/auto-confirm", request)
 
     suspend fun updateBalanced(eventId: String, balanced: Boolean): OkResponse =
         client.put("/api/events/$eventId/balanced", BalancedRequest(balanced))
@@ -597,6 +605,14 @@ data class CreateEventRequest(
     val balanced: Boolean = false,
     val hideEloInTeams: Boolean = false,
     val mvpEloEnabled: Boolean = true,
+)
+/** ADR 0018: each PUT carries exactly one field — a nullable request would send
+ * `"autoConfirmThreshold": null` and the route would 400 it. */
+@Serializable data class AutoConfirmEnabledRequest(val autoConfirmEnabled: Boolean)
+@Serializable data class AutoConfirmThresholdRequest(val autoConfirmThreshold: Int)
+@Serializable data class AutoConfirmResponse(
+    val autoConfirmEnabled: Boolean = false,
+    val autoConfirmThreshold: Int = OrganizerAutomation.AUTO_CONFIRM_DEFAULT,
 )
 @Serializable data class HideEloInTeamsRequest(val hideEloInTeams: Boolean)
 @Serializable data class SplitCostsRequest(val splitCostsEnabled: Boolean)

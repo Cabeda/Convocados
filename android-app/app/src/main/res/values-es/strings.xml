@@ -363,6 +363,13 @@
     <string name="competitive_rankings_desc">Un interruptor activa clasificaciones, equipos equilibrados, Clasificación de Temporada e impacto del MVP.</string>
     <string name="competitive_settings_locked">Los ajustes competitivos están bloqueados mientras una temporada esté activa.</string>
     <string name="advanced_settings">Avanzado</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Confirmar habituales automáticamente</string>
+    <string name="auto_confirm_tooltip">Quien jugó los últimos partidos seguidos queda confirmado para el siguiente. Una ausencia reinicia la racha.</string>
+    <string name="auto_confirm_threshold">Partidos seguidos</string>
+    <string name="digest_mode">Recibir un resumen diario de los partidos que organizo, en vez de avisos en tiempo real</string>
+    <string name="digest_mode_hint">Solo se aplica a los partidos que organizas. Los avisos de actividad de jugadores de esos partidos esperan al resumen; los recordatorios de inicio y las peticiones de resultado al terminar el partido quedan en pausa. Equipo completo o plaza libre siguen llegando al instante.</string>
+    <string name="digest_time">Hora del resumen</string>
     <string name="mvp_voting">Votación MVP</string>
     <string name="mvp_elo">ELO del MVP</string>
     <string name="elo_ratings">Clasificaciones ELO</string>

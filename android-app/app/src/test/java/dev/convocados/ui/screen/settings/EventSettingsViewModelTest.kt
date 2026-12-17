@@ -1,6 +1,9 @@
 package dev.convocados.ui.screen.settings
 
 import dev.convocados.data.api.ApiException
+import dev.convocados.data.api.AutoConfirmEnabledRequest
+import dev.convocados.data.api.AutoConfirmThresholdRequest
+import dev.convocados.data.api.AutoConfirmResponse
 import dev.convocados.data.api.CompetitionRequest
 import dev.convocados.data.api.CompetitionResponse
 import dev.convocados.data.api.ConvocadosApi
@@ -216,5 +219,57 @@ class EventSettingsViewModelTest {
         assertEquals(false, viewModel.lockMessage.value)
         assertNull(viewModel.message.value)
         coVerify { api.updateCompetition("e1", CompetitionRequest(enabled = false)) }
+    }
+
+    @Test
+    fun `auto confirm toggle sends only the enabled flag and reloads`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+        coEvery { api.updateAutoConfirm("e1", any()) } returns AutoConfirmResponse()
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        // The reverse path (turning it off) is a real write, not just local UI state.
+        viewModel.toggleAutoConfirm("e1", false)
+        advanceUntilIdle()
+
+        coVerify { api.updateAutoConfirm("e1", AutoConfirmEnabledRequest(false)) }
+        coVerify(atLeast = 2) { api.fetchEvent("e1") }
+    }
+
+    @Test
+    fun `auto confirm threshold is clamped before it reaches the route`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+        coEvery { api.updateAutoConfirm("e1", any()) } returns AutoConfirmResponse()
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.saveAutoConfirmThreshold("e1", 99)
+        viewModel.saveAutoConfirmThreshold("e1", 0)
+        advanceUntilIdle()
+
+        coVerify { api.updateAutoConfirm("e1", AutoConfirmThresholdRequest(5)) }
+        coVerify { api.updateAutoConfirm("e1", AutoConfirmThresholdRequest(2)) }
+    }
+
+    @Test
+    fun `a rejected auto confirm write still re-reads the persisted event`() = runTest {
+        coEvery { api.fetchEvent("e1") } returns event()
+        coEvery { api.updateAutoConfirm("e1", any()) } throws
+            ApiException(403, "Only the event owner can do this.")
+
+        val viewModel = viewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.toggleAutoConfirm("e1", true)
+        advanceUntilIdle()
+
+        // No optimistic state lives here: the screen follows the server's answer.
+        assertEquals(false, viewModel.event.value?.autoConfirmEnabled)
+        coVerify(atLeast = 2) { api.fetchEvent("e1") }
     }
 }
