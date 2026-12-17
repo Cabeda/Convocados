@@ -152,6 +152,17 @@ describe("Seasons list and create edge cases", () => {
     expect(body.seasons[0].currentMembership).toMatchObject({ status: "active" });
   });
 
+  it("returns the stable rankings code when creating on an event without Elo and balanced teams", async () => {
+    const event = await seedEvent();
+    await prisma.event.update({ where: { id: event.id }, data: { eloEnabled: false, balanced: false } });
+    mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
+
+    const response = await createSeason(context({ id: event.id }, "POST", { name: "Blocked", ...seasonWindow() }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "season_requires_rankings" });
+  });
+
   it("rejects a non-string Season name", async () => {
     const event = await seedEvent();
     mockGetSession.mockResolvedValue({ user: { id: "owner-1" } });
