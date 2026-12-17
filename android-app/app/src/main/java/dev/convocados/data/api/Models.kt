@@ -1140,6 +1140,10 @@ data class SeasonSummary(
 data class SeasonsResponse(
     val seasons: List<SeasonSummary> = emptyList(),
     val canManage: Boolean = false,
+    /** ADR 0059: the server sends the parsed cadence, or null for manual dates. */
+    val seasonCadence: String? = null,
+    /** The password gate returns a locked shell with no Season or manager data. */
+    val locked: Boolean = false,
 )
 
 @Serializable
@@ -1148,6 +1152,10 @@ data class CreateSeasonRequest(
     val registrationOpensAt: String,
     val registrationClosesAt: String,
 )
+
+/** ADR 0059: null is manual — an explicit JSON null, which turns the cadence off. */
+@Serializable
+data class SeasonCadenceRequest(val cadence: String?)
 
 @Serializable
 data class SeasonRankPlayer(

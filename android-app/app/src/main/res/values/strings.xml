@@ -518,6 +518,18 @@
     <string name="season_status_review">Under review</string>
     <string name="season_status_completed">Completed</string>
     <string name="season_status_cancelled">Cancelled</string>
+    <!-- Season calendar (ADR 0059) — mirrors src/lib/i18n/en.ts -->
+    <string name="season_cadence_title">Season calendar</string>
+    <string name="season_cadence_description">Pick how the year is divided. Seasons are created for you, back to back, with no gaps.</string>
+    <string name="season_cadence_manual">Manual</string>
+    <string name="season_cadence_quarterly">Every quarter</string>
+    <string name="season_cadence_yearly">Every year</string>
+    <string name="season_cadence_league">Portuguese league</string>
+    <string name="season_cadence_manual_hint">Create each Season yourself, with your own dates.</string>
+    <string name="season_cadence_quarterly_hint">Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec.</string>
+    <string name="season_cadence_yearly_hint">One Season per calendar year.</string>
+    <string name="season_cadence_league_hint">August to May, like the Portuguese league. June and July are the off-season to set up the crews.</string>
+    <string name="season_locked">This event is password-protected.</string>
     <string name="season_join">Join Season</string>
     <string name="season_leave">Leave Season</string>
     <string name="crew_proposals">Crew proposals</string>

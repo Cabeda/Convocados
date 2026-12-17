@@ -584,6 +584,18 @@
     <string name="season_status_review">In Prüfung</string>
     <string name="season_status_completed">Abgeschlossen</string>
     <string name="season_status_cancelled">Abgebrochen</string>
+    <!-- Saisonkalender (ADR 0059) -->
+    <string name="season_cadence_title">Saisonkalender</string>
+    <string name="season_cadence_description">Wähle, wie das Jahr aufgeteilt wird. Saisons werden automatisch und lückenlos angelegt.</string>
+    <string name="season_cadence_manual">Manuell</string>
+    <string name="season_cadence_quarterly">Jedes Quartal</string>
+    <string name="season_cadence_yearly">Jedes Jahr</string>
+    <string name="season_cadence_league">Portugiesische Liga</string>
+    <string name="season_cadence_manual_hint">Lege jede Saison selbst an, mit eigenen Daten.</string>
+    <string name="season_cadence_quarterly_hint">Jan–Mär, Apr–Jun, Jul–Sep, Okt–Dez.</string>
+    <string name="season_cadence_yearly_hint">Eine Saison pro Kalenderjahr.</string>
+    <string name="season_cadence_league_hint">August bis Mai, wie die portugiesische Liga. Juni und Juli sind die Pause, um die Crews vorzubereiten.</string>
+    <string name="season_locked">Dieses Event ist passwortgeschützt.</string>
     <string name="season_join">Saison beitreten</string>
     <string name="season_leave">Saison verlassen</string>
     <string name="season_manage">Verwalten</string>

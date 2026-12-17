@@ -1,13 +1,32 @@
 package dev.convocados.data.api
 
+import dev.convocados.data.auth.OAuthTokenStorage
+import dev.convocados.data.auth.OAuthTokens
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ModelsTest {
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    private class FakeTokenStore(var stored: OAuthTokens? = null) : OAuthTokenStorage {
+        override fun getTokens(): OAuthTokens? = stored
+        override fun setTokens(tokens: OAuthTokens) { stored = tokens }
+        override fun clearTokens() { stored = null }
+        override fun getServerUrl(): String = "https://example.test"
+    }
 
     @Test
     fun `decodes profile image on a linked player`() {
@@ -194,5 +213,65 @@ class ModelsTest {
         assertNull(status.scoreTwo)
         assertEquals("", status.teamOneName)
         assertEquals("", status.teamTwoName)
+    }
+
+    // ── ADR 0059: the season-cadence read and write ─────────────────────────
+
+    @Test
+    fun `decodes the cadence and locked shell from the seasons read`() {
+        val data = json.decodeFromString<SeasonsResponse>(
+            """{"seasons":[],"canManage":true,"seasonCadence":"quarterly","locked":false}"""
+        )
+        assertEquals("quarterly", data.seasonCadence)
+        assertTrue(data.canManage)
+        assertFalse(data.locked)
+    }
+
+    @Test
+    fun `an older seasons read without cadence fields defaults to manual and unlocked`() {
+        val data = json.decodeFromString<SeasonsResponse>("""{"seasons":[]}""")
+        assertNull(data.seasonCadence)
+        assertFalse(data.locked)
+    }
+
+    private fun cadenceApi(
+        capture: (path: String?, method: HttpMethod?, body: String?) -> Unit,
+    ): ConvocadosApi {
+        val engine = MockEngine { request ->
+            capture(request.url.encodedPath, request.method, (request.body as? TextContent)?.text)
+            respond(
+                content = """{"ok":true}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        return ConvocadosApi(
+            ApiClient(FakeTokenStore(OAuthTokens("a", "r", System.currentTimeMillis() + 3_600_000)), engine)
+        )
+    }
+
+    @Test
+    fun `Manual goes out as an explicit JSON null on PUT season-cadence`() = runTest {
+        var path: String? = null
+        var method: HttpMethod? = null
+        var body: String? = null
+        val api = cadenceApi { p, m, b -> path = p; method = m; body = b }
+
+        val response = api.updateSeasonCadence("e1", null)
+
+        assertTrue(response.ok)
+        assertEquals("/api/events/e1/season-cadence", path)
+        assertEquals(HttpMethod.Put, method)
+        assertEquals("""{"cadence":null}""", body)
+    }
+
+    @Test
+    fun `a calendar cadence goes out as its API value`() = runTest {
+        var body: String? = null
+        val api = cadenceApi { _, _, b -> body = b }
+
+        api.updateSeasonCadence("e1", "portuguese-league")
+
+        assertEquals("""{"cadence":"portuguese-league"}""", body)
     }
 }

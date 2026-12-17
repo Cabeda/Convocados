@@ -56,6 +56,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
             CreateSeasonRequest(name = name, registrationOpensAt = opensAt, registrationClosesAt = closesAt),
         )
 
+    /** ADR 0059: `cadence` is null for Manual, or quarterly/yearly/portuguese-league. */
+    suspend fun updateSeasonCadence(eventId: String, cadence: String?): OkResponse =
+        client.put("/api/events/$eventId/season-cadence", SeasonCadenceRequest(cadence))
+
     suspend fun fetchSeasonRank(eventId: String, seasonId: String): SeasonRankPayload =
         client.get("/api/events/$eventId/seasons/$seasonId/rank")
 

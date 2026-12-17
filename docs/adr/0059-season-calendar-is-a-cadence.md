@@ -32,4 +32,5 @@ May). `null` keeps the manual form.
 
 - Turning the cadence off keeps every Season already made.
 - The notification reaches Android through the existing event-updates channel. The Android
-  Seasons screen does not yet show the calendar picker; it is tracked in [#2249](https://github.com/Cabeda/Convocados/issues/2249).
+  Seasons screen shows the same four choices as web, so a manager can set the cadence from
+  either platform ([#2249](https://github.com/Cabeda/Convocados/issues/2249)).
