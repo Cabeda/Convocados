@@ -933,10 +933,17 @@ class EventDetailViewModelTest {
     @Test
     fun `reportError puts a refused reset on the same error seam as every other sheet mutation`() = runTest {
         val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
-        viewModel.reportError("Couldn't save the change. Check your connection and try again.")
-        assertEquals("Couldn't save the change. Check your connection and try again.", viewModel.state.value.error)
-        viewModel.dismissError()
-        assertNull(viewModel.state.value.error)
+        // state is stateIn(WhileSubscribed): it mirrors _state only while collected. Reading
+        // state.value without a subscriber returns the initial value, so collect it via turbine.
+        viewModel.state.test {
+            viewModel.reportError("Couldn't save the change. Check your connection and try again.")
+            advanceUntilIdle()
+            assertEquals("Couldn't save the change. Check your connection and try again.", expectMostRecentItem().error)
+            viewModel.dismissError()
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().error)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Ignore("MockK cannot handle kotlin.Result inline class — ClassCastException at runtime (pre-existing)")

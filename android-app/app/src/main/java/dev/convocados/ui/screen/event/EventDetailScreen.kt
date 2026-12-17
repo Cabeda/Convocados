@@ -171,6 +171,7 @@ import dev.convocados.ui.screen.event.story.without
 import dev.convocados.ui.screen.event.story.nextGamePhaseOf
 import dev.convocados.ui.screen.event.story.reorderedIds
 import dev.convocados.ui.screen.event.story.rosterOpen
+import dev.convocados.ui.screen.event.story.shouldCloseManageSheet
 import dev.convocados.ui.screen.event.story.showErrorAsSnackbar
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
@@ -1791,6 +1792,12 @@ fun EventDetailScreen(
                 val nowMs = rememberNextGameClock(startMs, endMs)
                 val gamePhase = nextGamePhaseOf(ev, nowMs)
                 val rosterOpen = gamePhase.rosterOpen()
+                // The sheet is rendered under `manageOpen && rosterOpen`, so when the clock closes the roster it is
+                // disposed without onDismiss. Clear the request here, or manageOpen stays true with no sheet to show
+                // the error inline while the page snackbar keeps standing down — the error is stranded unseen.
+                LaunchedEffect(rosterOpen) {
+                    if (shouldCloseManageSheet(manageOpen, rosterOpen)) manageOpen = false
+                }
                 val cancelled = gamePhase == NextGamePhase.Cancelled
                 val isOwnerless = ev.ownerId == null
                 // Owner, an event admin, or anyone signed in on an ownerless unlisted event — the web's rule. A

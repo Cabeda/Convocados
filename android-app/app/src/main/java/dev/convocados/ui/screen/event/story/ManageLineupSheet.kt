@@ -91,8 +91,10 @@ fun ManageLineupSheet(
                 modifier = Modifier.padding(bottom = 8.dp).semantics { heading() },
             )
             if (error != null) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("manage-error"), verticalAlignment = Alignment.CenterVertically) {
-                    Text(error, color = MaterialTheme.colorScheme.error, style = StoryTextRole.Caption.style(), modifier = Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Tag the text, not the Row: a Row does not merge its children's text semantics, so
+                    // assertTextContains on the row would see no text even while the message is displayed.
+                    Text(error, color = MaterialTheme.colorScheme.error, style = StoryTextRole.Caption.style(), modifier = Modifier.weight(1f).testTag("manage-error"))
                     TextButton(onClick = onDismissError, modifier = Modifier.heightIn(min = 48.dp).testTag("manage-error-dismiss")) {
                         Text(stringResource(R.string.dismiss), style = StoryTextRole.Label.style())
                     }
