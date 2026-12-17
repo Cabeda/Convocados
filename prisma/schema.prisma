@@ -42,6 +42,7 @@ model User {
   rsvpsActedOn            Rsvp[]            @relation("RsvpActedBy")
   priorityConfirmations   PriorityConfirmation[]
   eventInvites            EventInvite[]
+  eventBans               EventBan[]
   adminEvents             EventAdmin[]  @relation("EventAdmins")
   followedEvents          EventFollow[] @relation("EventFollows")
   notifications           InAppNotification[] @relation("UserNotifications")
@@ -173,6 +174,7 @@ model Event {
   priorityEnrollments PriorityEnrollment[]
   priorityConfirmations PriorityConfirmation[]
   invites         EventInvite[]
+  bans            EventBan[]
   admins          EventAdmin[]
   followers        EventFollow[]
   deviceFollowers  DeviceEventFollow[]
@@ -1119,6 +1121,21 @@ model PlayerInvite {
 // ── Event access control ──────────────────────────────────────────────────────
 
 model EventInvite {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@index([userId])
+}
+
+// Per-event owner ban: the account can never (re)join this event, even by
+// direct add or invite accept. Reversible by deleting the row (unban).
+model EventBan {
   id        String   @id @default(cuid())
   eventId   String
   event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)

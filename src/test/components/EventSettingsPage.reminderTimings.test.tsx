@@ -61,6 +61,7 @@ function routeFetch(event: Record<string, unknown>, timings: Timings, puts: unkn
       return Response.json({ settings: null, enrollments: [], eligible: [], ineligible: [], maxSlots: 0 });
     }
     if (href.includes("/access/invites")) return Response.json([]);
+    if (href.includes("/access/bans")) return Response.json([]);
     if (href.includes("/admins")) return Response.json([]);
     if (href.includes("/access")) return Response.json({ hasPassword: false });
     return Response.json([]);

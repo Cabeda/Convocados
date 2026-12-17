@@ -8,6 +8,7 @@ import { findActiveSeason, findCompetitionLock } from "../../../../lib/seasonSet
 import { hasRecappableGame } from "../../../../lib/eventStory";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
+import { isBannedFromEvent } from "../../../../lib/eventAuthz.server";
 import { teamBalanceView } from "../../../../lib/teamBalance";
 
 export const GET: APIRoute = async ({ params, request }) => {
@@ -297,6 +298,11 @@ export const GET: APIRoute = async ({ params, request }) => {
     .filter((tr) => tr.members.length > 0);
 
   const viewerSession = await getSession(request).catch(() => null);
+  // Owner ban: the banned viewer still reads the event, but the page must not
+  // offer them a join that every roster-entry path will refuse.
+  const viewerBannedFromEvent = viewerSession?.user
+    ? await isBannedFromEvent(event.id, viewerSession.user.id)
+    : false;
   // How even the drawn teams are, as each side's win chance. It carries no
   // single player's rating, so `hideEloInTeams` (per-player numbers) does not
   // apply; it is competitive data, so players see it only when the event shows
@@ -363,6 +369,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     ownerId: event.ownerId ?? null,
     ownerName: event.owner?.name ?? null,
     isAdmin,
+    viewerBannedFromEvent,
     dateTime: event.dateTime.toISOString(),
     createdAt: event.createdAt.toISOString(),
     updatedAt: event.updatedAt.toISOString(),

@@ -1,6 +1,6 @@
 /* eslint-disable @eslint-react/set-state-in-effect, react-hooks/set-state-in-effect -- Sync-from-server pattern: server data initializes local state, user interactions mutate it, server data resyncs on refetch. Setting from async fetch callbacks is also fine. */
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { Box, Container, Typography, Button } from "@mui/material";
+import { Box, Container, Typography, Button, Paper } from "@mui/material";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useLocale } from "~/lib/useT";
@@ -393,6 +393,14 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
               />
               <OfflineNotice since={offlineSince} />
               {cancelled && <Box sx={{ mt: 3 }}><CancelledBanner canManage={canEditSettings} /></Box>}
+              {event.viewerBannedFromEvent && (
+                <Box sx={{ mt: 3 }}>
+                  <Paper elevation={1} sx={{ p: 2.5, borderRadius: 3 }}>
+                    <Typography variant="h6" fontWeight={700}>{t("bannedFromEvent")}</Typography>
+                    <Typography variant="body2" color="text.secondary">{t("bannedFromEventDesc")}</Typography>
+                  </Paper>
+                </Box>
+              )}
               <Box sx={{ mt: 2, "&:empty": { display: "none" } }}><KnowPlayerCard eventId={eventId} /></Box>
             </Box>
 

@@ -154,6 +154,7 @@ object DesignSystemCatalog {
         "src/components/UserProfilePage.tsx",
         "src/components/VerifyEmailPage.tsx",
         "src/components/event/AttendanceCta.tsx",
+        "src/components/event/BannedUsersSection.tsx",
         "src/components/event/ConfirmLeaveDialog.tsx",
         "src/components/event/CreatedShareNudge.tsx",
         "src/components/event/EventDialogs.tsx",

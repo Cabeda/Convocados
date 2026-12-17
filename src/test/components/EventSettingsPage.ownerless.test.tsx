@@ -46,6 +46,7 @@ function routeFetch(event: Record<string, unknown>) {
   const handlers: Record<string, unknown> = {
     "/priority": { settings: null, enrollments: [], eligible: [], ineligible: [], maxSlots: 0 },
     "/access/invites": [],
+    "/access/bans": [],
     "/admins/candidates": [],
     "/admins": [],
     "/access": { hasPassword: false },

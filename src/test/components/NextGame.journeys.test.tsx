@@ -72,6 +72,12 @@ describe("Next game — what the block says", () => {
     expect(screen.queryByText(/Weekly ·/)).not.toBeInTheDocument();
   });
 
+  it("shows a banned viewer the banner instead of the RSVP row", async () => {
+    renderPage({ viewerBannedFromEvent: true, players: rows(3) });
+    expect(await screen.findByText("You're banned from this game")).toBeInTheDocument();
+    expect(screen.queryByTestId("rsvp-row")).not.toBeInTheDocument();
+  });
+
   it("says how many are in once, in the line-up's heading row, and never as a sentence", async () => {
     renderPage({ players: rows(3) });
     await screen.findByTestId("lineup-count");

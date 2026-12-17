@@ -23,6 +23,7 @@ import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GroupIcon from "@mui/icons-material/Group";
 import ArchiveIcon from "@mui/icons-material/Archive";
+import BlockIcon from "@mui/icons-material/Block";
 import UnarchiveIcon from "@mui/icons-material/Unarchive";
 import EmailIcon from "@mui/icons-material/Email";
 import { useT } from "~/lib/useT";
@@ -34,6 +35,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { WebhookSettings } from "./event/WebhookSettings";
 import { EventReminderTimings } from "./event/EventReminderTimings";
+import { BannedUsersSection } from "./event/BannedUsersSection";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 import type { ApiOperation } from "~/lib/api/client";
 import type { ApiOperations } from "~/lib/api/generated";
@@ -1057,6 +1059,13 @@ export default function EventSettingsPage({ eventId }: Props) {
               </List>
             )}
           </Stack>
+        </SectionCard>
+      )}
+
+      {/* ── Banned users (owner only) ── */}
+      {isOwner && (
+        <SectionCard title={t("bannedUsers")} icon={<BlockIcon color="action" />}>
+          <BannedUsersSection eventId={eventId} />
         </SectionCard>
       )}
 
