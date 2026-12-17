@@ -37,7 +37,9 @@ export const POST: APIRoute = async ({ request }) => {
   });
 
   if (accessToken) {
-    const active = accessToken.expiresAt ? accessToken.expiresAt > new Date() : true;
+    // Match the refresh-token branch below: a token revoked by a web sign-out
+    // is not active even before it expires (#2324).
+    const active = !accessToken.revoked && (accessToken.expiresAt ? accessToken.expiresAt > new Date() : true);
     return Response.json({
       active,
       scope: parseStoredScopes(accessToken.scopes).join(" "),

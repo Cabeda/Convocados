@@ -13,8 +13,12 @@ import crypto from "node:crypto";
 
 const MOBILE_CLIENT_ID = "convocados-mobile-app";
 
-/** Issue OAuth tokens for a user. Shared by all auth methods. */
-async function issueTokens(userId: string) {
+/**
+ * Issue OAuth tokens for a user. Shared by all auth methods. `sessionId` is
+ * passed on refresh rotation so a token linked to a web session stays linked
+ * (and can be preserved as the acting device's credential on revocation).
+ */
+async function issueTokens(userId: string, sessionId?: string | null) {
   const accessToken = crypto.randomBytes(32).toString("hex");
   const refreshToken = crypto.randomBytes(32).toString("hex");
   const expiresIn = 3600; // 1 hour
@@ -25,6 +29,7 @@ async function issueTokens(userId: string) {
       token: refreshToken,
       userId,
       clientId: MOBILE_CLIENT_ID,
+      ...(sessionId ? { sessionId } : {}),
       scopes: "openid profile email offline_access read:events write:events manage:players read:ratings read:history manage:teams manage:push",
       expiresAt: new Date(Date.now() + 30 * 86400_000), // 30 days
     },
@@ -38,6 +43,7 @@ async function issueTokens(userId: string) {
       userId,
       clientId: MOBILE_CLIENT_ID,
       refreshId: refreshRecord.id,
+      ...(sessionId ? { sessionId } : {}),
       scopes: "openid profile email offline_access read:events write:events manage:players read:ratings read:history manage:teams manage:push",
     },
   });
@@ -145,7 +151,9 @@ async function handleGoogleLink(body: Record<string, unknown>, request: Request)
   }
 
   const session = await prisma.oauthAccessToken.findFirst({
-    where: { token: accessToken, expiresAt: { gt: new Date() } },
+    // A token revoked by a web sign-out/password change must not authorize a
+    // Google link, even if it has not expired yet (#2324).
+    where: { token: accessToken, expiresAt: { gt: new Date() }, revoked: null },
   });
   if (!session?.userId) {
     return Response.json({ error: "Not authenticated" }, { status: 401 });
@@ -400,7 +408,15 @@ async function handleRefresh(body: Record<string, unknown>) {
     where: { token: refreshToken, clientId: MOBILE_CLIENT_ID },
   });
 
-  if (!record || !record.userId || (record.expiresAt && record.expiresAt <= new Date())) {
+  // `revoked` is set by the web revocation hook (#2324): the phone's token is
+  // still otherwise valid and unexpired, so refusing it here is what actually
+  // ends the session on a lost device.
+  if (
+    !record ||
+    !record.userId ||
+    record.revoked ||
+    (record.expiresAt && record.expiresAt <= new Date())
+  ) {
     return Response.json(
       { error: "Invalid or expired refresh token" },
       { status: 401 },
@@ -410,7 +426,7 @@ async function handleRefresh(body: Record<string, unknown>) {
   // Rotate: invalidate the used refresh token so it can't be replayed.
   await prisma.oauthRefreshToken.delete({ where: { id: record.id } });
 
-  return issueTokens(record.userId);
+  return issueTokens(record.userId, record.sessionId);
 }
 
 export const POST: APIRoute = async ({ request }) => {
