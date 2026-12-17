@@ -661,6 +661,15 @@
     <string name="season_standings">Classifica della stagione</string>
     <string name="season_standings_players">Giocatori</string>
     <string name="season_standings_crews">Squadre</string>
+    <string name="crew_score_full">Intero</string>
+    <string name="crew_score_half">Metà</string>
+    <string name="crew_score_not_counted">Non conteggiato</string>
+    <string name="crew_rounds_value">%1$s Turni</string>
+    <string name="crew_rounds_title">Partite conteggiate / partite rappresentate</string>
+    <string name="crew_rounds_title_v2">Le sei migliori contano interamente, le due successive a metà</string>
+    <string name="crew_balance_summary">Più forte %1$d · più debole %2$d · %3$d di differenza</string>
+    <string name="crew_recommendation_kept">%1$d mantenuti dalla stagione scorsa</string>
+    <string name="games_together">%1$d partite insieme</string>
     <string name="post_game_rank_place">Posto %1$d</string>
     <string name="post_game_rank_place_move">Posto %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>

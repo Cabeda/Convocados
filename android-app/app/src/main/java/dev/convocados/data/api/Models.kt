@@ -1289,6 +1289,8 @@ data class LeaderboardCrewScore(
     val gameId: String = "",
     val score: Double = 0.0,
     val counted: Boolean = false,
+    /** Share of the score reaching the Season total: 1, 0.5 (season-v2) or 0. Null on a legacy payload: fall back to [counted]. */
+    val credit: Double? = null,
 )
 
 @Serializable
@@ -1306,6 +1308,8 @@ data class LeaderboardCrew(
 @Serializable
 data class LeaderboardPayload(
     val scope: LeaderboardScope? = null,
+    /** The Season's scoring rule: "season-v2" credits the next two games at half weight. Absent means v1. */
+    val ruleVersion: String? = null,
     val players: List<LeaderboardPlayer> = emptyList(),
     val crews: List<LeaderboardCrew> = emptyList(),
     val gamesCount: Int = 0,
@@ -1352,6 +1356,8 @@ data class CrewDraftInput(
     val id: String? = null,
     val name: String,
     val membershipIds: List<String>,
+    /** Returned by Recommend: members kept together from the previous Season. Ignored on save. */
+    val keptFromPreviousSeason: Int = 0,
 )
 
 @Serializable
@@ -1399,6 +1405,8 @@ data class CrewProposalCandidate(
     val userId: String? = null,
     val name: String = "",
     val gamesPlayed: Int = 0,
+    /** Merged from `/api/me/co-players` by user id; 0 means no hint. Never a rating. */
+    val coPlayCount: Int = 0,
 )
 
 @Serializable
