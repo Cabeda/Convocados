@@ -19,6 +19,7 @@ import { prisma } from "./db.server";
 import { isGameEnded } from "./gameStatus";
 import { getRosterCapacity } from "./roster.server";
 import { settledGamePlayersByOccurrence } from "./participants.server";
+import { latestPlayedOccurrenceByEvent } from "./gameOccurrences.server";
 
 export type HomeActionType = "fill_spots" | "settle_score" | "pay_share" | "vote_mvp";
 
@@ -54,8 +55,16 @@ export async function computeHomeActions(
   const postGameSince = new Date(now.getTime() - POST_GAME_WINDOW_DAYS * DAY);
   const paySince = new Date(now.getTime() - PAY_WINDOW_DAYS * DAY);
   const ownerOrAdmin = [{ ownerId: userId }, { admins: { some: { userId } } }];
+  // A re-timed Game moves with the Event clock but leaves its GameHistory
+  // behind, so the post-game window must find an event by either ledger.
+  const playedInWindow = {
+    OR: [
+      { history: { some: { status: "played", dateTime: { gte: postGameSince } } } },
+      { games: { some: { status: "played", dateTime: { gte: postGameSince } } } },
+    ],
+  };
 
-  const [fillCandidates, settleCandidates, payments, recentHistories] = await Promise.all([
+  const [fillCandidates, settleCandidates, payments, voteCandidates] = await Promise.all([
     // fill_spots candidates
     prisma.event.findMany({
       where: {
@@ -67,22 +76,13 @@ export async function computeHomeActions(
       orderBy: { dateTime: "asc" },
       take: SCAN_LIMIT,
     }),
-    // settle_score candidates — events with a played game in the window
+    // settle_score candidates — events with a played occurrence in the window
     prisma.event.findMany({
       where: {
         archivedAt: null,
-        OR: ownerOrAdmin,
-        history: { some: { status: "played", dateTime: { gte: postGameSince } } },
+        AND: [{ OR: ownerOrAdmin }, playedInWindow],
       },
-      select: {
-        id: true, title: true, timezone: true, durationMinutes: true,
-        history: {
-          where: { status: "played" },
-          orderBy: { dateTime: "desc" },
-          take: 1,
-          select: { dateTime: true, scoreOne: true, scoreTwo: true },
-        },
-      },
+      select: { id: true, title: true, timezone: true, durationMinutes: true },
       take: SCAN_LIMIT,
     }),
     // pay_share — the viewer's unpaid shares on Games in the window
@@ -104,33 +104,36 @@ export async function computeHomeActions(
       },
       take: 200,
     }),
-    // vote_mvp — recent played games for events the viewer is involved in
-    prisma.gameHistory.findMany({
+    // vote_mvp — events with a recent played occurrence the viewer is involved in
+    prisma.event.findMany({
       where: {
-        status: "played",
-        dateTime: { gte: postGameSince },
-        event: {
-          mvpEnabled: true,
-          OR: [
-            { ownerId: userId },
-            { admins: { some: { userId } } },
-            { eventPlayers: { some: { userId } } },
-          ],
-        },
+        archivedAt: null,
+        mvpEnabled: true,
+        AND: [
+          {
+            OR: [
+              { ownerId: userId },
+              { admins: { some: { userId } } },
+              { eventPlayers: { some: { userId } } },
+            ],
+          },
+          playedInWindow,
+        ],
       },
       select: {
-        id: true, dateTime: true, teamsSnapshot: true,
-        event: {
-          select: {
-            id: true, title: true, timezone: true, durationMinutes: true,
-            dateTime: true, currentGameId: true,
-          },
-        },
+        id: true, title: true, timezone: true, durationMinutes: true,
+        dateTime: true, currentGameId: true,
       },
       orderBy: { dateTime: "desc" },
       take: 50,
     }),
   ]);
+
+  // One latest-occurrence read serves both post-game cards, so they cannot
+  // disagree about which game is current or who played it.
+  const latestByEvent = await latestPlayedOccurrenceByEvent(
+    [...new Set([...settleCandidates, ...voteCandidates].map((e) => e.id))],
+  );
 
   const actions: HomeAction[] = [];
 
@@ -153,16 +156,16 @@ export async function computeHomeActions(
 
   // ── settle_score ──────────────────────────────────────────────────────────
   for (const e of settleCandidates) {
-    const h = e.history[0];
-    if (!h || !isGameEnded(h.dateTime, e.durationMinutes, now)) continue;
-    if (h.scoreOne !== null && h.scoreTwo !== null) continue;
+    const occurrence = latestByEvent.get(e.id);
+    if (!occurrence || !isGameEnded(occurrence.dateTime, e.durationMinutes, now)) continue;
+    if (occurrence.hasScore) continue;
     actions.push({
       type: "settle_score",
       eventId: e.id,
       eventTitle: e.title,
-      dateTime: h.dateTime.toISOString(),
+      dateTime: occurrence.dateTime.toISOString(),
       timezone: e.timezone,
-      deadline: new Date(h.dateTime.getTime() + e.durationMinutes * 60_000 + POST_GAME_WINDOW_DAYS * DAY).toISOString(),
+      deadline: new Date(occurrence.dateTime.getTime() + e.durationMinutes * 60_000 + POST_GAME_WINDOW_DAYS * DAY).toISOString(),
     });
   }
 
@@ -199,44 +202,63 @@ export async function computeHomeActions(
   }
 
   // ── vote_mvp (latest played game per event only) ────────────────────────────
-  const latestByEvent = new Map<string, (typeof recentHistories)[number]>();
-  for (const h of recentHistories) {
-    // Query is dateTime desc → the first row seen per event is the latest.
-    if (!latestByEvent.has(h.event.id)) latestByEvent.set(h.event.id, h);
-  }
-  if (latestByEvent.size > 0) {
-    const histories = [...latestByEvent.values()];
+  const voteOccurrences = voteCandidates.flatMap((event) => {
+    const occurrence = latestByEvent.get(event.id);
+    return occurrence ? [{ event, occurrence }] : [];
+  });
+  if (voteOccurrences.length > 0) {
     const playerRows = await prisma.player.findMany({
-      where: { userId, eventId: { in: [...latestByEvent.keys()] } },
+      where: { userId, eventId: { in: voteCandidates.map((e) => e.id) } },
       select: { id: true, eventId: true },
     });
+    const historyIds = [...new Set(voteOccurrences.flatMap(({ occurrence }) => occurrence.historyIds))];
+    const gameIds = [
+      ...new Set(voteOccurrences.map(({ occurrence }) => occurrence.gameId).filter((id): id is string => !!id)),
+    ];
+    // A vote on any sibling history — or stored against the resolved Game —
+    // clears this occurrence's card: they are one played game.
     const votes = await prisma.mvpVote.findMany({
-      where: { gameHistoryId: { in: histories.map((h) => h.id) } },
-      select: { gameHistoryId: true, voterPlayerId: true },
+      where: {
+        OR: [
+          { gameHistoryId: { in: historyIds } },
+          { gameId: { in: gameIds } },
+        ],
+      },
+      select: { gameHistoryId: true, gameId: true, voterPlayerId: true },
     });
     // Same identity seam as the vote endpoint — resolved for the whole batch
     // instead of two queries inside the loop.
     const playerByHistory = await settledGamePlayersByOccurrence(
-      histories.map((h) => ({ key: h.id, event: h.event, latestHistory: h })),
+      voteOccurrences.map(({ event, occurrence }) => ({
+        key: occurrence.history.id,
+        event,
+        latestHistory: occurrence.history,
+      })),
       userId,
     );
-    for (const h of histories) {
-      if (!isGameEnded(h.dateTime, h.event.durationMinutes, now)) continue;
-      const eventPlayer = playerByHistory.get(h.id);
+    for (const { event, occurrence } of voteOccurrences) {
+      if (!isGameEnded(occurrence.dateTime, event.durationMinutes, now)) continue;
+      const eventPlayer = playerByHistory.get(occurrence.history.id);
       if (!eventPlayer) continue;
-      const playerIds = playerRows.filter((p) => p.eventId === h.event.id).map((p) => p.id);
+      const playerIds = playerRows.filter((p) => p.eventId === event.id).map((p) => p.id);
       // Both stored keys, exactly like the ballot readers: a vote cast as
       // `name:{name}` before a linked Player row existed is still this
       // viewer's vote once the row appears.
       const voterKeys = [...playerIds, `name:${eventPlayer.name}`];
-      if (votes.some((v) => v.gameHistoryId === h.id && voterKeys.includes(v.voterPlayerId))) continue;
+      const alreadyVoted = votes.some(
+        (v) =>
+          voterKeys.includes(v.voterPlayerId) &&
+          ((v.gameId !== null && v.gameId === occurrence.gameId) ||
+            occurrence.historyIds.includes(v.gameHistoryId)),
+      );
+      if (alreadyVoted) continue;
       actions.push({
         type: "vote_mvp",
-        eventId: h.event.id,
-        eventTitle: h.event.title,
-        dateTime: h.dateTime.toISOString(),
-        timezone: h.event.timezone,
-        deadline: new Date(h.dateTime.getTime() + h.event.durationMinutes * 60_000 + POST_GAME_WINDOW_DAYS * DAY).toISOString(),
+        eventId: event.id,
+        eventTitle: event.title,
+        dateTime: occurrence.dateTime.toISOString(),
+        timezone: event.timezone,
+        deadline: new Date(occurrence.dateTime.getTime() + event.durationMinutes * 60_000 + POST_GAME_WINDOW_DAYS * DAY).toISOString(),
       });
     }
   }
